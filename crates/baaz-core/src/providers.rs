@@ -1,5 +1,5 @@
 //! The provider registry: the backends a new session can start on
-//! (docs/82 5.4, docs/81 B §c.1).
+//!.
 //!
 //! Each backend is an adapter crate's registration: a
 //! [`ProviderDescriptor`](provider::ProviderDescriptor) declaring the facts
@@ -43,7 +43,7 @@ pub use provider_acp::configured_agent_id as configured_acp_agent_id;
 /// This table's order is the order every list of providers shows —
 /// the first-run Connect rows, Settings › Providers, the "New sessions
 /// start in" menus, the composer's provider menu, the account menu's usage
-/// bars, Continue in…, the import offers (docs/82 8.7, docs/81 F A5.3):
+/// bars, Continue in…, the import offers:
 /// each reads [`ProviderId::all`], and none keeps an order of its own. The
 /// per-lane CLIs first (Claude Code, Codex), the shared-child provider
 /// after them, a provider the person configures last.
@@ -219,7 +219,7 @@ impl ProviderId {
 
 /// A recording some registered provider reads, folded with no child: the
 /// provider whose own recording it is, and the fold — what `--replay`
-/// opens (docs/82 5.7). `None` when no registered provider reads it.
+/// opens. `None` when no registered provider reads it.
 pub fn replay(recording: &str) -> Option<(ProviderId, provider::Replay)> {
     let client = crate::conn::connect_info();
     REGISTRATIONS.iter().find_map(|registration| {
@@ -230,7 +230,7 @@ pub fn replay(recording: &str) -> Option<(ProviderId, provider::Replay)> {
 
 /// What app copy calls an agent when no one provider is meant: no
 /// session, a tab no session owns, a sentence about every provider
-/// (docs/82 5.6, standing rule 14: no provider name in app copy except on
+/// (no provider name in app copy except on
 /// that provider's own row). Lower case, for mid-sentence use.
 pub const THE_AGENT: &str = "the agent";
 
@@ -253,7 +253,7 @@ pub fn capability_state(id: ProviderId, capability: Capability) -> CapabilitySta
 }
 
 /// Whether a control that sends a command needing `capability` is offered
-/// on `id`'s sessions: the one test every such control asks (docs/82 0.7).
+/// on `id`'s sessions: the one test every such control asks.
 /// True only for `Native` and `Emulated`, exactly when the seam attempts it.
 pub fn offers(id: ProviderId, capability: Capability) -> bool {
     capability_state(id, capability).allows_attempt()
@@ -312,7 +312,7 @@ fn binary_name(id: ProviderId) -> Option<&'static str> {
     id.descriptor().binaries.first().copied()
 }
 
-/// The project memory folder every provider shares (docs/85 10.1, 12.3):
+/// The project memory folder every provider shares:
 /// Claude Code's auto-memory folder for `workspace`'s main repo under the
 /// owner's `~/.claude`, or under `redirected` when the state is redirected.
 pub fn claude_memory_dir(workspace: &std::path::Path, home: &std::path::Path, redirected: Option<&std::path::Path>) -> PathBuf {
@@ -325,8 +325,7 @@ pub fn codex_home(state_dir: &std::path::Path) -> PathBuf {
     provider_codex::home::home_dir(state_dir)
 }
 
-/// The skill folders whose skills `id`'s private home links one by one
-/// (docs/85 16.2, docs/90 4.5), for the person at `owner_home`; none for a
+/// The skill folders whose skills `id`'s private home links one by one, for the person at `owner_home`; none for a
 /// provider with no such home.
 pub fn skill_link_sources(id: ProviderId, owner_home: &std::path::Path) -> Vec<PathBuf> {
     match id {
@@ -345,20 +344,19 @@ pub fn main_repo_root(folder: &std::path::Path) -> PathBuf {
 
 /// Whether `id` reads the project's `MEMORY.md` index by itself (Claude
 /// Code's auto memory does). Every other provider gets it from Baaz with
-/// the session's first message (docs/85 12.3).
+/// the session's first message.
 pub fn loads_memory_index_itself(id: ProviderId) -> bool {
     id == ProviderId::ClaudeCode
 }
 
-/// `baaz --tool-output-hook`: Claude Code's `PostToolUse` hook (docs/85
-/// 12.2), stdin to stdout, before anything else in the process starts.
+/// `baaz --tool-output-hook`: Claude Code's `PostToolUse` hook, stdin to stdout, before anything else in the process starts.
 pub fn run_tool_output_hook(args: &[String]) {
     use std::io::Read as _;
     let mut input = String::new();
     if std::io::stdin().read_to_string(&mut input).is_err() {
         return;
     }
-    // docs/90 6.5 (F-075): a note Claude wrote in the session's memory
+    // docs/90 6.5: a note Claude wrote in the session's memory
     // folder gets its log entry and index line, as memory_save's would.
     if let Some(dir) = provider_claude_code::hook::memory_dir_arg(args) {
         crate::memory::record_native_write(&dir, &input);
@@ -376,7 +374,7 @@ pub fn run_before_command_hook() {
 }
 
 /// Whether `id`'s installed CLI compacts idle sessions itself, so Baaz's
-/// automatic compaction (docs/85 12.1) leaves it alone: claude from
+/// automatic compaction leaves it alone: claude from
 /// 2.1.290 (`idleCompaction`, which its adapter turns on).
 pub fn compacts_idle_itself(id: ProviderId) -> bool {
     match id {
@@ -663,7 +661,7 @@ impl Registry {
             // docs/90 4.6: the servers the person added in Baaz, read at
             // each open (an add or edit applies to sessions opened after
             // it); a worker opens through here too, so it gets its lead's
-            // list. Only a provider that takes them (rule 13).
+            // list. Only a provider that takes them.
             added_mcp: if id.has(provider::ProviderTrait::AddedMcp) {
                 crate::mcp_servers::launch_list(&crate::store::support_dir(), crate::mcp_servers::secret_store())
             } else {
@@ -840,10 +838,10 @@ impl Drop for TestEnvSandbox {
 
 // ------------------------------------------------- fork
 
-/// docs/90 1.10 (F-061, rule 13): whether Fork and "Branch from here" are
+/// docs/90 1.10: whether Fork and "Branch from here" are
 /// offered on `provider`. 1.10 hid both on every provider while a fork made
 /// a session with none of its history; docs/90 10.5 showed each again as
-/// its fork passed its probe (docs/90-evidence/10.5, 2 Dec 2026): Claude
+/// its fork passed its probe (2 Dec 2026): Claude
 /// Code cuts at a turn after the last compaction, Codex forks on the
 /// branch's own app-server, Muse forks with Baaz's bridge on the fork —
 /// each fork's first answer quoted the history through the cut and nothing
@@ -895,7 +893,7 @@ pub struct ExternalApproval {
     /// Which backend asked.
     pub provider: ProviderId,
     /// The answers it offers, in the one vocabulary, each with the
-    /// adapter's own choice id — typed on the seam's request (docs/82 5.5),
+    /// adapter's own choice id — typed on the seam's request,
     /// never read off the id. Empty for an approval pulled from the
     /// pending set, whose inline card carries the choices.
     pub options: Vec<provider::ApprovalOption>,
@@ -1033,7 +1031,7 @@ impl ExternalApprovalStore {
 /// What a session on `id` reads once, when it opens, that the person can
 /// change while its draft waits: the servers added in Baaz, the "Use my own
 /// MCP servers" switch and the skill switches. Two unlike marks mean a draft
-/// opened under the first would miss the change (docs/90 F-363).
+/// opened under the first would miss the change.
 pub fn launch_mark(id: ProviderId) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let state = crate::store::support_dir();
@@ -1100,7 +1098,7 @@ mod tests {
     }
 
     /// The offline lanes run the scripted stand-in under every provider's
-    /// descriptor (docs/82 5.9): each composer control the descriptor
+    /// descriptor: each composer control the descriptor
     /// offers — every approval mode it declares, its own Plan toggle, the
     /// model picker — must land there, never come back "Not available"
     /// (the `composer-plan` capture bannered Claude Code's Plan). Each
@@ -1173,7 +1171,7 @@ mod tests {
 
     /// A mode's detail line claims no more than its backend enforces:
     /// Read-only names the owner's own MCP tools where they still run, and
-    /// Muse's Ask the project files it edits unasked (F-216).
+    /// Muse's Ask the project files it edits unasked.
     #[test]
     fn a_modes_detail_never_claims_more_than_the_provider_enforces() {
         use aui_protocol::PermissionMode;
@@ -1317,7 +1315,7 @@ mod tests {
         assert_eq!(claude_code_named_model(Some(&workspace)).as_deref(), Some("sonnet"));
     }
 
-    /// docs/81 B S-2: an id no registered provider answers to is an
+    /// an id no registered provider answers to is an
     /// error, never Muse — a record or flag naming a provider this build
     /// does not know opens nothing. Keys and declared routes resolve.
     #[test]
@@ -1334,7 +1332,7 @@ mod tests {
         }
     }
 
-    /// docs/82 5.7: ACP is registered by one line and offered only once the
+    /// ACP is registered by one line and offered only once the
     /// person configures an agent; a stored key still reads back, and the
     /// handle prints and serialises as the old enum did.
     #[test]
@@ -1412,7 +1410,7 @@ mod tests {
         assert_eq!(read_last_provider(), Some(ProviderId::Muse));
         LAST_PROVIDER.flush();
         // A file this build cannot parse is set aside and the last good
-        // copy read instead (the store rule, docs/81 A F8): the pick before.
+        // copy read instead (the store rule): the pick before.
         std::fs::write(dir.join("provider.json"), b"not json").expect("seed bad json");
         assert_eq!(read_last_provider(), Some(ProviderId::Codex));
         // With no good copy either, it is no pick at all.
@@ -1436,19 +1434,19 @@ mod tests {
         assert!(gate(ProviderId::Codex, Capability::TurnControl).is_none());
         // SessionShell: refused by the Codex adapter — never averaged into one.
         assert_eq!(gate(ProviderId::Codex, Capability::SessionShell).as_deref(), Some("Not available in Codex."));
-        // Questions: both ask and both take an answer (docs/90 F-274).
+        // Questions: both ask and both take an answer.
         assert!(gate(ProviderId::ClaudeCode, Capability::Questions).is_none());
         assert!(gate(ProviderId::Codex, Capability::Questions).is_none());
     }
 
-    /// docs/82 0.7: one capability truth. A control is offered only where
+    /// one capability truth. A control is offered only where
     /// the seam would attempt its command, and the table matches what each
     /// adapter actually does (F D1): no offered control is refused.
     #[test]
     fn offered_controls_match_what_each_adapter_does() {
         use Capability as C;
         let offered = |id, c| offers(id, c);
-        // Claude Code: compact-now (`/compact`, docs/85 10.4), no
+        // Claude Code: compact-now (`/compact`), no
         // out-of-turn shell; fork, steer (as its own turn), images, questions.
         assert!(offered(ProviderId::ClaudeCode, C::CompactSession));
         assert!(!offered(ProviderId::ClaudeCode, C::SessionShell));
@@ -1456,8 +1454,8 @@ mod tests {
         assert!(offered(ProviderId::ClaudeCode, C::SteerTurn));
         assert!(offered(ProviderId::ClaudeCode, C::ImageInput));
         // Codex: the adapter refuses the out-of-turn shell; questions,
-        // compact (`thread/compact/start`, docs/85 10.4), fork
-        // (`thread/fork`, docs/85 16.3), steer and stop are native.
+        // compact (`thread/compact/start`), fork
+        // (`thread/fork`), steer and stop are native.
         assert!(offered(ProviderId::Codex, C::CompactSession));
         assert!(offered(ProviderId::Codex, C::ForkSession));
         assert!(!offered(ProviderId::Codex, C::SessionShell));
@@ -1513,7 +1511,7 @@ mod tests {
         assert!(!store.has_pending());
     }
 
-    /// docs/90 F-358: a background sub-agent's ask is not among the ones its
+    /// docs/90 a background sub-agent's ask is not among the ones its
     /// turn's end withdraws; the mark goes with the ask.
     #[test]
     fn a_background_ask_is_not_of_the_turn() {

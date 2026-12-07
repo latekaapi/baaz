@@ -1,4 +1,4 @@
-//! Codex in the registry (docs/82 5.4): what it declares about itself and
+//! Codex in the registry: what it declares about itself and
 //! how its session lanes open. The app reaches this adapter through
 //! [`CodexFactory`] alone; everything a lane needs before `Command::OpenSession`
 //! arrives in a [`SessionSpawn`].
@@ -20,7 +20,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     icon: provider::ProviderId::Codex,
     binaries: &["codex"],
     env_overrides: &["BAAZ_CODEX"],
-    // The vendor's own installer (owner 2026-10-25): no Node needed, lands
+    // The vendor's own installer: no Node needed, lands
     // in ~/.local/bin, updates itself. npm left new users without Node at
     // a dead end.
     install_command: Some("curl -fsSL https://chatgpt.com/codex/install.sh | sh"),
@@ -52,7 +52,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     command_env: None,
 };
 
-/// The app's registry line for this provider (docs/82 5.7).
+/// The app's registry line for this provider.
 pub static REGISTRATION: provider::Registration = provider::Registration {
     descriptor: &DESCRIPTOR,
     factory: |_client| std::sync::Arc::new(CodexFactory),

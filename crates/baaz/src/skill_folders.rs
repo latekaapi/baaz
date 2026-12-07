@@ -1,4 +1,4 @@
-//! The skill folders every provider shares, the app's half (docs/85 16.2):
+//! The skill folders every provider shares, the app's half:
 //! the catalog read from disk (cached briefly — the `/` menu asks on every
 //! keystroke) with Codex's built-ins from Baaz's Codex home (docs/90 4.5),
 //! each provider's own switches, and what the `/` menu offers on a
@@ -26,8 +26,7 @@ pub(crate) fn loads_folders(wire: &str) -> bool {
 }
 
 /// The key `wire`'s own switch names a skill by: Codex's SKILL.md path —
-/// its real path, the one Codex lists a linked skill by (probed 1 Dec 2026,
-/// docs/90-evidence/4.2), so a skill folder that is itself a link still
+/// its real path, the one Codex lists a linked skill by, so a skill folder that is itself a link still
 /// switches — and Claude Code's skill name.
 pub(crate) fn switch_key(wire: &str, skill: &CatalogSkill) -> String {
     if wire == "codex" {
@@ -80,7 +79,7 @@ pub(crate) fn note_disk_read() {
 type Kept = (std::time::Instant, String, Vec<CatalogSkill>);
 static KEPT: std::sync::Mutex<(u64, Option<Kept>)> = std::sync::Mutex::new((0, None));
 
-/// Baaz itself changed a skill (F-195): the next [`catalog`] reads the disk.
+/// Baaz itself changed a skill: the next [`catalog`] reads the disk.
 pub(crate) fn forget() {
     let mut cache = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.0 += 1;
@@ -170,8 +169,7 @@ fn merge(wire: &str, folders: Vec<CatalogSkill>, switches: &provider::skill_swit
 }
 
 /// How a message on `wire` names a skill so the provider runs it: Codex
-/// mentions a skill as `$name` (its own syntax; F-122, seen live at Gate 4b:
-/// `/walkthrough` never reached the skill, `$walkthrough` did); Claude Code
+/// mentions a skill as `$name`. Claude Code
 /// runs `/name`, and Muse runs its own catalog's `/name`.
 fn mention_sigil(wire: &str) -> char {
     if wire == "codex" { '$' } else { '/' }
@@ -179,7 +177,7 @@ fn mention_sigil(wire: &str) -> char {
 
 /// What picking `skill` from the `/` menu on a `wire` session puts in the
 /// composer (docs/90 4.11): a paste row's body, capped (a provider that
-/// loads no folder, docs/85 16.2); otherwise the mention `wire` runs —
+/// loads no folder); otherwise the mention `wire` runs —
 /// `$name ` on Codex, `/name ` elsewhere. Enter and a click both use it.
 pub(crate) fn insertion(wire: &str, skill: &crate::skills::Skill) -> String {
     if skill.scope.as_deref() == Some(PASTE_SCOPE) {
@@ -225,7 +223,7 @@ pub(crate) fn paste_for(skill: &crate::skills::Skill) -> Option<String> {
     baaz_core::skill_catalog::paste_text(&catalog_skill)
 }
 
-/// The capture fixture's skills (docs/85 16.2, docs/90 4.5): four folders
+/// The capture fixture's skills: four folders
 /// and a Codex built-in, no disk.
 fn fixture() -> Vec<CatalogSkill> {
     let skill = |name: &str, desc: &str, path: &str, source| CatalogSkill { name: name.into(), description: Some(desc.into()), path: path.into(), source };
@@ -293,7 +291,7 @@ mod tests {
         assert!(muse.iter().all(|s| s.scope.as_deref() == Some(PASTE_SCOPE) && s.path.is_some()), "Muse loads no folder: every one pastes");
     }
 
-    /// docs/90 4.5 (F-044): `/` on Codex lists the skills Codex sees — the
+    /// docs/90 4.5: `/` on Codex lists the skills Codex sees — the
     /// person's Claude Code skills through its home's links, its own
     /// built-ins — with nothing from Codex itself as the base; a project's
     /// `.claude/skills` it cannot see stays out.
@@ -310,7 +308,7 @@ mod tests {
         ]);
     }
 
-    /// docs/90 4.11 (F-122): the pick's text per provider and the typed
+    /// docs/90 4.11: the pick's text per provider and the typed
     /// rewrite — Codex mentions `$name`, the others `/name`; only a leading
     /// `/name` naming a listed (not pasted) skill changes, only on Codex.
     #[test]
@@ -349,7 +347,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// docs/90 4.5 (F-044): every row shows Claude Code, Codex and Muse;
+    /// docs/90 4.5: every row shows Claude Code, Codex and Muse;
     /// a skill only in `~/.claude/skills` is Codex's own switch, not "not
     /// seen"; a project's `.claude/skills` is not seen by Codex, with why;
     /// Codex's built-in is read-only and nobody else's; Muse pastes the rest.

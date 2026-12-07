@@ -35,7 +35,7 @@ pub fn support_dir() -> PathBuf {
 }
 
 /// How much the Baaz folder holds on disk, and of it the transcript store
-/// with its search tables (docs/85 10.7, docs/87 18.8; Settings › Data).
+/// with its search tables (docs/87 18.8; Settings › Data).
 /// Measured off the caller's thread at most once a minute; `None` until the
 /// first measure lands, and always in a capture (a capture's folder is
 /// throwaway and its size would change every shot).
@@ -135,7 +135,7 @@ fn sweep_dead_capture_states_in(temp: &std::path::Path, alive: impl Fn(i32) -> b
 /// workspace lives there and is never a project to adopt).
 pub use provider::child_env::default_state_dir as default_support_dir;
 
-/// What a store met that the person should hear about (docs/81 A F8, F9).
+/// What a store met that the person should hear about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreProblem {
     /// A file could not be parsed and was renamed aside. `restored` says
@@ -147,7 +147,7 @@ pub enum StoreProblem {
     /// the disk): nothing is read or written this run.
     DatabaseUnavailable { error: String },
     /// `baaz.db` was damaged after Baaz did not quit cleanly, and the
-    /// backup `from` was put in its place (docs/85 11.4).
+    /// backup `from` was put in its place.
     DatabaseRestored { from: String },
 }
 
@@ -301,14 +301,14 @@ where
 }
 
 /// One JSON file in the state directory, and the one way it is written
-/// (docs/82 1.7, audit A R2).
+/// (R2).
 ///
 /// Every store used to hand-roll its own ordering: a debounce epoch for
 /// the pane state, another for the tabs, an in-flight counter for each
 /// background writer the quit had to wait for, and three copies of a
 /// generation check. One of them took its generation on the background
 /// thread, after the snapshot, so a later snapshot could lose to an
-/// earlier one (docs/81 A F10). A `JsonStore` owns all of that:
+/// earlier one. A `JsonStore` owns all of that:
 ///
 /// * [`Self::save`] / [`Self::save_soon`] take the generation and resolve
 ///   the path **when the snapshot is taken**, on the caller's thread, and
@@ -669,7 +669,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/81 A F10: a snapshot taken before a newer one never lands over
+    /// a snapshot taken before a newer one never lands over
     /// it, however the writes are timed.
     #[test]
     fn an_older_snapshot_never_wins_the_file() {
@@ -760,7 +760,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/81 A F8: a damaged file is set aside, never overwritten, and
+    /// a damaged file is set aside, never overwritten, and
     /// reported; with no `.bak` the read is the default.
     #[test]
     fn an_unparseable_file_is_set_aside_and_reported() {
@@ -803,7 +803,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/81 A F9: a failed write returns its error, leaves no temporary
+    /// a failed write returns its error, leaves no temporary
     /// and is reported.
     #[test]
     fn a_failed_write_is_reported_and_leaves_no_temporary() {

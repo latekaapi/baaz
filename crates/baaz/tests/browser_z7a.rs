@@ -12,8 +12,7 @@ mod support;
 use support::*;
 
 
-/// A file of the window-free core crate (`crates/baaz-core/src`, docs/82
-/// 4.11), where the model halves of these modules moved.
+/// A file of the window-free core crate (`crates/baaz-core/src`), where the model halves of these modules moved.
 fn core_source(name: &str) -> String {
     let path = manifest().join("../baaz-core/src").join(name);
     std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
@@ -112,7 +111,7 @@ fn per_session_state_and_verbs_are_wired() {
 
 /// Intents land in the draft, never auto-send: screenshots attach as images,
 /// annotations append text; no Console intent is left that only toasts
-/// (docs/82 8.9, rule 13).
+///.
 #[test]
 fn intents_land_in_the_draft() {
     let browser = browser_source();

@@ -24,13 +24,13 @@ const VERSION: u32 = 1;
 
 /// The per-project defaults a new session starts with (decision D35): the
 /// last-used model, effort and approval mode, and whether it starts in a
-/// worktree (docs/82 6.1). `--approval-mode` still wins over the stored
+/// worktree. `--approval-mode` still wins over the stored
 /// mode for the session it starts.
 ///
 /// All three are keyed by provider wire id (`"muse"`, `"claude-code"`,
 /// `"codex"`): a pick on one lane never becomes another lane's start model,
 /// and Full access picked on one CLI never follows the person to the next
-/// (docs/82 5.5).
+///.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectDefaults {
@@ -45,8 +45,7 @@ pub struct ProjectDefaults {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[serde(deserialize_with = "valid_modes")]
     pub modes: std::collections::BTreeMap<String, String>,
-    /// Whether a new session here starts in its own worktree (docs/82
-    /// 6.1). The project's own setting, never a last pick.
+    /// Whether a new session here starts in its own worktree. The project's own setting, never a last pick.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub worktree: bool,
 }
@@ -94,7 +93,7 @@ pub fn parse_standing(name: &str) -> Option<(aui_protocol::PermissionMode, bool)
 /// The standing to keep of a session in `mode`: the one someone `chose`, with
 /// plan over it. One with no mode of its own (its model has no Auto) keeps
 /// none, but Plan over it stands over the mode kept `before`, else over the
-/// one it is in, and goes when it is turned off (F-250). `None`: as it was.
+/// one it is in, and goes when it is turned off. `None`: as it was.
 pub fn standing_to_keep(
     chose: Option<aui_protocol::PermissionMode>,
     before: Option<(aui_protocol::PermissionMode, bool)>,
@@ -211,12 +210,12 @@ pub struct Projects {
     pub projects: Vec<Project>,
     /// The person's last model, effort and approval-mode picks per
     /// provider, wherever they were made: what every new session starts
-    /// with (owner 2026-10-21, replacing D35's per-project memory — "Last
+    /// with (replacing D35's per-project memory — "Last
     /// pick, everywhere"). A project's own [`Project::defaults`] are only
     /// read for a model or effort never picked since (see
     /// [`Projects::picks`]); its approval mode per provider wins over the
     /// last pick, so Full access picked in a scratch folder does not follow
-    /// the person into a project that chose otherwise (docs/82 5.5).
+    /// the person into a project that chose otherwise.
     #[serde(default, skip_serializing_if = "is_default_picks")]
     pub last_picks: ProjectDefaults,
     /// Root-exists answers per project id: `(exists, checked_at_secs)`.
@@ -409,7 +408,7 @@ impl CanonicalCache {
     }
 
     /// How many distinct roots have been read so far.
-    // Public since the core crate split (docs/82 4.11); a count, never a
+    // Public since the core crate split; a count, never a
     // collection, so no `is_empty` beside it.
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
@@ -432,7 +431,7 @@ impl Projects {
             for (lane, effort) in &project.defaults.efforts {
                 picks.efforts.entry(lane.clone()).or_insert_with(|| effort.clone());
             }
-            // The mode is the project's own first (docs/82 5.5: per project
+            // The mode is the project's own first (per project
             // per provider), then the last pick on that provider.
             for (lane, mode) in &project.defaults.modes {
                 picks.modes.insert(lane.clone(), mode.clone());
@@ -444,7 +443,7 @@ impl Projects {
     /// Record an approval-mode pick on `provider` made in a session running
     /// in `workspace`: the project holding that folder keeps it for that
     /// provider, and it is the last pick on that provider everywhere else.
-    /// A pick never reaches another provider's entry (docs/82 5.5). Also the
+    /// A pick never reaches another provider's entry. Also the
     /// mode a person's new session sent its first message in (docs/90 11.9).
     pub fn note_mode(&mut self, workspace: Option<&str>, provider: &str, mode: aui_protocol::PermissionMode) {
         self.last_picks.note_mode(provider, mode);
@@ -489,7 +488,7 @@ impl Projects {
     }
 
     /// The project whose folder was `from` lives in `to` now (a session's
-    /// Locate…, docs/90 F-370): same id, colour and picks; the name follows
+    /// Locate…, docs/90): same id, colour and picks; the name follows
     /// the folder unless it was given one. `None`, and nothing moves, while
     /// `from` is still there, when no project had it, or when another
     /// project already has `to`.
@@ -591,7 +590,7 @@ impl Projects {
     /// Never touches the disk: this is called on the UI thread (render,
     /// clicks), and a stat of a root under ~/Desktop, ~/Documents,
     /// ~/Downloads or an external volume can block there on a macOS privacy
-    /// prompt or a sleeping disk — seen live 2026-10-10 as a one-second
+    /// prompt or a sleeping disk — seen as a one-second
     /// freeze on a sidebar click. The answer is whatever the list refresh
     /// last measured off the UI thread ([`Projects::refresh_availability`]);
     /// a project it has not measured yet reads as available. Purely a read:

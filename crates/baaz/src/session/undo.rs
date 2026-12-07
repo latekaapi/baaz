@@ -1,4 +1,4 @@
-//! Undo in a session (docs/82 6.4), the runtime half: "Undo this turn" on a
+//! Undo in a session, the runtime half: "Undo this turn" on a
 //! finished turn and "Revert file" from Changes, each confirmed first, each
 //! taken back by its toast's Undo.
 //!
@@ -10,7 +10,7 @@
 //! * which turns can be undone — those with both checkpoints in the folder
 //!   (read from the refs when the lane opens and each time a turn's refs
 //!   land), never while a turn runs here, never on a replayed or read-only
-//!   lane, never in a capture (no checkpoints there: rule 13, absent);
+//!   lane, never in a capture (no checkpoints there:, absent);
 //! * the confirm waiting on the person ([`UndoAsk`]): the window's dialog
 //!   carries its number, so only its own button confirms it;
 //! * what was done, for the toast's Undo;
@@ -50,7 +50,7 @@ pub(crate) struct UndoAsk {
     pub action: UndoAction,
     /// The folder it runs in.
     pub folder: PathBuf,
-    /// docs/85 13.3: an agent's `changes_revert` asked, and waits on this
+    /// an agent's `changes_revert` asked, and waits on this
     /// for the answer (reverted, declined, refused). An agent's ask may run
     /// while its own turn does (the agent is blocked on the call), and its
     /// revert tells the provider nothing more: the agent asked for it.
@@ -350,7 +350,7 @@ impl SessionRuntime {
         Ok(())
     }
 
-    /// docs/85 13.3: an agent's `changes_revert`, through the same confirm.
+    /// an agent's `changes_revert`, through the same confirm.
     /// Unlike the person's Revert it may be asked while the session's turn
     /// runs — that turn is the agent waiting on this call. `waiter` hears
     /// the outcome.

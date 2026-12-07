@@ -686,7 +686,7 @@ mod tests {
         assert!(builder.open_approvals().is_empty());
     }
 
-    /// F-175: what streamed live carries no log order; the tools the log
+    /// What streamed live carries no log order; the tools the log
     /// orders after it must not be drawn above it.
     #[test]
     fn a_block_with_no_log_order_keeps_its_place_among_those_that_have_one() {

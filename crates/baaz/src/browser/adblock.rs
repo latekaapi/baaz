@@ -1,4 +1,4 @@
-//! Ad and tracker blocking's install into Chromium (docs/27 §8): the
+//! Ad and tracker blocking's install into Chromium: the
 //! background build of the engine and Chromium's request blocker
 //! (`aui_cef::set_request_blocker`, only with the `cef` feature). The
 //! lists, the engine, the per-site exceptions and the cosmetic filters are

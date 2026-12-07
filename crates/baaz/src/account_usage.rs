@@ -290,7 +290,7 @@ fn connected_row(status: &ProviderStatus, now: i64, stale: bool) -> UsageRowData
     }
     let as_of = snapshot.map(|snapshot| {
         let age = age_text(snapshot.as_of, now);
-        // docs/85 16.1: an undocumented source says so beside its age.
+        // an undocumented source says so beside its age.
         let age = if snapshot.unofficial { format!("{age} · unofficial") } else { age };
         if stale {
             format!("{age} · unavailable now").into()
@@ -480,7 +480,7 @@ mod tests {
         assert_eq!(unavailable_text(&signed_out_rows[0]), "Signed out");
     }
 
-    /// F-271: a snapshot kept from a Muse turn carries the wire's id for the
+    /// A snapshot kept from a Muse turn carries the wire's id for the
     /// plan; the page never shows it.
     #[test]
     fn a_plan_id_reads_as_a_subscription() {
@@ -806,7 +806,7 @@ mod tests {
         assert_eq!(unavailable_text(&rows[0]), "Allowed");
     }
 
-    /// docs/85 16.1 / docs/87 18.10: a reading from Claude Code's
+    ///  / docs/87 18.10: a reading from Claude Code's
     /// undocumented `get_usage` says "unofficial" beside its age; a turn's
     /// reading does not.
     #[test]

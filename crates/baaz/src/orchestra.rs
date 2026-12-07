@@ -1,4 +1,4 @@
-//! Orchestration, the app half (docs/85 Stage 14, D-Q6 option B): the lead
+//! Orchestration, the app half (option B): the lead
 //! and worker tools on the bridge, carried out on sessions.
 //!
 //! A lead session delegates a task to a worker session on any provider; the
@@ -7,7 +7,7 @@
 //! ordinary Baaz session opened in the background
 //! ([`Harness::open_worker`]): the person is never moved to it.
 //!
-//! * The caller is the bridge's session (rule 20): a lead is whoever calls
+//! * The caller is the bridge's session: a lead is whoever calls
 //!   `delegate`; a worker is the session a task row names.
 //! * Every refusal carries a typed code ([`baaz_core::tasks::Code`]).
 //! * The database is read and written off the UI thread; this module hops
@@ -86,7 +86,7 @@ fn push_unguarded(provider: ProviderId) -> Refusal {
 pub(crate) struct Orchestra {
     /// Worker session id → task id.
     pub workers: HashMap<String, String>,
-    /// docs/90 F-354: workers whose task ended while their turn still runs,
+    /// docs/90 workers whose task ended while their turn still runs,
     /// each held until it has ([`Harness::release_after_turn`]).
     pub(crate) ending: std::collections::HashSet<String>,
     /// docs/90 6.2: what sessions sent each other and their receivers have
@@ -94,14 +94,14 @@ pub(crate) struct Orchestra {
     pub inbox: Inbox,
     /// docs/90 6.3: who asked to be told when which session finishes.
     pub watches: Watches,
-    /// docs/90 11.8 (F-144): sessions being opened in the background for a
+    /// docs/90 11.8: sessions being opened in the background for a
     /// message, and what waits on each: one open per session, however many
     /// messages (or the person's own click) arrive meanwhile. An entry goes
     /// when its open lands or fails.
     opening: HashMap<String, Vec<Opened>>,
-    /// docs/90 12.3 (A-03): the sessions an agent opened (`session_new`,
+    /// docs/90 12.3: the sessions an agent opened (`session_new`,
     /// `delegate`), which open none of their own unless the person asks
-    /// there. Rule 10: by session id,
+    /// there. by session id,
     /// for the launch; filled at boot from the `opened` and `tasks` tables
     /// ([`Harness::load_branches`]). Never shortened: an archived session
     /// can come back.
@@ -191,7 +191,7 @@ struct WakeAsk {
     why: String,
 }
 
-/// docs/90 6.3 (F-091, research Gap 11): `session_watch` with `notify` —
+/// docs/90 6.3 (research Gap 11): `session_watch` with `notify` —
 /// watched session → the sessions waiting to be told when it next finishes
 /// a turn or is closed, each until its watch expires ([`Watches::FOR_MS`]).
 /// One notice per watch: it is taken when it fires.
@@ -304,7 +304,7 @@ pub(crate) fn check_effort(provider: &str, word: &str, listed: &[String]) -> Res
     Ok(effort)
 }
 
-/// F-340: `word` as a model of `provider` (its label), in the id the
+/// `word` as a model of `provider` (its label), in the id the
 /// provider takes. A person says "wonder" for `muse-wonder-1.0`, and an
 /// agent passes the word on: it matches an id or name whole, else the first
 /// listed model with all of its words. With nothing listed it passes as it
@@ -355,10 +355,10 @@ fn texts(params: &Value, key: &str) -> Vec<String> {
     }
 }
 
-/// docs/90 6.7 (F-136): the most of a brief file Baaz reads.
+/// docs/90 6.7: the most of a brief file Baaz reads.
 const BRIEF_FILE_MOST: u64 = 256 * 1024;
 
-/// docs/90 6.7 (F-136): the text of `brief_file` — a file the lead wrote
+/// docs/90 6.7: the text of `brief_file` — a file the lead wrote
 /// so a long brief never has to survive as one escaped JSON string — when
 /// it lies inside the session's folder `root` or a temp folder (`/tmp`,
 /// the system temp dir), is text, and is at most 256 KB. A relative path is
@@ -409,7 +409,7 @@ pub(crate) fn with_db<R: Send + 'static>(work: impl FnOnce(&mut crate::db::Conne
     crate::db::call(crate::db::path(), move |opened| work(&mut opened.conn))
 }
 
-/// One task as a lead reads it: short (rule 19).
+/// One task as a lead reads it: short.
 pub(crate) fn task_summary(task: &Task, live: Option<&str>) -> Value {
     let mut v = json!({
         "task": task.id,
@@ -426,7 +426,7 @@ pub(crate) fn task_summary(task: &Task, live: Option<&str>) -> Value {
         v["session"] = json!(worker);
     }
     if let Some(line) = live {
-        // docs/90 5.5 (F-112): a running worker with no output yet reads
+        // docs/90 5.5: a running worker with no output yet reads
         // "starting", never as stalled.
         if task.status == Status::Running && line.starts_with("starting") {
             v["status"] = json!("starting");
@@ -488,7 +488,7 @@ impl Harness {
         }
     }
 
-    /// `session_list` (docs/90 6.1, F-090): Baaz's sessions as the person
+    /// `session_list`: Baaz's sessions as the person
     /// sees them in the sidebar — the shown title (their rename first, then
     /// the generated one: the row's label), provider, project, state, and
     /// whether a turn runs and whether it is open in Baaz (what
@@ -555,7 +555,7 @@ impl Harness {
         answer
     }
 
-    /// `session_new` (owner 2026-11-28, twice): a new session that runs the
+    /// `session_new` (twice): a new session that runs the
     /// agent's prompt at once, nested under the session that opened it in
     /// the sidebar (the `opened` table keeps that across restarts). It
     /// opens in the background like a worker ([`Self::open_worker`]) — the
@@ -565,7 +565,7 @@ impl Harness {
     /// permission mode. With `draft` the prompt instead waits in its
     /// composer, unsent (a parcel keyed to its id). A toast offers Open.
     ///
-    /// docs/90 12.3 (A-03): a session an agent opened opens none of its own
+    /// docs/90 12.3: a session an agent opened opens none of its own
     /// except in a turn the person started there (12.9), and one session opens at most [`OPENS_AN_HOUR`].
     fn session_new_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let Some(prompt) = text(&call.params, "prompt").filter(|p| !p.trim().is_empty()) else {
@@ -643,7 +643,7 @@ impl Harness {
                         this.overlays.update(cx, |o, cx| o.toast_open(headline, "Your prompt waits in its composer, unsent.", &id, cx));
                         "opened under yours; the prompt waits in its composer, unsent, for the person to review and send"
                     } else {
-                        // docs/90 11.9 (F-145, rule 35): the agent's words,
+                        // docs/90 11.9: the agent's words,
                         // so they go out under its session's name and draw
                         // as one origin row, never as the person's bubble.
                         let from = this.session_list.read(cx).sessions.iter().find(|row| row.id == opener).map(|row| row.label.clone()).unwrap_or_else(|| "another session".into());
@@ -660,7 +660,7 @@ impl Harness {
                         "opened under yours and working on the prompt; the person sees it in the sidebar. Its result is not sent back to you (that is delegate)"
                     };
                     crate::baaz_log!("orchestra: session_new {id} for {opener} (draft {draft})");
-                    // docs/90 6.10 (F-141): the link the transcript opens.
+                    // docs/90 6.10: the link the transcript opens.
                     call.answer(Ok(json!({"session": id, "link": baaz_core::origin::session_link(&id), "state": state})));
                 }
                 Err(why) => {
@@ -671,7 +671,7 @@ impl Harness {
         });
     }
 
-    /// The models an agent may name for `id` (owner 2026-11-28: with
+    /// The models an agent may name for `id` (with
     /// none listed, an agent shelled out to `codex --help` for a minute to
     /// find one): Claude Code's known aliases; otherwise what an open
     /// session of that provider's catalog lists, else (Codex) the ids an
@@ -719,14 +719,14 @@ impl Harness {
         levels.into_iter().filter_map(|level| baaz_core::projects::effort_string(Some(level))).collect()
     }
 
-    /// docs/90 5.7 (F-070): `word` as an effort `id` takes: a level the
+    /// docs/90 5.7: `word` as an effort `id` takes: a level the
     /// provider lists (when an open session has listed them), else any
     /// level Baaz knows. Its stored spelling.
     fn effort_for(&self, id: crate::providers::ProviderId, word: &str, cx: &gpui::App) -> Result<String, Refusal> {
         check_effort(id.label(), word, &self.efforts_for(id, cx))
     }
 
-    /// F-340: `word` as a model id of `id` ([`check_model`]). Claude Code
+    /// `word` as a model id of `id` ([`check_model`]). Claude Code
     /// takes ids its aliases do not list, so a word it does not know passes.
     fn model_for(&self, id: crate::providers::ProviderId, word: &str, cx: &gpui::App) -> Result<String, Refusal> {
         let listed: Vec<(String, String)> = self
@@ -791,11 +791,11 @@ impl Harness {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, format!("unknown provider `{provider}` (agents_available lists them)")))));
         };
         // A reviewer or helper must run Read-only; a provider with no
-        // Read-only mode (ACP) cannot hold it (rule 13).
+        // Read-only mode (ACP) cannot hold it.
         if !role.writes() && !provider_id.descriptor().modes.iter().any(|m| m.id == aui_protocol::PermissionMode::DenyUnmatched) {
             return call.answer(Err(refuse(Refusal::new(Code::ProviderUnavailable, format!("{} has no Read-only mode, so it cannot review; pick another provider", provider_id.label())))));
         }
-        // docs/90 5.7 (F-085): a reviewer's or helper's scope is the files it
+        // docs/90 5.7: a reviewer's or helper's scope is the files it
         // should look at, moved into its brief. It runs Read-only, so only a
         // path that is not there — a file it would have to write (Gate 14's
         // live run: the reviewer was asked to save review.json) — is
@@ -816,7 +816,7 @@ impl Harness {
             inputs.push(format!("Look at: {}", scope.join(", ")));
             scope.clear();
         }
-        // docs/90 5.7 (F-070): the effort asked for, checked against what the
+        // docs/90 5.7: the effort asked for, checked against what the
         // provider offers, set on the worker before its first send.
         let effort = match text(&params, "effort") {
             None => None,
@@ -934,7 +934,7 @@ impl Harness {
         .detach();
     }
 
-    /// Carry out a task's start (docs/85 14.2, 14.3): place its worker —
+    /// Carry out a task's start: place its worker —
     /// a writer in a worktree of its own (made off the UI thread), a reviewer
     /// in the writer's — then open it in the background, send it the task,
     /// mark it running.
@@ -1080,7 +1080,7 @@ impl Harness {
     }
 
     /// What a task's worker shows now: starting (no output yet: a slow
-    /// lane is still opening, F-112), working, idle, waiting on the person.
+    /// lane is still opening), working, idle, waiting on the person.
     fn worker_line(&self, task: &Task, cx: &gpui::App) -> Option<String> {
         let session = task.worker_session.as_deref()?;
         let runtime = self.registry.find_runtime(self.active.as_ref(), session, cx)?;
@@ -1150,10 +1150,10 @@ impl Harness {
 impl Harness {
     /// `session_send`: [`Self::deliver_from`], after opening the receiver in
     /// the background when it is in the sidebar but has not been opened
-    /// since Baaz started (docs/90 11.8, F-144): what the person's own send
+    /// since Baaz started: what the person's own send
     /// to it would do. Nothing on screen changes.
     ///
-    /// docs/90 12.3 (A-03): at most [`MESSAGES_AN_HOUR`] from one session to
+    /// docs/90 12.3: at most [`MESSAGES_AN_HOUR`] from one session to
     /// another, so two agents answering each other stop; and one the caller
     /// may not wake by itself ([`Self::why_ask_to_wake`]) waits on the
     /// person's card in the caller's session.
@@ -1320,7 +1320,7 @@ impl Harness {
     /// where the provider steers, queued behind it where it doesn't, a new
     /// turn on an idle session. Only a session open in Baaz. To one of
     /// `from`'s own task workers it reads as from its lead, a revision of
-    /// its task (docs/90 5.3, F-077); to anyone else as another session's.
+    /// its task; to anyone else as another session's.
     pub(crate) fn deliver_from(&mut self, from: &str, to: &str, words: &str, cx: &mut Context<Self>) -> Result<Value, String> {
         if from == to {
             return Err(refuse(Refusal::new(Code::BadArgument, "that is this session")));
@@ -1814,14 +1814,14 @@ impl Harness {
         .detach();
     }
 
-    /// The verdict (docs/85 14.5): for a writer, a commit exists, the diff
+    /// The verdict: for a writer, a commit exists, the diff
     /// stays in scope, and the check passes; for a reviewer or helper, its
     /// report is the verdict. A failing check gets one automatic fix-up
     /// turn with the failing tail, then needs the person. A check that
     /// could not run (a missing tool) is Baaz's and is never sent to the
     /// worker ([`run_task_check`], docs/90 5.10). Off the UI thread; the
     /// check runs in the task's worktree with the lead's dependencies cloned in,
-    /// one at a time per project (rule 29: under the worker's own mode,
+    /// one at a time per project (under the worker's own mode,
     /// which already ran its commands there).
     pub(crate) fn check_task(&mut self, task: Task, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
@@ -1868,7 +1868,7 @@ impl Harness {
         .detach();
     }
 
-    /// A task settled (docs/85 14.6): tasks waiting on it start without the
+    /// A task settled: tasks waiting on it start without the
     /// lead, carrying its report and branch; the lead is woken once — when
     /// all its tasks have settled, or now when this one needs the person or
     /// failed.
@@ -1945,7 +1945,7 @@ impl Harness {
         self.release_ended_workers(tasks, cx);
     }
 
-    /// docs/90 1.8 (F-092): a worker whose task ended — passed, failed,
+    /// docs/90 1.8: a worker whose task ended — passed, failed,
     /// stopped or landed — lets go of its CLI once its lead has the result:
     /// its runtime leaves the registry and its lane hangs up. A worker on
     /// screen (in the centre, or open beside its lead) stays until it is
@@ -1954,7 +1954,7 @@ impl Harness {
     /// task as before.
     pub(crate) fn release_ended_workers(&mut self, tasks: &[Task], cx: &mut Context<Self>) {
         for task in tasks {
-            // docs/90 F-354: a worker reports while its turn still runs; let
+            // docs/90 a worker reports while its turn still runs; let
             // go then, its chat kept a "Stopped" nobody asked for and lost
             // its closing words. It goes once the turn has ended.
             let Some(worker) = task.worker_session.as_deref() else { continue };
@@ -1989,7 +1989,7 @@ impl Harness {
         let Some((runtime, _view)) = self.registry.take(worker) else { return };
         crate::baaz_log!("orchestra: {} ended ({}); releasing worker {worker}", task.id, task.status.as_str());
         runtime.update(cx, |rt, _| rt.shutdown_lane());
-        // docs/90 5.5 (F-107): a released worker sends no more
+        // docs/90 5.5: a released worker sends no more
         // events, so its row stops spinning here.
         let before = self.session_list.read(cx).sessions.iter().find(|row| row.id == worker && row.running).cloned();
         if let Some(before) = before {
@@ -2078,7 +2078,7 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
     out
 }
 
-/// How a criterion will be proven, from its words (docs/85 14.4): a
+/// How a criterion will be proven, from its words: a
 /// command or test is the check's, a review the reviewer's, a taste the
 /// person's; anything else is not proven.
 pub(crate) fn proof_for(text: &str) -> Proof {
@@ -2094,13 +2094,13 @@ pub(crate) fn proof_for(text: &str) -> Proof {
     }
 }
 
-/// What a resumed worker is told after a restart (docs/85 14.1, 15.6):
+/// What a resumed worker is told after a restart:
 /// never the original prompt again. A goal on a provider that holds it
 /// natively gets its goal set again instead (docs/90 3.10).
 pub(crate) const CONTINUE_TEXT: &str = "From Baaz (not the user): Baaz restarted while you were working. Continue from where you stopped.";
 
 impl Harness {
-    /// docs/85 14.1: the reconcile when the app opens — every pending
+    /// the reconcile when the app opens — every pending
     /// outbox item is carried out again, a running task whose worker is not
     /// live is resumed from the provider's own files and told to continue,
     /// a waiting task whose links passed meanwhile starts, and task
@@ -2117,7 +2117,7 @@ impl Harness {
                 })
                 .await;
             let (tasks, pending) = read;
-            // docs/90 5.10 (F-086): task worktrees earlier runs left locked go.
+            // docs/90 5.10: task worktrees earlier runs left locked go.
             let archived_leads: std::collections::HashSet<String> = this
                 .update(cx, |this, cx| {
                     let list = this.session_list.read(cx);
@@ -2130,7 +2130,7 @@ impl Harness {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                // Every worker's row nests under its lead (docs/85 14.9).
+                // Every worker's row nests under its lead.
                 for task in &tasks {
                     if let Some(worker) = &task.worker_session {
                         let lead = task.lead_session.clone();
@@ -2230,11 +2230,11 @@ pub(crate) fn stopped_without_reporting(task: &Task) -> bool {
     task.status == Status::Stopped && task.verdict.as_ref().is_some_and(|verdict| verdict["stopped_without_reporting"] == true)
 }
 
-/// The nudge a quiet worker gets (docs/85 14.7).
+/// The nudge a quiet worker gets.
 pub(crate) const NUDGE_TEXT: &str = "From Baaz (not the user): you have been quiet for a while. If your task is done, commit and call report; if you are blocked, call escalate; otherwise carry on.";
 
 impl Harness {
-    /// docs/85 14.7: the stall rules over every running task's worker at
+    /// the stall rules over every running task's worker at
     /// `now` (ms): nudge after 10 quiet minutes, interrupt and resend the
     /// nudge after 5 more, then the task needs the person and its lead is
     /// woken. docs/90 2.7: a worker with no turn in flight has ended its
@@ -2361,12 +2361,12 @@ enum Tick {
     Prod,
     /// It ended again after the prod: its reply is its report, or it stopped.
     Settle,
-    /// The quiet rules (docs/85 14.7) for a turn still in flight.
+    /// The quiet rules for a turn still in flight.
     Stall(core::StallStep),
 }
 
 impl Harness {
-    /// F-199: work that came back without passing its check (the check's own
+    /// Work that came back without passing its check (the check's own
     /// tool is missing here, say) lands when the person says so on Baaz's
     /// card in the lead's session, whatever its mode: an agent's word is not
     /// enough for it. Answers the tasks of `ids` they said yes to; with none
@@ -2398,11 +2398,11 @@ impl Harness {
         })
     }
 
-    /// `task_land` (docs/85 14.8): the caller's passed tasks (watched
+    /// `task_land`: the caller's passed tasks (watched
     /// sessions included) land in the caller's own folder one at a time,
     /// with its check after each ([`baaz_core::land`]). A land that would
     /// touch the person's uncommitted files stops with them and the two
-    /// ways on; `skip_paths` takes the second (docs/90 5.12, F-129).
+    /// ways on; `skip_paths` takes the second.
     fn task_land_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let ids = texts(&call.params, "tasks");
         let skip = texts(&call.params, "skip_paths");
@@ -2413,7 +2413,7 @@ impl Harness {
         let root = self.session_workspace(&lead, cx);
         let agreed = self.project_check(lead.clone(), std::path::PathBuf::from(&root), cx);
         let taken = self.ask_unproven(lead.clone(), ids.clone(), cx);
-        // The Workers block says landed once the tasks do (F-252).
+        // The Workers block says landed once the tasks do.
         let (saved, when_saved) = futures::channel::oneshot::channel::<()>();
         let block = lead.clone();
         cx.spawn(async move |this, cx| {
@@ -2440,12 +2440,12 @@ impl Harness {
 }
 
 impl Harness {
-    /// docs/85 14.9: the Workers block's ↗ — the worker opens beside its
+    /// the Workers block's ↗ — the worker opens beside its
     /// lead in the right pane (its own view and composer); the person stays
     /// on the lead. A folded chain's row names its last step (5.5, 5.13),
     /// so that is the one that opens.
     ///
-    /// docs/90 5.17 (F-135): a finished worker's runtime was released
+    /// docs/90 5.17: a finished worker's runtime was released
     /// ([`Self::release_ended_workers`]), so it is reopened from its record
     /// first — resumed in the background as the sidebar reopens a finished
     /// session, in the mode its task gave it — and opens beside once it
@@ -2523,7 +2523,7 @@ impl Harness {
         self.refresh_right_now(cx);
     }
 
-    /// docs/85 14.9: push a lead's Workers block (and, once its tasks
+    /// push a lead's Workers block (and, once its tasks
     /// settle, their per-criterion summary) from its task rows.
     pub(crate) fn refresh_workers(&mut self, lead: &str, cx: &mut Context<Self>) {
         let lead = lead.to_owned();
@@ -2543,7 +2543,7 @@ impl Harness {
 }
 
 impl Harness {
-    /// docs/90 1.6 (F-073, F-086): what each running task's worker is
+    /// docs/90 1.6: what each running task's worker is
     /// waiting on the person for, read from the worker's own runtime (its
     /// pending card or tap, [`crate::session::SessionRuntime::row_pending`]):
     /// worker session id → the approval's headline. No state of its own.
@@ -2575,7 +2575,7 @@ impl Harness {
             .collect()
     }
 
-    /// docs/90 5.5 (rule 36): every lead whose Workers block has a row
+    /// docs/90 5.5: every lead whose Workers block has a row
     /// still going re-reads it, so each row's minutes count from its
     /// worker's start. Run from the minute tick.
     pub(crate) fn refresh_live_workers(&mut self, cx: &mut Context<Self>) {
@@ -2592,7 +2592,7 @@ impl Harness {
         }
     }
 
-    /// docs/90 5.5 (F-084): the person pressed Stop in a worker: its task
+    /// docs/90 5.5: the person pressed Stop in a worker: its task
     /// stops exactly as `task_stop` stops it (the same transition and
     /// `Effect::Stop`), its waiting cards are withdrawn from its lead and
     /// itself, and the lead is settled ([`Self::task_settled`]). A session
@@ -2666,7 +2666,7 @@ impl Harness {
 /// A worker as its runtime is now (docs/90 5.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WorkerLive {
-    /// Open, but nothing of its own yet: a slow lane still opening (F-112).
+    /// Open, but nothing of its own yet: a slow lane still opening.
     Starting,
     /// A turn is running.
     Working,
@@ -2701,8 +2701,7 @@ fn minutes_words(start: i64, now: i64) -> String {
 /// Needs you with the tool in place of the clock (docs/90 1.6). `live`: a
 /// running worker's runtime ([`Harness::workers_live`]) — starting or idle
 /// reads so beside its minutes (docs/90 5.5). Minutes count from each
-/// task's `started_at` to `now`, so the block ticks with every refresh
-/// (rule 36); a settled task's (ended, or needing the person) stop at its
+/// task's `started_at` to `now`, so the block ticks with every refresh; a settled task's (ended, or needing the person) stop at its
 /// `updated_at`. A chain (tasks
 /// linked by `after`) whose every task ended — passed, failed, stopped or
 /// landed — folds to one row, "A → B → C" (D32). A step stopped before it
@@ -2724,7 +2723,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
     };
     let row_of = |t: &Task| {
         let state = state_of(t);
-        // A settled task's clock stopped when it settled (F-084: a stopped
+        // A settled task's clock stopped when it settled (a stopped
         // worker's minutes kept growing).
         let end = if t.status.settled() { t.updated_at.min(now) } else { now };
         let elapsed = t.started_at.map(|at| minutes_words(at, end)).unwrap_or_default();
@@ -2785,8 +2784,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
         }
         // One line for the finished chain: its steps, its providers, the
         // state that matters most, and its whole time. A step stopped
-        // before it ever started was replaced, not run (docs/90 5.13,
-        // F-130): it is none of these.
+        // before it ever started was replaced, not run: it is none of these.
         let ran: Vec<&Task> = members.iter().copied().filter(|t| !(t.status == Status::Stopped && t.started_at.is_none())).collect();
         let members = if ran.is_empty() { members } else { ran };
         let last = members.last().expect("a chain has a task");
@@ -2834,7 +2832,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
 }
 
 impl Harness {
-    /// docs/85 14.9: a worker whose task settled was sent a new message by
+    /// a worker whose task settled was sent a new message by
     /// the person — a comment on its diff becomes a fix: the task runs
     /// again (its fix-up count and verdict start over), and Baaz checks it
     /// again when it reports. A running task is left as it is.
@@ -2869,7 +2867,7 @@ impl Harness {
 }
 
 impl Harness {
-    /// `workers-fixture:<running|settled>` (docs/85 14.9 captures): the open
+    /// `workers-fixture:<running|settled>` (captures): the open
     /// session as a lead of three fixture workers — their rows nested under
     /// it in the sidebar (local rows; nothing runs), its Workers block, and
     /// (settled) the per-criterion summary. No task row is written.
@@ -2971,7 +2969,7 @@ impl Harness {
     }
 
     /// `workers-pane`: a stand-in worker opened beside the open session, as
-    /// the Workers block's ↗ opens one (docs/85 14.9 capture). Its lane is
+    /// the Workers block's ↗ opens one (capture). Its lane is
     /// the window's scripted stand-in: nothing is sent anywhere.
     #[cfg(feature = "probe")]
     pub(crate) fn step_workers_pane(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
@@ -3010,7 +3008,7 @@ impl Harness {
 mod needs_you_tests {
     use super::*;
 
-    /// docs/90 6.7 (F-136): a brief file is read from the session's folder
+    /// docs/90 6.7: a brief file is read from the session's folder
     /// (relative or absolute) or /tmp, and refused anywhere else, empty or
     /// missing; inline words come first when both are given.
     #[test]
@@ -3116,7 +3114,7 @@ mod needs_you_tests {
         }
     }
 
-    /// docs/90 5.7 (F-070): an effort is checked against the provider's own
+    /// docs/90 5.7: an effort is checked against the provider's own
     /// levels when they are known, and spelled as stored.
     #[test]
     fn an_asked_effort_is_checked_against_the_providers_levels() {
@@ -3130,7 +3128,7 @@ mod needs_you_tests {
         assert_eq!(super::check_effort("Codex", "max", &[]).unwrap(), "max", "unlisted: the provider checks it");
     }
 
-    /// docs/90 1.6 (F-073, F-086): a running worker waiting on an approval
+    /// docs/90 1.6: a running worker waiting on an approval
     /// reads Needs you on its lead's row, with what it waits for; one not
     /// waiting reads Running; a settled task never reads Needs you from a
     /// leftover wait.
@@ -3148,7 +3146,7 @@ mod needs_you_tests {
         assert_eq!(rows[0].state, aui::transcript::WorkerState::Passed, "only a running task asks");
     }
 
-    /// docs/90 5.5 (rule 36, F-055, F-084): on a frozen clock, a running
+    /// docs/90 5.5: on a frozen clock, a running
     /// row's minutes count from its start to now, so a later refresh reads
     /// more; a settled one stops at its settling; a worker with no output
     /// reads Starting, an idle one "idle".
@@ -3201,7 +3199,7 @@ mod needs_you_tests {
         assert_eq!(rows[1].title.as_ref(), "Other", "an unlinked task keeps its own row");
     }
 
-    /// docs/90 5.13 (F-130): the lead stopped a queued reviewer before it
+    /// docs/90 5.13: the lead stopped a queued reviewer before it
     /// started and sent a successor after the same writer. Finished, the
     /// chain reads what ran: one row, each step once, Passed, timed from
     /// the writer's start to the last end.

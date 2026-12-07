@@ -127,7 +127,7 @@ pub trait ProviderAdapter: Send + Sync {
     /// (`Emulated`, `Native`, and `Unverified` all proceed through the gate:
     /// honest ignorance is attempted, never refused.)
     ///
-    /// **Ordering (docs/81 B PM-10).** An ack is admission, never outcome,
+    /// **Ordering .** An ack is admission, never outcome,
     /// and it comes before or with its events: the events a command causes
     /// may reach the stream while `dispatch` is still running (the child
     /// answers and keeps talking), so whatever the adapter knows before the

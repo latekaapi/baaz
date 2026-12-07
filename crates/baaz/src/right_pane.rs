@@ -26,7 +26,7 @@
 //! session's provider, the PR in Browse, the views menu, a page intent. The
 //! root subscribes once in `Harness::new` and maps each to its own method.
 //!
-//! The pane is the session's workspace (docs/82 8.1): Changes · Files · Page
+//! The pane is the session's workspace: Changes · Files · Page
 //! · Terminal · Tasks on the strip, and a second pane may stack below the
 //! strip on its own kind ([`crate::layout::Layout::shown_lower`]) under a
 //! divider the pane drags itself ([`LowerDivider`]). The Terminal view is
@@ -95,14 +95,14 @@ pub(crate) struct RightFacts {
     pub settings_open: bool,
     /// The session's live page, when one exists (the root builds it).
     pub page: Option<Entity<aui_webview::WebviewState>>,
-    /// What the Page's nav row offers for that page's tab (docs/82 8.3).
+    /// What the Page's nav row offers for that page's tab.
     pub page_offers: aui::workbench::PageNavExtras,
     /// The window's lifecycle runs: signed in, or a live launch. An offline
     /// or replayed capture that is still signed out reconciles nothing per
     /// frame (the root's frame never did), so no read and no file watch
     /// starts behind it.
     pub live: bool,
-    /// Maximised (owner 2026-11-28): the sidebar's width on screen (0 when
+    /// Maximised: the sidebar's width on screen (0 when
     /// it is closed) while the pane fills the window right of it; `None`
     /// beside the chat. See [`RightPane::shown_width`].
     pub fill_after: Option<f32>,
@@ -140,14 +140,14 @@ pub(crate) enum RightPaneEvent {
     /// Reveal an absolute file in Files through the link path (a Changes
     /// row's file button).
     Reveal { root: PathBuf, abs: PathBuf },
-    /// A Changes row's "Revert" (docs/82 6.4): `path` in `root`, to `HEAD`
+    /// A Changes row's "Revert": `path` in `root`, to `HEAD`
     /// (`turn` None, All changes) or out of that turn (its id, number and
     /// ends: Last turn, Turn N). The session asks before it changes
     /// anything.
     RevertFile { root: PathBuf, path: String, turn: Option<(String, usize, String, String)> },
     /// Quote text into the active session's composer as a code quote in
     /// `lang`, `lines` long: a refused hook's output (no location), or lines
-    /// selected in a diff or a preview (docs/82 7.1, with where they came
+    /// selected in a diff or a preview (with where they came
     /// from), or words selected in a rendered file with the person's
     /// comment on them (`note`, docs/90 10.1).
     Quote { text: String, lang: String, lines: usize, location: Option<crate::session::QuoteLocation>, note: Option<String> },
@@ -160,8 +160,7 @@ pub(crate) enum RightPaneEvent {
     DraftOnSide { root: PathBuf, kind: crate::right_changes::DraftKind, prompt: String },
     /// The PR card's View (or a check's page): the URL in Browse.
     ViewPullRequest(String),
-    /// A PR read landed for `root` on the feature branch `branch` (docs/82
-    /// 7.3): the rows' book takes it, and a merged one may settle the
+    /// A PR read landed for `root` on the feature branch `branch`: the rows' book takes it, and a merged one may settle the
     /// session.
     PullRequestRead { root: PathBuf, branch: String, pr: Option<crate::git_ops::PullRequest> },
     /// The merged card's Archive this session: the open session.
@@ -170,9 +169,9 @@ pub(crate) enum RightPaneEvent {
     OpenViewsMenu,
     /// A Tasks row: show the terminal on the tab its command runs in.
     OpenTerminalTab(String),
-    /// The lower pane's ✕ (docs/82 8.1).
+    /// The lower pane's ✕.
     CloseLower,
-    /// docs/85 14.9: the worker pane's "Open in centre".
+    /// the worker pane's "Open in centre".
     WorkerInCentre(String),
     /// What the Page's own controls ask (screenshot, annotate, console…).
     BrowserIntent(aui_webview::WebviewIntent),
@@ -189,15 +188,15 @@ struct Refresh {
     print: Option<u64>,
     watch: Option<(crate::right_watch::RightWatch, Task<()>)>,
     /// docs/90 10.3: the watch on the Page's `file://` page while the pane
-    /// shows it — the right pane's to own (rule 9), so switching away,
+    /// shows it — the right pane's to own, so switching away,
     /// closing the pane or losing the session's page drops it.
     page_watch: Option<(crate::right_watch::PageWatch, Task<()>)>,
-    /// docs/90 10.10 (F-159): the slow look at the few files on screen,
+    /// docs/90 10.10: the slow look at the few files on screen,
     /// alive only while the open pane shows some ([`RightPane::sync_look`]):
     /// FSEvents may be minutes late, or silent.
     look: Option<Task<()>>,
     /// Each live page's file as it stood when the page last loaded it: what
-    /// the look compares with. Rule 10: keyed by the page itself; a page that
+    /// the look compares with. keyed by the page itself; a page that
     /// is gone drops out at the next look.
     pages_seen: Vec<(gpui::WeakEntity<aui_webview::WebviewState>, PathBuf, crate::right_watch::Stamps)>,
     /// The page's file changed while notes on it were unsent: it reloads
@@ -208,7 +207,7 @@ struct Refresh {
     preview_reload_held: bool,
 }
 
-/// The lower pane's divider (docs/82 8.1): the drag in flight, and the
+/// The lower pane's divider: the drag in flight, and the
 /// bounds of the pane's body the top pane's share is measured against.
 #[derive(Default)]
 pub(crate) struct LowerDivider {
@@ -261,25 +260,25 @@ pub(crate) struct RightPane {
     /// and its two menus (the Files context menu, the Page row's Recent
     /// pages) as entries on the overlay stack.
     pub(crate) overlays: Entity<Overlays>,
-    /// The terminal's tabs and their task book (docs/82 6.5): the Tasks
+    /// The terminal's tabs and their task book: the Tasks
     /// screen draws the open session's tasks and stops them through it.
     pub(crate) host: Entity<crate::terminal::TerminalHost>,
-    /// The terminal (docs/82 8.1): the Terminal view draws the dock's own
+    /// The terminal: the Terminal view draws the dock's own
     /// body, so the pane and the dock are one terminal.
     pub(crate) terminal: Entity<crate::terminal::TerminalDock>,
     /// The lower pane's divider and its drag.
     pub(crate) lower: LowerDivider,
     /// What the root told the pane (see [`RightFacts`]).
     pub(crate) facts: RightFacts,
-    /// docs/85 13.1: what an agent's `pane_show` asked for in a session
+    /// what an agent's `pane_show` asked for in a session
     /// that was not on screen, by session id; shown when the person opens
     /// that session (the latest ask wins), never before.
     pub(crate) pending_shows: std::collections::HashMap<String, baaz_core::pane_tools::Show>,
-    /// docs/85 14.9: a worker open beside its lead: its own view (transcript
+    /// a worker open beside its lead: its own view (transcript
     /// and composer) stands in the pane in place of the strip until closed
     /// or opened in the centre.
     pub(crate) worker: Option<(Entity<SessionView>, String)>,
-    /// docs/85 13.4: an agent's push waiting on the person's approval.
+    /// an agent's push waiting on the person's approval.
     pub(crate) agent_push: Option<crate::pane_tools::AgentPush>,
     /// The layout observer: drops the watch when the pane closes.
     _layout: gpui::Subscription,
@@ -343,7 +342,7 @@ impl RightPane {
 
     /// `sessions` left the list (deleted, archived, hidden): their pushed
     /// views and the shows their agents asked for in the background go
-    /// with them (docs/90 8.2, rule 10).
+    /// with them.
     pub(crate) fn forget_sessions(&mut self, sessions: &[String]) {
         self.cache.pushed.forget_sessions(sessions);
         self.pending_shows.retain(|session, _| !sessions.contains(session));
@@ -455,7 +454,7 @@ impl RightPane {
     }
 
     /// The kind whose data the open pane reads: the top one when it reads
-    /// any, else the lower pane's (docs/82 8.1). `None` while the pane is
+    /// any, else the lower pane's. `None` while the pane is
     /// closed or shows nothing read from git or the filesystem. One read
     /// lands both slots, so one kind paces it.
     fn reading_kind(cx: &App) -> Option<RightKind> {
@@ -653,7 +652,7 @@ impl RightPane {
         }
     }
 
-    /// docs/90 10.3 (F-049 part 2): keep a watch on the shown `file://`
+    /// docs/90 10.3 (part 2): keep a watch on the shown `file://`
     /// page's folder; a change to the page or what it loads reloads it
     /// after [`Self::WATCH_SETTLE`] (an agent's burst of writes is one
     /// reload; Chromium keeps the scroll), and so does the slow look when no
@@ -785,8 +784,7 @@ impl RightPane {
                 }
                 this.changes_after_snapshot(&root, cx);
                 this.reload_open_diffs(&root, cx);
-                // The 2 s refresh used to redraw the window even when git and
-                // the tree were exactly as before (perf audit 2026-10-16).
+                // Redraw when the snapshot or the open preview changes.
                 if reloaded || this.refresh.print != Some(print) {
                     this.refresh.print = Some(print);
                     cx.notify();
@@ -911,10 +909,10 @@ impl Region for RightPane {
         shown.label().into()
     }
 
-    /// The pane's tab row (docs/83 §6), for the shell to seat in the right
+    /// The pane's tab row, for the shell to seat in the right
     /// column's 44 px header — in Browse only: Changes · Files · Terminal,
     /// Tasks while it shows or the session has tasks, `＋`, maximise and ✕.
-    /// Sessions has none (owner 2026-11-27): the centre header's toggles
+    /// Sessions has none: the centre header's toggles
     /// pick the screen, and each screen's own row is the pane's title bar,
     /// ending in `＋`, maximise and ✕ ([`Self::pane_controls`]).
     fn actions(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -948,11 +946,11 @@ impl Render for RightPane {
         // open on a data kind, never while closed or on the Page.
         self.sync_refresh(cx);
         // The Changes scope row shows for the open session's checkpoints
-        // only (docs/82 6.3): the screen draws from the cache, so the id
+        // only: the screen draws from the cache, so the id
         // rides there.
         self.cache.changes.scopes.shown_session = self.scope_session_id(cx);
         self.cache.changes.scopes.revert = self.revert_offered(cx);
-        // docs/82 7.1: lines quote into the open session's composer; with
+        // lines quote into the open session's composer; with
         // none open (or a switch pending) there is nowhere to put them.
         self.cache.line_select.can_quote = self.can_quote();
         if !self.cache.pushed.is_empty() {
@@ -981,8 +979,8 @@ impl Render for RightPane {
         });
         // D6 (docs/43 §2.3): in Sessions the pane is a window onto one of
         // five screens on a strip — Changes · Files · Page · Terminal · Tasks
-        // (docs/82 8.1) — each with its own row as the pane's title bar (no
-        // tab row, owner 2026-11-27); a toggle or a Shift + two-finger
+        //  — each with its own row as the pane's title bar (no
+        // tab row); a toggle or a Shift + two-finger
         // sideways swipe changes the screen at once. Browse shows one of
         // those screens, under its tab row.
         if browse_mode {
@@ -1001,13 +999,13 @@ impl Render for RightPane {
             return self.worker_screen(worker, title, window, cx);
         }
         let index = right::screen_index(kind);
-        // The screen changes at once (owner 2026-11-27): the 240 ms slide
+        // The screen changes at once: the 240 ms slide
         // carried the outgoing screen across the pane and showed the Page as
         // a blank still picture on the way — it read as a flicker on every
         // toggle. The strip stays the one layout; it just never moves.
         let pos = index as f32;
         let visible = aui::workbench::strip_visible(pos, RightKind::ALL.len());
-        // docs/82 8.1: the lower pane's kind, drawn under the strip and
+        // the lower pane's kind, drawn under the strip and
         // never on it — a slide passing its slot shows the ground there, so
         // no screen is built twice in one frame.
         let lower = layout::Layout::get(cx).shown_lower();
@@ -1028,7 +1026,7 @@ impl Render for RightPane {
             }
             let page = if screen_kind == RightKind::Browser { page.clone() } else { None };
             // The shown screen's row is the pane's title bar, ending in the
-            // pane's own controls (owner 2026-11-27).
+            // pane's own controls.
             let controls = (screen_kind == kind).then(|| self.pane_controls(cx));
             screens.push(Some(self.screen(screen_kind, page.as_ref(), right_open, page_menu, base_menu, controls, window, cx)));
         }
@@ -1085,7 +1083,7 @@ impl RightPane {
         )
     }
 
-    /// The strip over the lower pane (docs/82 8.1, docs/83 §6): the top
+    /// The strip over the lower pane: the top
     /// pane takes its share of the height ([`layout::Layout::split`]), a 1
     /// px `line-region` divides them with a grab strip over it, and the
     /// lower pane carries a 44 px row naming its view with a ✕.
@@ -1246,7 +1244,7 @@ impl Harness {
         layout::shown_right_width(window_w, sidebar, self.right_width(cx), self.right_fills(cx))
     }
 
-    /// Maximise / Restore (the pane's title bar, owner 2026-11-28):
+    /// Maximise / Restore (the pane's title bar):
     /// maximised, the pane fills everything right of the sidebar — the
     /// whole window when the sidebar is closed — and the chat column,
     /// header and all, is hidden; restored, the chat comes back with the
@@ -1342,7 +1340,7 @@ impl Harness {
                 }
             }
             // The visible composer takes it; with none on screen (Browse,
-            // Settings), "Add to which session?" (docs/82 8.2).
+            // Settings), "Add to which session?".
             RightPaneEvent::Quote { text, lang, lines, location, note } => {
                 let quote = crate::browser::Parcel::Quote { text: text.clone(), lang: lang.clone(), lines: *lines, location: location.clone(), note: note.clone() };
                 self.send_parcel(quote, window, cx);
@@ -1376,7 +1374,7 @@ impl Harness {
 }
 
 impl RightPane {
-    /// docs/85 14.9: a worker beside its lead — a header (its title, its
+    /// a worker beside its lead — a header (its title, its
     /// provider and mode, Open in centre, ✕; the pane's title bar) over the
     /// worker's own view and
     /// composer band, so a message to it steers where its provider steers
@@ -1415,7 +1413,7 @@ impl RightPane {
             // Back to the strip on the kind it shows (select_right leaves
             // the worker).
             .on_click(cx.listener(|_, _, _, cx| cx.emit(RightPaneEvent::Select(crate::layout::right_kind(crate::layout::Layout::get(cx))))));
-        // The pane's title bar in Sessions (owner 2026-11-27): the column
+        // The pane's title bar in Sessions: the column
         // header's 44 px on its line, as every screen's row is.
         let header = aui::workbench::pane_subheader(cx)
             .px(px(scale::SP_3))
@@ -1443,7 +1441,7 @@ impl RightPane {
 mod tests {
     use super::lower_drag_share;
 
-    /// docs/82 8.1: the divider follows the pointer and holds to 0.25–0.75.
+    /// the divider follows the pointer and holds to 0.25–0.75.
     #[test]
     fn the_lower_divider_follows_and_clamps() {
         assert_eq!(lower_drag_share(0.5, 400.0, 480.0, 800.0), 0.6);

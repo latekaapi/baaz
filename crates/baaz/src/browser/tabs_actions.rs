@@ -33,7 +33,7 @@ impl Harness {
         };
         let space = self.browser.read(cx).browse_space();
         let after = self.browser.read(cx).tabs.active_of(&owner, space.as_deref());
-        // D6 (owner 2026-10-17): a session has one page — a new page for a
+        // D6: a session has one page — a new page for a
         // session navigates the one it has instead of opening a second.
         if let (Owner::Session(_), Some(id)) = (&owner, after) {
             if url != BLANK {
@@ -134,8 +134,7 @@ impl Harness {
         self.ensure_tabs_loaded(cx);
         let space = self.browser.read(cx).browse_space();
         let after = self.browser.read(cx).tabs.active_of(&Owner::Person, space.as_deref());
-        // Next to the current tab, and in its folder when it sits in one
-        // (owner 2026-10-11): a new tab opened from a folder used to land
+        // Next to the current tab, and in its folder when it sits in one: a new tab opened from a folder used to land
         // at the end of Today instead.
         let folder = after.and_then(|after| self.browser.read(cx).tabs.get(after)).filter(|tab| !tab.pinned).and_then(|tab| tab.folder.clone());
         let id = self.browser.update(cx, |browser, _| browser.tabs.open(space, Owner::Person, BLANK, after));
@@ -211,8 +210,7 @@ impl Harness {
         let Some(id) = self.browser.read(cx).tabs.active_of(&owner, space.as_deref()) else {
             return;
         };
-        // ⌘W on the space's last tab closes the window, as a browser does
-        // (owner 2026-10-13): the tab goes (a real page joins the closed
+        // ⌘W on the space's last tab closes the window, as a browser does: the tab goes (a real page joins the closed
         // list for ⌘⇧T; a blank one does not), a fresh blank tab stands
         // ready for the window's return, and the window hides the way
         // ⌘W in Sessions does.
@@ -425,7 +423,7 @@ impl Harness {
             == Some(id);
         let next = self.browser.update(cx, |browser, _| browser.tabs.close(id));
         self.release_page(id, cx);
-        // Its browser chat ends with its last tab (owner 2026-11-29).
+        // Its browser chat ends with its last tab.
         self.release_tab_chat(id, cx);
         self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         // B2a-H2b: closing the current project's last person tab while

@@ -1,4 +1,4 @@
-//! The new tab's ground (owner 2026-10-11, canvas v27 "B with C's
+//! The new tab's ground (canvas v27 "B with C's
 //! background"): the Mac's own desktop picture, blurred and dimmed, with
 //! option B's centre scrim so the Field and the pick-up list keep their
 //! contrast. Nothing in Fluid Functionalism draws a picture ground; this is
@@ -17,7 +17,7 @@
 //!    picture lives outside `~/Library` (the system's pictures, the person's
 //!    own files): under `~/Library` it is another app's data, and reading it
 //!    raised macOS's "Baaz would like to access data from other apps" on a
-//!    blank tab the person never asked about (owner 2026-11-28). The aerial
+//!    blank tab the person never asked about. The aerial
 //!    still that used to come first (`com.apple.wallpaper/aerials/…`, read
 //!    from Apple's wallpaper store) is gone for the same reason; an aerial
 //!    wallpaper is a video, and `desktopImageURLForScreen:` then answers the

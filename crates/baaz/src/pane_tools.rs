@@ -1,10 +1,10 @@
-//! The pane tools, the app half (docs/85 13.1–13.4, W4): an agent's call to
+//! The pane tools, the app half (13.4, W4): an agent's call to
 //! `pane_show`, `changes_read`, `changes_revert`, `changes_comment`,
 //! `changes_commit` or `pr_status` arrives from the terminal service as a
 //! [`PaneCall`] and is answered here, through the right pane's own paths
 //! (what the person would click), never a second implementation.
 //!
-//! * The calling session is the bridge's (rule 20). Only the session on
+//! * The calling session is the bridge's. Only the session on
 //!   screen changes what is on screen: a `pane_show` from a session in the
 //!   background is kept on the pane ([`RightPane::pending_shows`]) and
 //!   shown when the person opens that session.
@@ -49,7 +49,7 @@ fn show_kind(root: &Path, show: &Show) -> Option<RightKind> {
     }
 }
 
-/// One agent's line comment in Changes (docs/85 13.3).
+/// One agent's line comment in Changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LineComment {
     pub line: u32,
@@ -61,7 +61,7 @@ pub(crate) struct LineComment {
 /// Agents' comments: project root → path → comments, in the order written.
 pub(crate) type Comments = HashMap<PathBuf, HashMap<String, Vec<LineComment>>>;
 
-/// An agent's push waiting on the person (docs/85 13.4, rule 29): the
+/// An agent's push waiting on the person: the
 /// dialog carries `seq`; `done` answers the tool if it still waits.
 pub(crate) struct AgentPush {
     pub seq: u64,
@@ -85,7 +85,7 @@ impl Harness {
                 let outcome = self.pane_show(&call.session, &call.root, &call.params, cx);
                 match outcome {
                     // The card is drawn from what `gh` answers: the agent is
-                    // told once that is known, not before (F-299).
+                    // told once that is known, not before.
                     Ok(answer) if Show::parse(&call.root, &call.params) == Ok(Show::Pr) => {
                         std::thread::spawn(move || {
                             let pr = baaz_core::git_ops::pr_for_branch(&call.root);
@@ -148,13 +148,13 @@ impl Harness {
     }
 
     /// Put `show` on screen through the pane's own paths and answer what
-    /// the pane now draws (docs/90 8.2, rule 37), or `Err` when it would
+    /// the pane now draws, or `Err` when it would
     /// not draw what was asked. The agent's open never takes the person's
     /// keyboard.
     ///
     /// A view pushed on the target screen (a full output, an image, a text
     /// copy) is popped first: it outranks the screen's own content, so an
-    /// ask landed underneath it while the answer said "shown" (F-082). The
+    /// ask landed underneath it while the answer said "shown". The
     /// Files tree asked for by itself closes the open preview for the same
     /// reason.
     fn apply_show(&mut self, session: &str, root: &Path, show: Show, cx: &mut Context<Self>) -> Result<String, String> {
@@ -208,7 +208,7 @@ impl Harness {
         self.pane_draws(root, preview.as_deref(), cx)
     }
 
-    /// docs/90 8.4 (F-037): a `pane_show` of a file outside the project
+    /// docs/90 8.4: a `pane_show` of a file outside the project
     /// never hands it to the system opener — Preview came forward and took
     /// the person out of Baaz with no click. An image shows in the pane's
     /// image view, a small text file in its text view, both on Files;
@@ -410,7 +410,7 @@ impl Harness {
 
 impl Harness {
     /// `changes_commit`: the commit box's flow, then — when asked — a push
-    /// the person approves unless the session is in Full access (rule 29).
+    /// the person approves unless the session is in Full access.
     /// A Read-only session commits nothing.
     fn changes_commit_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let message = call.params.get("message").and_then(Value::as_str).map(str::to_owned);
@@ -564,7 +564,7 @@ impl Harness {
 
 impl Harness {
     /// `pane-push-ask:<branch>`: the approval an agent's `changes_commit
-    /// {push: true}` raises (docs/85 13.4), for a capture: nothing waits on
+    /// {push: true}` raises, for a capture: nothing waits on
     /// it and its Push would push nothing (no ask behind the number).
     #[cfg(feature = "probe")]
     pub(crate) fn step_pane_push_ask(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {

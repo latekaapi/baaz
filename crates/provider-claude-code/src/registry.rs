@@ -1,4 +1,4 @@
-//! Claude Code in the registry (docs/82 5.4): what it declares about
+//! Claude Code in the registry: what it declares about
 //! itself and how its session lanes open. The app reaches this adapter
 //! through [`ClaudeCodeFactory`] alone; everything a lane needs before
 //! `Command::OpenSession` arrives in a [`SessionSpawn`].
@@ -65,7 +65,7 @@ pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     command_env: None,
 };
 
-/// The app's registry line for this provider (docs/82 5.7).
+/// The app's registry line for this provider.
 pub static REGISTRATION: provider::Registration = provider::Registration {
     descriptor: &DESCRIPTOR,
     factory: |_client| std::sync::Arc::new(ClaudeCodeFactory),
@@ -101,7 +101,7 @@ impl ProviderFactory for ClaudeCodeFactory {
         adapter.set_bills_by_key(spawn.bills_by_key);
         // The person's own servers live in their `~/.claude.json`, which
         // Baaz's Claude home does not read: read (never written) at each
-        // opted-in launch and passed beside the bridge (docs/82 8.9).
+        // opted-in launch and passed beside the bridge.
         adapter.set_owner_mcp_source(spawn.owner_home.as_deref().map(|home| home.join(".claude.json")));
         pin_home(&adapter, &spawn.state_dir, spawn.owner_home.as_deref());
         let mut provider = Provider::new(adapter);

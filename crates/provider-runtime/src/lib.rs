@@ -1,10 +1,7 @@
 //! `provider-runtime` — the process layer every provider adapter stands on.
 //!
-//! Claude Code, Codex and Muse each run a child process and speak to it
-//! over stdio. They used to carry a private copy of each piece below, and
-//! the copies drifted: one reaped a dead child while holding a lock, one
-//! ended its stream at the first invalid UTF-8 byte, one was never killed
-//! at quit (docs/81 B PM-2, PM-5…PM-9, PM-12). One copy now:
+//! The adapters share these primitives for starting and supervising child
+//! processes and communicating over stdio.
 //!
 //! - [`ChildProcess`] spawns in a new session through [`session_spawn`]
 //!   (never `pre_exec`), kills the whole group — SIGTERM, SIGKILL after a
@@ -19,11 +16,9 @@
 //!
 //! # Why a crate of its own
 //!
-//! `provider_muse::client` is a wire crate kept free of `aui`, and `provider` (which
-//! depends on `aui-protocol`) must never depend on a wire crate. The
-//! runtime sits beneath both: OS and channels only, so the wire crate and
-//! the seam share one copy without either taking the other's
-//! dependencies. `provider` re-exports it as `provider::runtime`.
+//! The runtime depends only on OS and channel primitives. Keeping it
+//! independent lets the provider seam and adapters share it.
+//! `provider` re-exports it as `provider::runtime`.
 
 #![deny(missing_docs)]
 #![deny(rustdoc::broken_intra_doc_links)]

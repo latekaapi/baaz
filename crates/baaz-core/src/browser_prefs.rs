@@ -11,7 +11,7 @@ pub use provider::child_env::BROWSER_CHATS_DIR;
 
 /// Settings › Browser › Assistant: the provider and model a new browser
 /// chat starts with. `None` is "the default": the first connected
-/// provider's cheapest model, the auto-titles rule (docs/27 §6).
+/// provider's cheapest model, the auto-titles rule.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssistantPrefs {
     /// The provider's wire id (`claude-code`, `codex`, `meta`).

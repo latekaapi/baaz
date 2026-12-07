@@ -1,12 +1,8 @@
 //! The scrubbed environment every provider child spawns with.
 //!
-//! A Baaz launched from inside a Claude desktop agent session inherits that
-//! session's env (`CLAUDE_CODE_ENTRYPOINT=claude-desktop`,
-//! `CLAUDE_CODE_SESSION_ID`, the messaging socket, …) and — because every
-//! spawn used to inherit everything but `PATH` — passed it on: Baaz's Claude
-//! children stamped their transcripts as the desktop's own. Every child Baaz
-//! spawns (claude, codex app-server, muse serve, probes, terminal PTY
-//! shells) goes through this scrub.
+//! Scrub inherited desktop-agent environment variables before spawning
+//! any provider child, probe or terminal shell. This prevents the child
+//! from attributing its session to the desktop agent.
 //!
 //! What goes:
 //!

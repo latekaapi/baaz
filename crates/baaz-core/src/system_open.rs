@@ -2,8 +2,8 @@
 //! the default browser, another app).
 //!
 //! The child is waited on a background thread, so a reveal never leaves a
-//! zombie behind and never blocks the UI thread (docs/81 A F23). No
-//! `pre_exec`: `Command::spawn` stays on `posix_spawn` (docs/82 rule 5).
+//! zombie behind and never blocks the UI thread. No
+//! `pre_exec`: `Command::spawn` stays on `posix_spawn`.
 
 use std::ffi::OsStr;
 use std::process::{Command, Stdio};

@@ -156,10 +156,7 @@ impl ResizeDrag {
         }
     }
 
-    /// The divider's settled x, for `layout.json`: one field of the layout
-    /// global, written with the rest. It used to be a read-modify-write of
-    /// the file beside the window's own copy, which the next preference
-    /// write then overwrote with the width the window booted at.
+    /// Save the settled divider position with the rest of the layout.
     pub(crate) fn persist(&self, cx: &mut gpui::App) {
         let width = self.width;
         layout::Layout::update(cx, |layout| layout.sidebar_width = Some(width));
@@ -412,7 +409,7 @@ mod tests {
     /// overshoot, and never leaves the divider's range.
     #[test]
     fn a_sweep_marches_by_the_step_and_snaps_at_the_target() {
-        // Inside the divider's range (docs/83 §2.5: 220–360).
+        // Inside the divider's range (220–360).
         let mut sweep = ResizeSweep::new(352.0, 4.0);
         assert_eq!(sweep.advance(252.0), 256.0);
         assert_eq!(sweep.advance(350.0), 352.0);

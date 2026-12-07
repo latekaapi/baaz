@@ -48,9 +48,8 @@ const GAP_PAGE_LIMIT: u64 = 1000;
 
 /// How many `view/page` requests one backfill may make before giving up.
 ///
-/// The loop used to be unbounded and could block up to [`deadlines::SHARED_SERVER`]
-/// per page, so a server that kept handing back a `nextCursor` held a
-/// session's live events parked indefinitely (finding `client-adapter-7`).
+/// A page may take up to [`deadlines::SHARED_SERVER`]. The cap limits how
+/// long live events stay parked if the server keeps returning a cursor.
 /// At [`GAP_PAGE_LIMIT`] events a page this is 64 000 events, far more than
 /// any retained window, and it is a bound rather than a policy: reaching it
 /// aborts the fill loudly.
@@ -84,17 +83,16 @@ pub const GAP_ABORTED: &str = "client/gapAborted";
 /// Set it to a path and every line, both directions, is appended there in the
 /// `--> ` / `<-- ` format the fixtures under `fixtures/msp/` use — which is the
 /// format the fold's own tests and the app's `--replay` read. That is the whole
-/// point: a session driven by hand once becomes a fixture the tests replay
-/// forever, and a bug that needed a real provider to reach needs it only once.
+/// point: one wire recording can serve as an offline replay fixture.
 ///
 /// ```text
 /// MUSE_CAPTURE=fixtures/msp/transcript-userinput-answer.jsonl \
 ///   cargo run -p baaz -- --provider meta --workspace /tmp/ws
 /// ```
 ///
-/// Nothing is redacted. A capture holds the prompts, the replies and the
-/// workspace paths of whoever made it, so a capture that is going to be checked
-/// in wants reading first.
+/// Captures redact credential fields and MCP server environment and
+/// header values. Prompts, replies and workspace paths can remain, so
+/// review a capture before sharing it.
 pub const CAPTURE_ENV: &str = "MUSE_CAPTURE";
 
 /// The sink a capture is written to: one file, one mutex, both threads.
@@ -117,7 +115,7 @@ impl Capture {
 
     /// One line, with the arrow that says which way it went. Secrets are
     /// redacted first: captures become fixtures in a public repository,
-    /// and `account/loginStart` carries the API key (docs/81 B PM-17).
+    /// and `account/loginStart` carries the API key.
     fn write(&self, arrow: &str, line: &str) {
         let line = redact_secrets(line.trim_end());
         let Ok(mut file) = self.file.lock() else { return };
@@ -176,7 +174,7 @@ fn redact_secrets(line: &str) -> String {
 mod capture_tests {
     use super::*;
 
-    /// docs/81 B PM-17: an API key typed into the login sheet never lands
+    /// an API key typed into the login sheet never lands
     /// in a capture file.
     #[test]
     fn a_login_api_key_is_redacted_in_captures() {
@@ -264,11 +262,8 @@ impl MuseEvent {
     }
 }
 
-/// `params.viewCursor` and `params.sessionId`, read the one way every caller
-/// needs them (finding `client-adapter-9`): [`MuseEvent::from_frame`] reads
-/// them off a freshly parsed notification, and `handle_frame` reads the same
-/// two fields off a live one arriving on the reader thread. Both used to
-/// re-spell the same two `Value::get` calls.
+/// Read a notification's cursor and session id for both freshly parsed
+/// events and notifications arriving on the reader thread.
 fn event_cursor_session(params: &Value) -> (Option<String>, Option<String>) {
     let cursor = params.get("viewCursor").and_then(Value::as_str).map(str::to_owned);
     let session_id = params.get("sessionId").and_then(Value::as_str).map(str::to_owned);
@@ -549,11 +544,8 @@ impl MuseClient {
 
     /// The event stream, in wire order.
     ///
-    /// `crossbeam_channel::Receiver::clone` is a **competing** consumer, not a
-    /// broadcast: each event goes to exactly one clone, so two live clones
-    /// split the transcript between them rather than each seeing it whole
-    /// (finding `client-adapter-14`). Keep exactly one consumer — the pump in
-    /// `conn.rs` — and fan out from there.
+    /// Receiver clones compete for events. The `muse-hub-reader` thread
+    /// consumes the wire stream and the hub fans events out from there.
     pub fn events(&self) -> Receiver<MuseEvent> {
         self.events.clone()
     }
@@ -586,7 +578,7 @@ impl MuseClient {
     /// [`provider_runtime::TERM_GRACE`]). `&self`, so a client shared behind an `Arc` is
     /// killed too. Idempotent, so `Drop` can call this after an explicit
     /// `shutdown`. The reader and stderr threads are never joined: they end
-    /// when their pipes close (docs/81 B PM-5).
+    /// when their pipes close.
     pub fn shutdown(&self) {
         self.inner.rpc.requests().close("the client shut down", |_| Err(MuseError::Closed));
         self.inner.rpc.shutdown();
@@ -676,7 +668,7 @@ impl MuseClient {
     }
 
     /// `goal/set` (tdd SS3.18): the session's goal. On an idle session Muse
-    /// wakes a goal turn by itself (probed, docs/90-evidence/3.8).
+    /// wakes a goal turn by itself.
     pub fn goal_set(&self, params: &crate::client::schema::GoalSetParams) -> Result<crate::client::schema::GoalCommandResult> {
         self.call("goal/set", params)
     }

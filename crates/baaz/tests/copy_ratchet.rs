@@ -1,4 +1,4 @@
-//! Copy ratchet (docs/82 5.6, standing rule 14): no provider name in app
+//! Copy ratchet: no provider name in app
 //! copy except on that provider's own row — and there it is read from the
 //! provider's descriptor (`ProviderId::label`, `account_label`, …), never
 //! typed as a literal.
@@ -26,8 +26,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The names rule 14 keeps out of shared copy. "Claude" covers "Claude
-/// Code"; "ACP" is the ACP provider's own label (docs/82 5.7), which lives
+/// The names keeps out of shared copy. "Claude" covers "Claude
+/// Code"; "ACP" is the ACP provider's own label, which lives
 /// in its descriptor; case-sensitive, so wire keys (`claude-code`, `codex`,
 /// `acp`) and env names (such as `ANTHROPIC_API_KEY`) are not
 /// words of copy.

@@ -1,9 +1,9 @@
-//! Which skills the person switched off, per provider (docs/85 16.2): one
+//! Which skills the person switched off, per provider: one
 //! small file in Baaz's state dir, `skills-off.tsv`, a line per switch —
 //! `<provider wire id>\t<key>`. The key is what the provider's own switch
 //! names: Claude Code's skill name (its `skillOverrides`), Codex's
 //! SKILL.md path (its `skills.config`). Each adapter reads it at spawn and
-//! passes it on its own argv (rule 26: never through a linked owner file).
+//! passes it on its own argv (never through a linked owner file).
 //! Nothing here writes into a provider's home.
 
 use std::collections::{BTreeMap, BTreeSet};

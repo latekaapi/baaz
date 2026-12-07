@@ -1,4 +1,4 @@
-//! R4 Peek and Split (docs/27 §5; the agentic-ui gallery's approved Peek and
+//! R4 Peek and Split (the agentic-ui gallery's approved Peek and
 //! Split, wired here; owner 11 Nov: ⇧-click peeks, ⌥-click splits).
 //!
 //! **Peek** is a loose page — no tab — over the Browse centre: 72 % × 82 %,

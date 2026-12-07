@@ -1,12 +1,12 @@
-//! Probe truth, part 2 (task 4.10, audit A R7 / F20): the ratchet.
+//! Probe truth, part 2 (task 4.10, R7 / F20): the ratchet.
 //!
 //! The capture and scripting surface lives behind the `probe` cargo
 //! feature, and what a capture changes about a run is one injected value,
 //! `crate::runtime::Runtime`, not a check scattered through the code:
 //!
-//! * no `deterministic()` call anywhere outside `runtime.rs` (in the core
-//!   crate since docs/82 4.11; the core crates' sources are read too), and no
-//!   `scripted_chrome()` at all — a scripted run opens its lanes through
+//! * no `deterministic` call anywhere outside `runtime.rs` (in the core
+//!   crate since; the core crates' sources are read too), and no
+//!   `scripted_chrome` at all — a scripted run opens its lanes through
 //!   the same open path as a real one, with a scripted factory in it;
 //! * `steps`, `shot`, `bench`, `perf_budget`, `perf_turn` and the three
 //!   per-feature step files are compiled only with `probe`, and every
@@ -35,7 +35,7 @@ fn read(path: &Path) -> String {
 }
 
 /// Every `.rs` file under `src/` and under the two core crates'
-/// (`crates/baaz-core/src`, `crates/baaz-browser-core/src`, docs/82 4.11),
+/// (`crates/baaz-core/src`, `crates/baaz-browser-core/src`),
 /// as `(path relative to src, text)`; a core file's path starts with its
 /// crate's name.
 fn sources() -> Vec<(String, String)> {
@@ -234,7 +234,7 @@ fn test_support_comes_only_through_the_probe() {
     assert!(!features.contains("window-capture"), "no `window-capture` feature exists");
     // The core crate's own probe (on by default for its tests) reaches the
     // app only through this crate's `probe`: the workspace pins it with no
-    // default features (docs/82 4.11).
+    // default features.
     assert!(probe.contains("baaz-core/probe"), "`probe` turns on the core's probe");
     let workspace = read(&repo_root().join("Cargo.toml"));
     let core_entry = workspace

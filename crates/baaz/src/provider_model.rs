@@ -49,7 +49,7 @@ pub(crate) enum ProviderModelEvent {
 
 /// The person's default provider — "New sessions start in" (onboarding,
 /// Settings › Providers, the footer menu) — and whose choice it is. A
-/// draft's own provider switch never writes it (docs/90 9.4, F-013): that
+/// draft's own provider switch never writes it: that
 /// is [`ProviderStatusModel::aim_next_start`], for one start.
 pub(crate) struct NewProvider {
     /// Its registry key. `--provider` may name a key no registration

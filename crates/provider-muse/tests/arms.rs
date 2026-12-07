@@ -343,7 +343,7 @@ fn every_command_arm_sends_its_method_params_and_ack() {
                 session_id: "s-1".into(),
                 mode: PermissionMode::DenyUnmatched,
             }),
-            // Ask's mode; the profile beside it is what reads only (F-305).
+            // Ask's mode; the profile beside it is what reads only.
             expected_params: params_of!(SessionSetApprovalModeParams {
                 command_id: "cmd-mode".into(),
                 mode: ApprovalMode::PromptUnmatched,

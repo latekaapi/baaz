@@ -31,18 +31,14 @@ jobs:
         run: cargo build --workspace
 
       - name: Test workspace
-        # The two tests that spawn a real `muse serve` are `#[ignore]`d and
-        # stay that way: each one spends a real, billed turn (docs/06-billing.md
-        # and docs/04-approvals.md §0). The offline gates replace them —
-        # `fixtures.rs` folds every checked-in capture, compares it to its
-        # snapshot, and proves live and backfilled folds agree.
+        # Live provider tests are opt-in. The default suite replays
+        # checked-in captures and compares live and backfilled folds.
         run: cargo test --workspace
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      # The app a person runs is built without the probe (docs/82 4.10,
-      # `scripts/bundle.sh`): no step verbs, no capture flags, no gpui
+      # The app a person runs is built without the probe (`scripts/bundle.sh`): no step verbs, no capture flags, no gpui
       # test-support. That build must stay warning-free on its own.
       - name: Clippy (no probe, as the bundle builds)
         run: cargo clippy -p baaz --no-default-features -- -D warnings

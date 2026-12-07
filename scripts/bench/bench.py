@@ -215,7 +215,7 @@ def bare_claude(repo, run_dir, prompt, model, timeout, variant="base"):
     env = dict(os.environ, CLAUDE_CONFIG_DIR=home, CLAUDE_SECURESTORAGE_CONFIG_DIR="")
     argv = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose",
             "--permission-mode", "bypassPermissions"] + (["--model", model] if model != "default" else [])
-    # docs/85 17.2 variants: WebFetch and WebSearch off (10.6), an Explore
+    #  variants: WebFetch and WebSearch off (10.6), an Explore
     # agent on Haiku (12.7).
     if variant == "no-web":
         argv += ["--disallowedTools", "WebFetch,WebSearch"]
@@ -330,7 +330,7 @@ def baaz_run(repo, run_dir, prompt, provider, model, effort, timeout, log, codex
     wait_for_quiet(log)
     # Run from inside the repo: the connected pass boots its own session in
     # the app's working folder (the offline pass's scripted session does not
-    # carry over), so that folder must be the throwaway repo (rule 24).
+    # carry over), so that folder must be the throwaway repo.
     p0 = subprocess.run([BAAZ, "--no-connect", "--login", "signed-in", "--steps", f"project:{repo};new;setprovider:{WIRE[provider]}",
                          "--screenshot", os.path.join(run_dir, "baaz-0.png"), "--screenshot-delay", "1500"],
                         env=env, capture_output=True, text=True, timeout=180, cwd=repo)

@@ -66,7 +66,7 @@ pub fn claude_goal_verdict(session_id: &str, condition: &str) -> Option<GoalVerd
 type StoreWalk = fn(&Path) -> HashMap<String, PathBuf>;
 
 /// Where `(provider, session_id)`'s stored transcript is, when there is one
-/// (docs/85 11.1: the transcript store's freshness check). Blocking: it
+/// (the transcript store's freshness check). Blocking: it
 /// lists the homes' transcript folders.
 pub fn stored_file(provider: &str, session_id: &str) -> Option<PathBuf> {
     stored_files_in(provider, &[session_id], &Homes::for_app()).remove(session_id)

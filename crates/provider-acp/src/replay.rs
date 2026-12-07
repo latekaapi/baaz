@@ -1,5 +1,5 @@
 //! An ACP recording folded with no child: what `--replay` opens and what
-//! the fixtures' own tests read (docs/82 5.7).
+//! the fixtures' own tests read.
 //!
 //! A recording (`fixtures/acp/*.jsonl`) holds both directions of one
 //! connection, one JSON-RPC message per line in an envelope that says which

@@ -155,7 +155,7 @@ fn every_tool_is_described_and_takes_its_arguments() {
     };
     assert!(requires("browser_navigate", "url"));
     assert!(requires("browser_act", "action"));
-    // No op lists the tabs, as an agent expects (seen live 2026-12-03).
+    // No op lists the tabs, as an agent expects (seen).
     assert!(!requires("browser_tabs", "op"));
     assert!(requires("browser_run", "code"));
     for (name, _, schema) in &defs {
@@ -257,7 +257,7 @@ fn a_gone_socket_answers_unavailable_for_browser_tools() {
     }
 }
 
-/// docs/90 6.6 (F-069, D16): at a login wall the steering points to
+/// docs/90 6.6: at a login wall the steering points to
 /// browser_ask and away from a CLI's stored token, without forbidding the
 /// CLI itself (Baaz's PR flow and `gh pr …` stay usable); navigate says
 /// what `login_wall` means.

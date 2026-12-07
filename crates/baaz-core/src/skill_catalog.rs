@@ -1,4 +1,4 @@
-//! One catalog of skills across providers (docs/85 16.2, W8): every
+//! One catalog of skills across providers: every
 //! skill folder Baaz knows, read from disk, each skill with the providers
 //! that see it — so one page can list them all and the `/` menu can offer
 //! them on any provider. Muse's own list stays its CLI's
@@ -88,7 +88,7 @@ impl Source {
 
 /// Why `wire` (a provider that loads skill folders) does not see a skill
 /// from `source`, in words for that provider's own cell, its name read
-/// from the registry (rule 14); `None` when it does. A provider that loads
+/// from the registry; `None` when it does. A provider that loads
 /// no folder is not asked: it gets a paste.
 pub fn not_seen_reason(source: Source, wire: &str) -> Option<String> {
     use crate::providers::ProviderId;
@@ -176,7 +176,7 @@ pub fn scan(home: &Path, repo: Option<&Path>) -> Vec<CatalogSkill> {
 
 /// Codex's built-in skills in `codex_home` (Baaz's private Codex home):
 /// what Codex itself writes to `skills/.system` and lists in `skills/list`
-/// (probed 1 Dec 2026, docs/90-evidence/4.2). None until Codex first ran.
+///. None until Codex first ran.
 pub fn scan_codex_builtins(codex_home: &Path) -> Vec<CatalogSkill> {
     let mut out = Vec::new();
     scan_dir(&codex_home.join("skills").join(".system"), Source::CodexBuiltin, &mut out);

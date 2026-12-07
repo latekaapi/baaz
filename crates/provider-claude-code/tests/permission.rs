@@ -105,7 +105,7 @@ fn unanswered_request_fails_and_explicit_allow_answers() {
         })
         .collect();
     assert_eq!(taps.len(), 1, "one tap per request, never a silent wait");
-    // The answers in the one vocabulary (docs/82 5.5): Once and Deny, each
+    // The answers in the one vocabulary: Once and Deny, each
     // carrying the adapter's own choice id; This session and Always here
     // are absent because no answer of that shape was ever probed.
     assert_eq!(

@@ -54,7 +54,7 @@ pub struct Connected {
 ///
 /// A refusal carries its own title; anything else keeps only the shape of
 /// the failure: gone versus refused. The connection is the shared child's,
-/// so a lost one names that provider, from its descriptor (rule 14).
+/// so a lost one names that provider, from its descriptor.
 pub fn provider_title(error: &ProviderError) -> String {
     match error {
         ProviderError::Unavailable { .. } => format!("{} disconnected", crate::providers::shared_label()),
@@ -276,7 +276,7 @@ mod tests {
         let (provider, _events) =
             connect_with(ScriptedProvider::new(), &ConnectInfo::new("baaz", "0.1.0"))
                 .expect("a scripted provider connects");
-        // One the stand-in still refuses (it forks since docs/85 16.3).
+        // The scripted provider refuses compaction.
         match provider.send(Command::CompactSession { request_id: "r-9".into(), session_id: "s".into(), through_turn: None, focus: None }) {
             Err(provider::ProviderError::Unsupported { capability, .. }) => {
                 assert_eq!(capability, "compact-session");

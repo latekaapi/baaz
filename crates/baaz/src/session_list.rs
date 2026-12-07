@@ -48,10 +48,10 @@ pub(crate) struct ListFacts {
     pub(crate) pending: Option<String>,
     /// Whether that target is an unsent draft.
     pub(crate) pending_unsent: bool,
-    /// Running tasks per session (docs/82 6.5): what each row's
+    /// Running tasks per session: what each row's
     /// "N running" says.
     pub(crate) tasks: Vec<(String, u32)>,
-    /// Pages (tabs of its own) per session (docs/82 8.4): what each row's
+    /// Pages (tabs of its own) per session: what each row's
     /// "N pages" says.
     pub(crate) pages: Vec<(String, u32)>,
 }
@@ -135,13 +135,13 @@ pub(crate) struct SessionList {
     /// validated against (findings `performance-5`, `support-2`).
     pub(crate) epoch: u64,
     /// Bumped whenever a row's state may have moved: with every `epoch`,
-    /// and by a row changed in place, which keeps `epoch` (docs/90 F-364).
+    /// and by a row changed in place, which keeps `epoch`.
     /// What notifications and the Dock badge look again by.
     pub(crate) state_epoch: u64,
-    /// docs/85 14.9: worker session → its lead's, so a worker's row nests
+    /// worker session → its lead's, so a worker's row nests
     /// under its lead (`sidebar::nest_workers`).
     pub(crate) worker_leads: std::collections::HashMap<String, String>,
-    /// docs/85 16.3: source session → its messages' branch counts.
+    /// source session → its messages' branch counts.
     pub(crate) branch_counts: std::collections::HashMap<String, std::collections::HashMap<String, u32>>,
     /// One sorted visible list and one grouping per change, not per frame.
     cache: RefCell<ListCache>,
@@ -209,16 +209,15 @@ pub(crate) struct SessionList {
     /// hid; one archive (the confirm, or `/archive`) is a batch of one
     /// archived session. One Undo restores the whole batch.
     pub(crate) undo_stack: Vec<UndoBatch>,
-    /// What each pull request read said, by folder and branch (docs/82
-    /// 7.3): the rows look theirs up when the visible list is built.
+    /// What each pull request read said, by folder and branch: the rows look theirs up when the visible list is built.
     pub(crate) pull_requests: crate::right_pr::PrBook,
-    /// docs/90 5.8 (F-059, F-093): what Baaz last found of each session's
+    /// docs/90 5.8: what Baaz last found of each session's
     /// folder, when it was not simply there: landed (its worktree removed
     /// after its branch landed; the session re-homed to the project root) or
     /// missing (sends held behind the Locate… banner). Re-measured after
     /// every turn and at every reopen, so it lives in memory only.
     pub(crate) folder_marks: HashMap<String, FolderMark>,
-    /// docs/90 6.2 (F-090): the receiving row's mark — session id → "Message
+    /// docs/90 6.2: the receiving row's mark — session id → "Message
     /// from <session> · <first line>" — set when another session's message
     /// lands while the person is not reading it, cleared when they read the
     /// session to its end and when it leaves the list (archive, delete,
@@ -297,7 +296,7 @@ impl SessionList {
     /// derived from changed. Says so ([`SessionListEvent::Changed`]) and
     /// notifies this entity — its observers (the sidebar pane) re-render;
     /// the root is not notified.
-    /// docs/85 14.9: `worker` is `lead`'s worker; its row nests under the
+    /// `worker` is `lead`'s worker; its row nests under the
     /// lead's from the next grouping.
     pub(crate) fn set_worker_lead(&mut self, worker: &str, lead: &str, cx: &mut Context<Self>) {
         if self.worker_leads.get(worker).map(String::as_str) != Some(lead) {
@@ -314,7 +313,7 @@ impl SessionList {
 
     /// A pull request read for `folder` on `branch` (`None`: none there):
     /// the book takes it and, when that changed what a row shows, the
-    /// list is rebuilt (docs/82 7.3).
+    /// list is rebuilt.
     pub(crate) fn set_pull_request(&mut self, folder: &str, branch: &str, pr: Option<baaz_core::git_ops::RowPr>, cx: &mut Context<Self>) {
         if self.pull_requests.set(folder, branch, pr) {
             self.invalidate(cx);
@@ -407,7 +406,7 @@ impl SessionList {
     }
 
     /// Which grouping the sidebar draws: the person's explicit choice, else
-    /// Project (docs/83 §4, task 2.5: group by project by default). An
+    /// Project (group by project by default). An
     /// install that never chose reads Project now even with one adopted
     /// project, where it used to read Date; a stored choice of Date stands.
     pub(crate) fn effective_group_by(cx: &App) -> crate::layout::GroupBy {
@@ -433,11 +432,11 @@ impl SessionList {
         // fold, so a click (or an `open:` step) that names a held-back row
         // must rebuild the grouping on its own frame.
         let pending = facts.pending.clone();
-        // Whose agent's terminal tasks run (docs/82 6.5): what stamps each
+        // Whose agent's terminal tasks run: what stamps each
         // row's "N running" below. Part of the key, so a task starting or
         // ending rebuilds the rows without waiting for a list invalidation.
         let tasks = facts.tasks.clone();
-        // Who owns pages (docs/82 8.4): what stamps each row's "N pages",
+        // Who owns pages: what stamps each row's "N pages",
         // keyed the same way.
         let pages = facts.pages.clone();
         let mut cache = self.cache.borrow_mut();
@@ -522,7 +521,7 @@ impl SessionList {
                 }
             }
         }
-        // Each row's pull request (docs/82 7.3), from the book the Changes
+        // Each row's pull request, from the book the Changes
         // pane's reads fill: the rows of that folder on that branch. A
         // book change invalidates the list ([`Self::set_pull_request`]).
         if !self.pull_requests.is_empty() {
@@ -564,7 +563,7 @@ impl SessionList {
         let at = std::time::Instant::now();
         let was_boot = !self.sessions_loaded || !self.index_loaded;
         let waiting_only = crate::attention::Notifier::filter_on(cx);
-        // docs/85 14.9: a worker whose lead is listed sits under that lead,
+        // a worker whose lead is listed sits under that lead,
         // never in a group of its own, so it is kept out of the grouping
         // (a project's five recent rows were being spent on rows that then
         // moved away: Gate 15's workers-sidebar capture) and attached after.
@@ -612,12 +611,12 @@ impl SessionList {
             // final shape when the wire rows replace them.
             crate::layout::GroupBy::Project => sidebar::grouping_at(rows, now),
         };
-        // A lead's workers nest under it (docs/85 14.9), then the v2
+        // A lead's workers nest under it, then the v2
         // sidebar lists pinned rows in their own section (D3).
         let workers: Vec<_> = workers.into_iter().map(|e| sidebar::SessionRow::summary(e, now)).collect();
         let grouping = sidebar::nest_workers(grouping, &self.worker_leads, workers);
         let (mut grouping, pinned) = sidebar::lift_pinned(grouping);
-        // F-396: the "Needs you" filter lists no project with nothing in it.
+        // The "Needs you" filter lists no project with nothing in it.
         if let (true, sidebar::Grouping::Project(groups)) = (waiting_only, &mut grouping) {
             groups.retain(|group| !group.sessions.is_empty());
         }
@@ -943,7 +942,7 @@ impl SessionList {
         }
         // One canonicalize per distinct root for the whole pass, not one
         // per row per project: this runs on the UI thread on every index
-        // load, list reply and override edit (perf audit 2026-10-16).
+        // load, list reply and override edit.
         let mut canon = crate::projects::CanonicalCache::default();
         // The list rows by id, for the label ladder the list join reads
         // ([`sidebar::label_ladder`]): without them a rejoin fell back to the

@@ -1,7 +1,6 @@
 //! The Browse toolbar's pure model (B2a-H4): the address states, the
 //! Enter-to-URL-or-search decision, the omnibox ranking and the new-tab
-//! pick-up rows (back and forward are the engine's own history, docs/82
-//! 8.6, read off the page). Only [`typed_url`] reads the app's settings,
+//! pick-up rows (back and forward are the engine's own history, read off the page). Only [`typed_url`] reads the app's settings,
 //! so the gate's unit tests pin every decision without a window.
 //!
 //! The address badge reads the library's [`PageSecurity`](aui_webview::PageSecurity)
@@ -119,7 +118,7 @@ pub(crate) fn classify_address_input_with(text: &str, engine: SearchEngine) -> N
         return NavTarget::Search(String::new());
     }
     let search = |query: &str| NavTarget::Search(engine.search_url(query));
-    // A file by its path, as every browser takes it (F-219).
+    // A file by its path, as every browser takes it.
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).unwrap_or_else(|| "/".into());
     let path = crate::layout::expand_tilde(typed, std::path::Path::new(&home))
         .or_else(|| (typed.starts_with('/') && !typed.starts_with("//")).then(|| typed.into()));
@@ -218,7 +217,7 @@ pub(crate) enum SuggestKind {
     Tab,
     /// A session whose name matches.
     Session,
-    /// A command by name (docs/27 §4.4).
+    /// A command by name.
     Command,
     /// History and pages read (R4 `browser.db`).
     History,
@@ -536,8 +535,7 @@ pub(crate) fn pickup_rows(
     rows
 }
 
-/// The draft text for `text` arriving over `existing` (a hand-off's draft,
-/// docs/82 8.2): an empty composer takes it as is, otherwise it appends on
+/// The draft text for `text` arriving over `existing` (a hand-off's draft): an empty composer takes it as is, otherwise it appends on
 /// a new line — never replacing, never sent.
 pub(crate) fn append_draft_line(existing: &str, text: &str) -> String {
     if existing.trim().is_empty() {

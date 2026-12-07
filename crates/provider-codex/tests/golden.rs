@@ -1,4 +1,4 @@
-//! Golden transcripts for the Codex fold (docs/82 5.3): every fixture under
+//! Golden transcripts for the Codex fold: every fixture under
 //! `fixtures/codex/`, folded the way the adapter folds it, must produce the
 //! session recorded in `tests/golden/` byte for byte. See
 //! `provider/tests/support/golden.rs` for what a golden holds.

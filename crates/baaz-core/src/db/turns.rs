@@ -8,7 +8,7 @@ use rusqlite::{params, Connection};
 
 use crate::usage::UsageRow;
 
-/// The `turn.role` of a compaction's ledger row (docs/85 10.4): its cost
+/// The `turn.role` of a compaction's ledger row: its cost
 /// counts in totals; per-turn readers, which ask for `assistant`, skip it.
 pub const ROLE_COMPACTION: &str = "compaction";
 
@@ -38,7 +38,7 @@ pub fn record_ledger_row(conn: &Connection, row: &UsageRow) -> rusqlite::Result<
 }
 
 /// [`record_ledger_row`] under a session row already resolved (`uuid`):
-/// a batch resolves each session once, not once per turn (docs/85 10.8).
+/// a batch resolves each session once, not once per turn.
 fn record_ledger_row_under(conn: &Connection, uuid: &str, row: &UsageRow) -> rusqlite::Result<bool> {
     let (cost, source) = cost_of(row);
     let role = if row.compaction { ROLE_COMPACTION } else { "assistant" };

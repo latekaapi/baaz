@@ -1,4 +1,4 @@
-//! The `goal` table (docs/85 15.1, 15.6): one goal per session, the whole
+//! The `goal` table: one goal per session, the whole
 //! record as JSON ([`crate::goals::Goal`]).
 //!
 //! Keyed by session id: `goal.session`.
@@ -24,7 +24,7 @@ pub fn load(conn: &Connection, session: &str) -> rusqlite::Result<Option<Goal>> 
     Ok(record.and_then(|r| serde_json::from_str(&r).ok()))
 }
 
-/// The session's goal as its runtime opens (docs/90 3.7, F-065): any
+/// The session's goal as its runtime opens: any
 /// state but Stopped or Met, so a paused, blocked or waiting goal comes
 /// back with its pill after a relaunch.
 pub fn restorable(conn: &Connection, session: &str) -> rusqlite::Result<Option<Goal>> {

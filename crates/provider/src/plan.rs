@@ -16,14 +16,10 @@ pub const REJECT_NOTE: &str =
 
 /// Turn a plan reply into the steps and section labels a `Block::Plan` renders.
 ///
-/// The skill answers in markdown, and the shape it uses has **two** levels:
-/// headings that group the work, and list items that are the work. Folding both
-/// into one numbered list, as this used to, numbered the headings as if they
-/// were steps — "3. Prove it" is not something anybody does (finding F6). So
-/// headings become unnumbered section labels and only list items are counted.
+/// Markdown headings become section labels. List items become numbered
+/// steps.
 ///
-/// A reply with neither — the one-line plan the probe got back is exactly that
-/// — degrades to its paragraphs, because an empty plan card would be worse than
+/// A reply without headings or list items uses its paragraphs, because an empty plan card would be worse than
 /// a one-item one. A heading with no items under it is dropped: a label with
 /// nothing to label is a heading the model wrote for itself.
 pub fn steps(reply: &str) -> (Vec<String>, Vec<PlanSection>) {

@@ -1,4 +1,4 @@
-//! Golden transcripts for the Muse fold (docs/82 5.3): every capture under
+//! Golden transcripts for the Muse fold: every capture under
 //! `fixtures/msp/`, folded the way the hub folds it, must produce the
 //! sessions recorded in `tests/golden/` byte for byte — the sessions the
 //! app builds from the deltas. The mirror test compares those sessions

@@ -1,7 +1,7 @@
-//! The right pane's Tasks screen (docs/82 6.5, docs/83 §6): what the open
+//! The right pane's Tasks screen: what the open
 //! session's agent started through Baaz's terminal tools, and the session's
-//! Run (docs/82 7.4) — command, state, port, duration — newest first, with Stop on what still runs. A row with a
-//! tab shows the terminal on it, where the terminal sits (docs/82 8.1).
+//! Run — command, state, port, duration — newest first, with Stop on what still runs. A row with a
+//! tab shows the terminal on it, where the terminal sits.
 //!
 //! The rows come from the terminal host's task book
 //! ([`crate::terminal::tasks`]); the pane copies them into its cache on each
@@ -17,7 +17,7 @@ use crate::app::Harness;
 use crate::right_pane::{RightPane, RightPaneEvent};
 use crate::terminal::tasks::{duration_label, TaskRow, TaskState};
 
-/// The empty screen's one line (decision 4, rule 14: no provider named).
+/// The empty screen's one line (decision 4, no provider named).
 pub(crate) const EMPTY_LINE: &str = "Nothing running. Commands the agent starts in Baaz's terminal, and the project's Run, show here.";
 
 impl RightPane {
@@ -32,7 +32,7 @@ impl RightPane {
     }
 
     /// Whether Browse's tab row carries Tasks: while it shows, or while the
-    /// open session has any task listed (docs/83 §6: each open view is a
+    /// open session has any task listed (each open view is a
     /// tab). Sessions reaches Tasks through the title bar's `＋`.
     pub(crate) fn tasks_tab_shown(&self, shown: crate::layout::RightKind, cx: &gpui::App) -> bool {
         if shown == crate::layout::RightKind::Tasks {
@@ -147,7 +147,7 @@ pub(crate) fn tasks_body(rows: &[TaskRow], cx: &mut Context<RightPane>) -> AnyEl
         .into_any_element()
 }
 
-/// One row (docs/83 §6, rows 32): the command (one line, truncated, whole
+/// One row (rows 32): the command (one line, truncated, whole
 /// on hover), its state, its port, its duration, and Stop while it runs.
 fn task_row(row: &TaskRow, cx: &mut Context<RightPane>) -> AnyElement {
     let p = cx.aui().colors;

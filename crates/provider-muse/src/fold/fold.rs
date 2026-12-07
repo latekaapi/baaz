@@ -132,7 +132,7 @@ struct Folded {
     /// Tool items whose call is over for the agent although the server still
     /// says `inProgress`, with how each ended: Muse keeps a finished `bash` as
     /// a live session (`background_running`) until some later command closes
-    /// it (docs/90 11.4, F-015). A later revision that is still `inProgress`
+    /// it. A later revision that is still `inProgress`
     /// keeps the card settled; a terminal one speaks for itself.
     returned: HashMap<String, msp::ItemStatus>,
 }
@@ -217,12 +217,9 @@ pub struct MuseFold {
 
 /// How many sessions one fold keeps folded at a time.
 ///
-/// A fold serves a whole `muse serve` connection and used to keep every
-/// session it had ever seen, so the process grew with each session opened
-/// (finding `performance-16`). In Baaz a session view owns its fold
-/// and closing the view drops it, so this bound only ever binds a fold that
-/// really is multiplexing — a `session/fork`, or a capture that carries more
-/// than one session. The active session is always among those kept, because
+/// The bound applies when a fold holds multiple sessions, such as a fork
+/// or a multi-session capture. A live session's view owns its fold and
+/// drops it on close. The active session is always among those kept, because
 /// it is by definition the most recently touched.
 pub const SESSION_CACHE_LIMIT: usize = 8;
 
@@ -766,7 +763,7 @@ impl Folded {
         // observation is the session announcing what it already is, which is
         // only worth a row when it is *not* the default — then it is a fact
         // about this session rather than about every session. A draft has no
-        // row at all (docs/90 11.8, F-121): its chip says the mode, and a
+        // row at all: its chip says the mode, and a
         // transcript starts with the person's words.
         let draft = self.builder.session().turns.is_empty();
         if unchanged || draft || (first && mode == PermissionMode::default()) {
@@ -778,7 +775,7 @@ impl Folded {
         )
     }
 
-    /// The model a turn ran on, for its ledger row (docs/90 9.5, F-041):
+    /// The model a turn ran on, for its ledger row:
     /// the session's model, else the effective selection Muse last
     /// announced. Empty only when Muse named neither (its default, never
     /// stated): the usage page words that as the provider's default.
@@ -933,7 +930,7 @@ impl Folded {
             if !told {
                 self.builder.open_turn(&turn_id, None);
                 // The row a turn ends on goes last whatever the log says: a reply
-                // that only ever streamed has no log order (docs/90 11.9, F-146).
+                // that only ever streamed has no log order.
                 self.builder.set_order(None);
                 self.builder.add(&turn_id, Some(&error_key(&turn_id)), Block::Error { title, detail, retryable });
             }
@@ -943,7 +940,7 @@ impl Folded {
             let marker = Block::Marker { kind: MarkerKind::TurnCancelled, text: cancellation_text(reason) };
             self.builder.set_order(None);
             let orphaned = reason.starts_with("resume_reconcile:orphaned");
-            // docs/90 11.8 (F-121): the turn a quit cut off ends twice — the
+            // docs/90 11.8: the turn a quit cut off ends twice — the
             // model call that failed with nothing to say as Muse went down,
             // then the resume's word that the turn was orphaned. The quit is
             // the person's own act, so that second row alone says it.
@@ -952,7 +949,7 @@ impl Folded {
                 self.builder.update(&error_key(&turn_id), marker);
             } else if orphaned && self.builder.block(&orphan_key(&turn_id)).is_some() {
                 // Told already: a reconnect to a Muse that went down says it
-                // once live and once in the replay (F-367).
+                // once live and once in the replay.
             } else {
                 self.builder.add(&turn_id, orphaned.then(|| orphan_key(&turn_id)).as_deref(), marker);
             }
@@ -998,7 +995,7 @@ impl Folded {
     /// "approving" settles allowed on a completed turn and failed-marked
     /// (nonzero exit) on any other terminal — never `Approving` forever
     /// when the turn fails or is cancelled. A question nobody answered
-    /// settles as not answered (docs/90 11.9, F-146).
+    /// settles as not answered.
     fn settle_open_blocks(&mut self, turn_id: &str, terminal: &str) {
         self.settle_open_questions(Some(turn_id));
         let settled_status = if terminal == "completed" { ToolStatus::Success } else { ToolStatus::Cancelled };
@@ -1034,7 +1031,7 @@ impl Folded {
         self.returned.insert(item_id.to_owned(), status);
     }
 
-    /// docs/90 11.4 (F-015, F-108): the agent spoke again — a new thinking
+    /// docs/90 11.4: the agent spoke again — a new thinking
     /// trace or message filed under `key` — so every command above it has
     /// given it its result: one the server still holds open is done, and an
     /// allowed card still "Allowed, running…" was allowed. Other calls keep their
@@ -1121,7 +1118,7 @@ impl Folded {
         if let Some(turn_id) = params.get("turnId").and_then(Value::as_str) {
             let was_running = self.running.iter().any(|running| running == turn_id);
             self.running.retain(|running| running != turn_id);
-            // docs/90 7.1 (F-014): Muse retracts the running turn while
+            // docs/90 7.1: Muse retracts the running turn while
             // nothing has *committed*, and a reply still streaming has not.
             // What already arrived is never thrown away: the turn keeps it
             // and ends on the one "Stopped" row, and the prompt stays sent.
@@ -1211,15 +1208,9 @@ impl Folded {
         self.marker_turn(MarkerKind::ViewGap, format!("{GAP_ABORT_PREFIX}{reason}"))
     }
 
-    /// A wire fault the transport could not attribute to a request
-    /// (finding `client-adapter-4`).
-    ///
-    /// `read_loop` synthesises `client/protocolError` for an unframable line,
-    /// an id-less error frame and a response with no waiter. All three used to
-    /// fall into the untyped-method catch-all and vanish. They are errors
-    /// about the connection rather than about a turn, so they land as an
-    /// error card in a turn of their own rather than inside whatever reply
-    /// happened to be last.
+    /// A wire fault with no matching request. The reader reports invalid
+    /// frames, errors without ids and replies without waiters as
+    /// `client/protocolError`. Each gets its own error turn.
     fn protocol_error(&mut self, params: &Value) {
         let message = params
             .get("message")
@@ -1727,7 +1718,7 @@ impl Folded {
         else {
             return;
         };
-        // F-205: an allowed command that prints is running, whatever the item
+        // An allowed command that prints is running, whatever the item
         // still says. Muse can hold a finished command's item for seconds;
         // stopped then, it read "Not run".
         if params.get("field").and_then(Value::as_str) == Some("output") {
@@ -2042,7 +2033,7 @@ fn not_answered() -> Answer {
 }
 
 /// Whether a command's card holds output: it ran, so stopping it never makes
-/// it "Denied" (F-208).
+/// it "Denied".
 fn has_printed(body: &ToolBody) -> bool {
     matches!(body, ToolBody::Shell { output_lines, .. } if !output_lines.is_empty())
 }
@@ -2152,9 +2143,9 @@ const CANCEL_REASON_CAP: usize = 200;
 fn cancellation_text(reason: &str) -> String {
     // docs/90 7.1: the person's own Stop reads the same on every provider.
     // Live, Muse words it by where the turn was: "cancelled during model
-    // step" (seen 2 Dec, 1.4.x session log; F-146).
+    // step" (seen 2 Dec, 1.4.x session log).
     // "cancelled after tool result reconciliation" is one that waited on a card
-    // (Gate 12, F-179).
+    // (Gate 12).
     if matches!(reason, "interrupt:user" | "cancel:user") || reason.starts_with("cancelled during ") || reason.starts_with("cancelled after ") {
         return provider::facts::STOPPED_TEXT.to_owned();
     }
@@ -2184,7 +2175,7 @@ pub fn permission_mode(mode: &ApprovalMode) -> PermissionMode {
 }
 
 /// The chip mode of an approval mode under a sandbox profile: Ask's approval
-/// mode under `:read-only` is Read-only (docs/90 F-305,
+/// mode under `:read-only` is Read-only (docs/90,
 /// [`crate::modes::wire_mode`]).
 pub fn chip_mode(mode: &ApprovalMode, profile: Option<&str>) -> PermissionMode {
     match permission_mode(mode) {
@@ -2200,8 +2191,7 @@ pub fn chip_mode(mode: &ApprovalMode, profile: Option<&str>) -> PermissionMode {
 /// The approval mode alone does not carry the posture. A session left on
 /// the host default (`:auto-review`) keeps the OS sandbox — Full access
 /// could not write outside the workspace — and lets the LLM judge settle
-/// Prompt-bound calls, so Ask never reached the person (both seen live
-/// 2026-10-16, `provider-muse/tests/live_modes.rs`). Profile and approval
+/// Prompt-bound calls, so Ask never reached the person (both seen, `provider-muse/tests/live_modes.rs`). Profile and approval
 /// mode are orthogonal on the wire, so every mode selects both.
 pub fn permission_profile(mode: PermissionMode) -> &'static str {
     match mode {
@@ -2383,8 +2373,7 @@ fn tool_status(status: &msp::ItemStatus) -> ToolStatus {
 /// anything auto-resolved (policy, an LLM judge, or a resolution nobody
 /// attended) carries the rule that decided it. Both `resolve_approval` (a
 /// losing `approval/decide`) and `Folded::approval_resolved` (the live
-/// `approval/resolved` notification) resolve through this, so a policy fix
-/// cannot diverge between the two paths the way it used to.
+/// `approval/resolved` notification) share this mapping.
 fn approval_state(by: Option<ResolvedBy>, allowed: bool, rule: String) -> ApprovalState {
     match (by, allowed) {
         (Some(ResolvedBy::User), true) => ApprovalState::Approving,
@@ -2539,7 +2528,7 @@ use transcript_core::is_terminal_tool;
 /// `bash`, the write/edit family, the search family and the web family); a name
 /// this table has never seen is still presented honestly as a Muse-provided
 /// tool rather than guessed at. The verbs are a pair from the one shared
-/// table (docs/81 B F-2): present while the call runs, past once it
+/// table: present while the call runs, past once it
 /// finished, "Denied" when it never ran — the same words every provider's
 /// cards read.
 fn tool_shape(tool: &str, args: Option<&str>) -> (ToolKind, Verbs, String) {
@@ -2844,7 +2833,7 @@ fn envelope_status(
     for state in [exec_state, terminal_status].into_iter().flatten() {
         match state.to_ascii_lowercase().as_str() {
             // The envelope is a run's own report, so what it calls cancelled
-            // was stopped while it ran: "Ran", never "Denied" (F-208).
+            // was stopped while it ran: "Ran", never "Denied".
             "cancelled" | "canceled" => return ToolStatus::Error,
             "failed" | "failure" | "error" | "timedout" => return ToolStatus::Error,
             "completed" | "complete" | "done" | "exited" => return ToolStatus::Success,
@@ -2944,7 +2933,7 @@ fn mcp_params(kind: &ToolKind, args: Option<&str>) -> Vec<(String, String)> {
                 Value::String(text) => text.clone(),
                 _ => value.to_string(),
             };
-            // docs/90 F-354: a worker's answer is read in its chat, so it
+            // docs/90 a worker's answer is read in its chat, so it
             // stays whole; so do the arguments of a tool run by name, which
             // say what that tool was called with.
             let whole = matches!((kind, key.as_str()), (ToolKind::Mcp { tool, .. }, "result") if tool.ends_with("report"))
@@ -3031,7 +3020,7 @@ fn approval_body_kind(request: &msp::ApprovalRequestParams) -> ApprovalBodyKind 
 }
 
 /// The server's choices for this stage, restated in the one approval
-/// vocabulary (docs/82 5.5): Once, This session, Always here, Deny — the
+/// vocabulary: Once, This session, Always here, Deny — the
 /// first native choice of each kept with its own id, rule preview and
 /// feedback field, every other one (a refusal written into a rule, a
 /// second "always" variant) not offered. The title says what is asked;
@@ -3051,7 +3040,7 @@ pub fn approval_choices(request: &msp::ApprovalRequestParams) -> Vec<ApprovalCho
         .collect();
     // Muse's standing answers cover a tool whatever it is called with. One of
     // Baaz's that acts (a terminal command, a commit) is asked about each
-    // time: a yes to `ls` is none to what runs next (F-235).
+    // time: a yes to `ls` is none to what runs next.
     let args = serde_json::from_str(&request.raw_args).unwrap_or(Value::Null);
     let acts = mcp_bridge::classes::baaz_tool_named(&request.tool_name)
         .and_then(|tool| mcp_bridge::classes::entry_for_call(tool, &args))
@@ -3099,7 +3088,7 @@ fn approval_block(
         .unwrap_or(ApprovalScope::ThisCommand);
     let rule = choices.iter().find_map(|choice| choice.rule_preview.clone());
     // The subject of an MCP tool's request names nothing it would do; its
-    // arguments do (F-174).
+    // arguments do.
     let command = request
         .subject
         .command
@@ -4375,7 +4364,7 @@ mod tests {
         deltas
     }
 
-    /// F-179: an MCP call is the card every provider draws, a terminal run a
+    /// An MCP call is the card every provider draws, a terminal run a
     /// terminal row, and a refusal no failure.
     #[test]
     fn an_mcp_call_is_drawn_by_its_tool_and_arguments() {
@@ -4395,7 +4384,7 @@ mod tests {
         assert_eq!(kind, ToolKind::Mcp { server: "baaz".into(), tool: "tool_search".into() });
         assert_eq!((target.as_str(), status), ("baaz \u{b7} tool_search", ToolStatus::Cancelled));
         assert!(matches!(body, ToolBody::Mcp { params, .. } if params == [("query".to_owned(), "notes".to_owned())]));
-        // F-354: what a worker reports, and what a tool run by name was given, stay whole.
+        // What a worker reports, and what a tool run by name was given, stay whole.
         let (.., body) = drawn("mcp__baaz__report", serde_json::json!({"result": "Start at $99.\n\nThen ask ten agencies."}), "completed", "{}");
         assert!(matches!(body, ToolBody::Mcp { params, .. } if params == [("result".to_owned(), "Start at $99.\n\nThen ask ten agencies.".to_owned())]));
         let (kind, verb, target, ..) = drawn("mcp__baaz__terminal_run", serde_json::json!({"command": "ls"}), "completed", "{\"output\":\"a\",\"exit_code\":0}");
@@ -4484,7 +4473,7 @@ mod tests {
         assert_eq!((call.status, call.verb.as_str()), (ToolStatus::Cancelled, "Denied"));
     }
 
-    /// F-174: an MCP tool's request names nothing in its subject; the card
+    /// An MCP tool's request names nothing in its subject; the card
     /// showed an empty box.
     #[test]
     fn an_mcp_tools_card_shows_what_it_would_do() {
@@ -4515,7 +4504,7 @@ mod tests {
         );
     }
 
-    /// F-187: a file ask says what it would change, not only where.
+    /// A file ask says what it would change, not only where.
     #[test]
     fn a_file_ask_carries_its_change() {
         let changes = |tool: &str, args: Value| {
@@ -4533,7 +4522,7 @@ mod tests {
         assert!(changes("bash", serde_json::json!({"command": "ls"})).is_empty());
     }
 
-    /// docs/90 11.8 (F-121): a turn a quit cut off says so once, whichever of
+    /// docs/90 11.8: a turn a quit cut off says so once, whichever of
     /// its two ends arrives first; a failure with words keeps its card; and
     /// a draft's mode draws no row before the first message.
     #[test]
@@ -4564,8 +4553,7 @@ mod tests {
         assert_eq!(blocks(&[failed("")]), ["error"]);
     }
 
-    /// A child that dies mid-turn (the seam's `ConnectionLost` contract,
-    /// docs/82 5.2): the fold names the turns still running, and an approval
+    /// A child that dies mid-turn (the seam's `ConnectionLost` contract): the fold names the turns still running, and an approval
     /// still waiting settles cancelled once — never left `Pending` for a
     /// decision nobody can take.
     #[test]
@@ -4639,7 +4627,7 @@ mod tests {
             .expect("a shell card")
     }
 
-    /// docs/90 11.4 (F-015): Muse keeps a finished command's process listed
+    /// docs/90 11.4: Muse keeps a finished command's process listed
     /// as running. Its card is done the moment the result says so, or once
     /// the agent speaks again — and no later `inProgress` revision brings
     /// the spinner back.
@@ -4675,7 +4663,7 @@ mod tests {
         assert_eq!(shell_face(&fold), ran, "the turn's end settles the body too");
     }
 
-    /// docs/90 11.9 (F-108 addendum): an allowed card whose command's answer
+    /// docs/90 11.9 (addendum): an allowed card whose command's answer
     /// the agent is already talking about never keeps "Allowed, running…".
     #[test]
     fn an_approving_card_settles_when_the_agent_speaks_again() {
@@ -4693,7 +4681,7 @@ mod tests {
         assert!(matches!(state(&fold), Some(ApprovalState::AllowedOnce { .. })), "{:?}", state(&fold));
     }
 
-    /// docs/90 11.9 (F-146): a reply stopped while it only ever streamed has
+    /// docs/90 11.9: a reply stopped while it only ever streamed has
     /// no log order; the row the turn ends on still goes under it, and reads
     /// "Stopped" in Muse's live wording too. Its open question settles.
     #[test]
@@ -4868,7 +4856,7 @@ mod tests {
         );
     }
 
-    /// F-205: output proves an allowed command ran; stopping the turn
+    /// Output proves an allowed command ran; stopping the turn
     /// after it never reads "Not run".
     #[test]
     fn an_allowed_command_that_printed_is_never_not_run() {

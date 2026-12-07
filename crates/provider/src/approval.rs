@@ -1,5 +1,4 @@
-//! One approval vocabulary for every provider (docs/82 5.5; docs/81 B S-7,
-//! F D3).
+//! One approval vocabulary for every provider (F D3).
 //!
 //! Before this module each adapter put its own words on its card — Claude
 //! Code "Allow / Deny", Codex "Allow once / Allow for this session / Deny /

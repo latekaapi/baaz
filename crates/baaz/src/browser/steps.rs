@@ -464,7 +464,7 @@ impl Harness {
     }
 
     /// `browse-ask:<text>`: the Field's Ask (its Ask row, ⌘↵) with `text`,
-    /// through [`Self::browse_ask`] — the one Ask (docs/82 8.2): the line
+    /// through [`Self::browse_ask`] — the one Ask: the line
     /// opens on the shown page and asks there. Only on scripted lanes
     /// (`--no-connect`, a capture): the ask goes to a browser chat whose
     /// lane sends nothing anywhere, so it reaches no model. Empty text, no

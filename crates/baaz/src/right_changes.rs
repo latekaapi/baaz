@@ -3,9 +3,9 @@
 //! commit box at the foot whose single primary follows the branch — Commit
 //! (the ticked files, or Amend), Push, Create PR, then the PR card; Create
 //! PR as a pushed view; New branch…, Fetch and Pull on the branch line
-//! (docs/82 7.2). Over a
+//!. Over a
 //! session's checkpoints the list can be another diff — This session, Last
-//! turn, one turn ([`crate::right_scopes`], docs/82 6.3) — with no commit
+//! turn, one turn ([`crate::right_scopes`]) — with no commit
 //! box. The git itself is [`crate::git_ops`] and [`crate::checkpoints`];
 //! this module owns the screen's state, its actions and its drawing.
 //! Nothing here touches the disk on the render path.
@@ -84,7 +84,7 @@ pub(crate) struct ChangesUi {
     /// The change set the last draft was asked for (no second draft for it).
     pub drafted_for: Option<u64>,
     /// The messages written since the last commit, by change set: going to
-    /// another session and back asks for none again (F-300).
+    /// another session and back asks for none again.
     pub drafts: std::collections::HashMap<u64, String>,
     /// The set the draft being written is for.
     pub asked_for: Option<u64>,
@@ -99,7 +99,7 @@ pub(crate) struct ChangesUi {
     pub pr_read_at: Option<Instant>,
     pub pr_reading: bool,
     /// Details stands open over Changes: the PR's checks and review
-    /// comments (docs/82 7.3, [`crate::right_pr`]).
+    /// comments ([`crate::right_pr`]).
     pub pr_details: bool,
     /// `origin/HEAD`'s branch, read once per root.
     pub default_branch: Option<String>,
@@ -109,11 +109,11 @@ pub(crate) struct ChangesUi {
     /// The transcript's chip opened these files: they flash 9 % once.
     pub flash: Option<(Instant, Vec<String>)>,
     /// What the list is a diff of, and the checkpoints behind the choices
-    /// (docs/82 6.3, [`crate::right_scopes`]).
+    /// ([`crate::right_scopes`]).
     pub scopes: crate::right_scopes::ScopeState,
     pub scroll: ScrollHandle,
     /// The person's ticks over the default ([`ticked_paths`]), per path;
-    /// a path that leaves the tree drops its tick (docs/82 7.2).
+    /// a path that leaves the tree drops its tick.
     pub ticks: std::collections::HashMap<String, bool>,
     /// "Amend last commit" is ticked.
     pub amend: bool,
@@ -204,11 +204,11 @@ pub(crate) fn foot_for(tree: &GitTree, ui: &ChangesUi) -> Foot {
     }
 }
 
-/// What the commit box commits (docs/82 7.2): the ticked files, in tree
+/// What the commit box commits: the ticked files, in tree
 /// order. A path's tick is the person's when they set one, else the
-/// default — what the agent changed (docs/81 F E3, docs/90 12.6), or every
+/// default — what the agent changed, or every
 /// file in a session whose agent has changed none: with its work committed
-/// or undone, the person's own is not ticked in its place (F-249).
+/// or undone, the person's own is not ticked in its place.
 pub(crate) fn ticked_paths(files: &[FileChange], own: &crate::right_scopes::OwnFiles, root: &Path, ticks: &std::collections::HashMap<String, bool>) -> Vec<String> {
     let (agent, also, _) = crate::right::changes_sections(files, own, root);
     let every = !own.wrote && agent.is_empty() && also.is_empty();
@@ -274,14 +274,14 @@ fn commit_label(n: usize, amend: bool, busy: bool) -> String {
 }
 
 /// Whether the branch is the default branch, or HEAD is detached: New
-/// branch… is offered (docs/82 7.2).
+/// branch… is offered.
 fn on_default(tree: &GitTree, ui: &ChangesUi) -> bool {
     tree.branch == default_of(ui) || tree.branch == "HEAD"
 }
 
 /// What follows the branch when nothing is waiting to push: "up to date",
 /// or how far the remote is ahead. Where Pull is offered it carries that
-/// count instead and no note is drawn (docs/82 7.2).
+/// count instead and no note is drawn.
 fn level_note(behind: u32) -> SharedString {
     if behind == 0 { "· up to date".into() } else { format!("· ↓{behind} on the remote").into() }
 }
@@ -342,7 +342,7 @@ impl RightPane {
         let root_buf = root.to_path_buf();
         let ui = self.changes_ui(root);
         // A path that left the tree drops its tick; a new one takes the
-        // default (docs/82 7.2).
+        // default.
         keep_ticks_in(&mut ui.ticks, &tree.files);
         let need_default = ui.default_branch.is_none();
         // Amend is offered only for a HEAD no remote holds. A capture reads
@@ -358,7 +358,7 @@ impl RightPane {
         let poll = if checks_running { CHECKS_POLL } else { PR_POLL };
         // A capture reads no PR (a probe step loads a recorded one).
         let need_pr = !captures && tree.files.is_empty() && !ui.pr_reading && ui.pr_read_at.is_none_or(|at| at.elapsed() >= poll) && tree.upstream.is_some();
-        // The rows hear of a feature branch's PR (docs/82 7.3): never the
+        // The rows hear of a feature branch's PR: never the
         // default branch's.
         let pr_branch = (need_pr && !on_default(&tree, ui)).then(|| tree.branch.clone());
         if need_pr {
@@ -424,7 +424,7 @@ impl RightPane {
     }
 
     /// Draft the commit message once per change set on the session's own
-    /// utility model (owner 2026-10-17), never over the person's words. The
+    /// utility model, never over the person's words. The
     /// pane marks the set and asks the root
     /// ([`RightPaneEvent::CommitDraftWanted`]), which holds the session's
     /// title and model and runs the completion
@@ -437,11 +437,11 @@ impl RightPane {
         let provider = self.facts.provider;
         let own = self.own_files(cx);
         let ui = self.changes_ui(root);
-        // What the button would commit, not the whole tree (F-192).
+        // What the button would commit, not the whole tree.
         let paths = ticked_paths(&tree.files, &own, root, &ui.ticks);
         let files: Vec<FileChange> = tree.files.iter().filter(|file| paths.contains(&file.path)).cloned().collect();
         if files.is_empty() {
-            // A draft never stands over nothing to commit (F-254).
+            // A draft never stands over nothing to commit.
             if !ui.message_edited && !ui.amend && ui.drafted_for.take().is_some() {
                 ui.message.clear();
             }
@@ -449,7 +449,7 @@ impl RightPane {
         }
         let key = change_set_key(&files);
         // A draft that the person never touched follows the change set: a
-        // new set re-drafts over it (live 2026-10-19: "Commit 3 files" under
+        // new set re-drafts over it ("Commit 3 files" under
         // a message about two). Their own words are never replaced.
         let own_words = ui.message_edited || (!ui.message.trim().is_empty() && ui.drafted_for.is_none());
         if std::env::var("BAAZ_DRAFT_TRACE").as_deref() == Ok("1") {
@@ -466,7 +466,7 @@ impl RightPane {
         }
         // No session's provider yet (the first snapshot can land before the
         // session opens): leave the set undrafted for the next snapshot
-        // (live 2026-10-19: the set was marked and never drafted).
+        // (the set was marked and never drafted).
         let Some(provider) = provider else { return };
         ui.message.clear();
         ui.drafted_for = Some(key);
@@ -627,7 +627,7 @@ impl RightPane {
 
     /// The message editor: put the drawn message into a textarea and focus
     /// it (⌘⏎ commits). A suggestion nobody has touched opens selected, so
-    /// typing replaces it (F-245: a message typed as the suggestion landed
+    /// typing replaces it (a message typed as the suggestion landed
     /// was committed with the suggestion on its end); other words open with
     /// the caret after them.
     pub(crate) fn edit_commit_message(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
@@ -886,7 +886,7 @@ impl RightPane {
         }
     }
 
-    /// docs/85 13.4: `changes_commit`'s pane half — the commit box's flow
+    /// `changes_commit`'s pane half — the commit box's flow
     /// for an agent: the files it names, else what it changed itself and
     /// (for the session on screen) what the person ticked ([`agents_paths`],
     /// docs/90 12.6), `message` or the box's own, the box cleared after
@@ -963,7 +963,7 @@ impl RightPane {
         .detach();
     }
 
-    /// docs/85 13.4: push for an agent, after the person approved (or in
+    /// push for an agent, after the person approved (or in
     /// Full access): the branch read fresh, its upstream set the first
     /// time, a refusal a toast in git's words. `done` hears the outcome.
     pub(crate) fn push_for_agent(&mut self, root: &Path, done: std::sync::mpsc::Sender<Result<serde_json::Value, String>>, cx: &mut Context<Self>) {
@@ -1034,7 +1034,7 @@ impl RightPane {
     }
 
     /// Open the Create PR form: base = the default branch, the title and
-    /// description drafted from the session once (owner 2026-10-17). The
+    /// description drafted from the session once. The
     /// root supplies what the session knows (its title, provider and model)
     /// through [`Harness::open_pr_form`].
     pub(crate) fn open_pr_form_with(&mut self, root: &Path, draft: PrDraftFacts, window: &mut Window, cx: &mut Context<Self>) {
@@ -1210,7 +1210,7 @@ impl RightPane {
     #[cfg(feature = "probe")]
     /// `commit:<message>`'s pane half: the ticked files committed through
     /// [`Self::commit_changes`], the button's own path (the gate's scripted
-    /// live run, docs/82 Gate 7). A capture, no message, no ticked file or a
+    /// live run, Gate 7). A capture, no message, no ticked file or a
     /// git operation already running is an `Err`; the commit itself lands
     /// off the UI thread, so the script checks git afterwards.
     pub(crate) fn step_commit(&mut self, root: &Path, message: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
@@ -1290,7 +1290,7 @@ pub(crate) struct PrDraftFacts {
 /// The Changes screen's host half: what needs the session, the layout, the
 /// browser or the side-session wire.
 impl Harness {
-    /// The PR card's View: the PR in Browse (owner 2026-10-17).
+    /// The PR card's View: the PR in Browse.
     pub(crate) fn view_pull_request(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         if url.is_empty() {
             return;
@@ -1345,7 +1345,7 @@ impl Harness {
     }
 
     /// The transcript's `+N −M` chip: Changes on that turn's own diff
-    /// (Turn N, its two checkpoints; docs/82 6.3), or — for a turn with no
+    /// (Turn N, its two checkpoints), or — for a turn with no
     /// checkpoint — the working tree, that turn's files opened, the list
     /// scrolled to the first, the rows flashing once (docs/43 §4).
     pub(crate) fn open_turn_changes(&mut self, turn_id: &str, files: Vec<String>, cx: &mut Context<Self>) {
@@ -1565,7 +1565,7 @@ pub(crate) fn changes_screen(
     };
     let Some(tree) = tree else {
         // A plain folder: the offer to track changes, and its sheet once
-        // pressed (docs/90 8.7, F-051).
+        // pressed.
         if let Some(sheet) = cache.changes.track.as_ref().filter(|_| cache.changes.root.as_deref() == Some(root)) {
             return crate::right_track::track_screen(sheet, root, cx);
         }
@@ -1581,7 +1581,7 @@ pub(crate) fn changes_screen(
     }
     let expanded = cache.changes_expanded_for(root);
     let p = cx.aui().colors;
-    // The scope row (docs/82 6.3): shown only over the open session's
+    // The scope row: shown only over the open session's
     // checkpoints. Outside All changes the list is the scope's own diff, in
     // one section, with no commit box.
     let scopes = &ui.scopes;
@@ -1609,15 +1609,15 @@ pub(crate) fn changes_screen(
     let row_tops = ui.row_tops.clone();
     let diffs = cache.file_diffs.clone();
     let gaps = cache.gap_lines.clone();
-    // docs/82 6.4: what a row's "Revert" puts back — to HEAD in All
+    // what a row's "Revert" puts back — to HEAD in All
     // changes, the shown turn's part in Last turn / Turn N, nothing in This
-    // session — and only while the open session can act (rule 13).
+    // session — and only while the open session can act.
     let revert: Option<Option<(String, usize, String, String)>> = match scoped {
         None => scopes.revert.then_some(None),
         Some(_) => scopes.revert_turn().map(Some),
     };
 
-    // docs/82 7.2: in All changes each row and section caption carries a
+    // in All changes each row and section caption carries a
     // tick for the commit; the other scopes have no commit box.
     let ticked: Option<std::collections::HashSet<String>> = scoped.is_none().then(|| ticked_paths(&tree.files, own, root, &ui.ticks).into_iter().collect());
 
@@ -1680,7 +1680,7 @@ pub(crate) fn changes_screen(
             let toggle_change = change.clone();
             let open_root = root_buf.clone();
             let open_abs = root.join(&change.path);
-            // docs/82 7.5: the row's first hunk, when its diff is loaded, is
+            // the row's first hunk, when its diff is loaded, is
             // where "Open in …" lands.
             let first_line = cache.drawn_diff(&change.path).and_then(|diff| change_open_line(&diff));
             let open_label = crate::open_in::open_label(cx);
@@ -1703,9 +1703,9 @@ pub(crate) fn changes_screen(
                 }
                 row
             };
-            // docs/82 6.4: "Revert" (the pane's quiet text action) first in
+            // "Revert" (the pane's quiet text action) first in
             // the row's hover tray, over the row's end while it is hovered
-            // (owner 2026-11-28: a box kept for it at rest read as an empty
+            // (a box kept for it at rest read as an empty
             // strip).
             let with_revert = |row: aui::workbench::ChangeRow, slot: &str, cx: &mut Context<RightPane>| -> AnyElement {
                 let Some(turn) = revert.clone() else { return row.into_any_element() };
@@ -1718,7 +1718,7 @@ pub(crate) fn changes_screen(
                     }));
                 row.action(button).into_any_element()
             };
-            // docs/82 7.2: the row's tick for the commit, before it.
+            // the row's tick for the commit, before it.
             let with_tick = |row: AnyElement, slot: &str, cx: &mut Context<RightPane>| -> AnyElement {
                 let Some(ticked) = &ticked else { return row };
                 let on = ticked.contains(&change.path);
@@ -1753,7 +1753,7 @@ pub(crate) fn changes_screen(
             let muted = cx.aui().colors.fg_muted;
             let notes = cache.agent_comments.get(&root_buf).and_then(|by_path| by_path.get(&change.path)).cloned().unwrap_or_default();
             let (note_line, note_fg) = (cx.aui().colors.line, cx.aui().colors.fg);
-            // docs/82 7.1: the diff's lines select, for the quote bar.
+            // the diff's lines select, for the quote bar.
             let target = crate::right_quote::diff_target(&root_buf, &change.path);
             let held = cache.line_select.range_for(&target);
             let geometry = cache.line_select.geometry.clone();
@@ -1797,8 +1797,7 @@ pub(crate) fn changes_screen(
                 }
             };
             // The row and its diff are two list entries: the diff is a
-            // toolbar, so the pointer over it lights nothing (owner
-            // 2026-10-21: one item lit the row and every hunk). The sticky
+            // toolbar, so the pointer over it lights nothing (one item lit the row and every hunk). The sticky
             // test still needs the pair's top and joint height: the row
             // records its top, the diff extends the height to its foot.
             let (tops, key, at) = (row_tops.clone(), change.path.clone(), scroll.clone());
@@ -1828,7 +1827,7 @@ pub(crate) fn changes_screen(
     }
 
     // The commit box, Push and the PR act on the working tree: All changes
-    // only (rule 13).
+    // only.
     let n_ticked = ticked.as_ref().map_or(0, |t| t.len());
     let foot_el = scoped.is_none().then(|| foot_element(ui, &root_buf, &tree, n_ticked, foot, agent, cache.line_select.can_quote, window, cx));
     let clean = match scoped {
@@ -1850,7 +1849,7 @@ pub(crate) fn changes_screen(
             .scroll_axis_locked()
             .track_scroll(&scroll)
             // The sticky row is decided in render: a scroll re-renders, after
-            // the wheel has moved the offset (live 2026-10-19: it never stuck).
+            // the wheel has moved the offset (it never stuck).
             .on_scroll(cx.listener(|_: &mut RightPane, _: &gpui::ScrollEvent, _, cx| cx.notify()))
             .pt(px(scale::SP_2))
             .px(px(LIST_INSET))
@@ -1874,7 +1873,7 @@ pub(crate) fn changes_screen(
             })
         })
         .flatten();
-    // docs/82 7.1: the quote bar over a selection in one of these diffs;
+    // the quote bar over a selection in one of these diffs;
     // a press anywhere else in the screen, or Esc, clears it.
     let held_here = cache.line_select.held.as_ref().is_some_and(|(t, _)| matches!(t, crate::right_quote::LineTarget::Diff { root: r, .. } if *r == root_buf));
     let bar = match &cache.line_select.held {
@@ -1914,7 +1913,7 @@ pub(crate) fn changes_screen(
     }
 }
 
-/// The scope row over the Changes list (docs/82 6.3, docs/83 §6): a quiet
+/// The scope row over the Changes list: a quiet
 /// row of text tabs — Body, muted at rest, the chosen one on the
 /// `ov-selected` pill, the others hovering — each a `tab` named by its
 /// label, the list named "Changes scope".
@@ -1960,7 +1959,7 @@ fn loading_body(cx: &Context<RightPane>) -> gpui::Div {
 
 /// The commit box (or the hook note over it, or the PR card). `ticked`:
 /// how many files Commit takes. The branch line carries New branch… on the
-/// default branch, Fetch and Pull where a remote exists (docs/82 7.2).
+/// default branch, Fetch and Pull where a remote exists.
 #[allow(clippy::too_many_arguments)]
 fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot: Foot, agent: &str, can_act: bool, window: &mut Window, cx: &mut Context<RightPane>) -> AnyElement {
     let busy = ui.busy;
@@ -2034,7 +2033,7 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
             let suffix = format!("· {ahead} commit{} not pushed", if ahead == 1 { "" } else { "s" });
             // On the default branch the foot leads with New branch… and
             // Push names where it goes: never a silent push to the default
-            // branch (docs/82 7.2).
+            // branch.
             let primary = if default {
                 h_flex()
                     .gap(px(scale::SP_2))
@@ -2270,8 +2269,8 @@ fn pr_form_view(ui: &ChangesUi, root: &Path, tree: &GitTree, menu: bool, window:
     (Some(row), screen.into_any_element())
 }
 
-/// The line a Changes row's "Open in …" lands on (docs/82 7.5): the new
-/// docs/85 13.3: agents' comments on lines of `path`, under its diff: one
+/// The line a Changes row's "Open in …" lands on: the new
+/// agents' comments on lines of `path`, under its diff: one
 /// row each, "Line N · author" over the text, a hairline at the left (flat
 /// spec: lines, not cards).
 fn comment_block(path: &str, notes: &[crate::pane_tools::LineComment], line: gpui::Hsla, fg: gpui::Hsla, muted: gpui::Hsla, cx: &App) -> AnyElement {
@@ -2299,8 +2298,8 @@ pub(crate) fn change_open_line(diff: &aui_protocol::Diff) -> Option<u32> {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
-    /// docs/82 7.2: the default ticks are the session's own files when it
-    /// touched any (docs/81 F E3), else every file; the person's ticks
+    /// the default ticks are the session's own files when it
+    /// touched any, else every file; the person's ticks
     /// override per path; Commit takes exactly the ticked paths.
     #[test]
     fn ticks_default_to_the_sessions_files_and_the_persons_ticks_win() {

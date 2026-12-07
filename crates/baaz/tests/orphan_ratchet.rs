@@ -1,6 +1,6 @@
 //! Every source file is part of its crate. A split once left
 //! `checkpoints/tests.rs` with nothing naming it, and eleven tests stopped
-//! running while the suite stayed green (F-242).
+//! running while the suite stayed green.
 
 use std::path::{Path, PathBuf};
 

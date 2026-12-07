@@ -151,7 +151,7 @@ pub fn run(dir: &Path) -> serde_json::Value {
     };
 
     // Boot: the full label read, then the copy the next boot paints from —
-    // kept in baaz.db's session table since docs/85 11.2, not a file.
+    // kept in baaz.db's session table since, not a file.
     let at = Instant::now();
     let mut index = crate::index::read_at(&index_path);
     put("index_full_read_ms", ms(at));
@@ -215,7 +215,7 @@ pub fn run(dir: &Path) -> serde_json::Value {
     let hits = crate::search::query_sessions(&connection, "freshword", crate::search::LIMIT);
     put("search_query_ms", ms(at));
 
-    // Baaz's own transcript store (docs/85 11.1): a reopen of a 1,000-turn
+    // Baaz's own transcript store: a reopen of a 1,000-turn
     // session reads its folded turns from `transcript.db` instead of the
     // provider re-folding its files.
     let long: Vec<aui_protocol::Turn> = (0..1000).map(crate::transcripts::synthetic_turn).collect();
@@ -259,7 +259,7 @@ pub fn run(dir: &Path) -> serde_json::Value {
         .expect("the scripted listing");
     let saved = full.save.expect("a full listing is saved");
     let loaded: crate::list_cache::ListCache<ListRow> = saved;
-    // The boot's read of the kept list, from baaz.db (docs/85 11.2): the
+    // The boot's read of the kept list, from baaz.db: the
     // same rows as session/list rows.
     let kept = crate::list_cache::ListCache {
         version: crate::list_cache::VERSION,

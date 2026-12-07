@@ -1,9 +1,9 @@
-//! docs/90 10.4 (F-040): a `!` shell line Baaz runs itself.
+//! docs/90 10.4: a `!` shell line Baaz runs itself.
 //!
 //! On a provider with no native session shell (Claude Code, Codex: `thread/shellCommand` exists, but probed live
-//! its item never reaches the model, docs/90-evidence/10.4/probe.md) the person's `!command` runs here: in the
+//! its item never reaches the model) the person's `!command` runs here: in the
 //! session's folder, through the person's login shell (`$SHELL -l -c`, the same environment a terminal tab gets),
-//! in its own session and process group by the `posix_spawn` helper — never `pre_exec` (rule 5). Nothing reaches
+//! in its own session and process group by the `posix_spawn` helper — never `pre_exec`. Nothing reaches
 //! the model until the person's next message, which carries the command and its output ([`note`]) in Claude
 //! Code's own `<bash-input>` / `<bash-stdout>` / `<bash-stderr>` shape (D25: no model turn of its own).
 
@@ -54,8 +54,7 @@ pub fn login_shell() -> OsString {
     std::env::var_os("SHELL").filter(|shell| Path::new(shell).is_absolute()).unwrap_or_else(|| OsString::from("/bin/zsh"))
 }
 
-/// `command` with `path` as its `PATH`, set after the login files ran
-/// (F-348): those rebuild it without what `.zshrc` adds — nvm's `node`,
+/// `command` with `path` as its `PATH`, set after the login files ran: those rebuild it without what `.zshrc` adds — nvm's `node`,
 /// for one — while a terminal tab has it. As it was when a folder's name
 /// would need quoting inside the quotes.
 pub fn with_path(command: &str, path: &OsStr) -> String {
@@ -175,7 +174,7 @@ mod tests {
         run(OsStr::new("/bin/sh"), command, cwd, &std::env::vars_os().collect::<Vec<_>>(), timeout)
     }
 
-    /// F-348: a line finds the tools a terminal tab finds, whatever the login
+    /// A line finds the tools a terminal tab finds, whatever the login
     /// files made of `PATH`.
     #[test]
     fn a_line_runs_with_the_path_it_is_given() {

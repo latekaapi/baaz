@@ -280,7 +280,7 @@ impl Render for ChromeImportView {
                         )
                         .into_any_element()
                 };
-                // Two rows split by a line, no frame (docs/83 §1 rule 2).
+                // Two rows split by a line, no frame.
                 let rows = v_flex()
                     .px(px(SHEET_PAD_X))
                     .child(tick("chrome-import-bookmarks", "Bookmarks", "Into a folder “Imported from Chrome”, folders kept.", sheet.bookmarks, counts.as_ref().map(|c| c.bookmarks), 0))

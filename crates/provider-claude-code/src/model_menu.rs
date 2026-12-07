@@ -17,7 +17,7 @@ pub struct SuppliedModel {
 /// What the chip reads for a Claude Code session nothing names a model for:
 /// the CLI's own default, in the words its catalog gives that row. The same
 /// words before the child's catalog lands and after it, so a fresh start
-/// reads one thing every time (docs/90 11.2, F-006: it read "Sonnet", a
+/// reads one thing every time (docs/90 11.2, it read "Sonnet", a
 /// guess, until the catalog answered).
 pub const CLAUDE_CODE_DEFAULT_LABEL: &str = "Default (recommended)";
 
@@ -88,8 +88,7 @@ pub fn claude_code_named_model(workspace: Option<&std::path::Path>) -> Option<St
 ///
 /// Labels are the bare family names the child's own catalog uses
 /// (`displayName` "Haiku"), so the chip reads the same before and after
-/// the catalog folds — it read "Claude Haiku", then "Haiku" (live
-/// 2026-10-17) — and matches the full-id labels (`Haiku 4.5`).
+/// the catalog folds — it read "Claude Haiku", then "Haiku" — and matches the full-id labels (`Haiku 4.5`).
 pub fn claude_code_models() -> [SuppliedModel; 3] {
     [
         SuppliedModel {

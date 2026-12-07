@@ -40,8 +40,7 @@ pub fn bridge_args(socket: &Path, session_id: &str) -> Vec<String> {
 
 /// The file's whole content: `{"mcpServers": {"baaz": {"type": "stdio",
 /// "command": <bridge>, "args": [...], "env": {BAAZ_BRIDGE_TOKEN: …}}}}`
-/// (the token: docs/85 10.0) — the shape the CLI's
-/// `--mcp-config` accepts (see docs/18-claude-code.md §4).
+/// is the shape the CLI's `--mcp-config` accepts (see docs/18-claude-code.md §4).
 pub fn mcp_config_value(bridge: &Path, socket: &Path, session_id: &str) -> serde_json::Value {
     serde_json::json!({
         "mcpServers": {
@@ -182,7 +181,7 @@ pub fn added_mcp_config_path(dir: &Path, session_id: &str) -> PathBuf {
 }
 
 /// What Claude Code's sessions connect besides Baaz's own server, for
-/// Settings › MCP (docs/82 8.8, 8.9), read from the files they load: the
+/// Settings › MCP, read from the files they load: the
 /// person's own user-scope servers from `~/.claude.json` (what "Use my own
 /// MCP servers" passes to every launch, [`own_mcp_servers`]), the servers
 /// in Baaz's own Claude home's `.claude.json` (the file `CLAUDE_CONFIG_DIR`
@@ -262,7 +261,7 @@ pub fn write_mcp_config(
     let path = mcp_config_path(dir, session_id);
     let text = serde_json::to_string_pretty(&mcp_config_value(bridge, socket, session_id))
         .map_err(io::Error::other)?;
-    // docs/90 1.2 (F-020): the temporary is unique per write (pid and a
+    // docs/90 1.2: the temporary is unique per write (pid and a
     // counter), so two writes of one session's config — two opens racing —
     // never rename each other's file away.
     provider::child_env::write_private_atomic(&path, text.as_bytes())?;
@@ -289,7 +288,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 1.2 (F-020): two threads writing one session's config at
+    /// docs/90 1.2: two threads writing one session's config at
     /// once, 100 times each, both always succeed and the file parses.
     #[test]
     fn concurrent_writes_of_one_config_never_collide() {
@@ -332,7 +331,7 @@ mod tests {
         assert_eq!(both.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["a", "b"]);
     }
 
-    /// docs/82 8.9: the person's own servers for a launch — user scope plus
+    /// the person's own servers for a launch — user scope plus
     /// the launch folder's local scope (which wins a shared name), never
     /// `baaz`, never another folder's; unreadable text holds none.
     #[test]

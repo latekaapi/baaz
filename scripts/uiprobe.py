@@ -293,11 +293,11 @@ ENTRIES = {
                                       "--steps", "mode:browse;sidebar;tab-new:https://example.com;history:https://tokio.rs/tokio/tutorial/spawning|Tokio tutorial · Spawning|2|;history:https://without.boats/blog/pin/|Pin and suffering|9|Self-referential futures in Rust need Pin to stay put.;history:https://example.com/|Example Domain|1|;omnibox:rust"]},
     # R4 bookmarks: a query shows Bookmarks between tabs and history (a
     # bookmarked page's history row folds into it). The scoped Bookmarks
-    # view is gone (docs/82 8.9: the Field's one Bookmarks row opens the
+    # view is gone (the Field's one Bookmarks row opens the
     # Bookmarks & History page, `browse-bookmarks-page`).
     "field-bookmarks":      {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "mode:browse;sidebar;tab-new:https://example.com;bookmark:https://doc.rust-lang.org/book/|The Rust Programming Language|;bookmark:https://doc.rust-lang.org/rust-by-example/|Rust by Example|Learning;history:https://doc.rust-lang.org/book/|The Rust Programming Language|1|;history:https://without.boats/blog/pin/|Pin and suffering|9|Rust needs Pin.;omnibox:rust"]},
-    # docs/82 8.9: the Field's command rows for "bookmark" — "Bookmark this
+    # the Field's command rows for "bookmark" — "Bookmark this
     # page" and the one "Bookmarks" (which opens the Bookmarks & History
     # page; "Manage bookmarks" is gone). No baseline yet.
     "field-commands":       {"shot": ["--no-connect", "--login", "signed-in",
@@ -351,14 +351,14 @@ ENTRIES = {
                                       "--steps", "mode:browse;tab-new:https://example.com;permission:camera,microphone;wait:200"]},
     "browse-downloads":     {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "mode:browse;tab-new:https://example.com;download:big.zip;wait:200"]},
-    # The page controls' real ⋯ (the library's page menu, docs/82 8.3; Baaz's
+    # The page controls' real ⋯ (the library's page menu; Baaz's
     # own copy was reachable only from a probe verb and is gone). It draws
     # in the overlay window over the page, which a shot of the main window
     # does not show: this pins that the menu opens (a failed step exits 1),
     # not its look — the gallery's `screens/sidebar-browse-page-offers` is.
     "browse-more-menu":     {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "mode:browse;tab-new:https://example.com;page-actions:234,102"]},
-    # docs/82 8.6, work-browser basics. A site's own Settings page (the
+    # work-browser basics. A site's own Settings page (the
     # per-site sheet: kept answers as Ask / Allow / Block, the agents' rule,
     # its zoom, Forget), reached from the page menu's "Site settings…" and
     # the site information; Settings › Browser › Site permissions lists the
@@ -377,25 +377,25 @@ ENTRIES = {
                                       "--steps", "mode:browse;tab-new:https://example.com;bookmark:https://doc.rust-lang.org/book/|The Rust Programming Language|;bookmark:https://news.ycombinator.com/|Hacker News|;bookmark:https://doc.rust-lang.org/rust-by-example/|Rust by Example|Learning;library:bookmarks"]},
     "browse-zoom-menu":     {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "mode:browse;tab-new:https://example.com;zoom:in;zoom:in;page-actions:234,102"]},
-    # docs/82 8.6: a session acting on the page Browse shows — the agent
+    # a session acting on the page Browse shows — the agent
     # cursor on the element it acted on (drawn in the main window over the
     # scripted page; over a native page its own float draws it), the
     # driving bar naming the session in the page float (not in a shot).
     "browse-agent-cursor":  {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "fixture-session:Fix ledger chart;agent-drive:248,226|clicking “Choose”;wait:400"]},
-    # docs/82 8.3: a session's task-folder tab right-clicked in Browse (Keep
+    # a session's task-folder tab right-clicked in Browse (Keep
     # this tab, Send page to session…). The menu draws in the overlay
     # window, so the shot shows the session's tab shown and its row lit,
     # not the menu (the gallery's `screens/sidebar-browse-tab-offers` does).
     "browse-tab-menu-session": {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "fixture-session:Fix ledger chart;tab-menu:shown"]},
-    # docs/82 8.3: the Page at two sizes — the session's tab shown in Browse
+    # the Page at two sizes — the session's tab shown in Browse
     # (its row there) and brought back: the Page still shows the same URL.
     "right-page-expand":    {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "new;right-width:400;right:browser;browse:https://example.com;page-expand;page-collapse"]},
-    # docs/82 8.2, one Ask: the Field's Ask (`browse-ask:`, the ✦ path
+    # one Ask: the Field's Ask (`browse-ask:`, the ✦ path
     # too) opens the agent card on the shown page with the question asked
-    # there (the card is the one chat since owner 2026-11-28; the entry
+    # there (the card is the one chat since; the entry
     # keeps its name and baseline) — no session, no draft. Scripted lanes: the browser
     # chat's lane sends nothing anywhere. `browse-shot-picker`: a Browse
     # screenshot with no composer on screen opens "Add to which session?"
@@ -421,7 +421,7 @@ ENTRIES = {
     # which the predicate counts like a real one), then `toast:` raises
     # the production toast through the production path. Offline, fake
     # backend.
-    # docs/82 8.7: the one-time default-browser offer above the Browse page
+    # the one-time default-browser offer above the Browse page
     # (a capture never raises it by itself; the verb does, and nothing ever
     # changes the system default).
     "browse-default-offer": {"shot": ["--no-connect", "--login", "signed-in",
@@ -455,7 +455,7 @@ ENTRIES = {
     "right-files":          {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "right-width:400;right:files"]},
     # The Files tree scrolled a little: the pane row's fade is back over
-    # the rows (at the tree's top it is not — owner 2026-10-21, "text is
+    # the rows (at the tree's top it is not —, "text is
     # getting cut under the shadow"). Offline, no baseline yet.
     "right-files-scrolled": {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "right-width:400;right:files;files-reveal:crates/baaz/src;wheel:-60@1240,400"]},
@@ -525,12 +525,12 @@ ENTRIES = {
     # clears nothing. Offline, idempotent.
     "settings-data":        {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "settings:data"]},
-    # docs/82 9.5: Settings › Data with a crash report kept — the "Last crash
+    # Settings › Data with a crash report kept — the "Last crash
     # report" row with Copy and Reveal (a fixture report dated 1 Nov 2026,
     # 09:30). Offline, idempotent; nothing is clicked.
     "settings-data-crash":  {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "crash-fixture;settings:data"]},
-    # docs/82 9.5: the one-time notice after Baaz quit unexpectedly, raised
+    # the one-time notice after Baaz quit unexpectedly, raised
     # through the production dialog path. Offline, idempotent.
     "crash-notice":         {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "crash-fixture:notice"]},
@@ -563,7 +563,7 @@ ENTRIES = {
     # the badge on, no sound). Offline, idempotent.
     "settings-notifications": {"shot": ["--no-connect", "--login", "signed-in",
                                         "--steps", "settings:notifications"]},
-    # docs/90 9.6 (F-042): the same page while macOS has Baaz's
+    # docs/90 9.6: the same page while macOS has Baaz's
     # notifications off (the alert never answered): the line and Open
     # System Settings stand above the switches. Offline, idempotent.
     "settings-notifications-off": {"shot": ["--no-connect", "--login", "signed-in",
@@ -611,7 +611,7 @@ ENTRIES = {
                                       "--steps", "new;effort"]},
     # The model menu opened upward from the bottom composer over a catalog
     # whose every row lists reasoning levels: no row opens a submenu or
-    # wears a chevron (owner 2026-11-27: effort is the composer's own chip;
+    # wears a chevron (effort is the composer's own chip;
     # the nested submenu flickered as the pointer crossed rows).
     # `fixture-models` fills a fixed Muse-shaped catalog offline. Its own
     # state dir, so no other entry's provider pick leaks in.
@@ -636,7 +636,7 @@ ENTRIES = {
                                       "--steps", "new;setprovider:claude-code"]},
     "composer-codex":        {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "new;setprovider:codex"]},
-    # docs/90 10.4 (F-040): a draft starting with `!` is a shell line: the
+    # docs/90 10.4: a draft starting with `!` is a shell line: the
     # composer's quiet row shows the "Shell" chip (Enter runs it on this
     # Mac; its output goes with the next message).
     "composer-shell-line":   {"shot": ["--no-connect", "--login", "signed-in",
@@ -657,7 +657,7 @@ ENTRIES = {
     # The inline reopen failure (Z4) over a session that settled a prompt.
     # The failure is put up by `launch-failed`: reopening the scripted lane
     # itself no longer fails, because a reopen shows the stored transcript
-    # (docs/85 11.1). Offline, deterministic, free.
+    # . Offline, deterministic, free.
     # `--provider codex`: the first scripted lane (`s-scripted`) must be the
     # Codex one the send lands on — since 5.8 a bare `new` opens on the
     # first connected provider in switcher order, not Muse.
@@ -679,22 +679,22 @@ ENTRIES = {
     "launch-failure-signed-out": _p6_entry("launch-failed:claude-code:signed-out", "SignedOut"),
     "child-lost-banner":    _p6_entry("new;setprovider:codex;send:hello lost probe;wait:3000;child-lost"),
     "child-lost-twice":     _p6_entry("new;setprovider:codex;send:hello lost probe;wait:3000;child-lost;child-lost"),
-    # docs/90 5.8 (F-059, F-093): a scripted Codex session whose worktree
+    # docs/90 5.8: a scripted Codex session whose worktree
     # was removed after landing (re-homed to the project root, the one-line
     # banner) and one whose folder went (the quiet banner with Locate…,
     # sends held). `folder-gone` touches no folder; offline, no turn beyond
     # the scripted one, no baseline yet — generate on main after merge.
     "session-landed":         _p6_entry("new;setprovider:codex;send:hello landed probe;wait:3000;folder-gone:landed"),
     "session-folder-missing": _p6_entry("new;setprovider:codex;send:hello folder probe;wait:3000;folder-gone:missing"),
-    # docs/82 6.2: a new draft opened in the folder where another scripted
+    # a new draft opened in the folder where another scripted
     # session has a turn running (`[hold <ms>]` keeps it running, and the
-    # shot is taken mid-turn: the warning goes when that turn ends, F-127) wears the
+    # shot is taken mid-turn: the warning goes when that turn ends) wears the
     # shared-folder banner above the composer, "Run in a worktree" and
     # Dismiss at its right. Offline, no worktree is made (a capture never
     # makes one), no baseline yet — generate on main after merge.
     "shared-folder-banner": _p6_entry("new;setprovider:codex;send:[hold 9000] working in this folder;wait:500;"
                                       "new;setprovider:codex;wait:500", BAAZ_SHOT_MIDTURN="1"),
-    # docs/82 6.6: the new-session row on a fresh draft — `acme-web ▾` and
+    # the new-session row on a fresh draft — `acme-web ▾` and
     # "Own worktree" (off) left of the provider — and its folder menu open
     # (the projects, this one checked, then "Choose a folder…"). Offline,
     # in a throwaway repo the entry builds; no baseline yet — generate on
@@ -719,7 +719,7 @@ ENTRIES = {
                                       "--steps", "skills:page"]},
     "skills-empty":         {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "skills:empty"]},
-    # docs/85 16.2: the shared skill folders across providers (fixture
+    # the shared skill folders across providers (fixture
     # skills, never the machine's own folders).
     "skills-folders":       {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "skills-folders-fixture;skills:page"]},
@@ -790,7 +790,7 @@ ENTRIES = {
     "account-usage":        {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "account"],
                                "env": {"BAAZ_PROVIDER_STATUS_SCRIPT": json.dumps(_usage_script())}},
-    # docs/85 16.1: Settings › Usage — the limits from the same scripted
+    # Settings › Usage — the limits from the same scripted
     # readings, the ledger table from thirty days of fixture turns, by model
     # (the default) and by day.
     "settings-usage":       {"shot": ["--no-connect", "--login", "signed-in",
@@ -992,7 +992,7 @@ ENTRIES.update({
                                         "BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-import-state-")}},
 })
 
-# docs/82 8.7: the first run after Continue. "Where will you work?" with
+# the first run after Continue. "Where will you work?" with
 # Claude Code Connected and nothing adopted (`--no-project`: a Finder launch
 # adopts nothing), so its "Not now" line names the default workspace.
 ENTRIES.update({
@@ -1008,7 +1008,7 @@ ENTRIES.update({
                                         "BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-first-run-state-")}},
 })
 
-# docs/85 11.6: one billing rule. A Claude Code login on an API key: the
+# one billing rule. A Claude Code login on an API key: the
 # header's "Per-token billing" chip. Then the same login whose last send
 # was on its subscription: the send is held with the one question.
 _BILLING_KEY = {"SignedIn": {"email": "ada@example.com", "plan": None, "method": "claude.ai",
@@ -1062,9 +1062,9 @@ def _memory_state():
 
 
 ENTRIES.update({
-    # docs/85 12.3b: Settings › Memory — a project's notes, a project with
+    # Settings › Memory — a project's notes, a project with
     # none, the personal note.
-    # docs/85 12.5: the one-line suggestion to add a well-used note to
+    # the one-line suggestion to add a well-used note to
     # AGENTS.md (nothing is pressed, nothing written).
     "agents-md-suggestion": {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", f"project:{_NEW_ROW_REPO};new;setprovider:claude-code;wait:300;agents-md-suggest;wait:300"],
@@ -1072,7 +1072,7 @@ ENTRIES.update({
     "settings-memory": {"shot": ["--no-connect", "--login", "signed-in",
                                  "--steps", f"project:{_NEW_ROW_REPO};settings:memory;wait:300"],
                         "env": {"BAAZ_STATE_DIR": _memory_state()}},
-    # docs/85 12.3: found sessions, a saved note, a removed one — the rows
+    # found sessions, a saved note, a removed one — the rows
     # stay out of the settled turn's fold.
     "memory-rows": {"shot": ["--no-connect", "--login", "signed-in",
                              "--steps", f"project:{_NEW_ROW_REPO};new;setprovider:claude-code;wait:300;memory-rows;wait:300"],
@@ -1090,7 +1090,7 @@ D5_ENTRIES = [
 
 
 # "Jump to latest" over the banners above the composer: scrolled up one
-# wheel, the pill sits clear of the banner's words (owner 2026-11-04: it sat
+# wheel, the pill sits clear of the banner's words (it sat
 # on the composer and covered them), and without a banner 8 above the
 # composer. A short fixture on purpose: a list with rows it has not measured
 # (the 300-turn stress) cannot say it left its end, and draws no pill.
@@ -1101,7 +1101,7 @@ def _jump_entry(*extra, steps="wait:1500;wheel:300;wait:800"):
             "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-jump-state-")}}
 
 
-# docs/90 5.4 (rule 35): a worker's transcript where only one message is the
+# docs/90 5.4: a worker's transcript where only one message is the
 # person's: its lead's brief and steer, Baaz's fix message and another
 # session's message each draw as one quiet row naming the sender.
 ENTRIES.update({
@@ -1125,7 +1125,7 @@ ENTRIES.update({
 })
 
 
-# docs/82 5.5 (product parity): the new states, each offline. Expected to
+#  (product parity): the new states, each offline. Expected to
 # change with this row on purpose — rebaseline on main after merge, never
 # to silence a finding.
 #   approval-vocabulary   a pending Muse approval in the one vocabulary
@@ -1152,14 +1152,14 @@ ENTRIES.update({
     "composer-commands-codex": {"shot": ["--no-connect", "--login", "signed-in",
                                          "--steps", "new;setprovider:codex;command"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-commands-state-")}},
-    # docs/90 4.11 (F-122): Codex's `/` menu with the fixture skills — each
+    # docs/90 4.11: Codex's `/` menu with the fixture skills — each
     # skill row reads `$name`, the mention Codex runs and a pick inserts.
     "composer-skills-codex":   {"shot": ["--no-connect", "--login", "signed-in",
                                          "--steps", "skills-folders-fixture;new;setprovider:codex;command:re"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-skills-codex-state-")}},
 })
 
-# docs/90 7.5 (F-027): Claude Code's own plan mode ends on Baaz's plan card —
+# docs/90 7.5: Claude Code's own plan mode ends on Baaz's plan card —
 # its ExitPlanMode ask drawn as the plan (sections, numbered steps) with
 # Accept / Refine / Reject, no "Use ExitPlanMode?" card and no tool row. A
 # hand-written Claude stream-json recording (`--replay` reads Claude's own
@@ -1169,14 +1169,14 @@ ENTRIES.update({
                                          "--replay", "fixtures/claude-code/synthetic-plan-approval.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-plan-card-state-")}},
-    # F-187: a waiting file edit shows the lines it would change.
+    # A waiting file edit shows the lines it would change.
     "approval-edit":           {"shot": ["--no-connect", "--login", "signed-in",
                                          "--replay", "fixtures/claude-code/synthetic-edit-approval.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-edit-card-state-")}},
 })
 
-# docs/90 7.9 (F-067): an agent's screenshot in the transcript — Baaz's own
+# docs/90 7.9: an agent's screenshot in the transcript — Baaz's own
 # browser_screenshot folds into a Browser card with the kept picture in it
 # (not a collapsed "baaz · browser_screenshot" row). A hand-written Claude
 # recording; its picture is fixtures/claude-code/synthetic-browser-shot.png.
@@ -1187,7 +1187,7 @@ ENTRIES.update({
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-browser-shot-state-")}},
 })
 
-# docs/82 5.7 (provider #4): a hand-written ACP recording replayed into the
+#  (provider #4): a hand-written ACP recording replayed into the
 # app through the registry (`--replay` asks every registered provider; ACP's
 # own `replay` reads it), offline, with no agent configured or run. The
 # session is the ACP provider's: its badge, its label on its own row.
@@ -1231,7 +1231,7 @@ ENTRIES.update({
 
 ENTRIES.update({
     "jump-pill":               _jump_entry("--tier", "subscription"),
-    # docs/85 11.6: the Muse-only "plan unknown" banner is gone; the banner
+    # the Muse-only "plan unknown" banner is gone; the banner
     # under the pill is now the one billing hold (the tier went unknown
     # since a send on a subscription). Rebaseline on main after merge.
     "jump-pill-plan-banner":   _jump_entry("--tier", "unknown",
@@ -1245,7 +1245,7 @@ ENTRIES.update({
 })
 
 
-# docs/82 1.5 · populated captures: what the app looks like in use, where
+# populated captures: what the app looks like in use, where
 # every older entry shows an empty or near-empty window. The parts:
 #   - fixtures/sidebar/populated.json: 24 sessions over two projects and
 #     three providers, two running, three waiting on the person (two
@@ -1330,7 +1330,7 @@ def _populated(steps=None, replay=False, theme=None, workspace=None, sidebar=Tru
     if sidebar:
         args += _POPULATED_SIDEBAR
         # Every populated sidebar shows the sessions grouped under the two
-        # projects (docs/83 §8 item 4), not only `sidebar-projects`. Not
+        # projects ( item 4), not only `sidebar-projects`. Not
         # for an entry that opens its own repo (`workspace`): adopting
         # leaves acme-internal current, so the Files pane looked for the
         # repo's files in the wrong folder ("This file is gone", Gate 2).
@@ -1370,12 +1370,12 @@ ENTRIES.update({
     "sidebar-needs-you":       _populated(_PROJECTS + ";needs-you-filter:on"),
     "sidebar-projects-light":  _populated(_PROJECTS, theme="light"),
     "transcript-full":         _populated(replay=True, sidebar=False),
-    # docs/85 16.3: the branch count under a user message.
+    # the branch count under a user message.
     "branches-message":        _populated("branches-fixture", replay=True, sidebar=False),
     # docs/87 18.9: a session whose folder is not a git repository: its
     # branches share the folder, and the count says so.
     "branches-nongit":         _populated("branches-fixture:nongit", replay=True, sidebar=False),
-    # docs/90 10.5 (F-061): a branch's first row — "Branched from <source>
+    # docs/90 10.5: a branch's first row — "Branched from <source>
     # at <turn>" with a link back — above the history it carried.
     "branch-divider":          _populated("branches-fixture:origin;top", replay=True),
     "transcript-full-light":   _populated(replay=True, sidebar=False, theme="light"),
@@ -1384,7 +1384,7 @@ ENTRIES.update({
     "transcript-full-compact": _populated("settings-set:density=compact", replay=True, sidebar=False),
     "sidebar-projects-compact": _populated(_PROJECTS + ";settings-set:density=compact"),
     "transcript-full-large":   _populated("settings-set:text-size=large", replay=True, sidebar=False),
-    # docs/82 7.5: ⌘F's bar over the populated transcript, every match of
+    # ⌘F's bar over the populated transcript, every match of
     # "validation" tinted and the current one stronger, the count reading
     # "N of M"; then one ⌘G on, the next match current and scrolled to.
     "transcript-find":         _populated("transcript-find:validation", replay=True, sidebar=False),
@@ -1399,15 +1399,15 @@ ENTRIES.update({
     # the owner's repository): `changes-scope:` loads a fixture index of two
     # finished turns over the fixture tree. No baseline yet.
     "right-changes-scope-last": _populated("right-width:440;right:changes;changes-scope:last;changes-open:crates/baaz/src/layout.rs", replay=True),
-    # docs/85 13.1: an agent's `pane_show`, one entry per view, through the
+    # an agent's `pane_show`, one entry per view, through the
     # bridge call's own handler (`pane-show:` builds the call's arguments).
     # Scoped views load the fixture checkpoint index, as `changes-scope:`.
     "pane-show-file":          _populated("right-width:440;pane-show:view=file,path=src/lib.rs,line=6", replay=True, workspace=_REPO_ACME),
     "pane-show-files":         _populated("right-width:440;pane-show:view=files", replay=True),
-    # docs/90 8.3 (F-082): brief.md opened at line 74 renders scrolled to
+    # docs/90 8.3: brief.md opened at line 74 renders scrolled to
     # the "Risks and open questions" block, on the band's ground.
     "right-md-at-line":        _populated("right-width:440;pane-show:view=file,path=brief.md,line=74", replay=True, workspace=_REPO_BRIEF),
-    # docs/90 10.1 (F-039): a comment on words in the rendered brief.md
+    # docs/90 10.1: a comment on words in the rendered brief.md
     # (its chip, with the note, waits in the composer), then a second
     # selection holding the bar's Quote and Comment over the preview's foot.
     "right-md-comment":        _populated("right-width:440;right:files;files-select:brief.md;wait:800;"
@@ -1420,17 +1420,17 @@ ENTRIES.update({
     "pane-show-tasks":         _populated("right-width:440;tasks-fixture;pane-show:view=tasks", replay=True),
     "pane-show-pr":            _populated("right-width:440;pr-fixture:failing;pane-show:view=pr", replay=True),
     "pane-show-browser":       _populated("right-width:440;pane-show:view=browser", replay=True),
-    # docs/85 13.3: an agent's line comment under its file's diff; and the
+    # an agent's line comment under its file's diff; and the
     # confirm an agent's `changes_revert` raises — the same dialog as the
     # row's Revert (`revert-file-confirm`), from fixture data in a capture.
     "pane-comment":            _populated("right-width:440;pane-comment:path=crates/baaz/src/right.rs,line=12,text=This branch never runs on a capture: worth a test?", replay=True),
-    # docs/85 13.4: Baaz's own approval for an agent's push (rule 29).
+    # Baaz's own approval for an agent's push.
     "pane-push-ask":           _populated("pane-push-ask:feature/pane-tools", replay=True),
-    # docs/85 14.9: a lead with three workers — nested in the sidebar, the
+    # a lead with three workers — nested in the sidebar, the
     # Workers block while work runs, the summary once settled, and a worker
     # open beside its lead.
     "workers-sidebar":         _populated("workers-fixture:running", replay=True),
-    # docs/85 15.2: the goal pill above the composer, running, met and
+    # the goal pill above the composer, running, met and
     # paused; 15.1: the offer chip.
     "goal-running":            _populated("goal-fixture:running", replay=True, sidebar=False),
     "goal-met":                _populated("goal-fixture:met", replay=True, sidebar=False),
@@ -1456,7 +1456,7 @@ ENTRIES.update({
     "right-tasks":             _populated("right-width:440;tasks-fixture;right:tasks", replay=True),
     "right-tasks-empty":       _populated("right-width:440;right:tasks", replay=True),
     "sidebar-tasks-running":   _populated("tasks-fixture:p-int-5", replay=True),
-    # docs/82 8.4, switching modes keeps your place. `sidebar-page-count`:
+    # switching modes keeps your place. `sidebar-page-count`:
     # Audit log export owns two pages and Search scopes one (fixture tabs, no
     # page loaded) — "2 pages" in an empty slot at rest, "1 page" beside
     # the ⋯ on the hovered row — and the open session owns two, so its
@@ -1467,7 +1467,7 @@ ENTRIES.update({
     "sidebar-page-count":      _populated("pages-fixture;pages-fixture:p-int-2,2;pages-fixture:p-web-5,1;"
                                           "sidebar-hover:p-web-5", replay=True),
     "browse-footer-context":   _populated("mode:browse;tab-new:https://example.com", replay=True),
-    # docs/82 8.5, the session row's one menu. `sidebar-row-menu`: Audit log
+    # the session row's one menu. `sidebar-row-menu`: Audit log
     # export's menu open under its ⋯ over the populated sidebar — the row
     # given the local record a real row of its provider carries
     # (`fixture-record:`, in memory only), so every row it can offer shows:
@@ -1478,12 +1478,12 @@ ENTRIES.update({
     # turns) — its provider menu reads "Continue in…". No baselines yet.
     "sidebar-row-menu":        _populated(_PROJECTS + ";fixture-record:p-int-2;sidebar-hover:p-int-2;row-menu:p-int-2"),
     "sidebar-delete-confirm":  _populated(_PROJECTS + ";fixture-record:p-int-2;row-action:p-int-2,delete"),
-    # docs/82 8.9: the header's ⋯ is the same menu — the open session's
+    # the header's ⋯ is the same menu — the open session's
     # (the replay's) row rows in the row's order, then what only the open
     # session has (here Undo last turn: the replay's last turn is
     # undoable). No baseline yet.
     "session-menu-header":     _populated("overflow", replay=True),
-    # docs/82 8.9, one word each: the ⌘K rows for "continue" (/continue,
+    # one word each: the ⌘K rows for "continue" (/continue,
     # "Continue in another provider…") and "page" (/page, "Show the Page in
     # the right pane"; Skills' row too, set up here). No baselines yet.
     "palette-continue":        _populated("palette:continue"),
@@ -1529,7 +1529,7 @@ ENTRIES.update({
     "right-page-recent":       _populated("right-width:440;right:browser;browse:https://example.com;wait:300;"
                                           "browse:https://example.org/docs;wait:300;page-menu", replay=True),
     "terminal-dock":           _populated("terminal-dock:zsh", replay=True),
-    # docs/82 8.1, the pane as the session's workspace. The same FakePty
+    # the pane as the session's workspace. The same FakePty
     # tab as `terminal-dock`, moved into the pane through the header
     # control's path (`terminal-place:pane`): as the top view with the pane
     # closed; below the Page when the Page is on top (browser over
@@ -1565,7 +1565,7 @@ ENTRIES.update({
                                           "space-new:Research;tab-new:https://www.wikipedia.org/;"
                                           "tab-new:https://doc.rust-lang.org/book/"),
     # Six spaces in a strip for three: the current one is in view, and
-    # downloads and New space keep their place (F-183).
+    # downloads and New space keep their place.
     "browse-spaces-many":      _populated("mode:browse;tab-new:https://example.com;space-new:Research;space-new:Errands;"
                                           "space-new:Kitchen;space-new:Travel;space-new:Taxes;tab-new:https://docs.rs/"),
 })

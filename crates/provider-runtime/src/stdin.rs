@@ -1,14 +1,8 @@
 //! A child's stdin, owned by one writer thread.
 //!
-//! Nobody else touches the pipe: the pump and the dispatch side only
-//! enqueue, so a large write stalled on the pipe (the child not reading
-//! its stdin until its stdout drains) can never stall the pump that drains
-//! that stdout, and never holds a lock a dispatch also needs (docs/81 B
-//! PM-8: Codex's pump used to write its replies under the stdin mutex that
-//! dispatch held while blocked on a full pipe). Lines go out whole and in
-//! enqueue order.
-//!
-//! Claude Code's writer, moved here so every adapter shares it.
+//! The pump and dispatch threads enqueue whole lines. The writer sends
+//! them in queue order. A child that stops reading its stdin can block the
+//! writer while the pump continues draining the child's stdout.
 
 use std::fs::File;
 use std::io::{self, Write};

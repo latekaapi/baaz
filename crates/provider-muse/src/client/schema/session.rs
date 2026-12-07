@@ -101,7 +101,7 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_session_id: Option<String>,
     /// The permission posture the host has committed for this session (muse 1.4.9,
-    /// unpublished in the schema — seen live 2026-10-16 on `session/start`, `session/resume`,
+    /// unpublished in the schema — seen on `session/start`, `session/resume`,
     /// `session/fork` and `session/statusChanged`). **Additive-optional**: absent asserts nothing.
     /// It is retained per session across a host restart, and a fork inherits it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -386,7 +386,7 @@ pub struct SessionForkParams {
     /// `session/resume` take, applied to the load that creates the fork
     /// (muse 1.4.25, experimental `session/fork.config`). Baaz's bridge rides
     /// here: a fork loaded without it refuses it on the resume after
-    /// (`-32030`, probed live 2 Dec 2026, docs/90-evidence/10.5).
+    /// (`-32030`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<SessionConfig>,
     /// Copy history through a completed turn, inclusive. Omitted means "all completed turns".

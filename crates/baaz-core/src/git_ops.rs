@@ -7,7 +7,7 @@
 //! read only when its row opens ([`read_file_diff`]), never the whole tree.
 //!
 //! Writes, only on the person's click: commit exactly the ticked files (no
-//! staging, owner 2026-10-17; ticks docs/82 7.2) or amend them into an
+//! staging,; ticks) or amend them into an
 //! unpushed HEAD, a new branch, fetch, pull (fast-forward only), push, and
 //! `gh pr create`. Tests never reach `gh` (the
 //! seam returns nothing under `cfg(test)`); git runs only in temp repos.
@@ -121,13 +121,8 @@ pub struct Job {
     output: std::sync::mpsc::Receiver<GitOutput>,
 }
 
-/// docs/90 1.7 (F-092): a job never leaves a zombie. A read that returns
-/// early — `read_tree` on a folder that is not a checkout gives up after
-/// `status` and drops its `diff` job — used to drop the `Child` unwaited,
-/// and every exited `git` stayed `<defunct>` (90 after a three-hour run,
-/// one per 15 s pane poll). Dropping a job now reaps a child that already
-/// exited, and kills and reaps one still running. After `finish` the child
-/// is already reaped and this does nothing.
+/// Reap the child when a Git job is dropped. A child that's still running
+/// is killed first. A finished job has already reaped its child.
 impl Drop for Job {
     fn drop(&mut self) {
         if matches!(self.child.try_wait(), Ok(None)) {
@@ -628,10 +623,10 @@ fn has_commit_hook(root: &Path) -> bool {
     })
 }
 
-/// Commit exactly `paths` with `message` (owner 2026-10-17: no staging
+/// Commit exactly `paths` with `message` (no staging
 /// step in the UI). `git add -A -- <paths>` takes new, changed and deleted
 /// files among them, and `git commit -F - -- <paths>` commits only those —
-/// never anything else in the working tree or the index (docs/81 F E3).
+/// never anything else in the working tree or the index.
 /// Blocking: run it off the UI thread.
 pub fn commit_paths(root: &Path, message: &str, paths: &[String]) -> CommitOutcome {
     commit_paths_with(root, message, paths, GitHooks::User)
@@ -698,7 +693,7 @@ fn write_result(job: Option<Finished>, what: &str) -> Result<(), String> {
 /// A fetch or pull may wait on the network this long.
 pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// New branch… (docs/82 7.2): `git switch -c <name>` from where HEAD is,
+/// New branch…: `git switch -c <name>` from where HEAD is,
 /// the working tree's changes carried over. A name git refuses
 /// (`check-ref-format --branch`) or one that exists is refused in git's
 /// words and nothing changes. Blocking: run it off the UI thread.
@@ -888,7 +883,7 @@ pub enum PrState {
 }
 
 /// The branch's pull request, as the PR card shows it: its state, its
-/// checks and its review comments (docs/82 7.3).
+/// checks and its review comments.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PullRequest {
     pub number: u64,
@@ -1153,7 +1148,7 @@ pub fn pr_for_branch(root: &Path) -> Option<PullRequest> {
 }
 
 /// A recorded `gh` answer by name, for tests and the probe's
-/// `pr-fixture:` (docs/82 7.3): `passing`, `failing` (with line
+/// `pr-fixture:`: `passing`, `failing` (with line
 /// comments), `merged`, `closed`, `draft`. Never a real call.
 #[cfg(any(test, feature = "probe"))]
 pub fn pr_fixture(name: &str) -> Option<PullRequest> {
@@ -1367,7 +1362,7 @@ mod tests {
         assert_eq!(pr.checks, Some((3, 4, true)));
     }
 
-    // docs/82 7.3: every recorded `gh` answer (fixtures/gh, written in
+    // every recorded `gh` answer (fixtures/gh, written in
     // the shape `gh pr view --json` and `gh api …/pulls/N/comments`
     // print) parses into what the card and the row show.
 
@@ -1572,7 +1567,7 @@ mod tests {
         assert_eq!(producer.join().unwrap().expect_err("reader consumed the entire stream").kind(), std::io::ErrorKind::BrokenPipe);
     }
 
-    /// docs/82 0.13: Commit takes only the files it was given — another
+    /// Commit takes only the files it was given — another
     /// session's edit, a staged change elsewhere and a new file outside the
     /// set all stay uncommitted; a deletion and a new file in the set go in.
     #[test]
@@ -1705,7 +1700,7 @@ mod tests {
         Remote { _dir: dir, work, other }
     }
 
-    /// docs/90 F-318: a repository just given an empty remote has every
+    /// docs/90 a repository just given an empty remote has every
     /// commit to push; one with no remote has none.
     #[test]
     fn a_repository_with_an_empty_remote_has_commits_to_push() {

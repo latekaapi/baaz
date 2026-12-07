@@ -295,7 +295,7 @@ fn refs_wait_for_the_session_uuid() {
     assert!(refs["t1"].pre.is_some() && refs["t1"].post.is_some());
 }
 
-/// F-247: a reopened session's turns are seen again by a new recorder.
+/// A reopened session's turns are seen again by a new recorder.
 #[test]
 fn a_turns_checkpoints_are_never_taken_again() {
     let scratch = Scratch::new("once");

@@ -1,7 +1,7 @@
 //! The terminal dock as its own entity (task 4.4): a
 //! [`Region`](crate::region::Region) that hangs under the composer in the
 //! centre column (D42), or sits in the right pane as its Terminal view
-//! (docs/82 8.1, [`TerminalPlace`]).
+//! ([`TerminalPlace`]).
 //!
 //! One terminal, two places: [`TerminalDock::body`] is the one builder of
 //! the tab strip and the grid. The bottom place wraps it in the library's
@@ -95,12 +95,11 @@ pub(crate) enum TerminalDockEvent {
     /// A block's Ask: its command and output go into the active session's
     /// composer draft, unsent.
     Ask { command: String, output: String },
-    /// The header's place control: move the terminal to the other place
-    /// (docs/82 8.1), keeping its tabs and ptys.
+    /// The header's place control: move the terminal to the other place, keeping its tabs and ptys.
     Move(TerminalPlace),
 }
 
-/// The terminal as both places draw it (docs/82 8.1), from
+/// The terminal as both places draw it, from
 /// [`TerminalDock::body`]: the header row's content — the tab strip, the
 /// agent hint and the place control — and the active tab's grid, `None`
 /// while the project has no tab.
@@ -178,7 +177,7 @@ impl TerminalDock {
 
     /// Whose agent the hint names for a tab `opener` opened. Tabs belong to
     /// the project, so any session's agent can type in one: the session on
-    /// screen's agent (owner 2026-11-28: a Muse session's terminal said
+    /// screen's agent (a Muse session's terminal said
     /// "Codex can type here", the agent that happened to open the tab), and
     /// the opener's only when no session is open.
     pub(crate) fn hint_provider(&self, opener: Option<&str>) -> Option<Provider> {
@@ -189,7 +188,7 @@ impl TerminalDock {
     /// — the session on screen's, else the active tab's opener (D43). Each
     /// lane names its own agent
     /// by the label of the provider wearing that mark, read from the
-    /// registry (rule 14); a tab no session owns names none, rather than
+    /// registry; a tab no session owns names none, rather than
     /// wearing Muse's name.
     pub(crate) fn hint_name(provider: Option<Provider>) -> String {
         use crate::providers::{ProviderId, ProviderMark as _};
@@ -248,7 +247,7 @@ impl TerminalDock {
         window.focus(&self.focus, cx);
     }
 
-    /// Focus `tab`: a Tasks row's click (docs/82 6.5), and D51's "Open
+    /// Focus `tab`: a Tasks row's click, and D51's "Open
     /// terminal" on a tool card, once the root has shown the terminal in its
     /// place. A tab the host no longer holds (or none named) leaves the
     /// active tab instead of failing.
@@ -398,7 +397,7 @@ impl TerminalDock {
     }
 
     /// The centre column's height: the window's — the flat shell's columns
-    /// run top to bottom with no inset (docs/83 §3).
+    /// run top to bottom with no inset.
     fn centre_height(window: &Window) -> f32 {
         f32::from(window.bounds().size.height).max(0.0)
     }
@@ -473,7 +472,7 @@ impl Region for TerminalDock {
 }
 
 impl TerminalDock {
-    /// The terminal itself, for either place (docs/82 8.1): the one builder
+    /// The terminal itself, for either place: the one builder
     /// of the tab strip ([`Region::actions`]), the agent hint, the control
     /// that moves the terminal to the other place, and the active tab's
     /// `terminal_grid`. `None` with no project.
@@ -545,11 +544,11 @@ impl TerminalDock {
             .track_focus(&self.focus)
     }
 
-    /// The right pane's Terminal view (docs/82 8.1, docs/83 §6): the
+    /// The right pane's Terminal view: the
     /// terminal's header as the screen's 44 px row over the grid, filling
     /// the screen — the screen's size is the terminal's, so no spring,
     /// height or maximise. `controls`, the pane's own, end that row (the
-    /// pane's title bar, owner 2026-11-27); with no project they stay for
+    /// pane's title bar); with no project they stay for
     /// the caller. With no tab the pane's empty state offers a new one. The
     /// pane's screen wrapper names the landmark ("Right pane: Terminal"), as
     /// it does every screen's.

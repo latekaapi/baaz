@@ -1,20 +1,19 @@
-//! Baaz's own tools on Muse are answered by the host from the one table
-//! (docs/90 2.4, rule 33), the way the Codex pump answers them at the
+//! Baaz's own tools on Muse are answered by the host from the one table, the way the Codex pump answers them at the
 //! elicitation (2.2).
 //!
 //! Muse asks the client (`approval/request`) for an MCP tool its policy
 //! does not settle: in Ask every tool without `readOnlyHint` asks; in Auto
 //! the LLM judge decides and only an escalation reaches the client; Full
-//! access asks nothing (probe, `docs/90-evidence/2.4/probe.md`). For a Baaz tool the host
+//! access asks nothing (probe). For a Baaz tool the host
 //! answers by its class × the session's mode
 //! ([`mcp_bridge::classes::answer_call`], which judges `tool_run` and
 //! `tool_search` by the tool they run): an allow or a refusal is decided at
 //! once with no card and no tap; only an ask reaches the person. In
 //! Read-only nothing reaches them: a Baaz tool that reads runs, a plain
 //! command runs in Muse's read-only sandbox (no writes, no network; probed
-//! 3 Dec 2026, F-305), and every other request is refused with words. In Auto the host never overrules Muse's judge:
+//! 3 Dec 2026), and every other request is refused with words. In Auto the host never overrules Muse's judge:
 //! what it escalated, and any act that got this far, is the person's
-//! (docs/90 12.1, A-01).
+//!.
 
 use aui_protocol::PermissionMode;
 use mcp_bridge::classes::{answer_call, baaz_tool_named, entry_for_call, ToolAnswer, ToolClass};
@@ -109,7 +108,7 @@ mod tests {
         host_decision(&request(tool, args), mode).map(|decided| decided.choice_id)
     }
 
-    /// F-235: Muse's "this session" and "always" free a tool whatever it is
+    /// Muse's "this session" and "always" free a tool whatever it is
     /// called with, so the card of one of Baaz's that acts offers neither.
     #[test]
     fn a_card_for_a_baaz_tool_that_acts_offers_no_standing_yes() {
@@ -168,7 +167,7 @@ mod tests {
         assert_eq!((decided.approval_id.as_str(), decided.session_id.as_str(), decided.requirement_id.source_index), ("a-1", "s-1", 0));
     }
 
-    /// F-305: a Muse reviewer opens the app, reads the diff and reports, and
+    /// A Muse reviewer opens the app, reads the diff and reports, and
     /// nothing it asks for reaches the person.
     #[test]
     fn read_only_reads_reports_and_runs_only_inside_its_sandbox() {

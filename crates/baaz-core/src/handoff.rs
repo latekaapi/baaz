@@ -97,7 +97,7 @@ pub struct ContextPack {
 /// what acknowledges the handoff), so the middle line says out loud that
 /// this message is Baaz's, not the person's: a Codex destination asked
 /// "what did I ask you before?" answered "You asked me to acknowledge the
-/// handoff context…" (live 2026-10-17) — the pack's own instruction read
+/// handoff context…" — the pack's own instruction read
 /// as the person's last ask. The person's asks are the quoted ones.
 pub fn pack_header(from: ProviderId) -> String {
     format!(

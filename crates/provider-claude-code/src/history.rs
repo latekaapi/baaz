@@ -46,7 +46,7 @@ pub fn resolve_cwd(cwd: &Path) -> std::io::Result<PathBuf> {
 /// `/private/tmp/ccprobe/work` → `-private-tmp-ccprobe-work`. It once
 /// replaced only `/`, so a session in a folder with a space or a dot
 /// (`Application Support`, `.claude/worktrees`) named a slug the CLI never
-/// writes (docs/85 10.1).
+/// writes.
 pub fn slug_for_cwd(resolved: &Path) -> String {
     crate::home::project_slug(resolved)
 }
@@ -113,8 +113,7 @@ pub fn transcript_cwd(transcript: &Path) -> Option<String> {
 pub const TRANSCRIPT_CWD_LINES: usize = 200;
 
 /// The uuid `--resume-session-at` cuts at for "Branch from here" through
-/// the assistant turn `turn_id` (docs/85 16.3, probed live 26 Nov 2026,
-/// claude 2.1.276): the turn starts at the first `assistant` row whose
+/// the assistant turn `turn_id`. The turn starts at the first `assistant` row whose
 /// `message.id` is the turn id (the fold keys a turn by its first
 /// message), and the cut is the last row carrying a `uuid` before the next
 /// prompt the person typed — so the turn's tool results and closing rows
@@ -140,9 +139,9 @@ pub fn cut_uuid_for_turn(transcript: &str, turn_id: &str) -> Option<String> {
     cut
 }
 
-/// docs/90 10.5 (F-061): whether a branch cut at `cut` can start. The CLI
+/// docs/90 10.5: whether a branch cut at `cut` can start. The CLI
 /// resumes only what follows the session's last `compact_boundary` (probed
-/// live 2 Dec 2026, docs/90-evidence/10.5: a cut before it ends the first
+/// live 2 Dec 2026, a cut before it ends the first
 /// turn `error_during_execution` and writes no branch), so a cut row before
 /// the last boundary cannot. A transcript with no boundary forks anywhere;
 /// a cut the transcript does not hold is not before anything.
@@ -212,8 +211,7 @@ pub fn stored_transcripts(config_dir: &Path) -> std::collections::HashMap<String
     out.into_iter().map(|(id, (_, path))| (id, path)).collect()
 }
 
-/// Where a native `/goal` stands, from the CLI's own session file (docs/90
-/// 3.5, probed in `docs/90-evidence/3.5`): the CLI writes every goal check
+/// Read the native `/goal` status from the session file. The CLI writes each goal check
 /// as an `attachment` of type `goal_status`, and nothing about it reaches
 /// stream-json.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,7 +264,7 @@ impl ClaudeCodeAdapter {
         // The session's own folder's slug directory first, then the exact
         // `<id>.jsonl` under any other: a fork's file is written beside its
         // source's and a landed session's stays where it began, while the
-        // app holds each in another folder (docs/90 F-326). The id is a
+        // app holds each in another folder. The id is a
         // UUID, and none or several matches still refuse, so this never
         // serves a neighbor's.
         let config = self.config_dir_for(session_id);
@@ -400,7 +398,7 @@ impl ClaudeCodeAdapter {
 #[cfg(test)]
 pub(crate) mod tests {
     /// docs/90 3.5: the goal records as the probe captured them
-    /// (`docs/90-evidence/3.5/session-goal-records.ndjson`, trimmed).
+    /// (trimmed).
     #[test]
     fn a_native_goal_is_read_from_its_goal_status_records() {
         let file = [
@@ -583,7 +581,7 @@ pub(crate) mod tests {
         assert!(stored_transcripts(&dir.join("absent")).is_empty());
     }
 
-    /// docs/85 16.3: the cut for a turn is its last row with a uuid
+    /// the cut for a turn is its last row with a uuid
     /// before the next typed prompt (the live source of the 26 Nov probe,
     /// scrubbed); the last turn runs to the end; a tool result does not
     /// end a turn; an unknown turn has no cut.

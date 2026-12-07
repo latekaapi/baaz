@@ -39,8 +39,7 @@ pub struct ContextReading {
 
 impl ContextReading {
     /// A reading from a provider that reports the numbers but grades
-    /// nothing (Claude Code's `modelUsage`, Codex's `tokenUsage`; docs/82
-    /// 5.5): Warning from nine tenths of the window, never Blocked — only
+    /// nothing (Claude Code's `modelUsage`, Codex's `tokenUsage`): Warning from nine tenths of the window, never Blocked — only
     /// a provider that refuses a full context says when it will.
     pub fn measured(used_tokens: u64, window_tokens: Option<u64>) -> Self {
         let window_tokens = window_tokens.filter(|window| *window > 0);
@@ -228,13 +227,13 @@ pub const BACKFILL_ABORTED_PREFIX: &str = "Backfill did not finish: ";
 /// cancellation (a shutdown, a superseded turn) carries its own sentence.
 pub const STOPPED_TEXT: &str = "Stopped";
 
-/// docs/90 11.9 (F-146): the free text of the answer a question card settles
+/// docs/90 11.9: the free text of the answer a question card settles
 /// with when its turn ended under it — the person pressed Stop, the agent's
 /// process went — so nobody can answer it any more. An answer with neither a
 /// pick nor text is the person's own Skip.
 pub const QUESTION_STOPPED_TEXT: &str = "Not answered \u{2014} stopped";
 
-/// docs/90 7.10 (F-048): the row a turn that was running when Baaz quit
+/// docs/90 7.10: the row a turn that was running when Baaz quit
 /// ends on — kept with what had streamed — and the row a reopened history
 /// gets when it ends on an ask nothing answered.
 pub const QUIT_TEXT: &str = "Interrupted \u{2014} Baaz quit";
@@ -249,7 +248,7 @@ pub struct ProviderSkill {
     pub description: Option<String>,
 }
 
-/// The one row a compaction shows, on every provider (docs/85 10.4):
+/// The one row a compaction shows, on every provider:
 /// "Context compacted · 29k → 1.9k" — the context before and, when the
 /// provider says it, after.
 pub fn compaction_text(before: u64, after: Option<u64>) -> String {

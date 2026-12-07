@@ -26,7 +26,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The most `.on_click(` sites under `crates/baaz/src` that may lack an
-/// accessible name. Measured after docs/82 task 2.2 moved Settings, the
+/// accessible name. Measured after task 2.2 moved Settings, the
 /// sheets and the Browse chrome onto aui primitives. It may only ever be
 /// reduced.
 const CEILING: usize = 4;

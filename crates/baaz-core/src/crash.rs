@@ -1,4 +1,4 @@
-//! Crash reports you can reach (docs/82 9.5). Nothing here ever leaves the
+//! Crash reports you can reach. Nothing here ever leaves the
 //! Mac: there is no network reporting of any kind.
 //!
 //! * A Rust panic writes `<state>/crashes/panic-<ms>.txt` from the panic
@@ -102,7 +102,7 @@ fn report_bundle_id(path: &Path) -> Option<String> {
     value.get("bundleID")?.as_str().map(str::to_owned)
 }
 
-/// The launch's crash check (docs/90 9.2, F-001): copy a system report
+/// The launch's crash check: copy a system report
 /// only when this state has launched before ([`LAST_LAUNCH`]), and only one
 /// newer than that launch and at most [`MAX_AGE_DAYS`] old
 /// ([`collect_system_reports`]); then stamp this launch. With no marker —
@@ -265,7 +265,7 @@ mod tests {
         path
     }
 
-    /// docs/90 9.2 (F-001): an empty state — a fresh install, a wiped
+    /// docs/90 9.2: an empty state — a fresh install, a wiped
     /// state — never reports a crash from before it existed: the first
     /// launch copies nothing and only stamps itself, and nothing is unseen.
     #[test]

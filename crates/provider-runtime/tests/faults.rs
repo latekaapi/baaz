@@ -1,4 +1,4 @@
-//! Fault injection on the process layer (docs/82 5.1): a killed child,
+//! Fault injection on the process layer: a killed child,
 //! garbage on stdout, a child that never reads its stdin, a request that is
 //! never answered, and a stubborn process group — each against a real
 //! stand-in child (`tests/support/stand-in.sh`), never a real CLI.

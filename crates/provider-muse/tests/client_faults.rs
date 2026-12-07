@@ -1,12 +1,12 @@
-//! Fault injection on the `muse serve` transport (docs/82 5.1), against
+//! Fault injection on the `muse serve` transport, against
 //! stand-in children written here — never a real `muse`.
 //!
 //! - A child SIGKILLed under a request: the request fails at once (not at
 //!   its 180 s deadline), the client says the child closed, and a request
-//!   made after fails at once (docs/81 B PM-9).
+//!   made after fails at once.
 //! - A child whose escaped grandchild keeps the pipes open: hanging up
 //!   returns promptly — the reader and stderr threads are detached, never
-//!   joined (docs/81 B PM-5).
+//!   joined.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

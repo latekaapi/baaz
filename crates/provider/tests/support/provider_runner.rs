@@ -72,8 +72,7 @@ impl Lane<'_> {
             }
             ProviderEvent::ApprovalRequested { session_id, approval_id, headline, options } => {
                 turn.asked.push(headline);
-                // The answer is picked from the tap's own options (docs/82
-                // 5.5); the configured ids only stand in for a tap that
+                // The answer is picked from the tap's own options; the configured ids only stand in for a tap that
                 // offers neither.
                 let (answer, fallback) = if std::mem::take(deny_next) {
                     (provider::ApprovalAnswer::Deny, self.choices.deny)

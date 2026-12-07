@@ -184,7 +184,7 @@ impl BrowserView {
                         .h(relative(PEEK_H))
                         .rounded(px(scale::R_XL))
                         // It floats over the scrim: a `line-strong` edge and
-                        // the one float shadow (docs/83 §2.3).
+                        // the one float shadow.
                         .border_1()
                         .border_color(p.line_strong)
                         .shadow(p.floating_shadow())
@@ -211,7 +211,7 @@ impl BrowserView {
                                 .rounded(px(scale::R_LG))
                                 // A float over the scrim in the theme's own
                                 // colours: `overlay`, its `line-strong` edge
-                                // and the float shadow (docs/83 §7).
+                                // and the float shadow.
                                 .bg(p.overlay)
                                 .border_1()
                                 .border_color(p.line_strong)

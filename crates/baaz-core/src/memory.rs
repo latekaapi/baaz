@@ -1,10 +1,10 @@
-//! Memory notes every provider shares (docs/85 12.3, D-Q7).
+//! Memory notes every provider shares.
 //!
 //! **Where.** A project's notes live in the folder Claude Code's auto
-//! memory uses for that repo (docs/85 10.1): `~/.claude/projects/<main
+//! memory uses for that repo: `~/.claude/projects/<main
 //! repo slug>/memory` for the owner's own run, and
 //! `<state dir>/claude-memory/<slug>` whenever the state dir is redirected,
-//! the run is a capture or the build is a test build (rule 25: then nothing
+//! the run is a capture or the build is a test build (then nothing
 //! is written into the owner's `~/.claude`). That folder is the canonical memory for every
 //! provider. Personal notes — about the person, across projects — live in
 //! Baaz's own folder, `<state dir>/memory`.
@@ -13,7 +13,7 @@
 //! (`name`, `description`, `metadata.type`) and a body, and a `MEMORY.md`
 //! index of one line per note (`- [Title](file.md) — description`).
 //! [`save`] and [`edit`] change one note at a time and keep the index in
-//! step; Baaz never edits `AGENTS.md` or `CLAUDE.md` (rule 21).
+//! step; Baaz never edits `AGENTS.md` or `CLAUDE.md`.
 //!
 //! **The index in the prompt.** Claude loads `MEMORY.md` itself. Codex,
 //! Muse and ACP get it as a notice after a session's first message, and
@@ -71,7 +71,7 @@ pub fn project_dir(workspace: &Path) -> PathBuf {
     #[cfg(any(test, feature = "test-support"))]
     check_read_thread();
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    // Rule 25: a redirected state dir, a capture or a test build never
+    // A redirected state dir, a capture or a test build never
     // writes the owner's `~/.claude`. A test build pins one folder for the
     // process: tests that point BAAZ_STATE_DIR elsewhere while they run must
     // not move another test's notes between its save and its edit.
@@ -141,8 +141,7 @@ fn index_line(note: &Note, file: &str) -> String {
     format!("- [{}]({file}) — {}", note.title.replace(['\n', '[', ']'], " "), note.description.replace('\n', " "))
 }
 
-/// The append-only record of memory changes beside the notes (docs/85
-/// 12.5, from the LLM wiki): one entry per save, change or removal, with
+/// The append-only record of memory changes beside the notes (from the LLM wiki): one entry per save, change or removal, with
 /// the old text of a note that changed or went.
 pub const LOG: &str = "log.md";
 
@@ -224,7 +223,7 @@ pub fn edit(dir: &Path, name: &str, change: &Change) -> Result<String, String> {
     Ok(note.title)
 }
 
-/// docs/90 6.11 (F-142): one note's whole text by `name` — its index
+/// docs/90 6.11: one note's whole text by `name` — its index
 /// title (any case), its file name or a title's slug — as `(title, file,
 /// text)`: what `memory_read` answers, so no agent reads the folder itself.
 pub fn read_note(dir: &Path, name: &str) -> Result<(String, String, String), String> {
@@ -318,7 +317,7 @@ pub fn index_for_prompt(dir: &Path) -> Option<String> {
     if lines.is_empty() {
         return None;
     }
-    // docs/90 6.11 (F-142): named by Baaz's own tool, never by the folder's
+    // docs/90 6.11: named by Baaz's own tool, never by the folder's
     // path — an agent told the path read the folder under the person's
     // home itself.
     let mut out = String::from("Project memory notes (read one with memory_read, by its title):\n");
@@ -332,7 +331,7 @@ pub fn index_for_prompt(dir: &Path) -> Option<String> {
     Some(out)
 }
 
-/// docs/90 6.5 (F-075): whether `path` is a note in a project's shared
+/// docs/90 6.5: whether `path` is a note in a project's shared
 /// memory folder, by its shape alone (no disk read, so a transcript can ask
 /// on every draw): a `.md` file other than the index or the log, directly
 /// in `<…>/.claude/projects/<slug>/memory` (the owner's folder) or
@@ -366,7 +365,7 @@ fn note_title(dir: &Path, file: &str, text: &str) -> String {
     named.unwrap_or_else(|| file.strip_suffix(".md").unwrap_or(file).to_owned())
 }
 
-/// docs/90 6.5 (F-075): a Claude `Write` or `Edit` the PostToolUse hook saw
+/// docs/90 6.5: a Claude `Write` or `Edit` the PostToolUse hook saw
 /// (its stdin, `hook_input`), in the session's memory folder `dir` (its
 /// `autoMemoryDirectory`): a note written there gets the log entry
 /// [`save`] would have written and, when Claude has not indexed it yet,
@@ -424,7 +423,7 @@ fn record_note(dir: &Path, file: &str, action: &str) -> Option<String> {
     Some(title)
 }
 
-/// docs/90 6.11 (F-142): what the notes in a memory folder look like now —
+/// docs/90 6.11: what the notes in a memory folder look like now —
 /// each note file (not the index or the log) with its modified time and
 /// length — so a change by any tool (a shell's `sed`, `cat >`, `rm`) is
 /// seen by comparing before and after.
@@ -493,7 +492,7 @@ pub fn changed_notes(before: &Manifest, after: &Manifest) -> Vec<(String, &'stat
     out
 }
 
-/// docs/90 6.11 (F-142): record what [`changed_notes`] found, except the
+/// docs/90 6.11: record what [`changed_notes`] found, except the
 /// files in `logged` (a Write or Edit Baaz's hook already logged): each a
 /// log entry and index line as [`record_native_write`] gives. The changes
 /// recorded, `(file, action, title)`.
@@ -532,9 +531,9 @@ fn dedupe_index(dir: &Path) -> Result<(), String> {
 
 /// docs/90 6.5: what a session last saw of the project's index, so an open
 /// session on a provider that does not load `MEMORY.md` itself is told
-/// when it changed (rule 17: a notice after its next message). The mark is
+/// when it changed (a notice after its next message). The mark is
 /// a hash of the index text, one small file per session under
-/// `<state>/memory-marks`; rule 10: cleared when the session leaves the
+/// `<state>/memory-marks`; cleared when the session leaves the
 /// list ([`forget_marks`]), copied to a fork ([`copy_mark`]).
 pub const MARKS: &str = "memory-marks";
 
@@ -587,7 +586,7 @@ pub fn copy_mark(state_dir: &Path, from: &str, to: &str) {
     }
 }
 
-/// The notice for `session`'s next message (docs/85 12.3, docs/90 6.5):
+/// The notice for `session`'s next message:
 /// the index when it changed since the session's mark (or there is none:
 /// a first message, or a session from before marks), and the mark moved to
 /// it. `None` when the project has no notes or nothing changed.
@@ -669,7 +668,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 6.11 (F-142): a change in the folder by any tool — a new
+    /// docs/90 6.11: a change in the folder by any tool — a new
     /// note, an edit, a removal — is told by comparing before and after,
     /// recorded with its log entry and index line (a removal drops the line),
     /// and a file the hook already logged is left to it.
@@ -708,7 +707,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 6.11 (F-142): memory_read's lookup — by the index's title in
+    /// docs/90 6.11: memory_read's lookup — by the index's title in
     /// any case, the file name or the slug; the index and the log are no
     /// notes; an unknown name lists the notes there are. The prompt's index
     /// names the tool, never the folder's path.
@@ -746,7 +745,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 6.5 (F-075): Claude's own Write of a note in the session's
+    /// docs/90 6.5: Claude's own Write of a note in the session's
     /// memory folder (the PostToolUse hook's stdin) gets memory_save's log
     /// entry and index line; an Edit logs a change; Claude's own index line
     /// afterwards replaces Baaz's rather than doubling it; anything else is

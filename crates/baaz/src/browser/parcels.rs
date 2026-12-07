@@ -1,7 +1,6 @@
-//! What leaves a page or the right pane for a session's composer (docs/82
-//! 8.2): a page's screenshot, its notes (Annotate's Send), a browser chat's
+//! What leaves a page or the right pane for a session's composer: a page's screenshot, its notes (Annotate's Send), a browser chat's
 //! hand-off, a quote from the pane, a terminal block's Ask, a page or its
-//! selection (docs/82 8.3).
+//! selection.
 //!
 //! No path writes into a composer the person cannot see. Where the active
 //! session's composer is on screen — Sessions, a session open, no full page
@@ -36,7 +35,7 @@ pub(crate) enum Parcel {
     Quote { text: String, lang: String, lines: usize, location: Option<crate::session::QuoteLocation>, note: Option<String> },
     /// A terminal block's Ask: its command and output, quoted in the draft.
     TerminalOutput { command: String, output: String },
-    /// A page sent to a session (docs/82 8.3): its title and address, and
+    /// A page sent to a session: its title and address, and
     /// the selected text when the selection was sent.
     Page { title: String, url: String, selection: Option<String> },
 }
@@ -143,7 +142,7 @@ impl Harness {
         let Some(view) = self.active.clone().filter(|_| self.composer_on_screen(cx)) else {
             return self.open_attach_picker(parcel, cx);
         };
-        // A maximised pane hides the composer (F-298). Pinned notes are sent
+        // A maximised pane hides the composer. Pinned notes are sent
         // once, when the person is done with the page: the chat comes back.
         // A quote or a screenshot may be one of several: the pane stays, and
         // a toast says where it went.
@@ -277,7 +276,7 @@ impl Harness {
                 });
                 // The batch now lives in the composer: the panel empties,
                 // as the spec's "the batch becomes the annotation turn"
-                // means (owner 2026-10-21: the list stayed after Send).
+                // means (the list stayed after Send).
                 // Annotate stays on.
                 if let Some(page) = page.and_then(|page| page.upgrade()) {
                     page.update(cx, |state, cx| state.clear_annotations(cx));

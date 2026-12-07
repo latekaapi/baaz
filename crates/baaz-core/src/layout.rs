@@ -9,7 +9,7 @@
 //! unparseable file is the defaults, which lose a preference and never
 //! a session.
 //!
-//! The model only (docs/82 4.11): the live copy as a gpui global, the
+//! The model only: the live copy as a gpui global, the
 //! library's theme/density/text-size tokens and the drag math, which clamps
 //! into the library's shell range, are the app's `layout` module.
 
@@ -27,10 +27,10 @@ pub enum GroupBy {
     Project,
 }
 
-/// Settings › Appearance › Theme (docs/83 §7, task 2.9): follow macOS, or
+/// Settings › Appearance › Theme: follow macOS, or
 /// keep Baaz light or dark. Dark when nothing is stored — Baaz has always
 /// opened dark, and a deterministic capture reads the default, so a capture
-/// never depends on the machine's appearance (docs/83 §9).
+/// never depends on the machine's appearance.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemePref {
@@ -70,7 +70,7 @@ impl ThemePref {
 
 }
 
-/// Settings › Appearance › Density (task 2.10, docs/83 §2.4–2.5):
+/// Settings › Appearance › Density (task 2.10, –2.5):
 /// Comfortable is the design's type and 32 px rows; Compact is the type
 /// and 28 px rows Baaz drew before 2.10. Comfortable when nothing is stored.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,9 +155,9 @@ pub enum RightKind {
     /// The workspace file tree.
     Files,
     /// The project's terminal tabs, when the terminal sits in the pane
-    /// ([`TerminalPlace::Pane`], docs/82 8.1).
+    /// ([`TerminalPlace::Pane`]).
     Terminal,
-    /// What the session's agent started in Baaz's terminal (docs/82 6.5).
+    /// What the session's agent started in Baaz's terminal.
     Tasks,
 }
 
@@ -176,7 +176,7 @@ impl RightKind {
     pub const ALL: [RightKind; 5] =
         [RightKind::Changes, RightKind::Files, RightKind::Browser, RightKind::Terminal, RightKind::Tasks];
 
-    /// The kinds a second pane may show below the first (docs/82 8.1), in
+    /// The kinds a second pane may show below the first, in
     /// the views menu's order. The Page is top-only: its native view is
     /// placed where the strip puts it, and only the strip slides.
     pub const BELOW: [RightKind; 4] = [RightKind::Changes, RightKind::Files, RightKind::Terminal, RightKind::Tasks];
@@ -224,7 +224,7 @@ impl RightKind {
     }
 }
 
-/// Where the terminal sits (docs/82 8.1): docked under the composer in the
+/// Where the terminal sits: docked under the composer in the
 /// centre column, or in the right pane as its Terminal view. One terminal
 /// either way — the same tabs and the same ptys; only the place it draws
 /// changes. Bottom when nothing is stored, so every `layout.json` written
@@ -252,7 +252,7 @@ impl TerminalPlace {
     }
 }
 
-/// The lower pane's divider (docs/82 8.1): the top pane's share of the
+/// The lower pane's divider: the top pane's share of the
 /// pane's height, held to [`SPLIT_MIN`]..=[`SPLIT_MAX`].
 pub const SPLIT_DEFAULT: f32 = 0.5;
 /// The smallest share the top pane keeps.
@@ -333,7 +333,7 @@ pub struct SessionsPane {
     /// Which kind it showed, if it was ever opened.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::store::lenient")]
     pub kind: Option<RightKind>,
-    /// The lower pane's kind, if one stood open (docs/82 8.1).
+    /// The lower pane's kind, if one stood open.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::store::lenient")]
     pub lower: Option<RightKind>,
     /// The divider's share, if it was ever dragged.
@@ -440,7 +440,7 @@ pub struct Layout {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<f32>,
     /// The explicit grouping choice. `None` is "undecided": the window reads
-    /// Project (docs/83 §4) and persists the choice the first time the
+    /// Project and persists the choice the first time the
     /// person toggles it.
     #[serde(rename = "groupBy", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::store::lenient")]
     pub group_by: Option<GroupBy>,
@@ -478,14 +478,14 @@ pub struct Layout {
     /// Settings › Appearance › Text size: see [`TextSizePref`].
     #[serde(rename = "textSize", default, deserialize_with = "crate::store::lenient")]
     pub text_size: TextSizePref,
-    /// Settings › Appearance › "Show a summary line" (docs/83 §4): every
+    /// Settings › Appearance › "Show a summary line": every
     /// session row takes a second line under its title (52 px) — the status
     /// sentence, else the byline. OFF by default: rows are one line (32).
     /// Replaces the old `compactRows` key (whose default was the two-line
     /// row); that key is no longer read, so every install — the ones that
     /// never touched it included, which were indistinguishable on disk
     /// from a deliberate "comfortable" — starts on the new one-line default
-    /// (docs/83 §9, task 2.5).
+    ///.
     #[serde(rename = "summaryLine", default)]
     pub summary_line: bool,
     /// Settings › Notifications (task 3.5). `None` is the default, so an
@@ -533,7 +533,7 @@ pub struct Layout {
     /// one. `None` is "never resized": the default height.
     #[serde(rename = "terminalHeight", default, skip_serializing_if = "Option::is_none")]
     pub terminal_height: Option<f32>,
-    /// Where the terminal sits (docs/82 8.1): see [`TerminalPlace`]. While
+    /// Where the terminal sits: see [`TerminalPlace`]. While
     /// it is [`TerminalPlace::Pane`], [`Self::terminal_open`] means nothing
     /// and the pane's own state says whether the terminal shows.
     #[serde(rename = "terminalPlace", default, deserialize_with = "crate::store::lenient")]
@@ -552,8 +552,7 @@ pub struct Layout {
     /// the saved pane kind.
     #[serde(rename = "rightKind", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::store::lenient")]
     pub right_kind: Option<RightKind>,
-    /// The kind the lower pane shows, stacked under the first (docs/82
-    /// 8.1); `None` is no lower pane. The open session's value, mirrored
+    /// The kind the lower pane shows, stacked under the first; `None` is no lower pane. The open session's value, mirrored
     /// here like [`Self::right_kind`] and restored per session.
     #[serde(rename = "rightLower", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::store::lenient")]
     pub right_lower: Option<RightKind>,
@@ -566,7 +565,7 @@ pub struct Layout {
     /// stored.
     #[serde(skip)]
     pub right_previous: Option<RightKind>,
-    /// The pane maximised (owner 2026-11-28): it fills everything right of
+    /// The pane maximised: it fills everything right of
     /// the sidebar and the chat column is hidden. Read it through
     /// [`Self::right_fills`]. Never stored: every launch activates a
     /// session, and picking a session restores the chat, so a stored value
@@ -612,39 +611,38 @@ pub struct Layout {
     /// backend at startup and on change.
     #[serde(rename = "downloadDir", default, skip_serializing_if = "Option::is_none")]
     pub download_dir: Option<PathBuf>,
-    /// Whether the Files preview soft-wraps long lines (owner 2026-10-31:
-    /// "some max width and some wrapping"). ON by default, as in an
+    /// Whether the Files preview soft-wraps long lines ("some max width and some wrapping"). ON by default, as in an
     /// editor; the preview's Wrap button and ⌥Z flip it, and the choice
     /// holds for every file and across launches.
     #[serde(rename = "codeWrap", default = "default_true")]
     pub code_wrap: bool,
-    /// Settings › Browser › Assistant (docs/27 §6, R3): the provider and
+    /// Settings › Browser › Assistant: the provider and
     /// model a browser chat starts with. Empty is the default.
     #[serde(rename = "assistant", default, skip_serializing_if = "crate::layout::is_default_assistant")]
     pub assistant: crate::browser_prefs::AssistantPrefs,
-    /// Settings › Browser › Agents (docs/27 §6.2, R3).
+    /// Settings › Browser › Agents.
     #[serde(rename = "agents", default, skip_serializing_if = "crate::layout::is_default_agents")]
     pub agents: crate::browser_prefs::agents::AgentsPrefs,
     /// Settings › Browser › Ad blocking (R4): on/off and the allowed sites.
     #[serde(rename = "adblock", default, skip_serializing_if = "crate::layout::is_default_adblock")]
     pub adblock: crate::browser_prefs::AdblockPrefs,
-    /// Settings › Git & worktrees › Worktrees (docs/82 6.1): what a session's
+    /// Settings › Git & worktrees › Worktrees: what a session's
     /// worktree branch starts with. `None` is
     /// [`crate::worktrees::DEFAULT_BRANCH_PREFIX`]; read it through
     /// [`Layout::worktree_branch_prefix`].
     #[serde(rename = "worktreeBranchPrefix", default, skip_serializing_if = "Option::is_none")]
     pub worktree_branch_prefix: Option<String>,
     /// Settings › Git & worktrees: archive a session when the pull request of its
-    /// branch reads merged (docs/82 7.3). Off by default.
+    /// branch reads merged. Off by default.
     #[serde(rename = "archiveOnMerge", default)]
     pub archive_on_merge: bool,
-    /// Settings › General › "Open files in" (docs/82 7.5): an editor id from
+    /// Settings › General › "Open files in": an editor id from
     /// [`crate::editors::KNOWN_EDITORS`], or `None` / `"default"` for macOS's
     /// own pick. Read it through [`crate::editors::chosen`], which falls back
     /// to the default when the editor is no longer installed.
     #[serde(rename = "openIn", default, skip_serializing_if = "Option::is_none")]
     pub open_in: Option<String>,
-    /// The one-time hints (docs/82 8.7): the four regions named on the
+    /// The one-time hints: the four regions named on the
     /// first composer, and the default-browser offer after the first use of
     /// Browse. Both `NotYet` in an old file, so a person who never met the
     /// first run never sees the regions strip.
@@ -652,7 +650,7 @@ pub struct Layout {
     pub onboarding: Onboarding,
 }
 
-/// Where one one-time hint stands (docs/82 8.7): never asked for, showing
+/// Where one one-time hint stands: never asked for, showing
 /// until it is answered or dismissed, or done for good.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -666,7 +664,7 @@ pub enum Once {
     Done,
 }
 
-/// The one-time hints (docs/82 8.7), kept with the other window
+/// The one-time hints, kept with the other window
 /// preferences in `layout.json`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Onboarding {
@@ -808,7 +806,7 @@ impl Layout {
         }
     }
 
-    // ── the right pane's workspace (docs/82 8.1) ───────────────────────
+    // ── the right pane's workspace ───────────────────────
 
     /// Whether the pane fills the window right of the sidebar (maximised):
     /// asked for, standing open, in Sessions. Settings hides the pane
@@ -1048,14 +1046,8 @@ fn encode(layout: &Layout) -> Option<Vec<u8>> {
 
 /// Read the store. Blocking; call it off the UI thread.
 pub fn read() -> Layout {
-    // A deterministic run ignores the store entirely.
-    //
-    // Captures used to boot from the person's own `layout.json`, so anything
-    // they had dragged leaked into every screenshot: a sidebar nudged to
-    // 249.3 px and a right pane dragged to its maximum both moved every
-    // committed baseline, with no code change between the runs. A baseline
-    // that depends on user state is not a regression detector, it is a
-    // record of one machine's afternoon.
+    // Isolated captures use default layout dimensions so user settings
+    // cannot affect their baselines.
     if crate::runtime::state_isolated() {
         return Layout::default();
     }
@@ -1106,7 +1098,7 @@ mod tests {
         }
     }
 
-    /// The maximised pane (owner 2026-11-28): it fills only while asked
+    /// The maximised pane: it fills only while asked
     /// for, open, in Sessions, and every way out of those ends it.
     #[test]
     fn the_maximised_pane_fills_only_open_in_sessions_and_never_outlives_them() {
@@ -1248,7 +1240,7 @@ mod tests {
         );
     }
 
-    /// docs/82 8.1: the terminal's place reads Bottom from every file
+    /// the terminal's place reads Bottom from every file
     /// written before it, an unknown value reads Bottom without failing the
     /// file, and Pane round-trips.
     #[test]
@@ -1407,7 +1399,7 @@ mod tests {
         assert_eq!(browser_download_dir(&chosen), PathBuf::from("/tmp/baaz-picked"));
     }
 
-    /// docs/82 8.7: a layout without the key never shows a first-run hint
+    /// a layout without the key never shows a first-run hint
     /// (a returning person never met the first run); a stored state reads
     /// back; an unknown value is read as never asked, losing nothing else.
     #[test]

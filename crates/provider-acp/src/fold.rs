@@ -1,5 +1,5 @@
 //! ACP's session updates, folded into the transcript through the shared
-//! builder (docs/82 5.3, 5.7).
+//! builder.
 //!
 //! An ACP agent names no turns: a turn is one `session/prompt`, from the
 //! request to its answer. The adapter mints the turn id when it sends the
@@ -13,8 +13,7 @@
 //! into one block each until something else speaks, a tool call is one card
 //! filed under its `toolCallId` and refaced by every update, the plan is one
 //! todo card per turn rewritten whole by every `plan` update, and a
-//! permission request is an approval card in the one vocabulary (docs/82
-//! 5.5).
+//! permission request is an approval card in the one vocabulary.
 
 use std::collections::HashMap;
 use std::time::Instant;

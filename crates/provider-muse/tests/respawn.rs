@@ -1,4 +1,4 @@
-//! The hub's respawn path (docs/82 5.1): paced, capped, never hung by an
+//! The hub's respawn path: paced, capped, never hung by an
 //! old child's leftovers.
 //!
 //! The stand-in `muse` is the puppet (`tests/fixtures/model_list_puppet.py`)
@@ -6,8 +6,8 @@
 //! — out of reach of the group kill, the way a detached tool would be —
 //! holding the child's stdout and stderr open. Every respawn replaces a
 //! child whose pipes therefore never close: the replacement must not wait
-//! on them (docs/81 B PM-5). Then the backoff: a few respawns, then the hub
-//! gives up and says so (PM-7), and a person's Reconnect starts afresh. No
+//! on them. Then the backoff: a few respawns, then the hub
+//! gives up and says so, and a person's Reconnect starts afresh. No
 //! model is reached; nothing here is a real `muse`.
 
 use std::path::{Path, PathBuf};

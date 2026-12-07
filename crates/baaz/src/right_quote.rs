@@ -1,4 +1,4 @@
-//! Quote lines from the right pane (docs/82 7.1): select lines in an open
+//! Quote lines from the right pane: select lines in an open
 //! Changes diff or a file preview, and the selection bar's **Quote** puts
 //! them in the open session's composer as a code quote carrying the path and
 //! line range — the same quote the transcript's bar makes (docs/43 §0),
@@ -80,10 +80,10 @@ pub(crate) enum MdRun {
     After,
 }
 
-/// A selection in a rendered Markdown preview (docs/90 10.1, F-039). The
+/// A selection in a rendered Markdown preview. The
 /// selection is the pane's, like
 /// its line selection; a saved comment leaves for the session's composer,
-/// which holds it with its other quotes (rule 9: the composer runtime).
+/// which holds it with its other quotes (the composer runtime).
 #[derive(Default)]
 pub(crate) struct MdSelectUi {
     /// The held span: the preview it is over, the run, the span.

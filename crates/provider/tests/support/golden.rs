@@ -1,4 +1,4 @@
-//! Golden transcripts (docs/82 5.3): a fixture folded through an adapter's
+//! Golden transcripts: a fixture folded through an adapter's
 //! fold, recorded as the `Session` the app would hold, so a rewrite of the
 //! fold can be held to byte-identical output.
 //!

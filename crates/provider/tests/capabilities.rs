@@ -186,7 +186,7 @@ fn an_adapter_that_overrides_everything_it_can_still_cannot_answer_ok() {
     }
 }
 
-/// docs/82 0.7: one capability truth. `Unverified` is refused at the gate
+/// one capability truth. `Unverified` is refused at the gate
 /// like `Unavailable` (typed `Unsupported`, never reaching the adapter), so
 /// the app never offers a control that may come back refused.
 #[test]

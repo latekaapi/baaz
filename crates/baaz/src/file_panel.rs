@@ -8,7 +8,7 @@ use std::path::PathBuf;
 /// The panel opens behind everything when Baaz is not the active app, so it
 /// is brought forward first. When the panel goes, AppKit may make none of
 /// Baaz's windows key (Chromium's own windows stand among them): the
-/// composer then looked focused and typing went nowhere (F-204), so
+/// composer then looked focused and typing went nowhere, so
 /// the main window is made key again.
 pub(crate) fn pick_paths(files: bool, directories: bool, multiple: bool, prompt: Option<&'static str>, cx: &mut App) -> Task<Option<Vec<PathBuf>>> {
     cx.activate(true);

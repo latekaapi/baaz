@@ -63,7 +63,7 @@ pub struct TokenCounts {
 /// model request — a turn with tool calls makes several, and sends one
 /// update per request (`fixtures/codex/edit.jsonl`: three for one turn).
 /// A turn's own figure is therefore `total` at its last update minus
-/// `total` before its first ([`TokenCounts::minus`]; docs/81 B F-7).
+/// `total` before its first ([`TokenCounts::minus`]).
 /// There is deliberately **no cost field**: the protocol reports tokens,
 /// never money, and a `cost_usd` reading `0.0` would present absence as a
 /// measurement.
@@ -289,7 +289,7 @@ pub enum Item {
     /// whatever the model sent (an object for `terminal_run`, never
     /// assumed a string); `result` is the tool's `McpToolCallResult`
     /// when the call ran, `error` the refusal or failure when it did
-    /// not. Captured live 2026-09-27 in
+    /// not. Captured in
     /// `fixtures/codex/mcp-terminal.jsonl`.
     McpToolCall {
         /// The wire item id (`exec-…`, shared with nothing else — the
@@ -311,13 +311,13 @@ pub enum Item {
         duration_ms: Option<u64>,
     },
     /// A `contextCompaction`: the one item `thread/compact/start` runs as
-    /// (probed live 25 Nov 2026, docs/85-evidence/10.4). It carries no
+    ///. It carries no
     /// counts: the turn's `thread/tokenUsage/updated` says the size after.
     ContextCompaction {
         /// The wire item id.
         id: String,
     },
-    /// A `webSearch` (docs/90 7.7, F-016): the model searched the web.
+    /// A `webSearch`: the model searched the web.
     WebSearch {
         /// The wire item id.
         id: String,
@@ -393,7 +393,7 @@ pub enum Notification {
         /// Wall-clock time in milliseconds, when reported.
         duration_ms: u64,
         /// What a `failed` turn's `error` says ([`TurnFailure`]): what the
-        /// transcript's error card carries (docs/82 5.5).
+        /// transcript's error card carries.
         failure: Option<TurnFailure>,
     },
     /// `item/started`: an item began (carried; the fold renders nothing —
@@ -1475,8 +1475,7 @@ impl Frame {
     }
 }
 
-/// What a tool's server said, out of the report Codex wraps it in (seen live,
-/// 0.172.0): "tool call error: tool call failed for `baaz/x`", a blank line,
+/// Extract the server's message from the Codex tool error wrapper. "tool call error: tool call failed for `baaz/x`", a blank line,
 /// "Caused by:", "Mcp error: -32603: " and then the server's words.
 fn mcp_said(error: &str) -> &str {
     let Some((_, said)) = error.split_once("Mcp error: ") else { return error };
@@ -1630,7 +1629,7 @@ mod tests {
             }]
         );
         assert!(users[0].text().contains("three words"));
-        // F-200: an image sent by value is named, its bytes left behind.
+        // An image sent by value is named, its bytes left behind.
         let sent = serde_json::json!([
             {"type": "text", "text": "look"},
             {"type": "image", "url": "data:image/png;base64,AA/BB=="},

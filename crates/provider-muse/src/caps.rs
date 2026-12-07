@@ -18,8 +18,7 @@
 //! the item in status `failed` — the sandbox was unavailable, so the command
 //! was never started. A grant without a single clean run is not the hard
 //! evidence a `Native` needs, and 1.3.0 and newer were never probed for
-//! `userShell` at all. `Unverified` is neither attempted nor offered
-//! (docs/82 0.7), so the app hides the `!` escape on Muse until a clean run
+//! `userShell` at all. `Unverified` is neither attempted nor offered, so the app hides the `!` escape on Muse until a clean run
 //! is on record; a connected link that granted it reads `Native`
 //! ([`capabilities_for_link`]).
 //!

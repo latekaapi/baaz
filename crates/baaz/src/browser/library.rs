@@ -1,4 +1,4 @@
-//! Bookmarks and History (docs/82 8.6): a page in Browse, like Settings is
+//! Bookmarks and History: a page in Browse, like Settings is
 //! one — it fills the centre (the native page hides under it), a list on
 //! its left picks the shelf (Bookmarks and its folders, History), and
 //! Escape or ✕ closes it. Reached from the page menu, the Field's

@@ -115,7 +115,7 @@ pub fn open() -> Result<Connection, rusqlite::Error> {
     open_at(&db_path())
 }
 
-/// Two long-lived connections to [`db_path`] (docs/85 10.8): one the
+/// Two long-lived connections to [`db_path`]: one the
 /// palette reads through, one the syncs and file records write through.
 /// Each is opened once and kept — a palette keystroke no longer opens the
 /// file — and opened again only when the state dir moved or the file went.
@@ -151,7 +151,7 @@ pub fn open_at(path: &std::path::Path) -> Result<Connection, rusqlite::Error> {
     crate::transcripts::open_at(path)
 }
 
-/// After a sync (docs/85 10.7): after a big one, merge the FTS segments
+/// After a sync: after a big one, merge the FTS segments
 /// into one (`optimize`); after any, a bounded merge and freed pages back
 /// to the disk (`incremental_vacuum`). Best-effort: a failure leaves the index as it
 /// was, only larger.
@@ -386,7 +386,7 @@ pub fn record_files(connection: &Connection, records: &[FileRecord]) -> Result<(
 pub fn query_sessions(connection: &Connection, query: &str, limit: usize) -> Vec<SessionHit> {
     let Some(matched) = fts_query(query) else { return Vec::new() };
     // Words first (stemmed, prefix), ranked by bm25; then, when the words
-    // left room, parts of names (trigram, docs/85 11.3). The snippet comes
+    // left room, parts of names (trigram). The snippet comes
     // from FTS5 itself around the match.
     let mut hits: Vec<SessionHit> = Vec::new();
     let mut statement = match connection.prepare_cached(
@@ -700,7 +700,7 @@ mod tests {
         }
     }
 
-    /// docs/85 11.3: words are stemmed ("questions" finds "question"), a
+    /// words are stemmed ("questions" finds "question"), a
     /// half-typed name still finds it by prefix, and a part from the middle
     /// of a code name finds it through the trigram table.
     #[test]
@@ -733,7 +733,7 @@ mod tests {
         std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) + side("db-wal")
     }
 
-    /// docs/85 10.7 size budget: 50 syncs of a 24-session list, each
+    ///  size budget: 50 syncs of a 24-session list, each
     /// changing one session's body, leave the store under 1.5x its size
     /// after the first sync. Before 10.7 the file only grew: every changed
     /// row left its old pages and segments behind.

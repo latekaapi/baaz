@@ -1,12 +1,7 @@
-//! What this process runs against, decided once in `main` (docs/82 4.10,
-//! audit A R7).
+//! The process configuration chosen at startup.
 //!
-//! A visual-probe capture used to be ~94 `deterministic()` checks in 36
-//! files, each reading `BAAZ_DETERMINISTIC` on its own and each meaning
-//! something slightly different: freeze the clock, ignore the person's
-//! files, script the provider statuses, keep the browser in memory, draw
-//! at rest. Those are five separate facts about the run, and this module
-//! names them once:
+//! The runtime exposes the state directory, clock, providers, browser
+//! backend and capture mode separately.
 //!
 //! * [`Runtime::state_dir`]: where Baaz's own state lives, and whether it
 //!   is a capture's isolated store — no user file (layout, keymap, tabs,

@@ -13,10 +13,10 @@ use std::path::Path;
 use crate::provider_status::{Auth, Installed, ProviderStatus};
 use crate::providers::ProviderId;
 
-/// The advisory box under an API-key login (owner 2026-10-23: say it,
+/// The advisory box under an API-key login (say it,
 /// don't block). The Claude Code text is the board's; Codex says the same
 /// for its own key. On the provider's own card, so it names the provider —
-/// by its descriptor's label and account, never a literal (rule 14).
+/// by its descriptor's label and account, never a literal.
 pub fn api_key_notice(status: &ProviderStatus) -> Vec<AssistRun> {
     if !crate::details::api_key_login(status) {
         return Vec::new();

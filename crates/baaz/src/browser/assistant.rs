@@ -1,10 +1,10 @@
-//! The browser assistant (docs/27 §6, R3): which provider and model a
+//! The browser assistant: which provider and model a
 //! browser chat runs on, where its sessions live, and how a session's turns
 //! become the agent card's transcript.
 //!
 //! A browser chat is an ordinary Baaz session started in one hidden
 //! workspace ([`BROWSER_CHATS_DIR`] under the state dir), never a project:
-//! its record is hidden from the Sessions sidebar (docs/27 §9.1 Q2), and it
+//! its record is hidden from the Sessions sidebar (Q2), and it
 //! is reached from the line, the card and its task folder.
 
 

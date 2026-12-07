@@ -1,4 +1,4 @@
-//! One ACP agent process on the shared runtime (docs/82 5.1): spawned in
+//! One ACP agent process on the shared runtime: spawned in
 //! its own session and process group, its stdin owned by one writer
 //! thread, its stdout read line by line by a guarded pump, its requests in
 //! flight in a [`RequestMap`] with deadlines.
@@ -147,8 +147,7 @@ impl Default for Shared {
     }
 }
 
-/// The shared state, locked; a panic elsewhere never wedges it (docs/81 B
-/// PM-3).
+/// The shared state, locked; a panic elsewhere never wedges it.
 pub fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
     shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }

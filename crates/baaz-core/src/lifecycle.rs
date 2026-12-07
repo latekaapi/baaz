@@ -1,5 +1,5 @@
 //! The session open/switch/replace state machine and the handoff runs, as
-//! two plain structs the app's `Harness` owns (docs/81 A R3), plus the
+//! two plain structs the app's `Harness` owns, plus the
 //! typed failure an open lands on. Before, these were two dozen loose
 //! `Harness` fields whose invariants lived wherever a caller happened to
 //! poke them (`new_session_in`, `activate`, `close_view`,
@@ -7,7 +7,7 @@
 //! the claim and the replace marker are private and move only through the
 //! methods below, so each transition is one call.
 //!
-//! Pure: no window, no entity (docs/82 4.11 moved it out of the app). The
+//! Pure: no window, no entity (moved it out of the app). The
 //! window work a transition implies (park a view, restore a chip, dialog)
 //! stays with the caller in the app's `app::sessions` modules. A draft
 //! moved between projects rides [`OpenState::pending_draft`] as the app's
@@ -177,18 +177,15 @@ pub struct OpenState<D> {
     switch_claim: Option<(String, u64)>,
     /// The view a provider switch is replacing; `None` outside a switch.
     replacing: Option<Replacing>,
-    /// Whether the next new session starts in its own worktree (docs/82
-    /// 6.1), when something asked: a draft moved into or out of a worktree
+    /// Whether the next new session starts in its own worktree, when something asked: a draft moved into or out of a worktree
     /// sets it for its replacement's start, which takes it, and so does a
-    /// draft moved to another project (that project's default, docs/82
-    /// 6.6). `None` follows the project's default.
+    /// draft moved to another project (that project's default). `None` follows the project's default.
     pub worktree_pick: Option<bool>,
-    /// The project the next new session starts in, when something asked
-    /// (docs/82 6.6): the new-session row's folder picker moves an unsent
+    /// The project the next new session starts in, when something asked: the new-session row's folder picker moves an unsent
     /// draft through a same-provider switch, whose replacement's start
     /// takes it. `None` starts in the current project.
     pub folder_pick: Option<String>,
-    /// docs/90 5.15 (F-132): the "Own worktree" toggle clicked while the
+    /// docs/90 5.15: the "Own worktree" toggle clicked while the
     /// draft keyed here (its provisional id) was still opening, and the
     /// side it asked for. The draft's landing takes it and makes the move
     /// then, instead of the toggle refusing with "still opening".

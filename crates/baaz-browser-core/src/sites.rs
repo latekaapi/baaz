@@ -1,4 +1,4 @@
-//! Per-site settings (docs/82 8.6): what the person answered a site's
+//! Per-site settings: what the person answered a site's
 //! permission asks for good ("Always allow" / "Always block"), and the
 //! site's page zoom. Keyed by origin (`https://example.com:8443`), each
 //! setting one `(origin, key, value)` row in `browser.db`'s

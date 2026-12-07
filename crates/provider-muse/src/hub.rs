@@ -22,12 +22,12 @@
 //! pages fold in order with the live stream, and a dead child is respawned
 //! with every followed session resumed from its cursor — paced by a
 //! [`RespawnBackoff`], so a child that keeps dying reports the connection
-//! down instead of crash-looping (docs/81 B PM-7).
+//! down instead of crash-looping.
 //!
 //! A replaced or hung-up child is shut down through its shared handle
 //! ([`MuseClient::shutdown`] takes `&self`), outside the `link` lock: the
 //! old child is always killed, and its teardown never holds the lock every
-//! command takes (docs/81 B PM-5, PM-12).
+//! command takes.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -105,16 +105,16 @@ struct Core {
     /// muse refused the terminal bridge on a resume once; later resumes go
     /// without it rather than paying the refused round trip.
     refuses_resume_bridge: AtomicBool,
-    /// docs/90 10.5 (F-061): a fork's session MCP config, as `session/fork`
+    /// docs/90 10.5: a fork's session MCP config, as `session/fork`
     /// loaded it — the bridge naming the fork command's id, which the host
     /// aliases to the minted fork id. The fork's lane resumes with exactly
-    /// this, never a config naming the fork (`-32030`). Rule 10: keyed by
+    /// this, never a config naming the fork (`-32030`). keyed by
     /// the fork's session id, for the hub's life (a later reopen of a fork
     /// still loaded must match it too).
     fork_configs: Mutex<HashMap<String, crate::client::schema::SessionConfig>>,
-    /// docs/90 10.8 (F-156): the folder a fork runs in when it is not the
+    /// docs/90 10.8: the folder a fork runs in when it is not the
     /// one `session/fork` copied from its source (a branch's own worktree):
-    /// every turn names it ([`FoldAccess::turn_roots`]). Rule 10: keyed by
+    /// every turn names it ([`FoldAccess::turn_roots`]). keyed by
     /// the fork's session id, for the hub's life; each resume sets it again.
     fork_folders: Mutex<HashMap<String, String>>,
     /// Model id → (profile, provider) from the last catalog, for a model
@@ -290,7 +290,7 @@ impl MuseHub {
                     // A fold that panics ends the connection like a lost
                     // child — every lane hears it — with the poison it left
                     // cleared, so no Muse session freezes on the routed
-                    // lock (docs/81 B PM-3).
+                    // lock.
                     let mut more = true;
                     if let Err(message) = provider::guard::guard_line(|| more = core.forward(event)) {
                         core.recover_from_panic();
@@ -454,12 +454,12 @@ impl MuseHub {
     /// up itself, and that stream's loss is what drives a respawn. The
     /// child is killed through its shared handle even while a command still
     /// holds a clone of it — no `Arc::try_unwrap` that silently does
-    /// nothing (docs/81 B PM-12) — and outside the `link` lock.
+    /// nothing — and outside the `link` lock.
     pub fn shutdown(&self) {
         self.core.shut.store(true, Ordering::SeqCst);
         self.core.generation.fetch_add(1, Ordering::SeqCst);
         // Poison-tolerant: quit must hang the child up even after a reader
-        // panicked holding a lock (docs/81 B PM-3).
+        // panicked holding a lock.
         self.core.recover_from_panic();
         let link = self.core.link.lock().unwrap_or_else(|p| p.into_inner()).take();
         let pending = self.core.pending.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -696,7 +696,7 @@ impl Core {
     /// it folded, hand over what waited for it, then its facts whole.
     fn bind(&self, session_id: &str, tx: &Sender<ProviderEvent>) {
         let mut routed = self.routed.lock().expect("routed mutex");
-        // docs/90 1.3 (F-023, F-046): a lane that takes a session no lane
+        // docs/90 1.3: a lane that takes a session no lane
         // follows starts from an empty fold, so the history page it asks
         // for next folds whole — the fold replaces an item only for a
         // higher revision, and a copy left from an earlier lane made the
@@ -705,7 +705,7 @@ impl Core {
         // What a turn did while no lane followed it (a worker's last words
         // after its lane was let go) is in that page too: handed over as
         // well, it stood a second copy of the turn before its own message
-        // (docs/90 F-353).
+        // (docs/90).
         if !routed.routes.contains_key(session_id) {
             routed.fold.close_session(session_id);
             routed.orphans.retain(|(session, event)| session != session_id || !matches!(event, ProviderEvent::Deltas { .. }));
@@ -816,7 +816,7 @@ impl Core {
                 self.refuses_resume_bridge.store(true, Ordering::Relaxed);
                 client.session_resume(&bare)
             }
-            // docs/90 10.5 (F-061): loaded with another config (a fork made
+            // docs/90 10.5: loaded with another config (a fork made
             // before its bridge could name it): attach bare, like the
             // refusal above, for this session only.
             Err(error) if bridged != bare && error.is_session_config_conflict() => client.session_resume(&bare),
@@ -925,7 +925,7 @@ impl Core {
             }
             Command::ForkSession { request_id, session_id, through_turn, mode, .. } => {
                 let client = self.client()?;
-                // docs/90 10.5 (F-061): the bridge rides the fork itself — a
+                // docs/90 10.5: the bridge rides the fork itself — a
                 // fork loaded bare refuses it on the resume after (-32030).
                 // Muse mints the fork's id, so the bridge names this command's
                 // id and the host aliases it to the fork's on the answer.
@@ -1402,7 +1402,7 @@ mod tests {
         let _ = std::fs::remove_file(&records);
     }
 
-    /// docs/90 1.3 (F-023, F-046): a Muse session whose lane went — a
+    /// docs/90 1.3: a Muse session whose lane went — a
     /// switch away, an archive — and comes back on a new lane folds its
     /// history again in full: the same history items yield the same deltas
     /// the second time, and the session's model is drawn again, where the
@@ -1448,7 +1448,7 @@ mod tests {
         hub.shutdown();
     }
 
-    /// docs/90 F-353: a worker's lane is let go when it reports, while its
+    /// docs/90 a worker's lane is let go when it reports, while its
     /// turn still runs. What the turn did after that is in the history the
     /// next lane pages in, so it is not handed over as well: the chat drew
     /// the whole turn twice, once before the message that began it.
@@ -1497,10 +1497,8 @@ mod tests {
         hub.shutdown();
     }
 
-    /// THE QUIT KILL (docs/81 B PM-12). A command still holds the client
-    /// (a clone of the link's `Arc`) when the hub hangs up: the child is
-    /// killed anyway — `Arc::try_unwrap` used to fail silently here and
-    /// leave it running — and the hub never respawns after.
+    /// Shutdown kills the child even when a command holds a shared
+    /// client handle. The hub stops respawning after shutdown.
     #[test]
     fn shutdown_kills_the_child_while_a_command_still_holds_it() {
         let puppet = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/model_list_puppet.py");

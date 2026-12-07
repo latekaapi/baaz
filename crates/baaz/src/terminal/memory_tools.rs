@@ -1,10 +1,8 @@
-//! The service's answers to the session and memory tools (docs/85
-//! 12.3; docs/90 6.11): `session_search`, `session_read`, `memory_save`, `memory_edit`, `memory_read`, `code_find`.
+//! The service's answers to the session and memory tools: `session_search`, `session_read`, `memory_save`, `memory_edit`, `memory_read`, `code_find`.
 //!
 //! Each runs on a worker thread (baaz.db and the transcript store, which
 //! holds the search tables, are never read on the UI thread) and answers its reply channel
-//! itself. The calling session is the bridge's, never the agent's word
-//! (rule 20): its id and project root come from the service's registry.
+//! itself. The calling session is the bridge's, never the agent's word: its id and project root come from the service's registry.
 
 use mcp_bridge::names;
 use std::path::Path;
@@ -59,7 +57,7 @@ fn search(params: &Value, root: &str, caller: &str, limit: Option<&Path>) -> Res
     let all = limit.is_none() && params.get("scope").and_then(Value::as_str) == Some("all");
     let project = limit.map(Path::to_path_buf).unwrap_or_else(|| baaz_core::providers::main_repo_root(Path::new(root)));
     let in_project = move |folder: &str| baaz_core::providers::main_repo_root(Path::new(folder)) == project;
-    // Each phrasing's words, then the sessions named so (F-386), then the
+    // Each phrasing's words, then the sessions named so, then the
     // digests that mention them (12.4).
     let state = crate::store::support_dir();
     let run = |query: &str| {
@@ -152,7 +150,7 @@ type StoredTurns<'a> = &'a dyn Fn(&str, &str) -> Result<Option<Vec<aui_protocol:
 
 /// `session_read` with its session lookup (`facts`) and store read
 /// (`stored`) passed in. `live` is the read session's open runtime's turns:
-/// they win when they hold more than the store (docs/90 2.4, F-079) — a
+/// they win when they hold more than the store — a
 /// Muse worker's store row is written only at a settled turn Baaz saw, so a
 /// lead reading a reviewer that has not settled (or whose earlier turns
 /// were never recorded) read nothing while its view showed the answer.
@@ -189,7 +187,7 @@ fn within_limit(limit: Option<&Path>, session: &str, current: &str, workspace: O
     Err("a reviewer or helper reads only its lead's project's sessions; that session is in another project".into())
 }
 
-/// docs/85 12.6: one watched index per project (by main repo), made on the
+/// one watched index per project (by main repo), made on the
 /// first `code_find` and kept for the run.
 fn code_find(params: &Value, root: &str) -> Result<Value, String> {
     use std::collections::HashMap;
@@ -227,7 +225,7 @@ fn save(params: &Value, root: &str) -> Result<Value, String> {
     Ok(json!({"saved": note.title, "scope": scope.words(), "path": path.to_string_lossy()}))
 }
 
-/// docs/90 6.11 (F-142): `memory_read` — one note's whole text by its
+/// docs/90 6.11: `memory_read` — one note's whole text by its
 /// title, or with none the notes' titles and descriptions, so no agent is
 /// pointed at the folder under the person's home (D15 keeps it there).
 fn read_note(params: &Value, root: &str) -> Result<Value, String> {
@@ -339,7 +337,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// docs/90 2.4 (F-079): a lead's `session_read` of a Muse worker whose
+    /// docs/90 2.4: a lead's `session_read` of a Muse worker whose
     /// store holds only the settled turn (or nothing yet) reads the worker's
     /// live runtime, which also holds the turn still running; the store wins
     /// when the live view holds no more.

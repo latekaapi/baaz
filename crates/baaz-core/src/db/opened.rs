@@ -1,4 +1,4 @@
-//! The `opened` table (owner 2026-11-28): which session an agent opened
+//! The `opened` table: which session an agent opened
 //! with `session_new`, and the session whose agent opened it — what nests
 //! the new session under its opener in the sidebar, across restarts.
 //!

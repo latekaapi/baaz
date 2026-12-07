@@ -53,7 +53,7 @@ pub struct SessionLaunch {
 /// The `--permission-mode` spelling for each neutral approval mode.
 /// `claude --help` (2.1.276) lists `acceptEdits, auto, bypassPermissions,
 /// manual, dontAsk, plan`; `manual` is the asking mode the CLI reports
-/// back as `default` (probed live 2026-10-16).
+/// back as `default`.
 pub fn claude_permission_mode(mode: PermissionMode) -> &'static str {
     match mode {
         PermissionMode::AllowAll => "bypassPermissions",
@@ -344,7 +344,7 @@ pub fn read_only_settings_cleared() -> serde_json::Value {
 /// Add `--permission-mode <mode>` to a built launch, replacing any the
 /// launch already carried; `None` leaves the launch as built (the CLI's
 /// own default). `bypassPermissions` needs no extra flag at launch — a
-/// child spawned in it starts there (probed live 2026-10-16) — but only
+/// child spawned in it starts there  — but only
 /// such a child may switch INTO it later over the control channel; any
 /// other refuses "the session was not launched with
 /// --dangerously-skip-permissions", which is why a mid-session pick of
@@ -398,8 +398,7 @@ fn put_settings(launch: &mut SessionLaunch, layer: serde_json::Map<String, serde
 
 /// Merge `extra` into the launch's one `--settings` layer (the CLI reads a
 /// single `--settings`, so every key Baaz sets at launch rides the same
-/// JSON object): the session-wide keys — `autoMemoryDirectory` (docs/85
-/// 10.1) — beside the Read-only layer when there is one, merged by
+/// JSON object): the session-wide keys — `autoMemoryDirectory` — beside the Read-only layer when there is one, merged by
 /// [`merge_settings`] (a scalar in `extra` wins; objects such as `hooks`
 /// and `permissions` merge; arrays such as `permissions.deny` join).
 pub fn with_settings(mut launch: SessionLaunch, extra: serde_json::Map<String, serde_json::Value>) -> SessionLaunch {
@@ -434,11 +433,11 @@ pub fn merge_settings(layer: &mut serde_json::Map<String, serde_json::Value>, ex
     }
 }
 
-/// docs/90 6.2 (F-090, research Gap 11): Claude Code's own cross-session
+/// docs/90 6.2 (research Gap 11): Claude Code's own cross-session
 /// inbox refuses, so a Claude session in Baaz is reached only through Baaz's
 /// `session_send` — drawn as the "Message from <session>" row — never by a
 /// peer's `SendMessage`, which arrives as an `isSynthetic` line that starts a
-/// turn and draws nothing. Probed on claude 2.1.276 (docs/90-evidence/6.2):
+/// turn and draws nothing. Probed on claude 2.1.276:
 /// the key is honoured from the `--settings` layer (`flagSettings`), and a
 /// peer's message is refused with a notice to its sender. `SendMessage`
 /// itself stays: subagents and teammates use it.
@@ -449,11 +448,10 @@ pub fn inbound_refuse_settings() -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// The `SessionStart` hook that puts Baaz's PATH order back after the
-/// owner's own hooks (docs/90 4.9, F-064): it appends
+/// owner's own hooks: it appends
 /// `export PATH='<path>':"$PATH"` to `$CLAUDE_ENV_FILE`, so the Bash tool
 /// sees `path` (the same login order every provider child gets) first and
-/// keeps whatever a hook added after it. Probed on claude 2.1.276
-/// (docs/90-evidence/4.9): each `SessionStart` hook gets its own env file,
+/// keeps whatever a hook added after it. Probed on claude 2.1.276: each `SessionStart` hook gets its own env file,
 /// numbered user settings first and the `--settings` layer after, and they
 /// are sourced in that order — so this one is the last writer, and the
 /// user's hook that put Homebrew before nvm still runs.
@@ -477,7 +475,7 @@ pub fn shell_env_settings<'a>(path: &std::ffi::OsStr, names: impl Iterator<Item 
 }
 
 /// The CLI commands that install a plugin or add an MCP server into a
-/// CLI's own config (docs/90 1.0, F-052, F-088): Claude Code's and
+/// CLI's own config: Claude Code's and
 /// Codex's, bare or by path, as `Bash(…)` globs — one bare and one `*/`
 /// glob per entry of the one list every provider and Baaz's terminal tools
 /// refuse ([`provider::shell_guard::OWNER_CONFIG_PREFIXES`], docs/90 4.10):
@@ -501,9 +499,8 @@ pub fn owner_config_commands() -> Vec<String> {
     commands
 }
 
-/// The settings layer that refuses [`owner_config_commands`] (docs/90 1.0,
-/// rule 32), probed on claude 2.1.276 (`docs/90-evidence/1.0/`) under
-/// `--dangerously-skip-permissions` too: a `permissions.deny` rule per
+/// Refuse [`owner_config_commands`] even under
+/// `--dangerously-skip-permissions` with a `permissions.deny` rule per
 /// command, which refuses it inside a `&&` chain and by absolute path as
 /// well. The reason the agent reads comes from Baaz's `PreToolUse` hook
 /// ([`crate::hook::before_command_settings`]).
@@ -514,7 +511,7 @@ pub fn owner_config_guard_settings() -> serde_json::Map<String, serde_json::Valu
     settings
 }
 
-/// Set the launch's `--append-system-prompt` to `note` (docs/85 10.5):
+/// Set the launch's `--append-system-prompt` to `note`:
 /// Baaz's note, added after the vendor's prompt — never `--system-prompt`,
 /// which would replace it. One flag, whatever the launch carried.
 pub fn with_appended_note(mut launch: SessionLaunch, note: &str) -> SessionLaunch {
@@ -528,20 +525,20 @@ pub fn with_appended_note(mut launch: SessionLaunch, note: &str) -> SessionLaunc
     launch
 }
 
-/// Where the inline Bash output stops (docs/85 10.6): the CLI's own default
+/// Where the inline Bash output stops: the CLI's own default
 /// is ~30k characters, the setting takes 4,000–128,000; longer output is
 /// saved to a file with a preview, which the agent reads on demand.
 pub const BASH_OUTPUT_MAX_CHARS: u64 = 12_000;
 
 /// The settings every child carries to spend fewer tokens on tool output
-/// (docs/85 10.6). Rides the launch's one `--settings` layer.
+///. Rides the launch's one `--settings` layer.
 pub fn token_settings() -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
     map.insert("bashOutputMaxChars".into(), serde_json::Value::from(BASH_OUTPUT_MAX_CHARS));
     map
 }
 
-/// Built-in tools Baaz leaves out (docs/85 10.6): `NotebookEdit`, whose
+/// Built-in tools Baaz leaves out: `NotebookEdit`, whose
 /// definition costs tokens every turn and which Baaz's sessions never need.
 /// WebFetch and WebSearch stay until the bench (17.2) decides, except in a
 /// browser chat ([`BROWSER_CHAT_DISALLOWED_TOOLS`]).
@@ -549,8 +546,7 @@ pub const DISALLOWED_TOOLS: &[&str] = &["NotebookEdit"];
 
 /// What a browser chat also goes without: fetching and searching out of the
 /// person's sight. Its pages are Baaz's tabs, which the person watches and
-/// which ask nothing to read. Asking in the prompt was not enough (owner
-/// 2026-11-29: a Haiku chat fetched five addresses, and each asked to be
+/// which ask nothing to read. Asking in the prompt was not enough (a Haiku chat fetched five addresses, and each asked to be
 /// allowed).
 pub const BROWSER_CHAT_DISALLOWED_TOOLS: &[&str] = &["WebFetch", "WebSearch"];
 
@@ -570,7 +566,7 @@ pub fn with_token_flags(mut launch: SessionLaunch) -> SessionLaunch {
     launch
 }
 
-/// Add `dir` with `--add-dir` (docs/85 16.2: the repo's `.agents/skills`
+/// Add `dir` with `--add-dir` (the repo's `.agents/skills`
 /// links). The flag is variadic, so it is pushed before
 /// [`with_token_flags`] puts `--disallowedTools` after it: nothing that is
 /// not a path can follow it. One `--add-dir` per launch, whatever the
@@ -588,14 +584,11 @@ pub fn with_add_dir(mut launch: SessionLaunch, dir: &std::path::Path) -> Session
 /// that bills by API key (a subscription's main conversation has it already).
 pub const PROMPT_CACHE_TTL_ENV: &str = "CLAUDE_CODE_PROMPT_CACHE_TTL";
 
-/// The first CLI version that reads AGENTS.md through its built-in plugin
-/// (docs/85 10.2).
+/// The first CLI version that reads AGENTS.md through its built-in plugin.
 pub const AGENTS_MD_VERSION: &str = "2.1.277";
 
-/// The first claude with its own idle compaction (`idleCompaction`,
-/// "compacts long conversations idle on the 1 h cache", reported for
-/// 2.1.290; absent from the probed 2.1.276 — docs/85 12.1). From here Baaz
-/// turns it on and runs no timer of its own for Claude.
+/// Starting with this Claude Code version, Baaz enables the CLI's
+/// `idleCompaction` and leaves the idle timer to the provider.
 pub const IDLE_COMPACTION_VERSION: &str = "2.1.290";
 
 /// Whether claude `version` compacts idle sessions itself
@@ -605,7 +598,7 @@ pub fn compacts_idle_itself(version: Option<&str>) -> bool {
 }
 
 /// The line that compacts: `/compact`, with the focus after it when one is
-/// given (docs/85 12.1: what the summary must keep).
+/// given (what the summary must keep).
 pub fn compact_text(focus: Option<&str>) -> String {
     match focus.map(str::trim).filter(|focus| !focus.is_empty()) {
         Some(focus) => format!("/compact {}", focus.replace(['\n', '\r'], " ")),
@@ -630,7 +623,7 @@ pub fn agents_md_settings() -> serde_json::Map<String, serde_json::Value> {
 }
 
 /// A repo's AGENTS.md as a section of Baaz's note, for a CLI that does
-/// not read it itself (docs/85 10.2). Cut at 32 KB.
+/// not read it itself. Cut at 32 KB.
 pub fn agents_md_section(text: &str) -> String {
     const LIMIT: usize = 32 * 1024;
     let mut text = text.trim().to_owned();
@@ -706,7 +699,7 @@ fn with_model(mut argv: Vec<String>, model: Option<&str>) -> Vec<String> {
 /// mid-session it changes live over the control channel
 /// (`apply_flag_settings{effortLevel}`, and `null` for Default — see the
 /// adapter's `SubmitInput` arm), with no relaunch. Only a level the child
-/// was launched with clears by relaunching (docs/85 10.3).
+/// was launched with clears by relaunching.
 pub const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 fn with_effort(mut argv: Vec<String>, effort: Option<&str>) -> Vec<String> {
@@ -837,7 +830,7 @@ pub fn argv_for_fork(
 /// Cut a fork at the transcript row `uuid` (`--resume-session-at`, a
 /// hidden print-mode flag; probed live 26 Nov 2026): the branch holds the
 /// conversation through that row and nothing after it, and the source's
-/// transcript is untouched (docs/85 16.3).
+/// transcript is untouched.
 pub fn with_resume_at(mut launch: SessionLaunch, uuid: &str) -> SessionLaunch {
     launch.argv.push("--resume-session-at".into());
     launch.argv.push(uuid.to_owned());
@@ -850,7 +843,7 @@ pub fn with_resume_at(mut launch: SessionLaunch, uuid: &str) -> SessionLaunch {
 /// writes nothing until the first turn, so a session relaunched before it
 /// (a mode pick out of a launched Read-only, an effort clear) has no
 /// transcript, and `--resume` exits at once with "No conversation found
-/// with session ID" (2.1.276, reproduced live 2026-10-17). Any other
+/// with session ID" (2.1.276, reproduced). Any other
 /// launch is returned as built.
 pub fn as_fresh_open(mut launch: SessionLaunch, cwd: Option<&str>) -> SessionLaunch {
     let Some(at) = launch.argv.iter().position(|arg| arg == "--resume") else { return launch };
@@ -864,7 +857,7 @@ pub fn as_fresh_open(mut launch: SessionLaunch, cwd: Option<&str>) -> SessionLau
     launch
 }
 
-/// docs/90 10.5 (F-061): a `--resume <branch>` relaunch of a branch that
+/// docs/90 10.5: a `--resume <branch>` relaunch of a branch that
 /// has saved nothing yet, as the fork it still is — `--resume <source>
 /// --fork-session --session-id <branch>`, cut at `cut` — keeping every other
 /// flag the relaunch carries (a new effort, model or mode). Opened fresh
@@ -907,12 +900,12 @@ pub fn user_input_line(text: &str) -> String {
 }
 
 /// One user turn carrying text plus image parts, as NDJSON for the
-/// child's stdin. Probed live 2026-09-26 (`fixtures/claude-code/image.jsonl`):
+/// child's stdin. Probed (`fixtures/claude-code/image.jsonl`):
 /// an `image` content part with a base64 `source` is accepted and echoed
 /// back by `--replay-user-messages` with its media type and length.
 ///
 /// `uuid`, when given, rides the line's top-level `uuid`: the CLI's echo
-/// repeats it (probed live 2026-10-16, claude 2.1.276), which is how the
+/// repeats it (probed, claude 2.1.276), which is how the
 /// fold pairs each line with the turn that answers it.
 pub fn user_content_line(text: &str, images: &[ImageInput], uuid: Option<&str>) -> String {
     let mut content = vec![serde_json::json!({"type": "text", "text": text})];
@@ -972,7 +965,7 @@ pub struct ImageInput {
 #[cfg(test)]
 mod tests {
 
-    /// docs/85 12.1: claude ≥ 2.1.290 compacts idle sessions itself and
+    /// claude ≥ 2.1.290 compacts idle sessions itself and
     /// gets `idleCompaction`; 2.1.276 (installed) does not; unknown is no.
     #[test]
     fn idle_compaction_is_claudes_own_from_2_1_290() {
@@ -1283,7 +1276,7 @@ mod tests {
                 assert_eq!(launch.argv.get(at + 1).map(String::as_str), Some(wire));
                 assert_eq!(launch.permission_mode, Some(mode));
                 // No extra allow flag: a Full access launch starts there
-                // on `--permission-mode` alone (probed live 2026-10-16).
+                // on `--permission-mode` alone.
                 assert!(!launch.argv.iter().any(|arg| arg.contains("dangerously")), "{:?}", launch.argv);
             }
             // What the CLI reports back folds to the same mode.
@@ -1432,7 +1425,7 @@ mod tests {
     #[test]
     fn reported_spellings_fold_to_the_closest_mode() {
         // The CLI reports the asking mode as `default` even when launched
-        // with `manual` (probed live 2026-10-16).
+        // with `manual`.
         assert_eq!(permission_mode_from_claude("default"), Some(PermissionMode::PromptUnmatched));
         assert_eq!(permission_mode_from_claude("acceptEdits"), Some(PermissionMode::OnRequest));
         // Plan asks rather than refuses, and matches allow rules first: it
@@ -1511,7 +1504,7 @@ mod tests {
     }
 
     /// A browser chat launches without WebFetch and WebSearch; any other
-    /// session keeps them (owner 2026-11-29).
+    /// session keeps them.
     #[test]
     fn a_browser_chat_goes_without_fetch_and_search() {
         let tools = |cwd: Option<&str>| {
@@ -1528,7 +1521,7 @@ mod tests {
         assert_eq!(tools(None), "NotebookEdit");
     }
 
-    /// docs/85 16.2: one `--add-dir`, and a flag after it (it is variadic).
+    /// one `--add-dir`, and a flag after it (it is variadic).
     #[test]
     fn the_repo_skills_folder_rides_on_one_add_dir_with_a_flag_after_it() {
         let launch = argv_for_resume("sess-9", None, None, None);

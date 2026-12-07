@@ -1,5 +1,4 @@
-//! A download that ends in a session's Page is reported (docs/90 8.9,
-//! F-057). The hand repro on 92030a47 (docs/90-evidence/s7/live-log.md)
+//! A download that ends in a session's Page is reported. The hand repro on 92030a47
 //! showed the file lands — a `Content-Disposition` response and a script's
 //! blob `<a download>` alike, in a Browse tab and in a session's Page — but
 //! nobody is told: the agent read the web app's own "Download started." and
@@ -15,7 +14,7 @@
 //! The agent's half waits here, by session id, until one of the two takes it,
 //! and so does what a branch or a moved session is told of its folder
 //! ([`crate::branches::branch_folder_note`]).
-//! Rule 10: holder `NOTES`; takers `take` (the tool reply in
+//! holder `NOTES`; takers `take` (the tool reply in
 //! `terminal::service`, the provider submit in `session::commands`),
 //! `forget` (the session left the list, `Harness::forget_sessions`) and
 //! `rekey` (a provisional id became the real one, `Harness::rekey_session`).

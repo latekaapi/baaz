@@ -4,7 +4,7 @@
 //! Every adapter reads its child's output the same way: lines through
 //! [`LineReader`] (so garbage never ends the stream early), each line's
 //! step through [`guard_line`] (so a panic in a fold ends the session as a
-//! lost connection instead of killing the thread silently, docs/81 B PM-3),
+//! lost connection instead of killing the thread silently),
 //! and exactly one call to `end` when the stream is over.
 
 use std::io::Read;

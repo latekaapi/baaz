@@ -62,7 +62,7 @@ impl SessionRuntime {
     }
 
     /// `agents-md-suggest` (probe): the one-line suggestion to add a
-    /// well-used memory note to AGENTS.md (docs/85 12.5), for a note
+    /// well-used memory note to AGENTS.md, for a note
     /// "GB postcode rule"; nothing is written unless it is pressed.
     pub(crate) fn step_agents_md_suggest(&mut self, cx: &mut Context<Self>) -> StepResult {
         let repo = std::path::PathBuf::from(self.workspace_path());
@@ -71,7 +71,7 @@ impl SessionRuntime {
     }
 
     /// `memory-rows` (probe): a settled turn whose agent found two past
-    /// sessions, saved a note and removed one (docs/85 12.3), loaded into
+    /// sessions, saved a note and removed one, loaded into
     /// this session as its history — the rows those three outcomes draw.
     pub(crate) fn step_memory_rows(&mut self, cx: &mut Context<Self>) -> StepResult {
         use aui_protocol::{Block, ToolBody, ToolKind, ToolStatus, Turn, TurnMeta};
@@ -173,8 +173,7 @@ impl SessionRuntime {
         Ok(())
     }
 
-    /// `send-held:<text>`: a send the billing rule must hold (docs/85
-    /// 11.6). `Err` when it left, or was held for anything else.
+    /// `send-held:<text>`: a send the billing rule must hold. `Err` when it left, or was held for anything else.
     pub(crate) fn step_send_held(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
         if rest.trim().is_empty() {
             return Err("no text to send".into());
@@ -355,10 +354,10 @@ impl SessionRuntime {
         lane.map_or(Ok(()), Err)
     }
 
-    /// `reply-has:<words>` (docs/90 10.5, rule 37): `Err` unless the newest
+    /// `reply-has:<words>`: `Err` unless the newest
     /// answer in this session quotes `<words>` — after a branch, ask it to
     /// repeat the fork-point turn and this fails on a fork whose history is
-    /// drawn but was never loaded (F-061).
+    /// drawn but was never loaded.
     pub(crate) fn step_reply_has(&self, rest: &str) -> StepResult {
         let want = rest.trim();
         if want.is_empty() {

@@ -6,7 +6,7 @@
 //! group, so the tools and servers it starts (a Bash tool, an MCP server)
 //! are in that group too. [`ChildProcess::terminate`] signals the whole
 //! group — SIGTERM, then SIGKILL after a bound — and only then reaps the
-//! leader (docs/81 B PM-2).
+//! leader.
 //!
 //! **The pid is never reaped before the group is signalled.** Until the
 //! leader is reaped its pid cannot be reused, and a group id is the leader's

@@ -1,6 +1,6 @@
 //! # baaz-browser-core
 //!
-//! The browser's engine with no window (docs/81 D Q4, docs/82 4.11): the
+//! The browser's engine with no window: the
 //! tab and Space model, history and `browser.db`, bookmarks, the Chrome
 //! import, favicons, ad blocking's lists and engine, the clone sweep, and
 //! the agent page tools with their approval policy. Nothing here names gpui

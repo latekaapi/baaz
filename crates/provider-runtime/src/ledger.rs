@@ -2,7 +2,7 @@
 //!
 //! A Baaz that dies without hanging up (SIGKILL, a crash, the quit budget
 //! running out) leaves its children running — a Full-access turn going on
-//! unsupervised (docs/81 B PM-2). Each [`ChildProcess`](crate::ChildProcess)
+//! unsupervised. Each [`ChildProcess`](crate::ChildProcess)
 //! is recorded in `<state>/run/children.json` while it lives, with the
 //! identity of the Baaz that owns it; the next launch [`sweep`]s the file.
 //!

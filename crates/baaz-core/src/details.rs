@@ -165,7 +165,7 @@ pub fn collect(id: ProviderId, status: &ProviderStatus) -> String {
 
 /// Whether the login in force is an API key (Claude Code's
 /// `authMethod: "api_key"`, Codex's `account.type == "apiKey"`): every turn
-/// bills that key, which the status line says (owner 2026-10-23: say it,
+/// bills that key, which the status line says (say it,
 /// don't block).
 pub fn api_key_login(status: &ProviderStatus) -> bool {
     matches!(&status.auth, Auth::SignedIn { method: Some(method), .. }

@@ -1,4 +1,4 @@
-//! The `task` and `task_outbox` tables (docs/85 14.1): orchestration's
+//! The `task` and `task_outbox` tables: orchestration's
 //! durable record ([`crate::tasks`]).
 //!
 //! A task row keeps the columns the app looks rows up by (lead, worker,

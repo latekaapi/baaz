@@ -4,7 +4,7 @@
 //! `~/.agents/skills/<name>` — the folder Codex reads itself, Claude Code
 //! sees through Baaz's links and the others get pasted
 //! ([`crate::skill_catalog`]). It is the one place Baaz writes outside its
-//! own state for a skill, and only for a ticked one (plan rule 32).
+//! own state for a skill, and only for a ticked one.
 //!
 //! Nothing a pack holds is run. The clone is shallow, without submodules,
 //! hooks, filters' prompts or credentials asked on a terminal; a pack's
@@ -658,7 +658,7 @@ mod tests {
         assert!(!tmp.0.join("ran").exists());
     }
 
-    /// docs/90 12.5 (A-10): a symbolic link in a skill is never copied, in a
+    /// docs/90 12.5: a symbolic link in a skill is never copied, in a
     /// folder too (git's copy never makes one), and a linked `SKILL.md` is
     /// no skill.
     #[test]

@@ -223,7 +223,7 @@ fn a_granted_person_tab_is_reachable_and_read_only_refuses_acting(cx: &mut gpui:
     assert!(gone.contains("no tab 7"), "{gone}");
 }
 
-/// docs/90 2.8 (F-054): a worker with no page of its own reads its
+/// docs/90 2.8: a worker with no page of its own reads its
 /// lead's current page and tabs; acting there is refused; once it has
 /// its own page it reads that; another session's page stays out of
 /// reach, and a worker let go reads nothing.
@@ -244,7 +244,7 @@ fn a_worker_reads_its_leads_page_and_never_acts_on_it(cx: &mut gpui::TestAppCont
     }
     let stranger = err_text(&bcall(cx, &fx, "stranger", "browser_read", json!({})));
     assert!(stranger.contains("no browser for this session yet"), "only its own lead's: {stranger}");
-    // F-392: the page it opens is its own, never its lead's.
+    // The page it opens is its own, never its lead's.
     let refused = err_text(&bcall(cx, &fx, "worker", "browser_navigate", json!({"tab": 4, "url": "https://own.example/"})));
     assert!(refused.contains("your lead's"), "{refused}");
     let own = cx.new(|cx| WebviewState::new(Box::new(scripted_page("https://own.example/")), cx));
@@ -323,7 +323,7 @@ fn browser_ask_dispatch_hands_the_page_to_the_person(cx: &mut gpui::TestAppConte
     assert_eq!(result(&breceive(cx, &fx, &mut reader, id))["done"], false);
 }
 
-/// F-202: reading a page leaves the person's Annotate mode alone; asking
+/// Reading a page leaves the person's Annotate mode alone; asking
 /// them to sign in, or acting there, ends it, or every click is a pin.
 #[gpui::test]
 fn an_agent_that_needs_the_page_ends_annotate(cx: &mut gpui::TestAppContext) {
@@ -336,7 +336,7 @@ fn an_agent_that_needs_the_page_ends_annotate(cx: &mut gpui::TestAppContext) {
     assert!(!cx.read(|cx| page.read(cx).annotating()), "the person can click the page");
 }
 
-/// docs/90 6.11 (F-143): a `browser_ask` whose turn ended leaves the
+/// docs/90 6.11: a `browser_ask` whose turn ended leaves the
 /// line — the hand-over bar does not outlive the turn — and its tool
 /// answers `done: false`; another session's ask is untouched.
 #[gpui::test]

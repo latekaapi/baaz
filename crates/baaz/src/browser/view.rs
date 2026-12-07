@@ -51,7 +51,7 @@ pub(crate) enum BrowserEvent {
     SplitFocus(TabId),
     /// The centre page just took the keyboard (a click into it moves no
     /// gpui focus): a sidebar name field still up ends, as a press outside
-    /// it would (owner 2026-11-28).
+    /// it would.
     PageTookKeyboard,
     /// The centre page's rect, or the pane's shown page's, moved: the
     /// windows floating over the page (the corner, the driving bar, the
@@ -100,7 +100,7 @@ pub(crate) struct BrowserView {
     /// The Bookmarks and History page ([`super::library`]): made with the
     /// window (its search field needs one, `Harness::new`), then kept.
     pub(crate) library: Option<gpui::Entity<super::library::LibraryPage>>,
-    /// The site each live page's zoom was last set for (docs/82 8.6): a
+    /// The site each live page's zoom was last set for: a
     /// page that reaches another site takes that site's kept zoom (or
     /// 100 %) once, on arrival.
     pub(crate) zoomed_for: HashMap<TabId, String>,
@@ -139,7 +139,7 @@ pub(crate) struct BrowserView {
     pub recorder: history::Recorder,
     /// Page-word reads in flight: request id → (tab, url, title).
     pub text_reads: HashMap<u64, (TabId, String, String)>,
-    /// Selection reads in flight (docs/82 8.3), by request id: the tab
+    /// Selection reads in flight, by request id: the tab
     /// whose page was asked for its selected text.
     pub(crate) selection_reads: HashMap<u64, TabId>,
     /// Each live page's selected text, as its last answer gave it: what
@@ -166,7 +166,7 @@ pub(crate) struct BrowserView {
     pub split_dragging: bool,
     /// Whether the Split partner held the keyboard last frame.
     pub partner_held: bool,
-    /// Done closes tabs (docs/27 §4.3): sessions this run saw working, and
+    /// Done closes tabs: sessions this run saw working, and
     /// when each task folder went done.
     pub(crate) task_seen_working: std::collections::HashSet<String>,
     pub(crate) task_done_at: std::collections::HashMap<String, u64>,
@@ -243,8 +243,7 @@ pub(crate) struct BrowserView {
     /// debounced): held while [`Self::browse_find`] is `Some`, dropped
     /// with it. Never persists.
     pub(crate) browse_find_sub: Option<gpui::Subscription>,
-    /// Content picked for a session whose view has not landed (docs/82
-    /// 8.2, [`super::parcels`]): a screenshot, a page's notes, a hand-off.
+    /// Content picked for a session whose view has not landed ([`super::parcels`]): a screenshot, a page's notes, a hand-off.
     /// `activate` writes each into its own session's composer — never sent,
     /// never on the wrong session. Keyed by session id; a new session's
     /// parcel is untargeted while its open is in flight (never taken by an
@@ -418,9 +417,9 @@ impl BrowserView {
 }
 
 impl BrowserView {
-    /// The page's loading line (owner 2026-10-11; canvas BrowseFixes): 2 px,
+    /// The page's loading line (canvas BrowseFixes): 2 px,
     /// the foreground filling a border-12 % track in proportion to the
-    /// engine's progress. Flat (docs/83 §3): the line runs the page column's
+    /// engine's progress. Flat: the line runs the page column's
     /// top edge, end to end (the page has no corners), inside the page's
     /// rect — it is cut through the page as a hole while it shows
     /// ([`Self::cut_holes`]), since the native page covers anything gpui

@@ -1,5 +1,4 @@
-//! The card a failed turn leaves in its transcript (docs/82 5.5, docs/81 F
-//! D5): one shape for every fold, so a Claude Code or Codex turn that failed
+//! The card a failed turn leaves in its transcript: one shape for every fold, so a Claude Code or Codex turn that failed
 //! — a rate limit included — reads the way a Muse one always has: an error
 //! card with Retry, not only a "Failed" row in the sidebar.
 

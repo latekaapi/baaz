@@ -78,15 +78,15 @@ impl FormDialog {
 
 /// The overflow row that hands a worktree's changes to the project root.
 const MOVE_BACK_LABEL: &str = "Move back to project folder";
-/// The overflow row that undoes the newest undoable turn (docs/82 6.4).
+/// The overflow row that undoes the newest undoable turn.
 const UNDO_LAST_LABEL: &str = "Undo last turn";
-/// The header menu's Run rows (docs/82 7.4).
+/// The header menu's Run rows.
 const RUN_LABEL: &str = "Run";
 const SHOW_RUN_LABEL: &str = "Show run";
 const STOP_RUN_LABEL: &str = "Stop run";
 
 /// What only the open session has, after the session menu's own rows in
-/// the header's ⋯ (docs/82 8.9: the header's ⋯ IS the session's one menu),
+/// the header's ⋯ (the header's ⋯ IS the session's one menu),
 /// in row order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HostRow {
@@ -100,12 +100,12 @@ enum HostRow {
 
 /// The header ⋯'s own rows after the session menu's: Run — or Show run and
 /// Stop run while it runs — only where the session's folder declares `run`
-/// (`run`; docs/82 7.4), Undo last turn only while a finished turn can be
-/// undone (`undo_last`; docs/82 6.4), Move back only for a worktree session
-/// whose provider can resume it in the project folder (`move_back`;
-/// docs/82 6.2), and "Open project in …" (`open_project`, the row's words)
+/// (`run`), Undo last turn only while a finished turn can be
+/// undone (`undo_last`), Move back only for a worktree session
+/// whose provider can resume it in the project folder (`move_back`),
+/// and "Open project in …" (`open_project`, the row's words)
 /// only while Settings › General › "Open files in" names an installed
-/// editor (docs/82 7.5). Rename, Pin, Fork, Continue in…, Move to project,
+/// editor. Rename, Pin, Fork, Continue in…, Move to project,
 /// Reveal folder, Archive and Delete… are the session menu's
 /// ([`Harness::row_menu_offers`]), drawn by the same builder as the row's.
 fn host_rows(run: Option<crate::project_run::RunOffer>, undo_last: bool, move_back: bool, open_project: Option<String>) -> (Vec<SharedString>, Vec<HostRow>) {
@@ -232,7 +232,7 @@ impl DialogView {
                 .key_context(aui::keys::MENU_CONTEXT)
                 .track_focus(&self.focus)
                 .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(gpui::DismissEvent)))
-                // ⏎ presses the only button there is (F-261). A dialog that
+                // ⏎ presses the only button there is. A dialog that
                 // would do something waits for its own button, and an error
                 // that came up while the person typed is not closed unread.
                 .on_action(cx.listener(|this, _: &Confirm, _, cx| {
@@ -344,7 +344,7 @@ impl Harness {
     /// one replaces the one up). Escape pops the newest entry, so a menu
     /// opened over it closes first.
     pub(crate) fn set_dialog(&mut self, cx: &mut Context<Self>, dialog: Dialog) {
-        // The row under the pointer is under the dialog now (F-097).
+        // The row under the pointer is under the dialog now.
         self.sidebar_pane.update(cx, |pane, cx| pane.close_row_detail(cx));
         let view = cx.new(|cx| DialogView::new(dialog.clone(), cx));
         // Its buttons run on the main window (a dialog Browse hosts in the
@@ -358,7 +358,7 @@ impl Harness {
         let entry = crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::Dialog(dialog))
             .on_close(|layer, this: &mut Harness, cx| {
                 this.handoff_state.confirm = None;
-                // docs/85 13.3: an agent waiting on an undo confirm hears no.
+                // an agent waiting on an undo confirm hears no.
                 if let crate::overlay_stack::Layer::Dialog(dialog) = layer {
                     if dialog.action == DialogAction::UndoChanges {
                         this.decline_undo_dialog(dialog.archive_target.as_deref(), cx);
@@ -372,7 +372,7 @@ impl Harness {
         self.push_overlay_view(entry, &view, cx);
         // A modal takes the keyboard: left in the composer, what the person
         // typed went to a field they could not reach and Return sent it
-        // (F-261). In Browse the panel that hosts it takes it itself.
+        //. In Browse the panel that hosts it takes it itself.
         if !self.modal_overlay_wanted(cx) {
             self.run_on_main(cx, |this, window, cx| {
                 if let Some(focus) = this.dialog_focus(cx) {
@@ -399,7 +399,7 @@ impl Harness {
         Self::quit_dialog(&[], Some((command, others))).expect("a running command asks")
     }
 
-    /// The quit confirmation for everything still working (docs/82 0.14):
+    /// The quit confirmation for everything still working:
     /// the sessions with a turn running, by name and count, and the
     /// terminal's running command. `None` when nothing is running. Pure.
     pub(crate) fn quit_dialog(working: &[String], command: Option<(&str, usize)>) -> Option<Dialog> {
@@ -610,7 +610,7 @@ impl Harness {
         match kind {
             PaletteKind::Search => {
                 if let Some(session_id) = id.strip_prefix("s:") {
-                    // docs/90 8.5 (F-045): the hit, not the session's tail.
+                    // Open the session at the matched text.
                     let query = self.search_palette(cx).read(cx).hit_words(session_id, cx);
                     self.open_session_at(session_id, &query, window, cx);
                 } else if let Some(rest) = id.strip_prefix("f:") {
@@ -634,7 +634,7 @@ impl Harness {
                 self.with_session(cx, |view, vc| view.runtime().clone().update(vc, |rt, cx| rt.fork(Some(id.to_string()), cx)));
             }
             PaletteKind::Commands => {
-                // docs/90 8.5 (F-045): ⌘K's session rows and its last row,
+                // docs/90 8.5: ⌘K's session rows and its last row,
                 // "Search sessions for '<query>'".
                 if let Some(session_id) = id.strip_prefix("s:") {
                     self.resume(session_id.to_owned(), window, cx);
@@ -763,7 +763,7 @@ impl Harness {
         });
     }
 
-    /// The header's ⋯: the session's one menu (docs/82 8.9) — the same
+    /// The header's ⋯: the session's one menu — the same
     /// builder, offers and order as its sidebar row's ⋯ and right-click
     /// ([`aui::screens::sidebar::session_menu_on`], [`Self::row_menu_offers`]
     /// on the row the open session is listed under), followed by the rows
@@ -873,12 +873,11 @@ impl Harness {
         }
     }
 
-    /// The right pane's view menu (docs/83 §6), anchored under the tab
+    /// The right pane's view menu, anchored under the tab
     /// row's `＋`: Changes, Files, Page, Terminal, Tasks — the shown one
     /// checked — open the pane on that view, as their tabs and the centre
     /// header's toggles do (Terminal moves the terminal into the pane). In
-    /// Sessions a second block stacks a view below the top one (docs/82
-    /// 8.1): "Changes below", "Files below", "Terminal below", "Tasks
+    /// Sessions a second block stacks a view below the top one: "Changes below", "Files below", "Terminal below", "Tasks
     /// below" — not the Page, which is top-only, and not the view on top —
     /// checked while it shows, and picking the checked one closes the
     /// lower pane. Browse keeps one body, so no second block.
@@ -1061,13 +1060,13 @@ impl Harness {
             self.trash_transcript(target, cx);
             return;
         }
-        // Delete (docs/82 8.5): the session id rode the dialog; only this
+        // Delete: the session id rode the dialog; only this
         // button deletes.
         if action == DialogAction::DeleteSession {
             self.confirm_delete_dialog(target, window, cx);
             return;
         }
-        // Undo (docs/82 6.4): the session and the ask rode the dialog.
+        // Undo: the session and the ask rode the dialog.
         if action == DialogAction::UndoChanges {
             self.confirm_undo_dialog(target, cx);
             return;
@@ -1080,13 +1079,13 @@ impl Harness {
             }
             return;
         }
-        // A new worktree's setup (F-163): its folder and command rode it.
+        // A new worktree's setup: its folder and command rode it.
         if action == DialogAction::SetupWorktree {
             self.close_dialog(cx);
             self.confirm_worktree_setup(target.as_deref(), cx);
             return;
         }
-        // An agent's push (docs/85 13.4): the ask's number rode the dialog.
+        // An agent's push: the ask's number rode the dialog.
         if action == DialogAction::AgentPush {
             self.close_dialog(cx);
             self.confirm_agent_push(target.as_deref(), cx);
@@ -1177,7 +1176,7 @@ impl Harness {
         Ok(())
     }
 
-    /// The one-time notice after Baaz quit unexpectedly (docs/82 9.5): off
+    /// The one-time notice after Baaz quit unexpectedly: off
     /// the UI thread, macOS's own report of a native crash is copied in, and
     /// the newest report the person has not been told of raises a dialog
     /// whose primary shows it in Finder. Told once (`crash::mark_seen`);
@@ -1213,7 +1212,7 @@ impl Harness {
         });
     }
 
-    /// Transcript retention (docs/85 11.4), once per launch off the UI
+    /// Transcript retention, once per launch off the UI
     /// thread: a session archived and untouched for more than six months
     /// gives up its stored turns when its provider can still reopen it.
     pub(crate) fn prune_old_transcripts(&mut self, cx: &mut Context<Self>) {
@@ -1255,7 +1254,7 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
-    /// `crash-fixture` / `crash-fixture:notice`: capture aid (docs/82 9.5).
+    /// `crash-fixture` / `crash-fixture:notice`: capture aid.
     /// Writes a fixed crash report into this run's state dir (dated 1 Nov
     /// 2026, 09:30, so the Data row reads the same in every shot); `notice`
     /// also raises the one-time notice through the production path. Free.
@@ -1278,8 +1277,7 @@ impl Harness {
         }
     }
 
-    /// Baaz → About Baaz. Names the web engine the bundle carries (docs/82
-    /// 9.4): Baaz refuses nothing over its age, it only says which it is.
+    /// Baaz → About Baaz. Names the web engine the bundle carries: Baaz refuses nothing over its age, it only says which it is.
     pub(crate) fn show_about(&mut self, cx: &mut Context<Self>) {
         self.set_dialog(
             cx,
@@ -1336,8 +1334,7 @@ impl Harness {
     /// The newest toast as the stack's chip, with `+n` while more wait. The
     /// same [`ToastData`](aui::feedback::ToastData) as ever: toasts wait for
     /// a press, never a clock. Two actions exist: Open, which takes the
-    /// person to the session a screenshot, notes or a hand-off went to
-    /// (docs/82 8.2), and Undo — one hidden row, one "Clear empty" batch,
+    /// person to the session a screenshot, notes or a hand-off went to, and Undo — one hidden row, one "Clear empty" batch,
     /// one archived session, one import, or one undone turn or reverted
     /// file — whichever the newest toast was for.
     fn render_toast_pill(&self, hosted: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1435,7 +1432,7 @@ mod tests {
         }
     }
 
-    /// The header ⋯'s own rows after the session menu's (docs/82 8.9):
+    /// The header ⋯'s own rows after the session menu's:
     /// only what the open session has — Run (or Show run and Stop run),
     /// Undo last turn, Move back, Open project in … — each only where it is
     /// offered, in that order, one action each. Rename, Fork, Archive and
@@ -1451,7 +1448,7 @@ mod tests {
         assert_eq!(labels(&rows), ["Run", "Undo last turn", "Move back to project folder", "Open project in Zed"]);
         assert_eq!(actions, [HostRow::Run, HostRow::UndoLastTurn, HostRow::MoveBack, HostRow::OpenProject]);
         // While it runs, Show run and Stop run instead — never a second Run
-        // (docs/82 7.4).
+        //.
         let (rows, actions) = super::host_rows(Some(RunOffer::Running), false, false, None);
         assert_eq!(labels(&rows), ["Show run", "Stop run"]);
         assert_eq!(actions, [HostRow::ShowRun, HostRow::StopRun]);
@@ -1462,7 +1459,7 @@ mod tests {
         }
     }
 
-    /// docs/82 8.9: one session menu. The header's ⋯ draws the library's
+    /// one session menu. The header's ⋯ draws the library's
     /// session menu over the row's own offers — never its own copy of the
     /// rows (the duplicated Rename / Fork / Archive building is gone).
     #[test]
@@ -1679,7 +1676,7 @@ mod tests {
         assert_eq!(selected(vc), Some(2));
         vc.simulate_keystrokes("up");
         assert_eq!(selected(vc), Some(1), "up did not move back");
-        // ⎋ closes it (owner 2026-10-15: the approval's ⎋ handler swallowed
+        // ⎋ closes it (the approval's ⎋ handler swallowed
         // the key and the menu stayed open).
         vc.simulate_keystrokes("escape");
         assert_eq!(selected(vc), None, "escape closes the menu");
@@ -1882,7 +1879,7 @@ mod tests {
     /// Gate 4: ⌘K with a query that matches nothing drew an empty
     /// "Commands" heading. The heading goes (the library drops a section
     /// with nothing in it). Since docs/90 8.5 a query never leaves ⌘K empty:
-    /// its last row offers "Search sessions for ‘<query>’" (F-045: ⌘K said
+    /// its last row offers "Search sessions for ‘<query>’" (⌘K said
     /// "Nothing matches" for words a session held), so that row is all
     /// there is, and no "Nothing matches" line is drawn.
     #[gpui::test]
@@ -2137,7 +2134,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/90 11.6 (F-038, F-099): the folder panel's answer closes the Add
+    /// docs/90 11.6: the folder panel's answer closes the Add
     /// project palette it was opened from, and the new project's group stands
     /// open beside every other project. A click on its label while it is
     /// empty folds nothing, so its first session opens it again; a project
@@ -2190,8 +2187,7 @@ mod tests {
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_group(id.clone(), cx)));
         let again = vc.update(|_, cx| baaz.update(cx, |h, cx| h.adopt_root(&new, cx)));
         assert_eq!((again, groups(vc)), (id.clone(), all(true)));
-        // Folders added beside an open session leave that session its own
-        // (F-213): its panes read the current project.
+        // Folders added beside an open session leave that session its own: its panes read the current project.
         let (beside, third) = (dir("beside"), dir("third"));
         let current = vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
@@ -2201,7 +2197,7 @@ mod tests {
             })
         });
         assert_eq!(current, Some(id));
-        // One folder is added to work in: a new session opens there (F-301).
+        // One folder is added to work in: a new session opens there.
         let alone = dir("alone");
         let current = vc.update(|window, cx| {
             baaz.update(cx, |h, cx| {
@@ -2253,7 +2249,7 @@ mod tests {
         assert!(Harness::close_tab_dialog("t1", None).is_none(), "an idle tab closes outright");
     }
 
-    /// docs/82 0.14: quitting with turns running names the session and
+    /// quitting with turns running names the session and
     /// counts the rest; with a command too, it says both; with nothing
     /// running it does not ask.
     #[test]
@@ -2823,7 +2819,7 @@ mod tests {
 }
 
 /// The web engine the running bundle carries, from its Info.plist's
-/// `BaazEngine` (written by `scripts/bundle.sh`, docs/82 9.4); "a development
+/// `BaazEngine` (written by `scripts/bundle.sh`); "a development
 /// build" outside a bundle.
 pub(crate) fn engine_line() -> String {
     let plist = std::env::current_exe()

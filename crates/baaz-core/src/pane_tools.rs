@@ -1,10 +1,10 @@
-//! The pane tools' pure half (docs/85 13.1–13.4, W4): what an agent's
+//! The pane tools' pure half (13.4, W4): what an agent's
 //! `pane_show`, `changes_read`, `changes_revert`, `changes_comment`,
 //! `changes_commit` and `pr_status` ask for, read and answer, with no
 //! window. The app half (`baaz::app::pane_tools`) puts the answer on
 //! screen through the right pane's own paths.
 //!
-//! Results are short by default (rule 19): a diff stat, one file's diff
+//! Results are short by default: a diff stat, one file's diff
 //! only when a file is named, a PR's state and counts with the failing
 //! checks and the comments' first lines.
 

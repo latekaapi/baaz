@@ -83,7 +83,7 @@ impl RightPane {
         }
     }
 
-    /// A Recent pages row's ✕ (owner 2026-11-28): the address leaves the
+    /// A Recent pages row's ✕: the address leaves the
     /// list and the menu stays open for the next; the address on screen
     /// closes the page instead ([`Self::close_page`]).
     pub(crate) fn remove_recent_page(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -123,9 +123,9 @@ impl Harness {
 
 /// Whether the Page screen draws over the page, so the native view hides:
 /// no page yet, couldn't load, crashed, a full output / image pushed on the
-/// Page screen (live 2026-10-19: the page drew over the output view), or a
+/// Page screen (the page drew over the output view), or a
 /// pin's note open — the note is typed in this window, over the page's
-/// fresh picture (owner 2026-10-21: a note drawn in its own window over the
+/// fresh picture (a note drawn in its own window over the
 /// live page showed a caret but took no keys).
 pub(crate) fn page_covered(state: &WebviewState, cache: &crate::right::RightCache) -> bool {
     let page_screen = crate::right::screen_index(crate::layout::RightKind::Browser);
@@ -187,7 +187,7 @@ pub(crate) fn page_menu_in_window(open: bool, state: Option<&Entity<WebviewState
     Some(div().absolute().left(px(left)).top(px(top)).on_mouse_down_out(close).child(menu).into_any_element())
 }
 
-/// What the page menu carries above Recent pages (docs/90 8.6, F-049): under
+/// What the page menu carries above Recent pages: under
 /// the compact width the nav row's Annotate, Screenshot, Send page and Keep
 /// this tab stand here behind its `⋯` (under the narrow width Open in
 /// Browse too); a row runs the same action its button would, through the
@@ -255,7 +255,7 @@ pub(crate) fn page_body(
         let s = state.read(cx);
         (s.url().to_string(), s.load_failed(), s.crashed())
     };
-    // F-397: a first address that is slow to answer is not "No page yet".
+    // A first address that is slow to answer is not "No page yet".
     if is_blank(&url) && state.read(cx).loading() {
         return state_block("right-browser-loading", IconName::Globe, "Opening the page").into_any_element();
     }
@@ -296,7 +296,7 @@ pub(crate) fn page_body(
     let pane = pane.into_any_element();
     // Couldn't load / crashed: Baaz's own page over the page area, under the
     // nav row, so another address is one field away (canvas D6StatesPage;
-    // live 2026-10-19 the row went with the page).
+    //  the row went with the page).
     let error = if let Some((failed_url, reason)) = failed {
         let retry_state = state.clone();
         let retry_url = failed_url.to_string();

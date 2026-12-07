@@ -1,4 +1,4 @@
-//! The check Baaz runs (docs/85 14.5b, D-Q8): found, not typed. One runner,
+//! The check Baaz runs: found, not typed. One runner,
 //! shared by orchestration's verdict (14.5) and goals (Stage 15).
 //!
 //! [`detect`] reads the folder for its test command, in this order: the
@@ -95,7 +95,7 @@ pub fn detect(folder: &Path) -> Check {
 
 /// The tool a check Baaz found by itself needs and this Mac does not have
 /// ("pytest"); `None` when it is here, or when the project's file names the
-/// command. Such a check says nothing about the work (F-251). Runs a shell.
+/// command. Such a check says nothing about the work. Runs a shell.
 pub fn missing_tool(check: &Check, folder: &Path) -> Option<String> {
     let Check::Command(command) = check else { return None };
     if declared(folder).is_some_and(|named| named == *command) {
@@ -176,7 +176,7 @@ pub fn run(folder: &Path, command: &str, deadline: Duration) -> Outcome {
     Outcome { passed: code == Some(0), code, tail, seconds: started.elapsed().as_secs() }
 }
 
-/// docs/90 5.10 (F-124): why a failed run is the environment's, not the
+/// docs/90 5.10: why a failed run is the environment's, not the
 /// work's — the command or a tool it calls is not there (the shell's exit
 /// 127 or its "command not found"), it never started, or a dependency
 /// folder is missing (Node's "Cannot find module", Python's "No module
@@ -206,7 +206,7 @@ pub fn project_key(folder: &Path) -> std::path::PathBuf {
         .unwrap_or_else(|| folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf()))
 }
 
-/// docs/90 5.10 (F-124): run `work` — a check in `folder` — while no other
+/// docs/90 5.10: run `work` — a check in `folder` — while no other
 /// check of the same project ([`project_key`]) runs in this process: two
 /// workers' checks (or a land's) queue instead of sharing the machine (a
 /// Lighthouse total-blocking-time reading failed with two runs side by
@@ -269,7 +269,7 @@ mod tests {
         dir
     }
 
-    /// docs/85 14.5b: detection on fixture repos.
+    /// detection on fixture repos.
     #[test]
     fn a_found_check_whose_tool_is_not_here_is_told_apart() {
         let dir = fixture(&[("a.txt", "a")]);
@@ -316,7 +316,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 5.10 (F-124): a missing tool or dependency folder is the
+    /// docs/90 5.10: a missing tool or dependency folder is the
     /// environment's; a failing test is the work's.
     #[test]
     fn a_missing_tool_is_the_environments_and_a_failing_test_is_not() {
@@ -333,7 +333,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 5.10 (F-124): two checks of one project queue (the second
+    /// docs/90 5.10: two checks of one project queue (the second
     /// starts after the first ends, also from a worktree of it); another
     /// project's check does not wait.
     #[test]

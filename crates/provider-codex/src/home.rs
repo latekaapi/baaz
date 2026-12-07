@@ -10,13 +10,12 @@
 //! (the owner's `~/.codex/skills`, the shared `~/.agents/skills` and the
 //! owner's `~/.claude/skills`), and
 //! its own `plugins/`: config, login and skills keep working, while the
-//! session stores stay private. Nothing linked here is a file Codex writes
-//! (docs/90 4.2, rule 32): a skill or plugin install in a Baaz session lands
+//! session stores stay private. Nothing linked here is a file Codex writes: a skill or plugin install in a Baaz session lands
 //! in Baaz's folders. `plugins/` starts empty and Codex fills it itself —
-//! probed on 0.172.0 (docs/90-evidence/4.2), an empty folder lists the same
+//! probed on 0.172.0, an empty folder lists the same
 //! installed plugins as one linked to the owner's: local marketplaces are
 //! installed into it from their source, remote ones come with the account. `config.toml` is a copy,
-//! not a link (docs/90 1.0, rule 32), re-made from the owner's file at every
+//! not a link, re-made from the owner's file at every
 //! spawn: Codex writes its config itself (a project's `trust_level`, a
 //! plugin marketplace), and through a link that write landed in the owner's
 //! `~/.codex`. The project-trust tables Codex wrote into the copy are kept
@@ -36,7 +35,7 @@ pub const HOME_DIR_NAME: &str = "codex-home";
 
 /// Owner entries symlinked into the Baaz home when they exist. Notably no
 /// `*.sqlite`: those stay private to each home (see the module docs).
-/// `AGENTS.md` is the owner's global instructions file (docs/85 10.2): linked
+/// `AGENTS.md` is the owner's global instructions file: linked
 /// when they have one, so a Baaz session reads what the terminal's `codex`
 /// reads.
 /// Not `skills` (one link per skill, [`skill_sources`]) and not `plugins`
@@ -60,7 +59,7 @@ pub const GUARD_PREFIXES: &[&[&[&str]]] = provider::shell_guard::OWNER_CONFIG_PR
 /// The text of [`GUARD_RULES`]: one `forbidden` `prefix_rule` per
 /// [`GUARD_PREFIXES`] entry, justified with the refusal every provider
 /// gives ([`provider::shell_guard::OWNER_CONFIG_REFUSAL`]). Probed on codex-cli
-/// 0.172.0 (docs/90-evidence/4.3): a `forbidden` rule in the home's
+/// 0.172.0: a `forbidden` rule in the home's
 /// `rules/` refuses the command with no approval asked in Full access
 /// (`never` + `danger-full-access`) and in Ask, inside a `cd … &&` chain
 /// and by absolute path too, and the agent is handed the justification.
@@ -400,7 +399,7 @@ mod tests {
             std::fs::read_to_string(home.join("auth.json")).expect("reads through"),
             "{\"token\":\"t\"}"
         );
-        // docs/85 10.2: the owner's global AGENTS.md reads through too.
+        // the owner's global AGENTS.md reads through too.
         assert_eq!(std::fs::read_to_string(home.join("AGENTS.md")).expect("reads through"), "Global rules.\n");
         for name in ["state_5.sqlite", "state_5.sqlite-wal", "state_5.sqlite-shm", "sessions"] {
             assert!(
@@ -416,7 +415,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Rule 32's link test for this home: every link (not following one)
+    ///  Link test for this home: every link (not following one)
     /// that resolves to something Codex writes in the owner's `~/.codex` —
     /// `config.toml`, or the `plugins` or `skills` folder itself.
     fn writable_owner_links(home: &Path, owner_codex: &Path) -> Vec<PathBuf> {
@@ -440,7 +439,7 @@ mod tests {
         found
     }
 
-    /// docs/90 4.2 (rule 32): with a fixture `~/.codex`, the home links
+    /// docs/90 4.2: with a fixture `~/.codex`, the home links
     /// nothing Codex writes — no `config.toml` or `plugins` link (an old one
     /// is replaced, its target untouched); `skills/` is Baaz's folder with
     /// one resolving link per skill of `~/.codex/skills`,
@@ -540,8 +539,7 @@ mod tests {
     /// them. Both sides of this come from the 4.3 probe, not from the code
     /// above: codex-cli 0.172 run on a home whose `rules/baaz.rules` was the
     /// recorded file refused the installs. That a newer Codex still reads
-    /// that folder rests on running the probe again
-    /// (docs/90-evidence/4.3/codex_guard_probe.py); no test can tell.
+    /// that folder rests on running the probe again; no test can tell.
     #[test]
     fn the_rules_are_where_and_as_the_probed_codex_read_them() {
         let probed = include_str!("../../../docs/90-evidence/4.3/baaz.rules");
@@ -582,7 +580,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// docs/90 1.0 (rule 32): `config.toml` is a copy carrying the whole of
+    /// docs/90 1.0: `config.toml` is a copy carrying the whole of
     /// the owner's file; an old link is replaced; Codex's own write lands
     /// in the copy, never the owner's file, and the trust it recorded
     /// survives the next spawn's re-copy; no link points at it.

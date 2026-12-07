@@ -14,7 +14,7 @@ pub fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("crates/").parent().expect("root/").to_path_buf()
 }
 
-/// `name` under `src/`; a module the core crates took over (docs/82 4.11)
+/// `name` under `src/`; a module the core crates took over
 /// is read where it lives now: `browser/x.rs` in `baaz-browser-core`,
 /// anything else in `baaz-core`.
 pub fn resolve(name: &str) -> PathBuf {
@@ -50,8 +50,7 @@ pub fn browser_source() -> String {
     std::iter::once("mod.rs".to_owned()).chain(names).map(|name| source(&format!("browser/{name}"))).collect::<Vec<_>>().join("\n")
 }
 
-/// The browser module's files that live in `baaz-browser-core` (docs/82
-/// 4.11), as paths from `src/browser/` (a name both crates use, like
+/// The browser module's files that live in `baaz-browser-core`, as paths from `src/browser/` (a name both crates use, like
 /// `adblock.rs`, is read from each).
 pub fn core_browser_files() -> Vec<String> {
     std::fs::read_dir(manifest().join("../baaz-browser-core/src"))

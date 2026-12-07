@@ -1,6 +1,6 @@
 //! Session stores use the database writer.
 //!
-//! The adapters keep no session store of their own either (docs/82 5.8):
+//! The adapters keep no session store of their own either:
 //! `acp-workspaces.json` (5.7's session id → folder file) is retired with no
 //! importer — the folder rides `Command::ResumeSession` from the session's
 //! row — and every JSON file an adapter's code names is listed in
@@ -237,7 +237,7 @@ fn adapter_code() -> Vec<(String, usize, String)> {
     out
 }
 
-/// docs/82 5.8: no adapter keeps a JSON store of its own (5.7's
+/// no adapter keeps a JSON store of its own (5.7's
 /// `acp-workspaces.json` kept session id → folder outside `baaz.db`, and a
 /// forgotten session's entry stayed behind). The retired name appears
 /// nowhere, and every JSON file an adapter names is a listed non-store.

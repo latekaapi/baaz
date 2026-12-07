@@ -10,7 +10,7 @@
 //! * Muse: `tests/fixtures/conformance/msp_replay.py` through the real hub
 //!   (`fixtures/msp/*.jsonl`);
 //! * ACP: `crates/provider-acp/tests/fixtures/acp_agent.py`
-//!   (`fixtures/acp/*.jsonl`, hand-written: docs/82 5.7).
+//!   (`fixtures/acp/*.jsonl`).
 //!
 //! The driver replays the client half: it opens (or resumes) the session
 //! the fixture recorded, submits one prompt per recorded turn, interrupts
@@ -19,9 +19,8 @@
 //! answers every question. Each command, its ack and every event land in
 //! one [`Trace`] in the order the driver saw them.
 //!
-//! The suite is parameterised over [`ADAPTERS`]: an adapter joins with one
-//! line there and a `cases` function that lists its fixtures (ACP did, in
-//! docs/82 5.7).
+//! To add an adapter, register it in [`ADAPTERS`] and supply a `cases`
+//! function that lists its fixtures.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -71,7 +70,7 @@ pub enum Step {
     Submit,
     /// Interrupt the turn the previous submit started, once it runs.
     Interrupt,
-    /// Compact now (docs/85 10.4): the recorded `/compact` or
+    /// Compact now: the recorded `/compact` or
     /// `thread/compact/start`.
     Compact,
     /// Steer the turn the previous submit started, once it runs (the
@@ -893,7 +892,7 @@ fn every_listed_adapter_has_its_replay_test() {
     }
 }
 
-/// PM-10 (docs/81 B): what a submission must be folded with is recorded
+/// What a submission must be folded with is recorded
 /// before the command is written, so an echo that beats the ack still
 /// shows it. Codex's stand-in answers `turn/start` and streams the turn's
 /// echo in the same breath; the bubble must read the display text every

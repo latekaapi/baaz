@@ -1,9 +1,8 @@
 //! The schema drift gate: the checked-in `schemas/codex/` bundle is pinned
 //! to one CLI version, and the protocol may move under us.
 //!
-//! Two halves, because tests never reach a real CLI (CLAUDE.md rule 4;
-//! docs/82 5.2 — this test used to run the installed `codex` on every
-//! `cargo test`, so its result depended on what the machine had installed):
+//! The regular test checks the committed schema offline. Regeneration
+//! against an installed CLI is a separate opt-in test.
 //!
 //! * [`the_committed_schema_bundle_matches_its_manifest`] runs on every
 //!   `cargo test`, offline: every committed schema file hashes to its

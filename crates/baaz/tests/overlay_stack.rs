@@ -1,4 +1,4 @@
-//! Plan 4.6 (audit A R5 / F18): one overlay stack, its views, one picker.
+//! Plan 4.6 (R5 / F18): one overlay stack, its views, one picker.
 //!
 //! baaz is a binary, so the shape is pinned in source text: the page's
 //! cover is the stack's answer, each dialog, sheet and palette is its own

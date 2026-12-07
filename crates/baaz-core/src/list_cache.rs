@@ -219,7 +219,7 @@ pub struct Listing<R> {
 }
 
 
-/// The kept Muse list from baaz.db (docs/85 11.2: the one list source),
+/// The kept Muse list from baaz.db (the one list source),
 /// `None` when none was kept. Blocking: it waits on the database writer.
 pub fn load_saved() -> Option<ListCache<ListedRow>> {
     crate::db::read(crate::db::path(), |db| crate::db::listing::load_listing(&db.conn).ok().flatten()).flatten()

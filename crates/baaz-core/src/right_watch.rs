@@ -1,12 +1,10 @@
-//! A file watcher on the right pane's project root, so Changes and Files
-//! refresh when the disk changes instead of on a 2 s poll paced by render
-//! (perf audit 2026-10-16: an idle window went stale, a busy one forked six
-//! git commands every 2 s).
+//! Changes and Files refresh when the watcher sees changes in the
+//! right pane's project root.
 //!
 //! A `file://` page in a session's Page gets its own watch ([`PageWatch`],
 //! docs/90 10.3) on its folder, rung only by the page and what it loads.
 //!
-//! FSEvents can be late or silent for minutes (F-159), so neither watch is
+//! FSEvents can be late or silent for minutes, so neither watch is
 //! trusted alone: [`Stamps`] of the few files on screen are compared on the
 //! pane's slow tick and when a turn ends (docs/90 10.10).
 //!
@@ -223,7 +221,7 @@ mod tests {
         assert!(!page_change_matters(page, Path::new("/work/other/style.css")), "outside the page's folder");
     }
 
-    /// docs/90 10.10 (F-159): with no file event at all, a write to the page
+    /// docs/90 10.10: with no file event at all, a write to the page
     /// or to anything it names — a stylesheet, a font that stylesheet names,
     /// an asset not there yet — is a different look; a note beside it, and a
     /// second look at the same files, are not.

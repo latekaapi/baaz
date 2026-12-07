@@ -1,4 +1,4 @@
-//! Goals (docs/85 Stage 15, D-Q8): "keep going until the tests pass" on
+//! Goals: "keep going until the tests pass" on
 //! every provider, with one pill. The pure half: what a message asks for,
 //! the goal's record, its limits, the usage-limit wait, its progress note.
 //!
@@ -455,7 +455,7 @@ pub struct Limits {
     pub tokens: u64,
 }
 
-/// The default ceilings for a plan (docs/85 15.4).
+/// The default ceilings for a plan.
 pub fn limits_for(billing: provider::BillingMode) -> Limits {
     match billing {
         provider::BillingMode::PerToken => Limits { minutes: 30, tokens: 500_000 },
@@ -511,8 +511,7 @@ pub struct Goal {
     pub provider_tokens: Option<u64>,
     /// The session's running token total when the goal last counted a turn
     /// (or started): the running turn's tokens are the total's move since
-    /// (Muse's cumulative usage, docs/90 3.6). Stored (docs/90 3.10,
-    /// F-119): the total is the session's own and survives a quit, so a
+    /// (Muse's cumulative usage, docs/90 3.6). Stored: the total is the session's own and survives a quit, so a
     /// turn cut off by one is still counted after the relaunch.
     #[serde(default)]
     pub totals_mark: Option<u64>,
@@ -533,16 +532,16 @@ pub struct Goal {
     /// `/goal <condition>`, Muse's `goal/set` objective (docs/90 3.9),
     /// held by Baaz until the person's message that set it has finished,
     /// so a Stop before then has nothing to take back (docs/90 3.2: the
-    /// CLI cannot take back a queued line). Stored (docs/90 3.10, F-119:
+    /// CLI cannot take back a queued line). Stored (docs/90 3.10,
     /// a quit during that message lost it, and Muse never had the goal):
     /// the relaunch sends it.
     #[serde(default)]
     pub native_pending: Option<String>,
     /// A stopped goal whose stop the agent has been told of, on the
-    /// person's next message (docs/90 3.2, F-078).
+    /// person's next message.
     #[serde(default)]
     pub stop_told: bool,
-    /// What the goal spent before its current run (docs/90 3.9, F-118): a
+    /// What the goal spent before its current run: a
     /// Resume starts the ceilings over from here, never the pill's
     /// numbers. `turns` and `tokens` count the goal's whole life.
     #[serde(default)]
@@ -552,7 +551,7 @@ pub struct Goal {
     #[serde(default)]
     pub run_base_ms: i64,
     /// The most the pill has shown, stored with each save (docs/90 3.10,
-    /// F-119: "0 tokens" after a relaunch, before the provider's running
+    /// "0 tokens" after a relaunch, before the provider's running
     /// total is back): the pill never shows less.
     #[serde(default)]
     pub seen_tokens: u64,
@@ -594,7 +593,7 @@ impl Goal {
     }
 
     /// What the provider's native goal is set to: the condition as the
-    /// person typed it, nothing added (docs/90 3.4, F-063).
+    /// person typed it, nothing added.
     pub fn native_text(&self) -> String {
         self.condition.clone()
     }
@@ -624,7 +623,7 @@ impl Goal {
     }
 
     /// What the agent is told with the person's next message after the
-    /// goal was stopped (docs/90 3.2, F-078: a stopped goal kept steering
+    /// goal was stopped (docs/90 3.2, a stopped goal kept steering
     /// the next turn).
     pub fn stopped_notice(&self) -> String {
         format!("From Baaz (not the user): the person stopped the goal \"{}\". It is over: do not keep working toward it or check it.", self.condition)
@@ -642,7 +641,7 @@ impl Goal {
         self.tokens += tokens;
     }
 
-    /// The tokens the pill shows (rule 36: from live ticks, never only the
+    /// The tokens the pill shows (from live ticks, never only the
     /// last settle): the provider's own count when it gives one, else the
     /// counted turns plus the running turn's so far — the session's running
     /// total (`session_total`) past [`Goal::totals_mark`].
@@ -711,7 +710,7 @@ impl Goal {
         self.started_at = now;
     }
 
-    /// The goal comes back after a quit (docs/85 15.6, docs/90 3.10): the
+    /// The goal comes back after a quit: the
     /// time it was pursued ends at its last change (`updated_at`), not
     /// across the hours Baaz was closed, and a new run starts at `now`.
     /// The provider's own count is banked: a provider that counts its
@@ -725,7 +724,7 @@ impl Goal {
             self.started_at = now;
         }
         // What the cut turn spent was shown and stored but never counted by
-        // a turn's end (docs/90 11.8, F-121): it is the goal's now, and the
+        // a turn's end: it is the goal's now, and the
         // session's running total is counted from past it, so the next turn
         // adds to the number the pill shows instead of hiding under it.
         let cut = self.seen_tokens.saturating_sub(self.tokens);
@@ -758,7 +757,7 @@ impl Goal {
     }
 }
 
-/// Turns between progress notes (docs/85 15.7).
+/// Turns between progress notes.
 pub const PROGRESS_EVERY: u32 = 10;
 
 /// The progress note's title: one per goal, replaced each time.
@@ -825,7 +824,7 @@ mod tests {
     use super::*;
 
     /// docs/90 3.1: only the explicit forms set a goal. Every sentence the
-    /// acceptance run turned into a goal is a negative (C3, U7, U8, F-035's
+    /// acceptance run turned into a goal is a negative (C3, U7, U8, 's
     /// "keep going here"); H1's form is a positive.
     #[test]
     fn only_an_explicit_form_sets_a_goal() {
@@ -845,11 +844,11 @@ mod tests {
             assert_eq!(detect(message), Detected::Set(condition.into()), "{message}");
         }
         let none = [
-            // C3 (F-035).
+            // C3.
             "I want to start a newsletter about indie SaaS. Grill me with questions one at a time until you understand what I want, then research competitors and write a positioning doc.",
-            // U7 (F-076).
+            // U7.
             "Do not start work on any of them until I say which one",
-            // U8 and F-035's update.
+            // U8 and 's update.
             "start a separate session to look into the export bug and give me its link; keep going here",
             "keep going here with: list the files in src/pages",
             // Bare forms.
@@ -873,7 +872,7 @@ mod tests {
         assert_eq!(detect("Grill me first, then make the login test pass"), Detected::None, "no chip when it asks the person");
     }
 
-    /// docs/90 12.4 (A-04): only what the person says themselves, as an
+    /// docs/90 12.4: only what the person says themselves, as an
     /// instruction, sets a goal.
     #[test]
     fn quoted_pasted_and_described_words_set_no_goal() {
@@ -951,7 +950,7 @@ mod tests {
         }
     }
 
-    /// docs/90 3.4 (F-063, F-066): a check only when the condition names
+    /// docs/90 3.4: a check only when the condition names
     /// one.
     #[test]
     fn a_goal_has_a_check_only_when_its_condition_names_one() {
@@ -990,7 +989,7 @@ mod tests {
         assert_eq!(g.elapsed(65 * 60_000), "5m", "a settled goal's time stops");
     }
 
-    /// docs/90 11.8 (F-121): what a turn cut off by a quit spent is the
+    /// docs/90 11.8: what a turn cut off by a quit spent is the
     /// goal's after the relaunch, and the next turn adds to it; the session's
     /// total coming back counts nothing twice.
     #[test]

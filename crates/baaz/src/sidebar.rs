@@ -58,14 +58,14 @@ impl SessionRow for SessionEntry {
     /// The library's state for the row's trailing slot, from
     /// [`Self::session_state`]: spinner, amber dot, danger dot, the unread
     /// dot (`Idle` + [`SessionSummary::unread`]) or nothing. The one-line
-    /// row (docs/83 §4) has no status line and no leading glyph, so this
+    /// row has no status line and no leading glyph, so this
     /// slot is the only place the state reads.
     fn state(&self) -> AgentState {
         self.session_state().agent_state()
     }
 
     /// The row's state verdict, against `now`: which sentence names it and
-    /// in which colour. The one-line row (docs/83 §4) draws no status line
+    /// in which colour. The one-line row draws no status line
     /// of its own — the state rides the trailing slot (and the hover card),
     /// and the sentence is the summary line's when Settings turns it on.
     /// The words for [`Self::session_state`], so they always agree with the
@@ -158,8 +158,8 @@ impl SessionRow for SessionEntry {
     }
 
     /// The library row for this session, labelled against `now`. Every
-    /// row's data carries its provider's mark (docs/82 5.5); the flat
-    /// sidebar row (docs/83 §4) does not draw it — only the library's
+    /// row's data carries its provider's mark; the flat
+    /// sidebar row does not draw it — only the library's
     /// compact row shows marks, in its meta line.
     fn summary(&self, now: DateTime<Local>) -> SessionSummary {
         let branch = branch_with_pr(self);
@@ -206,14 +206,13 @@ impl SessionRow for SessionEntry {
         }
         // A worktree session carries its branch whatever the second line
         // says: the summary line falls back to it when the session has said
-        // nothing newer, and the hover card always shows it (docs/82 6.2).
+        // nothing newer, and the hover card always shows it.
         if let Some(branch) = branch.as_deref().filter(|_| worktree_branch(self).is_some()) {
             row = row.branch(branch.to_owned());
         }
-        // Commands the session's agent started that still run (docs/82
-        // 6.5): the row's trailing slot says "N running".
+        // Commands the session's agent started that still run: the row's trailing slot says "N running".
         row = row.running_tasks(self.tasks_running);
-        // The pages the session owns (docs/82 8.4): "N pages" in an empty
+        // The pages the session owns: "N pages" in an empty
         // slot, and beside the `⋯` on hover.
         row = row.pages(self.pages);
         // A provisional row carries no turn count, no running bit and no
@@ -232,7 +231,7 @@ impl SessionRow for SessionEntry {
         if self.running {
             row = row.pulse();
         }
-        // docs/90 6.9 (F-140): another session's unread message shows on
+        // docs/90 6.9: another session's unread message shows on
         // the default one-line row as the unread dot, where the row has no
         // other state to show; its words stay on the summary line and in
         // the hover card. A watch's "asked to be told" mark is no message.
@@ -262,7 +261,7 @@ pub(crate) fn ask_line(text: &str) -> String {
 pub(crate) const MESSAGE_MARK: &str = "Message from ";
 
 /// The branch of the worktree `entry` runs in, when it runs in one of
-/// Baaz's (docs/82 6.2), from the process cache.
+/// Baaz's, from the process cache.
 fn worktree_branch(entry: &SessionEntry) -> Option<String> {
     entry.workspace.as_deref().and_then(|folder| baaz_core::worktrees::cached_branch_for_folder(std::path::Path::new(folder)))
 }
@@ -273,10 +272,10 @@ pub(crate) fn shown_branch(entry: &SessionEntry) -> Option<String> {
 }
 
 /// The branch as a row draws it: led by its pull request
-/// (`PR #12 open · fix-checkout`, docs/82 7.3; the PR first so a narrow row
+/// (`PR #12 open · fix-checkout`; the PR first so a narrow row
 /// truncates the branch, never the state) wherever the row names its
 /// branch — the hover card's meta row and the summary line's `project ·
-/// branch`. The flat row (docs/83 §4) has no other place for it: no
+/// branch`. The flat row has no other place for it: no
 /// leading glyph, and the trailing slot holds the row's one state.
 fn branch_with_pr(entry: &SessionEntry) -> Option<String> {
     let branch = shown_branch(entry)?;
@@ -416,7 +415,7 @@ pub fn grouping_by_project(
         let count = if rows.is_empty() { String::new() } else { rows.len().to_string() };
         // The plain default group row: no mark; the trailing branch only
         // when its layout flag asks. The label draws its own chevron on
-        // hover or while closed (docs/83 §4), with no switch. The current
+        // hover or while closed, with no switch. The current
         // mark draws from `current(true)` below alone; the retired
         // `group_bar` flag no longer draws a second bar. The count stays.
         let mut group = ProjectGroup::new(project.id.clone(), project.name.clone(), count);
@@ -470,7 +469,7 @@ pub fn grouping_by_project(
     Grouping::Project(groups)
 }
 
-/// docs/85 14.9: the rows that will nest under a listed lead, kept out of
+/// the rows that will nest under a listed lead, kept out of
 /// the grouping (`None` when there are none, so nothing is copied). A
 /// worker whose lead is not listed stays a row of its own.
 pub fn split_workers<'a>(rows: &'a [SessionEntry], leads: &HashMap<String, String>) -> (Option<Vec<SessionEntry>>, Vec<&'a SessionEntry>) {
@@ -486,7 +485,7 @@ pub fn split_workers<'a>(rows: &'a [SessionEntry], leads: &HashMap<String, Strin
     (Some(rows.iter().filter(|e| !is_worker(e)).cloned().collect()), workers)
 }
 
-/// docs/85 14.9: each worker's row moves under its lead's row (`leads`:
+/// each worker's row moves under its lead's row (`leads`:
 /// worker → lead) when the lead is listed; a worker whose lead is not
 /// listed stays where it is. One level: a worker's own workers nest under
 /// the same lead. `extra` are worker rows kept out of the grouping
@@ -597,7 +596,7 @@ pub(crate) mod tests {
     use provider::facts::Attention;
     use crate::projects::Projects;
 
-    /// docs/85 14.9: workers nest under their lead; a worker of a worker
+    /// workers nest under their lead; a worker of a worker
     /// under the first lead; a worker whose lead is not listed stays put.
     #[test]
     fn workers_nest_under_their_lead() {
@@ -611,7 +610,7 @@ pub(crate) mod tests {
         assert_eq!(children, ["w1", "w2", "w3"]);
     }
 
-    /// docs/82 5.5 (docs/81 F C3): every row wears its provider's badge —
+    /// every row wears its provider's badge —
     /// Muse's too, where "no badge" used to mean Muse — and the wire id's
     /// mark is the registry's.
     #[test]
@@ -626,7 +625,7 @@ pub(crate) mod tests {
         assert_eq!(provider_mark("no-such-provider"), None);
     }
 
-    /// The summary carries the state the trailing slot draws (docs/83 §4):
+    /// The summary carries the state the trailing slot draws:
     /// Waiting (the amber dot), Failed (the danger dot), Running (the
     /// spinner); the trailing words still name the first two.
     #[test]
@@ -876,7 +875,7 @@ pub(crate) mod tests {
         assert_eq!(context_line_kind(&full.summary(now)), ContextLineKind::Project);
         full.project_name = None;
         full.branch = None;
-        // Every row wears its provider's mark (docs/82 5.5), so the last
+        // Every row wears its provider's mark, so the last
         // rung is the mark's meta line, never empty space.
         assert_eq!(context_line_kind(&full.summary(now)), ContextLineKind::Meta);
     }
@@ -1183,7 +1182,7 @@ pub(crate) mod tests {
     }
 
     /// The row carries its running tasks for the trailing slot's
-    /// "N running" (docs/82 6.5); nothing rides the meta line any more.
+    /// "N running"; nothing rides the meta line any more.
     #[test]
     fn running_tasks_ride_the_row_not_the_meta_line() {
         let now = Local::now();
@@ -1196,7 +1195,7 @@ pub(crate) mod tests {
         assert!(row.meta.is_empty(), "the old meta hint is gone: {:?}", row.meta);
     }
 
-    /// docs/82 7.3: a row's pull request rides its branch — on the hover
+    /// a row's pull request rides its branch — on the hover
     /// card's meta row and the summary line's `project · branch` — in the
     /// words of its state; no branch, nowhere to ride; the trailing slot
     /// and the meta items stay as they were.
@@ -1469,7 +1468,7 @@ pub(crate) mod tests {
 
     /// The two flags are state only: the grouping passes each one through
     /// to the row, and the branch trails only when its flag is on. No flag
-    /// asks the leading-box chevron (the switch is gone, docs/83 §9).
+    /// asks the leading-box chevron (the switch is gone).
     #[test]
     fn group_chrome_follows_the_layout_flags() {
         let projects = grouped_projects();
@@ -1629,7 +1628,7 @@ pub(crate) mod tests {
         assert_eq!(group.fold, Some((3, false)));
     }
 
-    /// docs/85 14.9 (Gate 15's workers-sidebar capture): workers whose lead
+    ///  (Gate 15's workers-sidebar capture): workers whose lead
     /// is listed never spend a project's five recent rows — the newest three
     /// rows are workers of s8, so the project still shows five of its own.
     #[test]

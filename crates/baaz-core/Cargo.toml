@@ -15,7 +15,7 @@ publish = false
 # `default-features = false` and forwards its own `probe` feature, so the
 # release bundle (`--no-default-features`) carries none of it.
 default = ["probe"]
-# The capture and scripting surface (docs/82 4.10): the fixtures and
+# The capture and scripting surface: the fixtures and
 # probe-only helpers in these modules.
 probe = []
 # Test seams `baaz`'s own tests need: the `cfg(test)` paths of these modules
@@ -29,7 +29,7 @@ provider.workspace = true
 provider-muse.workspace = true
 provider-codex = { path = "../provider-codex" }
 provider-claude-code = { path = "../provider-claude-code" }
-# docs/82 5.7: any ACP agent the person configures, registered with one line
+# any ACP agent the person configures, registered with one line
 # in `providers.rs`.
 provider-acp.workspace = true
 futures.workspace = true
@@ -53,7 +53,7 @@ zip.workspace = true
 ignore.workspace = true
 # FSEvents for the right pane's watch (`right_watch.rs`).
 notify = "7.0"
-# docs/85 12.6: code_find's symbols (the versions gpui-kit already locks).
+# code_find's symbols (the versions gpui-kit already locks).
 tree-sitter = "=0.26.13"
 tree-sitter-rust = "=0.24.2"
 tree-sitter-python = "=0.23.6"

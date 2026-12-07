@@ -19,10 +19,7 @@ pub struct QueuedTurn {
     /// The `commandId` that queued it, which `turn/unqueued` echoes back, and
     /// the key its composer text is held under in
     /// [`SideState::command_text`].
-    ///
-    /// The text itself used to be copied in here as well, so every queued
-    /// prompt was stored twice (finding `client-adapter-6`); read it with
-    /// [`SideState::queued_text`].
+    /// Read the shared text with [`SideState::queued_text`].
     pub command_id: String,
 }
 
@@ -83,12 +80,9 @@ pub struct SideState {
     /// for it — kept here so the app can show it rather than silently drop
     /// it through the fold's untyped-method catch-all.
     pub model_route_unserved: Option<SessionModelRouteUnservedParams>,
-    /// How many notifications this session's fold could not decode: a
-    /// missing required field or a shape `serde` rejected. Every decode
-    /// failure previously returned an empty `Vec<Delta>` with no counter, no
-    /// log and no marker, so a server shape-change was invisible in the
-    /// transcript (finding `client-adapter-3`). Counted, never displayed as
-    /// an error card — this is a diagnostic, not a transcript event.
+    /// How many notifications this session's fold could not decode. The
+    /// counter records rejected shapes and missing required fields without
+    /// adding transcript events.
     pub decode_failures: u32,
 }
 

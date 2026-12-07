@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::{now, with_db};
 
-/// How long a check may run before it fails (docs/85 14.5).
+/// How long a check may run before it fails.
 const CHECK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// How a worker's last turn ended: its last words, and why it failed when
@@ -19,7 +19,7 @@ pub(crate) struct Ended {
     pub failed: Option<String>,
 }
 
-/// The caller's task, as a worker: from the bridge's session (rule 20).
+/// The caller's task, as a worker: from the bridge's session.
 /// A worker of an earlier attempt is a stale generation.
 pub(super) fn worker_task(caller: String) -> Result<Task, Refusal> {
     with_db(move |conn| -> Result<Task, Refusal> {
@@ -36,7 +36,7 @@ pub(super) fn worker_task(caller: String) -> Result<Task, Refusal> {
 }
 
 
-/// docs/90 5.6 (F-086, D20): a task that ended Stopped or failed lets go of
+/// docs/90 5.6: a task that ended Stopped or failed lets go of
 /// its worktree at once when nothing was committed on it
 /// ([`baaz_core::worktrees::release_ended_task`]); one with commits is kept
 /// until its lead is archived ([`archive_lead_task_worktrees`]). Blocking.
@@ -52,7 +52,7 @@ pub(crate) fn release_task_worktree(state_dir: &std::path::Path, task: &Task) {
     }
 }
 
-/// docs/90 5.10 (F-086): at launch, every live task worktree (`task-…`)
+/// docs/90 5.10: at launch, every live task worktree (`task-…`)
 /// left behind is let go by 5.6's rules: its task gone → removed when
 /// nothing was committed on it, else archived (work saved, folder gone and
 /// unlocked, branch kept); its task Stopped or failed → released
@@ -128,7 +128,7 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     })?;
     task.worktree = Some(worktree.path.to_string_lossy().into_owned());
     task.base = Some(worktree.base.clone());
-    // docs/90 5.10 (F-124), 5.11 (F-128): the worker (and Baaz's check)
+    // docs/90 5.10, 5.11: the worker (and Baaz's check)
     // find the lead's installed dependencies there, never a missing tool,
     // as a clone of its own that it may write into.
     let lent = baaz_core::worktrees::lend_dependencies(root, &worktree.path);
@@ -153,7 +153,7 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     Ok((worktree, carried))
 }
 
-/// What a writer itself changed, for its scope (docs/90 5.2, F-080): the
+/// What a writer itself changed, for its scope: the
 /// paths changed since its base (the lead's snapshot, 5.1) — or, when the
 /// lead's branch has moved on and the worker took it in, since the
 /// merge-base with it — less every path whose content in the worker's
@@ -247,7 +247,7 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
         }
     };
     // A check that could not run (a missing tool or dependency folder) is
-    // Baaz's, never the worker's to fix (docs/90 5.10, F-124).
+    // Baaz's, never the worker's to fix.
     if commits > 0 && !passed && environment.is_none() {
         failures.push(format!("{} failed", check.describe()));
     }
@@ -255,7 +255,7 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
     let claims: Vec<core::Claim> = task.report.as_ref().and_then(|r| r.get("criteria")).and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();
     let matched = core::match_claims(&task.criteria, &claims).unwrap_or_else(|_| vec![None; task.criteria.len()]);
     let ok = failures.is_empty() && environment.is_none();
-    // A check that could not run proves nothing either way (F-199).
+    // A check that could not run proves nothing either way.
     let lines: Vec<Value> = task.criteria.iter().zip(&matched).map(|(c, claim)| core::criterion_line(c, claim.as_ref(), environment.is_none().then_some(ok), None)).collect();
     task.verdict = Some(json!({
         "passed": ok,
@@ -288,8 +288,7 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
     (task, None)
 }
 
-/// Run a writer's check `command` in its worktree `dir` (docs/90 5.10,
-/// F-124): one at a time per project ([`baaz_core::checks::one_at_a_time`]),
+/// Run a writer's check `command` in its worktree `dir`: one at a time per project ([`baaz_core::checks::one_at_a_time`]),
 /// with the lead folder's installed dependencies cloned in first
 /// ([`baaz_core::worktrees::lend_dependencies`]; 5.11). A failure that is the
 /// environment's ([`baaz_core::checks::environment_cause`]) is Baaz's: when
@@ -329,7 +328,7 @@ pub(super) fn commits_of(task: &Task) -> u32 {
 /// Baaz's prod. Its last reply (`reply`) is its report and goes through the
 /// same check ([`judge`]); a writer with no commit stops instead, "Stopped
 /// without reporting" — never read as Reported. `Some(task)` with the check
-/// still to run (status Reported), or the settled task (Stopped). F-340: a
+/// still to run (status Reported), or the settled task (Stopped). a
 /// worker whose turns failed needs the person, with the reason, and a
 /// reviewer that said nothing stopped: an empty reply was taken as its
 /// report, and a review that never ran read "Passed". Blocking.
@@ -364,8 +363,7 @@ fn touches_check(check: &baaz_core::checks::Check, file: &str) -> bool {
         || first.trim_start_matches("./") == file
 }
 
-/// `task_land`'s stop on the person's uncommitted files (docs/90 5.12,
-/// F-129): the files, and the two ways on the lead offers the person.
+/// `task_land`'s stop on the person's uncommitted files: the files, and the two ways on the lead offers the person.
 pub(crate) fn land_overlap(task: &str, paths: &[String]) -> Value {
     json!({
         "task": task,
@@ -410,7 +408,7 @@ pub(super) fn land_tasks(
         found.push(task);
     }
     // A check Baaz found by itself whose tool is not on this Mac
-    // would refuse every land (F-251): each task passed its own.
+    // would refuse every land: each task passed its own.
     let missing = baaz_core::checks::missing_tool(&check, root);
     let check = if missing.is_some() { baaz_core::checks::Check::Parse } else { check };
     let steps = baaz_core::land::land_skipping(&state_dir, root, &items, skip, &check, CHECK_DEADLINE);
@@ -482,7 +480,7 @@ mod writer_base_tests {
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
 
-    /// docs/90 5.1 (F-071): a writer is cut from its dirty lead's snapshot;
+    /// docs/90 5.1: a writer is cut from its dirty lead's snapshot;
     /// `task.base` is that snapshot (what the done-check and `task_land`
     /// measure from), and the delegate answer lists what was carried and
     /// what was left out.
@@ -521,7 +519,7 @@ mod writer_base_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 5.6 (F-086): a stopped task with nothing committed lets go
+    /// docs/90 5.6: a stopped task with nothing committed lets go
     /// of its worktree at once; one with commits keeps it until its lead is
     /// archived; afterwards `git worktree list` shows only main.
     #[test]
@@ -588,7 +586,7 @@ mod writer_base_tests {
         task.report = Some(json!({"result": "done"}));
     }
 
-    /// docs/90 5.10 (F-124), 5.11 (F-128): a writer's worktree gets a
+    /// docs/90 5.10, 5.11: a writer's worktree gets a
     /// clone of its own of the lead's installed dependencies at the cut
     /// (and again at the check, when they went), so Baaz's check finds the
     /// tool and the worker's writes there never reach the lead's folder;
@@ -620,7 +618,7 @@ mod writer_base_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 5.10 (F-124): a check that cannot run where the worker's
+    /// docs/90 5.10: a check that cannot run where the worker's
     /// change is (a tool nobody installed) is Baaz's: the worker is never
     /// told to fix it (no fix-up message, its one fix-up kept), the task
     /// needs the person, and the lead hears it is not the worker's.
@@ -657,7 +655,7 @@ mod writer_base_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 5.10 (F-086): launch sweeps the task worktrees earlier runs
+    /// docs/90 5.10: launch sweeps the task worktrees earlier runs
     /// left locked — one whose task is gone (removed, or archived with its
     /// commits: branch kept), one whose task stopped with nothing committed
     /// — and leaves a running task's alone; `git worktree list` shows only
@@ -812,7 +810,7 @@ mod judge_scope_tests {
         serde_json::from_value(task.verdict.as_ref().unwrap()["failures"].clone()).unwrap()
     }
 
-    /// docs/90 5.2 (F-080): the done-check judges only what the worker
+    /// docs/90 5.2: the done-check judges only what the worker
     /// changed. A carried baseline (in the snapshot it started from, or
     /// committed by the worker itself while the lead still holds it
     /// uncommitted) passes; a real out-of-scope edit fails, named; a

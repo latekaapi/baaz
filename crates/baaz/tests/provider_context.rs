@@ -1,7 +1,6 @@
-//! docs/82 5.5: what Claude Code and Codex report about their sessions,
+//! what Claude Code and Codex report about their sessions,
 //! from the recorded fixtures. The context their next request carries,
-//! against the model's window, is what the meter draws (docs/81 F D6;
-//! before, the meter summed every turn's tokens and called it context);
+//! against the model's window, is what the meter draws (before, the meter summed every turn's tokens and called it context);
 //! Claude Code's own skills are what its `/` menu lists (F H). The
 //! session note advertises the tools installed by Baaz's actual bridge.
 
@@ -63,7 +62,7 @@ fn a_nearly_full_window_warns_and_nothing_blocks() {
     assert_eq!(ContextReading::measured(10, Some(0)).window_tokens, None, "a zero window is no window");
 }
 
-/// docs/82 5.5 (docs/81 F H): Claude Code's `init` names the skills its
+///  (F H): Claude Code's `init` names the skills its
 /// session can run as `/name`; the pump lists them for the `/` menu.
 #[test]
 fn claude_code_lists_its_own_skills_from_init() {

@@ -101,7 +101,7 @@ fn library_row(skill: &skill_packs::PackSkill, ticked: bool) -> ImportRow {
         ImportStatus::Installed => LibraryImportStatus::Installed,
     };
     let line = match status {
-        // Its box is dead: the line says why (F-221).
+        // Its box is dead: the line says why.
         LibraryImportStatus::Installed => "Already in your skills, the same as here.".to_owned(),
         _ => format!("{licence}{scripts} · {words}"),
     };

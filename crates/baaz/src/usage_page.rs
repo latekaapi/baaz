@@ -1,4 +1,4 @@
-//! Settings › Usage, the app's half (docs/85 16.1): the page's model from
+//! Settings › Usage, the app's half: the page's model from
 //! the provider status service (each provider's limits, as the account
 //! menu reads them) and from baaz.db's `usage_daily` roll-up (the table).
 //!
@@ -32,7 +32,7 @@ pub(crate) fn tokens_words(n: i64) -> String {
     }
 }
 
-/// What a row cost (docs/90 9.5, F-041): dollars billed (an API-key
+/// What a row cost: dollars billed (an API-key
 /// login), an estimate at API prices (a subscription's reported cost —
 /// nothing was billed per turn), both, or "included" on a plan that
 /// reports no cost.
@@ -47,7 +47,7 @@ pub(crate) fn cost_words(billed: f64, estimate: f64) -> String {
 
 /// A model key as the table words it, named as the model menus name it: a
 /// turn on its provider's default model that named none reads "<Provider>
-/// default" (its own row, rule 14).
+/// default" (its own row).
 fn model_words(key: &str) -> String {
     if let Some(provider) = key.strip_suffix(baaz_core::db::usage_daily::DEFAULT_MODEL_SUFFIX) {
         return match ProviderId::parse_known(provider) {
@@ -82,7 +82,7 @@ pub(crate) fn day_words(key: &str, today: chrono::NaiveDate) -> String {
     }
 }
 
-/// A row's name in the split it is in (F-383); `projects` maps project ids.
+/// A row's name in the split it is in; `projects` maps project ids.
 /// An empty key is a ledger row from before that column was kept.
 pub(crate) fn key_words(by: By, key: &str, today: chrono::NaiveDate, projects: &dyn Fn(&str) -> String) -> String {
     match by {
@@ -157,7 +157,7 @@ pub(crate) fn limits(rows: Vec<aui::screens::UsageRowData>, connected: &[aui_ico
         .collect()
 }
 
-/// `usage-fixture` (docs/85 16.1 captures): thirty days of fixture turns
+/// `usage-fixture` (captures): thirty days of fixture turns
 /// in the capture's own baaz.db. Captures only (fails the step otherwise):
 /// a real store keeps its own ledger.
 #[cfg(feature = "probe")]
@@ -182,7 +182,7 @@ mod tests {
         chrono::NaiveDate::from_ymd_opt(2026, 12, 4).unwrap()
     }
 
-    /// F-383: each split names its rows as the rest of the app does, never
+    /// Each split names its rows as the rest of the app does, never
     /// by the ledger's keys.
     #[test]
     fn a_row_is_named_as_the_app_names_it() {
@@ -212,7 +212,7 @@ mod tests {
         assert_eq!(split_at(3), By::Provider);
     }
 
-    /// docs/90 9.5 (F-041): a subscription's reported cost reads as an
+    /// docs/90 9.5: a subscription's reported cost reads as an
     /// estimate at API prices, never billed; an API-key login's is billed;
     /// a turn on Muse's default reads "Muse default", not "Unknown".
     #[test]

@@ -1,4 +1,4 @@
-//! The runtime half of automatic compaction (docs/85 12.1): what the
+//! The runtime half of automatic compaction: what the
 //! decision reads off this session, the one timer, and the send.
 //!
 //! [`baaz_core::auto_compact::decide`] is the rule. This module feeds it
@@ -28,7 +28,7 @@ pub(crate) struct AutoCompact {
     sent: bool,
     /// The one timer: looks again at the decision's time.
     timer: Option<Task<()>>,
-    /// The digest's timer (docs/85 12.4): ten minutes after the last live
+    /// The digest's timer: ten minutes after the last live
     /// turn, the application is told the session went idle.
     digest_timer: Option<Task<()>>,
 }
@@ -116,8 +116,8 @@ impl SessionRuntime {
         self.compact_with(Some(auto_compact::focus_line(finished.as_deref())), cx);
     }
 
-    /// Whether a send asks the topic check first (docs/85 12.1): idle,
-    /// above the threshold, on a subscription (rule 27: background model
+    /// Whether a send asks the topic check first: idle,
+    /// above the threshold, on a subscription (background model
     /// calls only there), on a provider whose utility completions run
     /// through its CLI and that can compact.
     pub(crate) fn topic_check_applies(&self) -> bool {
@@ -175,7 +175,7 @@ impl SessionRuntime {
     }
 
     /// `digest-now` (probe): tell the application this session went idle,
-    /// as the ten-minute timer would (docs/85 12.4).
+    /// as the ten-minute timer would.
     #[cfg(feature = "probe")]
     pub(crate) fn step_digest_now(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
         if self.busy() {

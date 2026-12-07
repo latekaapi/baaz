@@ -1,6 +1,6 @@
 //! The account meter: `rate_limit_event` (doc §5) into the seam's shape,
 //! and — before the first turn sends one — the `get_usage` control reply
-//! (docs/85 16.1; unofficial, probed live 26 Nov 2026 on 2.1.276).
+//! (unofficial, probed live 26 Nov 2026 on 2.1.276).
 //!
 //! The seam's account shape is [`provider::Ack::Account`]: `signed_in` plus
 //! a display label, never key material. This module keeps the latest meter
@@ -207,7 +207,7 @@ impl AccountSnapshot {
     /// Record a `get_usage` reading only while no `rate_limit_event` has
     /// arrived: the event comes with every turn and carries the overage
     /// flag, so it always wins; the polled reply fills the meter before
-    /// the first turn (docs/85 16.1).
+    /// the first turn.
     pub fn observe_polled(&mut self, info: RateLimitInfo) {
         if self.latest.as_ref().is_none_or(|latest| latest.rate_limit_type.is_empty()) {
             self.observe(info);
@@ -417,7 +417,7 @@ mod tests {
         assert!(snapshot.label().expect("label").contains("overage"));
     }
 
-    /// docs/85 16.1: the live `get_usage` reply (claude 2.1.276, 26 Nov
+    /// the live `get_usage` reply (claude 2.1.276, 26 Nov
     /// 2026) decodes through the control-response frame into the meter:
     /// percent becomes a fraction, the ISO reset a Unix time, the plan
     /// reads "Max"; a later `rate_limit_event` replaces it, and a polled

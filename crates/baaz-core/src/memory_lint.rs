@@ -1,15 +1,15 @@
-//! Keeping memory honest (docs/85 12.5, from the LLM wiki).
+//! Keeping memory honest (from the LLM wiki).
 //!
 //! * **Lint.** When a project goes idle — at most once a day
 //!   ([`lint_due`]) — a cheap model reads its notes, with the paths they
 //!   name that no longer exist ([`missing_paths`]), and answers with one
 //!   fix: a note to rewrite or remove, or none ([`parse_fix`]). The fix
 //!   goes through [`crate::memory::edit`], so the old text lands in the
-//!   log. One note at a time; rule 27 applies to the call.
+//!   log. One note at a time; applies to the call.
 //! * **Use.** A note counts as used when a session reads its file. When
 //!   five sessions have used one, Baaz suggests **once**, in one line,
 //!   adding it to `AGENTS.md`; a yes is a normal visible edit Baaz never
-//!   commits (rule 21). Counts live in the transcript store.
+//!   commits. Counts live in the transcript store.
 
 use std::path::{Path, PathBuf};
 

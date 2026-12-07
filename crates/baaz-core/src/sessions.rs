@@ -34,7 +34,7 @@ pub struct RightState {
     pub open: bool,
     /// Which kind the pane showed. Files when nothing was ever stored, or
     /// when a newer build stored a kind this one does not know: only this
-    /// field falls back, never the entry or the file (docs/81 A F8).
+    /// field falls back, never the entry or the file.
     #[serde(default, deserialize_with = "crate::store::lenient")]
     pub kind: RightKind,
     /// The tree id of the open Files preview, if one stood open.
@@ -46,7 +46,7 @@ pub struct RightState {
     /// The directory ids standing open in the Files tree.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files_expanded: Vec<String>,
-    /// The kind stacked below the top one (docs/82 8.1), if a lower pane
+    /// The kind stacked below the top one, if a lower pane
     /// stood open. Absent from every record written before it, and from
     /// any with no lower pane; a kind this build does not know reads as
     /// none.
@@ -75,7 +75,7 @@ pub struct SessionMeta {
     /// Written by Baaz for its side sessions and browser chats and by
     /// "Clear empty sessions"; an older build also wrote it for `/hide`,
     /// and such a session (one with turns) now reads as archived
-    /// (docs/82 8.9: Hide folded into Archive).
+    /// (Hide folded into Archive).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
     /// The title derived from the transcript — the first user prompt, or the
@@ -106,7 +106,7 @@ pub struct SessionMeta {
     /// only recognition.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub side_session: bool,
-    /// A browser chat (docs/27 §6, R3): a session of kind `browser` in the
+    /// A browser chat: a session of kind `browser` in the
     /// hidden browser workspace, reached from the line, the card and its
     /// task folder, never from the Sessions sidebar.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -179,12 +179,12 @@ pub struct SessionMeta {
     /// [`crate::sidebar::UNNAMED`] before the auto-title lands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_prompt: Option<String>,
-    /// What the session's composer held, unsent, when Baaz quit (F-207): the
+    /// What the session's composer held, unsent, when Baaz quit: the
     /// app's own JSON. Taken out when the session opens again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<String>,
     /// The approval mode the session last stood in, and plan mode over it
-    /// ([`crate::projects::standing_name`]): what it reopens in (F-227).
+    /// ([`crate::projects::standing_name`]): what it reopens in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
     /// The effort it last stood on ([`crate::projects::effort_string`]);
@@ -259,7 +259,7 @@ pub fn write(overrides: &Overrides) {
 }
 
 /// Queue the facts for the writer: the snapshot is taken now, so a later
-/// edit always wins (docs/81 A F10), and it replaces a [`save_soon`]
+/// edit always wins, and it replaces a [`save_soon`]
 /// snapshot still waiting.
 pub fn save(overrides: &Overrides) {
     let mut slot = SOON.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -857,7 +857,7 @@ mod tests {
         assert_eq!(read(), overrides);
     }
 
-    /// docs/82 4.12: the title ladder reads one row — name, chain title,
+    /// the title ladder reads one row — name, chain title,
     /// generated title, the provider's title, the first prompt, the derived
     /// title — and skips blanks.
     #[test]
@@ -940,7 +940,7 @@ mod tests {
         assert!(old.right.is_none());
     }
 
-    /// docs/82 8.1: the lower pane and its divider ride the session's
+    /// the lower pane and its divider ride the session's
     /// record when set, are absent when not, and a record written before
     /// them (or with a kind this build does not know) still reads.
     #[test]

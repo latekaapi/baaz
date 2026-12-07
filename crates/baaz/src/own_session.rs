@@ -1,17 +1,16 @@
-//! The session's own commands for its agent, the app half (docs/90 6.4,
-//! F-047, F-078): `session_rename`, `session_compact`, `session_archive`
+//! The session's own commands for its agent, the app half: `session_rename`, `session_compact`, `session_archive`
 //! and `session_continue_in` arrive from the terminal service as a
 //! [`PaneCall`] and run the paths the person's `/name`, `/compact`,
 //! `/archive` and `/continue` run — never a second implementation.
 //!
-//! * The caller is the bridge's session (rule 20). A call acts on it, or on
+//! * The caller is the bridge's session. A call acts on it, or on
 //!   a session it opened (`session_new`, `delegate`: the sidebar's
 //!   `worker_leads`); any other session is refused.
 //! * The caller asks from inside its own running turn, so a compact, an
 //!   archive or the Continue in… confirm on a session whose turn runs waits
 //!   for that turn to end (polled, the way the row menu's follow-up waits
 //!   for a session to open); an idle session acts at once.
-//! * Every path that does nothing answers an error (rule 37).
+//! * Every path that does nothing answers an error.
 
 use mcp_bridge::names;
 use baaz_core::tasks::{Code, Refusal};

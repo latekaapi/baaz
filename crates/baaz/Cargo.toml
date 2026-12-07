@@ -23,7 +23,7 @@ publish = false
 default = ["probe"]
 # The Chromium page engine; without it the browser pane is WKWebView.
 cef = ["dep:aui-cef"]
-# The capture and scripting surface (docs/82 4.10): `--steps`,
+# The capture and scripting surface: `--steps`,
 # `--screenshot`, `--bench`, `--replay`, `--perf-*` and every other flag
 # that exists only for them, the step verbs, the fixtures, and gpui's
 # `test-support`, whose `Window::render_to_image` `--screenshot` uses,
@@ -45,9 +45,9 @@ aui-webview.workspace = true
 aui-cef = { workspace = true, optional = true }
 session-store.workspace = true
 transcript-core.workspace = true
-# The window-free engine (docs/82 4.11): stores, models and pure logic; no gpui.
+# The window-free engine: stores, models and pure logic; no gpui.
 baaz-core.workspace = true
-# The browser's window-free half (docs/82 4.11): tabs, history, bookmarks,
+# The browser's window-free half: tabs, history, bookmarks,
 # ad blocking, the agent page tools and their policy.
 baaz-browser-core.workspace = true
 # Every provider, Muse included, through the seam (P4): `provider-muse` is
@@ -97,7 +97,7 @@ gpui = { workspace = true, features = ["test-support"] }
 baaz-core = { workspace = true, features = ["test-support"] }
 baaz-browser-core = { workspace = true, features = ["test-support"] }
 # The conformance suite drives every adapter on its stand-in; the app itself
-# reaches ACP only through the registry in `baaz-core` (docs/82 5.7).
+# reaches ACP only through the registry in `baaz-core`.
 provider-acp.workspace = true
 
 [package.metadata.cargo-machete]

@@ -1,6 +1,6 @@
 //! `browser.db` as a service (task 4.5, audit F13): history, page words,
 //! bookmarks, the never-remember list and each site's settings (its
-//! stored permission answers and zoom, docs/82 8.6), read and written off
+//! stored permission answers and zoom), read and written off
 //! the UI thread.
 //!
 //! [`BrowserData`] is an entity with two halves:
@@ -874,7 +874,7 @@ mod tests {
     /// behind every write queued before it, never ahead. The bounded wait
     /// never hangs: on the test executor the worker cannot run while this
     /// thread waits, so the drain gives up at its bound and says so.
-    /// docs/82 8.6: a site's kept answer and zoom read from the front at
+    /// a site's kept answer and zoom read from the front at
     /// once, reach the file, and come back with the next launch's store;
     /// the History page's rows come from the worker and a deleted page
     /// leaves them at once.

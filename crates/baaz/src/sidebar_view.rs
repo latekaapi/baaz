@@ -80,7 +80,7 @@ pub(crate) struct SidebarFacts {
     pub(crate) view_menu_open: bool,
     /// The session whose row menu stands open (its `⋯`, or a right-click).
     pub(crate) row_menu: Option<String>,
-    /// What that menu offers for the session (docs/82 8.5).
+    /// What that menu offers for the session.
     pub(crate) row_menu_offers: RowMenuOffers,
     /// Where a right-click opened it; `None` under the row's `⋯`.
     pub(crate) row_menu_at: Option<gpui::Point<Pixels>>,
@@ -184,7 +184,7 @@ pub(crate) struct SidebarPane {
     facts: SidebarFacts,
     /// The divider's width and whatever drag is in flight over it: the
     /// pane owns it, so a drag redraws the column (and the shell around it,
-    /// an ancestor) without the root (docs/82 4.9c).
+    /// an ancestor) without the root.
     pub(crate) resize: crate::resize::ResizeDrag,
     /// The sessions list's scroll state: the caller-owned `ListState` the
     /// virtualised sidebar lays out through. Kept in sync with the
@@ -318,7 +318,7 @@ pub(crate) const REVEAL_UNKNOWN_FRAMES: u32 = 120;
 /// heights the list has measured: a target far below everything measured
 /// moved the top a few rows per frame, and the target itself read "not laid
 /// out", so the reveal stalled with the row out of sight (an imported
-/// session near the bottom of a 2,400-row Unfiled, QA 2026-10-30). Such a
+/// session near the bottom of a 2,400-row Unfiled). Such a
 /// target is placed by index instead, which needs no measurement; the next
 /// frame measures it.
 ///
@@ -326,8 +326,7 @@ pub(crate) const REVEAL_UNKNOWN_FRAMES: u32 = 120;
 /// viewport of unmeasured rows above it. A row just born by a first send
 /// (spliced in, not laid out yet) or one just off screen sits next to
 /// measured rows and takes the measured steer. A jump put that row at the
-/// very top and hid its project head above the viewport (F-008, docs/90
-/// 8.1). When it does jump, the top is the row's group head if the head and
+/// very top and hid its project head above the viewport. When it does jump, the top is the row's group head if the head and
 /// the row fit in one viewport, else the row lands at the viewport's
 /// bottom ([`reveal_top`]).
 ///
@@ -339,7 +338,7 @@ pub(crate) const REVEAL_UNKNOWN_FRAMES: u32 = 120;
 /// the top it stands on is often unmeasured then; that used to fall back to
 /// gpui's `scroll_to_reveal_item`, which puts a row above the top on the
 /// top edge with its head hidden above it, and the reveal consumed there
-/// (F-149, docs/90 8.11). `row` is the list's row pitch, the viewport's
+///. `row` is the list's row pitch, the viewport's
 /// measure while the top has none. Only a list never laid out (a fresh
 /// one) steers by measurement alone.
 fn steer_to_row(list: &gpui::ListState, rows: &[SidebarRow], ix: usize, row: Pixels) -> bool {
@@ -1015,7 +1014,7 @@ impl SidebarPane {
         self.list_state.bounds_for_item(ix)
     }
 
-    /// 8.11 (F-149): for session `id`'s row, whether it and its group head
+    /// 8.11: for session `id`'s row, whether it and its group head
     /// are on screen (`None` while either has no layout answer).
     #[cfg(test)]
     pub(crate) fn row_and_head_on_screen(&self, id: &str) -> Option<(bool, bool)> {
@@ -1253,7 +1252,7 @@ impl SidebarPane {
             draft: self.rename.read(cx).value().to_string().into(),
         });
         // The Skills row wears the on-count (D54): how many skills are on;
-        // the screen draws none at zero (docs/83 §4). It shows only while the
+        // the screen draws none at zero. It shows only while the
         // Skills page works ([`crate::skills_page::skills_offered`], rule
         // 13). Automations is gone until the feature exists (plan stage P).
         let mut nav = vec![NavItem { id: NAV_PROJECTS.into(), label: "Add project".into(), icon: IconName::Folder, count: None, active: false }];
@@ -1307,7 +1306,7 @@ impl SidebarPane {
                     Some(format!("folder-{session}").into())
                 }
                 // A session row's menu (its `⋯` or a right-click) keeps its
-                // row lit too, wherever the pointer went (docs/82 8.5).
+                // row lit too, wherever the pointer went.
                 _ if mode == Mode::Sessions && facts.row_menu.is_some() => facts.row_menu.clone().map(SharedString::from),
                 _ => self.hovered.clone().map(SharedString::from),
             },
@@ -1327,7 +1326,7 @@ impl SidebarPane {
                 show_archived: list.show_archived,
                 search_all_projects: layout.search_all_projects,
             },
-            // Settings › Sidebar › "Show a summary line" (docs/83 §4).
+            // Settings › Sidebar › "Show a summary line".
             bylines: if layout.summary_line { Bylines::Summary } else { Bylines::Off },
             account: facts.account.clone(),
             browse,
@@ -2675,8 +2674,7 @@ mod tests {
     }
 
     /// A reveal for a row far below anything the list has measured (an
-    /// imported session near the bottom of a 2,400-row Unfiled, QA
-    /// 2026-10-30) lands in a few frames. `scroll_to_reveal_item` steers by
+    /// imported session near the bottom of a 2,400-row Unfiled) lands in a few frames. `scroll_to_reveal_item` steers by
     /// measured heights only, so each frame crept a few rows and the
     /// unmeasured target read "not laid out" — the reveal stalled with the
     /// row out of sight, and opening the session or "Show in sidebar"
@@ -2743,7 +2741,7 @@ mod tests {
         b3c_teardown(&dir, guard, old);
     }
 
-    /// 8.1 (F-008): drive a reveal of `id` to rest, a frame at a time,
+    /// 8.1: drive a reveal of `id` to rest, a frame at a time,
     /// the way the pane's render does; true once the flag consumed.
     fn reveal_until_settled(
         vc: &mut gpui::VisualTestContext,
@@ -2780,7 +2778,7 @@ mod tests {
         state.item_is_above_viewport(ix) == Some(false) && state.item_is_below_viewport(ix) == Some(false)
     }
 
-    /// 8.1 (F-008, B1): one project's first send gives its session a row
+    /// 8.1: one project's first send gives its session a row
     /// the list has never measured, right under the project's head. The
     /// reveal used to jump it to the very top and hide "notes" above the
     /// viewport; it is a near row, so the head stays in view.
@@ -2822,7 +2820,7 @@ mod tests {
         b3c_teardown(&dir, guard, old);
     }
 
-    /// 8.1 (F-008, Q6): a Search open of a session far down a long list
+    /// 8.1: a Search open of a session far down a long list
     /// (never measured) jumps by index — and lands its project head on top
     /// with it, not the session row alone under the Projects header.
     #[gpui::test]
@@ -3355,7 +3353,7 @@ mod tests {
         b3c_teardown(&dir, guard, old);
     }
 
-    /// docs/82 8.9 (rule 13): the Skills nav row shows only while the
+    /// the Skills nav row shows only while the
     /// Skills page works — the provider that manages skills set up — and
     /// goes again when it is not.
     #[gpui::test]
@@ -3590,7 +3588,7 @@ mod tests {
         h.browser.update(cx, |browser, _| browser.tabs.ensure_spaces());
     }
 
-    /// docs/82 8.4: Browse's footer says how many sessions wait and names
+    /// Browse's footer says how many sessions wait and names
     /// the session Sessions stood on — the newest one with nothing open,
     /// the open one once a session is open — with its row's state.
     #[gpui::test]
@@ -3629,7 +3627,7 @@ mod tests {
         b3c_teardown(&dir, guard, old);
     }
 
-    /// docs/82 8.4: the footer's rows go back to Sessions — the last
+    /// the footer's rows go back to Sessions — the last
     /// session on that session, "Needs you" with its filter on and the
     /// first waiting session open.
     #[gpui::test]
@@ -3657,7 +3655,7 @@ mod tests {
         b3c_teardown(&dir, guard, old);
     }
 
-    /// docs/82 8.4: a row's page count is the tabs its session owns, and
+    /// a row's page count is the tabs its session owns, and
     /// it follows ownership — a kept tab (`Tabs::move_to`) leaves the
     /// count, a closed one too.
     #[gpui::test]
@@ -3695,7 +3693,7 @@ mod tests {
         b3c_teardown(&dir, guard, old);
     }
 
-    /// docs/82 8.4: "N pages" opens them — one on the session's Page in
+    /// "N pages" opens them — one on the session's Page in
     /// Sessions, several in Browse on the session's own tab.
     #[gpui::test]
     fn a_page_count_opens_the_page_or_browse(cx: &mut TestAppContext) {
@@ -3745,7 +3743,7 @@ mod tests {
         (a_id, b_id)
     }
 
-    /// docs/82 8.5: the row menu offers per capability and state — Fork only
+    /// the row menu offers per capability and state — Fork only
     /// where the provider forks and a turn exists, Continue in… only on a
     /// started session, nothing but Unarchive / Reveal / Delete on an
     /// archived row, Delete only where Baaz keeps the record.
@@ -3796,7 +3794,7 @@ mod tests {
         b3c_teardown(&dir, guard, old);
     }
 
-    /// docs/82 8.5: a right-click opens the same menu as the `⋯`, at the
+    /// a right-click opens the same menu as the `⋯`, at the
     /// pointer, with the same offers.
     #[gpui::test]
     fn a_right_click_opens_the_rows_menu_at_the_pointer(cx: &mut TestAppContext) {
@@ -3831,7 +3829,7 @@ mod tests {
         b3c_teardown(&dir, guard, old);
     }
 
-    /// docs/82 8.5: Delete… asks first and says exactly what goes; its
+    /// Delete… asks first and says exactly what goes; its
     /// button forgets the session; Move to project lists the row under
     /// the project picked; Reveal folder hands the folder to the helper.
     #[gpui::test]
@@ -3879,7 +3877,7 @@ mod tests {
         b3c_teardown(&dir, guard, old);
     }
 
-    /// docs/82 8.5: Fork and Continue in… from a row open that session and
+    /// Fork and Continue in… from a row open that session and
     /// then its fork picker / its provider menu (the hand-off).
     #[gpui::test]
     fn fork_and_continue_in_open_the_session_then_act(cx: &mut TestAppContext) {
@@ -3935,7 +3933,7 @@ mod tests {
 /// of `preferred` (the new-session provider), else of the first connected
 /// enabled provider in the one provider order; "Checking providers…" while nothing
 /// has been probed (the tile spins); "No provider connected" otherwise (the
-/// tile's amber dot: the provider problem, docs/83 §4). Muse is one
+/// tile's amber dot: the provider problem). Muse is one
 /// provider among three here, never the app's account. Pure, so tests
 /// drive it.
 pub(crate) fn footer_identity(
@@ -4023,7 +4021,7 @@ mod footer_identity_tests {
 }
 
 
-/// A task folder's state and face (docs/27 §4.3, owner 8 Nov: round faces
+/// A task folder's state and face (owner 8 Nov: round faces
 /// with the word): needs you, then paused while the person drives, then
 /// typing or reading while it works, else done.
 pub(crate) fn task_face_for(waiting: bool, held: bool, running: bool, typing: bool) -> (AgentState, aui::browse::TaskFace) {

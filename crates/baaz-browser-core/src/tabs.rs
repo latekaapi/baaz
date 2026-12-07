@@ -75,7 +75,7 @@ pub struct Tab {
     pub needs_attention: bool,
 }
 
-/// One browser space (docs/27 §4.2): the browser's own set of tabs with
+/// One browser space: the browser's own set of tabs with
 /// its own pins and folders — Personal, Work, a trip. Projects are not
 /// spaces; a session's tabs show in every space as a task folder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,7 +240,7 @@ impl Tabs {
         let at = siblings.iter().position(|sibling| *sibling == id);
         let tab = self.tabs.remove(index);
         // A blank tab has nothing to pick up again: it never joins the
-        // closed list (owner 2026-10-13: five "New tab · closed" rows).
+        // closed list (five "New tab · closed" rows).
         if !is_blank_url(&tab.url) {
             self.closed.push(tab.clone());
             while self.closed.len() > CLOSED_CAP {
@@ -368,7 +368,7 @@ impl Tabs {
             let Owner::Session(session) = &tab.owner else {
                 continue;
             };
-            // Task folders show in every Space (docs/27 §4.3); `space`
+            // Task folders show in every Space; `space`
             // narrows only when a caller asks for one.
             if space.is_some_and(|space| tab.space.as_deref() != Some(space)) {
                 continue;
@@ -418,7 +418,7 @@ impl Tabs {
         moved
     }
 
-    /// The one ownership move (docs/82 8.3): hand `id` to `owner` — a
+    /// The one ownership move: hand `id` to `owner` — a
     /// session's tab kept by the person ("Keep this tab"), or a tab handed
     /// to a session (a browser chat's hand-off, a provider's renamed id).
     /// The tab keeps its id, URL, title, pin and favicon, so its live page
@@ -901,7 +901,7 @@ pub fn discard_due(now_ms: u64, last_shown_ms: Option<u64>) -> bool {
 }
 
 /// How long until a hidden page is looked at again, in ms: just past its timeout, or a minute when it is past it already. A page past it
-/// that still lives was spared (pinned, playing, an agent's), and looking again at once would never stop (F-244).
+/// that still lives was spared (pinned, playing, an agent's), and looking again at once would never stop.
 pub fn discard_wait(now_ms: u64, last_shown_ms: u64) -> u64 {
     match (last_shown_ms + discard_timeout_secs() * 1000 + 1_000).saturating_sub(now_ms) {
         0 => 60_000,
@@ -1182,7 +1182,7 @@ mod tests {
         assert!(!model.move_to(TabId(404), Owner::Person, None));
     }
 
-    /// Keep this tab (docs/82 8.3): a session's tab becomes the person's in
+    /// Keep this tab: a session's tab becomes the person's in
     /// the current space, out of the task folder, with its id, URL, title
     /// and pin — the session falls back to its next tab.
     #[test]

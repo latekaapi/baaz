@@ -1,14 +1,6 @@
-//! The test that keeps the seam honest: `provider` must not depend on
-//! `muse-client`, `muse-adapter`, or any wire crate — directly or
-//! transitively, in any dependency kind.
-//!
-//! The previous version parsed the crate's own `Cargo.toml` as text and only
-//! recognised `key = value` lines under a header spelled exactly
-//! `[dependencies]`, so `[dependencies.sneaky]` (dotted-table form) walked
-//! straight past it, and `[dev-dependencies]` / `[build-dependencies]` were
-//! never examined at all. This version asks `cargo metadata` for the
-//! resolved graph instead: whatever TOML syntax declared a dependency, the
-//! resolver normalises it, so there is no spelling the check cannot see.
+//! Check the resolved dependency graph for the provider seam.
+//! `cargo metadata` covers normal, dev and build dependencies regardless
+//! of how the manifest declares them.
 //!
 //! It asserts two things over that graph:
 //!

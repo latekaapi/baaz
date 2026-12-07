@@ -456,7 +456,7 @@ pub(crate) fn use_own_mcp_state(layout: &crate::layout::Layout, id: ProviderId) 
     layout.use_own_mcp.inherits(id)
 }
 
-/// Settings › MCP (docs/82 8.8): for each provider, what its own config
+/// Settings › MCP: for each provider, what its own config
 /// files name ([`provider::ProviderDescriptor::mcp_listing`], read from
 /// files, never by running its CLI), or `None` for a provider with no such
 /// file. A capture and a test read the adapters' recorded fixtures, never
@@ -485,7 +485,7 @@ impl SettingsPage {
     /// provider order, titled by its own name — its "Use my own MCP
     /// servers" switch (when it has one), the built-in bridge when passed,
     /// whether its sessions get the added servers
-    /// (rule 13, while any are added), then each server and plugin its
+    /// (while any are added), then each server and plugin its
     /// config files name, read-only, with whether a new session loads it.
     /// The note says which files were read and what loads that no file
     /// names. Those per-provider rows are read-only: Baaz never adds, edits

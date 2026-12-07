@@ -1,4 +1,4 @@
-//! Who is speaking (docs/90 rule 35, tasks 5.3 and 5.4): everything Baaz
+//! Who is speaking (docs/90, tasks 5.3 and 5.4): everything Baaz
 //! sends to an agent that is not the person's own words carries its origin
 //! in a first line the model reads and the transcript recognises — Baaz
 //! itself (a nudge, a fix message, a lead's wake, a goal's continue), a
@@ -60,7 +60,7 @@ pub fn from_lead(lead: &str, words: &str) -> String {
 }
 
 /// `words` from the session `id` titled `title`: an agent, never the person,
-/// so it carries no approval (docs/85 14.2).
+/// so it carries no approval.
 pub fn from_session(title: &str, id: &str, words: &str) -> String {
     let title = title.replace('"', "'");
     format!("{SESSION}{title}\" ({id}; an agent, not the user):\n\n{words}")
@@ -126,8 +126,7 @@ pub fn session_of_link(link: &str) -> Option<&str> {
     (!id.is_empty() && !id.contains(['/', '?', '#', ' '])).then_some(id)
 }
 
-/// How a `session_search` citation's Open links its found session
-/// (docs/90 8.5, F-074): the session, the words to land on, and the
+/// How a `session_search` citation's Open links its found session: the session, the words to land on, and the
 /// read-only copy to show only when the session cannot be opened.
 pub const FOUND_LINK: &str = "baaz://found/";
 

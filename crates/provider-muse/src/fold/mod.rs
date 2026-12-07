@@ -1,4 +1,4 @@
-//! `provider_muse::fold` — folds Muse (MSP) view events into `aui_protocol` (once the `provider_muse::fold` crate, docs/85 10.9).
+//! `provider_muse::fold` — folds Muse (MSP) view events into `aui_protocol` (once the `provider_muse::fold` crate).
 //!
 //! [`MuseFold`] is the whole module: MSP events in, [`aui_protocol::Delta`]s out,
 //! plus a [`SideState`] per session for the facts the `Delta` enum cannot carry
@@ -38,7 +38,7 @@
 
 pub mod failure;
 // The fold itself, kept under its old file name when the crate became this
-// module (docs/85 10.9).
+// module.
 #[allow(clippy::module_inception)]
 mod fold;
 pub mod mirror;

@@ -371,7 +371,7 @@ pub fn dispatch(
         }
         // Muse's plan mode is a skill the prompt reaches (`PlanMode::Skill`):
         // there is no mode to switch, so the command is never offered.
-        // Muse's own goal (docs/90 3.8, probed in docs/90-evidence/3.8):
+        // The provider's native goal:
         // Baaz drives it, so Baaz's pill and Muse's goal card are one state.
         // An objective that is the paused goal's own resumes it; any other
         // sets it; `paused` pauses; no objective clears.
@@ -708,7 +708,7 @@ fn configured_model() -> Option<String> {
 
 /// `model/list`'s rows as the seam carries them. The default is the model a
 /// session with no pick runs: the one the person's settings name, when the
-/// list has it, over the catalog's own (F-180).
+/// list has it, over the catalog's own.
 pub fn model_summaries(models: &[crate::client::schema::ModelCatalogEntry]) -> Vec<ModelSummary> {
     summaries(models, configured_model().as_deref())
 }
@@ -753,7 +753,7 @@ pub fn page_direction(backward: bool) -> Option<ViewPageDirection> {
 mod tests {
     use super::*;
 
-    /// F-180: the chip named the catalog's default while Muse ran the model
+    /// The chip named the catalog's default while Muse ran the model
     /// the person's own settings name.
     #[test]
     fn the_default_model_is_the_one_a_session_with_no_pick_runs() {

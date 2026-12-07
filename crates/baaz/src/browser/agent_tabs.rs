@@ -5,11 +5,11 @@ use super::*;
 use crate::layout::LayoutGlobal as _;
 
 impl Harness {
-    /// Answers the agent's `browser_tabs` (docs/27 §6.1): only ever this
+    /// Answers the agent's `browser_tabs`: only ever this
     /// session's tabs. A coding session's tabs are its own (its task
     /// folder), opened hidden so a background session moves nothing the
     /// person sees. A browser chat's tabs are the person's tabs it has
-    /// (owner 2026-11-29: one chat per tab, working in front of them): the
+    /// (one chat per tab, working in front of them): the
     /// tab it was asked in and the tabs it opened, which open in front among
     /// the person's tabs and join the chat.
     pub(crate) fn agent_tabs_call(&mut self, call: crate::terminal::service::TabsCall, cx: &mut Context<Self>) {
@@ -87,7 +87,7 @@ impl Harness {
                     cx.defer(move |cx| {
                         let _ = main.update(cx, move |_, window, cx| {
                             this.update(cx, |this, cx| {
-                                // docs/90 8.2 (F-105): the opened tab becomes the
+                                // docs/90 8.2: the opened tab becomes the
                                 // session's page and the pane shows it, as
                                 // `browser_navigate` does — the person watches
                                 // the page the agent works in.

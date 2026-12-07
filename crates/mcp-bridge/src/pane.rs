@@ -1,9 +1,9 @@
-//! The pane relay (docs/85 13.1–13.4, W4): show the person something in
+//! The pane relay (13.4, W4): show the person something in
 //! Baaz's right pane, and read or act on Changes, as MCP tools forwarded to
 //! the app's socket beside the terminal, browser and memory tools — same
 //! routing, same token, same absence rule.
 //!
-//! Each description carries the phrases a person would say (rule 19), so a
+//! Each description carries the phrases a person would say, so a
 //! provider that defers tools finds them by search.
 
 use crate::names;

@@ -1,4 +1,4 @@
-//! Favicons for the Browse sidebar (owner 2026-10-11: "favicons not
+//! Favicons for the Browse sidebar ("favicons not
 //! shown"). The engine reports each page's icon URL
 //! (aui-webview's `WebviewState::favicon`, in the app); the tab
 //! keeps it ([`super::tabs::Tab::favicon`]) so a discarded or relaunched tab

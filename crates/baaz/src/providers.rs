@@ -9,15 +9,14 @@ pub use baaz_core::providers::*;
 /// A [`ProviderId`]'s badge in the library's icon set.
 pub trait ProviderMark {
     /// The provider mark a session row's data carries: every row, on
-    /// every provider (docs/82 5.5). The flat sidebar row does not draw it
-    /// (docs/83 §4); the library's compact row does, in its meta line.
+    /// every provider. The flat sidebar row does not draw it; the library's compact row does, in its meta line.
     fn row_mark(self) -> aui_icons::Provider;
     /// The mark beside the composer model chip.
     fn icon(self) -> aui_icons::Provider;
 }
 
 impl ProviderMark for ProviderId {
-    /// Its own badge, on every provider (docs/82 5.5).
+    /// Its own badge, on every provider.
     fn row_mark(self) -> aui_icons::Provider {
         self.icon()
     }
@@ -37,7 +36,7 @@ impl ProviderMark for ProviderId {
 /// name on ([`aui::composer::name_provider`]). A mark is the icon set's,
 /// not the provider's: the ACP agent wears the neutral block the library
 /// calls "Cursor", and the composer's provider chip printed "Cursor"
-/// beside "ACP agent" (docs/82 5.9). Run at boot, after `aui::init`, and
+/// beside "ACP agent". Run at boot, after `aui::init`, and
 /// before any mark is handed out.
 pub fn name_marks() {
     static NAMED: std::sync::Once = std::sync::Once::new();
@@ -97,7 +96,7 @@ mod tests {
         assert_ne!(icons[1], icons[2]);
     }
 
-    /// A borrowed mark never supplies text (docs/82 5.9): every registered
+    /// A borrowed mark never supplies text: every registered
     /// provider's mark prints that provider's own label wherever the
     /// library names a provider — the composer's provider chip, the connect
     /// rows, the default picker, the hand-off cards — the ACP agent's
@@ -128,7 +127,7 @@ mod tests {
         use crate::overlays::Command;
         assert!(Command::Compact.offered_on(ProviderId::ClaudeCode), "docs/85 10.4");
         assert!(Command::Compact.offered_on(ProviderId::Codex), "docs/85 10.4");
-        // docs/90 10.5 (F-061): each provider's fork passed its probe, so
+        // docs/90 10.5: each provider's fork passed its probe, so
         // /fork is offered again on all three (1.10 hid it on every one).
         for provider in [ProviderId::ClaudeCode, ProviderId::Codex, ProviderId::Muse] {
             assert!(Command::Fork.offered_on(provider), "{provider:?}: /fork is back");

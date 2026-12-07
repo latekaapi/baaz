@@ -1,4 +1,4 @@
-//! The appended Baaz note and `notice_suffix` (docs/85 10.5, rule 17).
+//! The appended Baaz note and `notice_suffix`.
 //!
 //! One short static note tells the agent how to work well inside Baaz. It is
 //! appended through each provider's own channel — `--append-system-prompt` on
@@ -12,8 +12,7 @@
 //! no date and no model name, the text sent at open is stored with the session
 //! (`<state dir>/notes/<session>.txt`), and every resume and relaunch sends the
 //! stored bytes — even after a Baaz update changed the wording. A Codex
-//! compaction keeps developer instructions (probed live 25 Nov 2026,
-//! docs/85-evidence/10.5), so nothing is re-sent after one.
+//! compaction keeps developer instructions, so nothing is re-sent after one.
 //!
 //! Anything Baaz has to tell the agent mid-session (the folder, branch or mode
 //! changed; text the person put back) goes at the **end** of the next user
@@ -43,7 +42,7 @@ pub fn compose(tools: NoteTools) -> String {
         "You run in Baaz, a desktop app. Paths absolute, with :line.",
     ];
     if tools.bridge {
-        // F-399: "long or interactive runs" sent one coding task in three
+        // "long or interactive runs" sent one coding task in three
         // looking for Baaz's terminal before it ran a test.
         lines.push("Code and test in your own shell, not Baaz's tools.");
         lines.push("terminal_*: their terminal, for servers or if asked.");
@@ -51,10 +50,10 @@ pub fn compose(tools: NoteTools) -> String {
         // tools and the Page stayed empty; asked to look at a site, the
         // agent uses the pane so the person sees it.
         lines.push("browser_*: their browser pane; when they say search, open, browse or show a site, use it, not web tools. pane_show: file, diff, terminal, PR.");
-        // docs/90 2.9 (F-030, F-089): a standing search-first line sent every
+        // docs/90 2.9: a standing search-first line sent every
         // new task looking for itself; search only when asked about the past.
         lines.push("session_search only when asked about past work; memory_save what must last.");
-        // docs/90 6.4 (F-047, F-078): asked to rename, compact, archive or
+        // docs/90 6.4: asked to rename, compact, archive or
         // move the session, an agent said it had no way and wrote its own
         // summary, or opened a worker; Baaz's commands are its tools.
         // O3 again: with "/continue: the session_* tools" a small model still
@@ -108,7 +107,7 @@ pub fn for_session(state_dir: &Path, session_id: &str, compose: impl FnOnce() ->
     note
 }
 
-/// `message` with Baaz's `notices` after it (rule 17): the one way Baaz tells
+/// `message` with Baaz's `notices` after it: the one way Baaz tells
 /// the agent something mid-session. Nothing to say leaves the message as is.
 pub fn notice_suffix(message: &str, notices: &[String]) -> String {
     let notices: Vec<&str> = notices.iter().map(|n| n.trim()).filter(|n| !n.is_empty()).collect();

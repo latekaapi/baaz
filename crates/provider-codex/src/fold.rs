@@ -1,11 +1,8 @@
 //! Decoded frames into render-ready deltas.
 //!
-//! RENDERING LANES: **`item/agentMessage/delta` grows the message while it is
-//! written; `item/completed` is its last word** (docs/90 F-255: a 2000-word
-//! answer used to be a minute of "Working…" and then the whole text at once).
-//! Both address one block, filed under the item's id ([`message_key`]), so
-//! there is no second lane to double-render: the completed item replaces the
-//! streamed block with its whole `text`, in place.
+//! `item/agentMessage/delta` grows the message as it is written.
+//! `item/completed` replaces that block's text in place. Both events
+//! address the same block, keyed by the item id ([`message_key`]).
 //!
 //! What a message without a completion leaves:
 //!
@@ -469,8 +466,7 @@ impl PersonDecision {
     }
 }
 
-/// The answers a Codex approval takes, in the one vocabulary (docs/82
-/// 5.5): Once (`accept`) and Deny (`decline`) everywhere, and — with
+/// The answers a Codex approval takes, in the one vocabulary: Once (`accept`) and Deny (`decline`) everywhere, and — with
 /// `for_session`, the command and file-change lanes — This session
 /// (`accept-for-session`). The ids ride `DecideApproval` verbatim: the
 /// adapter answers exactly these on each lane, so the card declares
@@ -497,12 +493,11 @@ fn approval_id_of(card: &Block) -> &str {
 }
 
 /// Whether a command ask takes "This session" (`acceptForSession`), so its
-/// card may offer it (rule 13, docs/90 2.11 F-110). When its
+/// card may offer it. When its
 /// `availableDecisions` lists it, yes. A plain command ask (`kind`
 /// `command`, or none from an older server) takes it although the list
-/// never names it: probed twice on codex-cli 0.172.0 (docs/90-evidence 2.6
-/// control run, 2.11 G0) — under `untrusted` the list is accept, the prefix
-/// amendment and cancel, and an `acceptForSession` answer runs the command
+/// never names it. Under `untrusted` the list shows accept, prefix amendment
+/// and cancel. An `acceptForSession` answer runs the command
 /// and stops the thread asking again (`decline`, also unlisted, is
 /// honoured too: the list is what a client "may present", not what the
 /// server takes). Any other kind — `writeStdin`, `humanCommand` (the schema:
@@ -602,7 +597,7 @@ fn resumed_turn_metadata(turn: &Value) -> Option<(&str, &str)> {
 pub struct CodexFold {
     /// The context the latest model request carried (`last.totalTokens`),
     /// and the turn it was reported for; plus the one before, from an
-    /// earlier turn: a compaction's "before" (docs/85 10.4) — its own
+    /// earlier turn: a compaction's "before" — its own
     /// update arrives first and already reads the compacted size.
     context_now: Option<(String, u64)>,
     context_before: Option<u64>,
@@ -615,7 +610,7 @@ pub struct CodexFold {
     /// The transcript: positions, open cards, open approvals.
     builder: TranscriptBuilder,
     /// The questions the live turn asked and still waits on, by message
-    /// (docs/90 F-274), the one to tell the app about, and the answers on
+    /// (docs/90), the one to tell the app about, and the answers on
     /// their way: their echoes are the cards' own words.
     asks: Vec<AsyncAsk>,
     raised_ask: Option<(String, String)>,
@@ -626,12 +621,12 @@ pub struct CodexFold {
     /// drew them and no `item/completed` has closed them yet.
     open_messages: Vec<(String, String)>,
     /// What the person's Stop cut off, as `(thread_id, text)`, until the pump
-    /// hands it back to Codex ([`Self::take_cut_off`], docs/90 F-257).
+    /// hands it back to Codex ([`Self::take_cut_off`], docs/90).
     cut_off: Option<(String, String)>,
     /// Full submitted text → the bubble text (`SubmitInput.display_text`):
     /// the provider echoes the whole input, so the user turn shows the
     /// short text instead. Recorded before `turn/start` is written, so an
-    /// echo that beats the answer still finds it (docs/81 B PM-10). The
+    /// echo that beats the answer still finds it. The
     /// turn-keyed map below wins when the echo names its turn; this one
     /// covers echoes that do not, and echoes that arrive first.
     display_by_text: HashMap<String, String>,
@@ -640,7 +635,7 @@ pub struct CodexFold {
     /// `userMessage` item completes (live and `thread/resume` alike).
     display_by_turn: HashMap<String, String>,
     /// Turns that already closed an `agentMessage` through `item/completed`
-    /// (docs/90 F-096): a message still open at a normal `turn/completed` is
+    /// (docs/90): a message still open at a normal `turn/completed` is
     /// text Codex abandoned (a steer restarted the answer), never text to
     /// keep.
     answered_turns: std::collections::HashSet<String>,
@@ -690,10 +685,8 @@ pub struct CodexFold {
     pressed: HashMap<String, PersonDecision>,
     /// Asks carded and not yet answered, oldest first. Codex takes the
     /// answers to one turn's asks in the order it raised them: an answer to
-    /// a later ask does nothing while an earlier one waits (probed,
-    /// `docs/90-evidence/2.11/probe.md`, F-110 — two code-mode commands, the
-    /// later one answered first, ran only once the earlier was answered). So
-    /// one ask is up at a time, and the rest wait in `held`.
+    /// a later ask waits for every earlier one. Show one ask at a time and
+    /// keep the rest in `held`.
     ///
     /// Per thread (docs/90 2.11b): a native subagent is a thread of its own,
     /// and its asks never wait behind the lead's, nor the lead's behind its.
@@ -722,13 +715,13 @@ pub struct CodexFold {
     /// arrival clock for traces the wire never times. Bounded at 64;
     /// dropped when the item completes.
     reasoning_started: HashMap<String, Instant>,
-    /// docs/90 7.2 (F-111): native subagent thread → its card in the
+    /// docs/90 7.2: native subagent thread → its card in the
     /// lead's turn, with the fold its own items go through. Ordered so a
     /// turn's end settles them in a fixed order. Bounded at 64.
     subagents: std::collections::BTreeMap<String, Subagent>,
 }
 
-/// docs/90 7.2 (F-111): one native Codex subagent (a `spawn_agent` child
+/// docs/90 7.2: one native Codex subagent (a `spawn_agent` child
 /// thread), drawn as one `SubAgent` card in the lead's turn. Its own turn
 /// and items fold through a fold of their own — rooted at its thread — so
 /// the card carries what the lead's transcript would have drawn for them,
@@ -775,7 +768,7 @@ fn task_line(text: &str) -> String {
 }
 
 /// A collab call that is not a spawn, in words (docs/90 7.2): the raw
-/// item type read as a label (F-111's addendum).
+/// item type read as a label ('s addendum).
 fn collab_label(tool: &str) -> String {
     match tool {
         "wait" | "waitAgent" | "wait_agent" => "Waited for subagents".to_owned(),
@@ -787,11 +780,6 @@ fn collab_label(tool: &str) -> String {
     }
 }
 
-/// docs/90 7.7: the card an item that is work draws — `running` at its
-/// start, settled at its end: a web search as "Searched the web · <query>"
-/// (F-016), a file change and an MCP call as their own cards, and a kind
-/// this build does not know under its own type name with its best words.
-/// `None` for an item that draws no card (a nameless one).
 /// The words `answers` gives the card `id`, if any.
 fn given<'a>(answers: &'a [(String, String)], id: &str) -> Option<&'a str> {
     answers.iter().find(|(card, _)| card == id).map(|(_, words)| words.trim()).filter(|words| !words.is_empty())
@@ -838,6 +826,9 @@ impl AsyncAsk {
     }
 }
 
+/// Render a work item's running or settled card. Searches, file changes
+/// and MCP calls have dedicated cards. An unrecognised kind with a name
+/// gets a generic card labelled with that kind.
 fn item_card(item: &Item, running: bool) -> Option<Block> {
     match item.kind() {
         "webSearch" => {
@@ -905,7 +896,7 @@ fn item_card(item: &Item, running: bool) -> Option<Block> {
     }
 }
 
-/// docs/90 7.9 (F-067): Baaz's own `browser_screenshot` call as a Browser
+/// docs/90 7.9: Baaz's own `browser_screenshot` call as a Browser
 /// card with the kept picture in it (named by the result's own line,
 /// [`mcp_bridge::browser::screenshot_path`]), not an MCP row; `None` for
 /// any other call. A refused or failed call reads so, with no picture.
@@ -1036,7 +1027,7 @@ impl CodexFold {
     }
 
     /// The message a Stop cut off, once. Codex records only that the turn was
-    /// aborted, never the words it had said (docs/90 F-257): "continue from
+    /// aborted, never the words it had said: "continue from
     /// where you stopped" started the essay again until they are handed back.
     pub(crate) fn take_cut_off(&mut self) -> Option<(String, String)> {
         self.cut_off.take()
@@ -1083,7 +1074,7 @@ impl CodexFold {
     }
 
     /// The person's press reached Codex (the adapter wrote the answer): the
-    /// card's buttons go now, not when the item ends (docs/90 2.11, F-110 —
+    /// card's buttons go now, not when the item ends (docs/90 2.11, —
     /// in code mode a pressed command's completion can wait on a sibling's
     /// ask, and a second press on the still-live card read "Codex withdrew
     /// it"). An allow reads Approving until the run settles it; a deny or
@@ -1135,7 +1126,7 @@ impl CodexFold {
 
     /// The turn's own figure for `(thread_id, turn_id)`: the thread total
     /// at its latest update minus the total before its first — every model
-    /// request the turn made, not only the last (docs/81 B F-7).
+    /// request the turn made, not only the last.
     pub fn usage_for(&self, thread_id: &str, turn_id: &str) -> Option<TokenCounts> {
         self.usage
             .get(&(thread_id.to_owned(), turn_id.to_owned()))
@@ -1246,7 +1237,7 @@ impl CodexFold {
 
     /// Card one approval request on its turn — or, while an earlier ask is
     /// still unanswered, hold it until that one is (see `awaiting`): a card
-    /// is up only when pressing it takes effect (rule 13). A repeat request
+    /// is up only when pressing it takes effect. A repeat request
     /// for an already-carded or held item cards nothing twice — a
     /// re-request never moves the card.
     fn card_approval(&mut self, params: &Value, request_id: &Value, turn_id: &str, card: Block) {
@@ -1332,7 +1323,7 @@ impl CodexFold {
         }
     }
 
-    /// docs/90 7.2 (F-111): a native subagent thread's own turn and items
+    /// docs/90 7.2: a native subagent thread's own turn and items
     /// go into its card in the lead's turn (opened here, in the lead's
     /// running turn, when no spawn item named the thread first), never
     /// into the lead's transcript: before, they drew as the lead's own
@@ -1569,7 +1560,7 @@ impl CodexFold {
     /// Settle a command or file-change card. An allow the person gave with
     /// "This session" (`acceptForSession`) settles as
     /// [`ApprovalState::AllowedForSession`] — "Allowed for this session",
-    /// never "Allowed once" (docs/90 2.6, F-062): the face says the like of
+    /// never "Allowed once": the face says the like of
     /// it will not ask again in this session.
     fn resolve_approval(&mut self, item_id: &str, state: ApprovalState) {
         let for_session = matches!(self.pressed.remove(item_id), Some(PersonDecision::AcceptForSession));
@@ -2031,7 +2022,7 @@ impl CodexFold {
     /// the completion updates that same card in place — one card per
     /// command, running in between. A start for a command already running
     /// (a re-delivered start) cards nothing twice.
-    /// An item started. docs/90 7.7 (F-016, F-018): every item that is
+    /// An item started. docs/90 7.7: every item that is
     /// work — a command, a web search, a file change, an MCP call, a kind
     /// this build does not know — draws its running card now, not when it
     /// completes (12 s of bare "Working…" before the first card); its
@@ -2071,8 +2062,7 @@ impl CodexFold {
             // Codex waiting on the clock, most often for an answer: the
             // turn's "Working…" says as much.
             "sleep" => {}
-            // `thread/compact/start`'s one item (probed live 25 Nov 2026,
-            // docs/85-evidence/10.4): one row on its turn, "Context
+            // `thread/compact/start`'s one item: one row on its turn, "Context
             // compacted · 13k → 4.9k" — before from the previous turn's
             // last request, after from this turn's.
             "contextCompaction" => {
@@ -2122,7 +2112,7 @@ impl CodexFold {
                     }
                     return;
                 }
-                // docs/90 F-095: the submit's bubble text names the turn's
+                // docs/90 the submit's bubble text names the turn's
                 // first echo only — a steer echoed later in the same turn
                 // shows its own words (or its own recorded display text).
                 let text = self.display_by_turn.get(turn_id)
@@ -2225,7 +2215,7 @@ impl CodexFold {
                 // remembered `item/started` changes — the ask is answered.
                 self.settle_item_gate(turn_id, item);
             }
-            // docs/90 7.2 (F-111): a delegation that names its thread opens
+            // docs/90 7.2: a delegation that names its thread opens
             // that subagent's card; the thread's own items fill it
             // ([`Self::nest_subagent`]). A marker for a thread already
             // carded adds nothing.
@@ -2271,7 +2261,7 @@ impl CodexFold {
                 self.builder.add(turn_id, None, card);
             }
             "mcpToolCall" => self.apply_mcp_tool_call(turn_id, item),
-            // docs/90 7.7 (F-016): a web search, and any kind this build
+            // docs/90 7.7: a web search, and any kind this build
             // does not know (its own type name and best words, never a bare
             // "other"), replace the card their start drew.
             _ => {
@@ -2376,7 +2366,7 @@ impl CodexFold {
         }
         // Messages no `item/completed` closed. The interrupted path never
         // sends one for the message being written: it stays, as written.
-        // docs/90 F-096: a turn that completed normally and closed its
+        // docs/90 a turn that completed normally and closed its
         // answer leaves only a stream a steer made Codex abandon (recorded:
         // `steer.jsonl`), which Codex itself never kept.
         let answered = self.answered_turns.remove(turn_id);
@@ -2395,7 +2385,7 @@ impl CodexFold {
             self.cut_off = Some((thread.to_owned(), cut_off.join("\n\n")));
         }
         // A failed turn cards its failure — a rate limit included — so the
-        // transcript shows it and offers Retry (docs/82 5.5), even on a turn
+        // transcript shows it and offers Retry, even on a turn
         // that said nothing before it failed.
         if let Notification::TurnCompleted { status, failure, .. } = notification {
             if status == "failed" {
@@ -2404,7 +2394,7 @@ impl CodexFold {
                 self.builder.add(turn_id, None, transcript_core::failure::card(kind, &message));
             }
         }
-        // docs/90 7.1 (F-017): the person's Stop. A turn that already said
+        // docs/90 7.1: the person's Stop. A turn that already said
         // something keeps it and ends on one "Stopped" row; a live turn
         // stopped before anything came back is retracted — its ask leaves
         // and the words go back to the composer.
@@ -2504,7 +2494,7 @@ fn line_step(fold: &mut CodexFold, frame: Frame, line: &str) -> Option<provider:
         step.after.push(ProviderEvent::PromptRestored { session_id, turn_id: None, text });
     }
     // The context the next request carries: the latest request's tokens
-    // against the model's window (docs/82 5.5). `last` covers one request,
+    // against the model's window. `last` covers one request,
     // which is exactly what the next one starts from.
     if let Frame::Notification(Notification::TokenUsage { usage, .. }) = &frame {
         step.context = Some(provider::facts::ContextReading::measured(usage.last.total_tokens, Some(usage.model_context_window)));
@@ -2642,7 +2632,7 @@ mod tests {
         (fold, deltas)
     }
 
-    /// docs/90 7.1 (F-017): the person's Stop on Codex. Before the first
+    /// docs/90 7.1: the person's Stop on Codex. Before the first
     /// reply the turn is retracted — the ask leaves the transcript and its
     /// words come back (`PromptRestored`); after it, what streamed stays
     /// and the turn ends on one "Stopped" row. A lost child's settle is
@@ -2715,7 +2705,7 @@ mod tests {
             .collect()
     }
 
-    /// docs/85 10.4: `thread/compact/start` folds to one row on its own
+    /// `thread/compact/start` folds to one row on its own
     /// turn — "Context compacted · 13k → 4.9k", before from the previous
     /// turn's last request, after from the compaction turn's — from frames
     /// recorded live on 25 Nov 2026 (`fixtures/codex/compact.jsonl`).
@@ -2827,7 +2817,7 @@ mod tests {
         assert_eq!(readies, 1, "READY renders exactly once");
     }
 
-    /// docs/90 1.4, F-095, F-096 (recorded live 30 Nov 2026, codex-cli
+    /// docs/90 1.4, (recorded live 30 Nov 2026, codex-cli
     /// 0.172.0, `steer.jsonl`): a turn steered twice mid-answer. Codex echoes
     /// each steer as a `userMessage` of the same turn, and the stream it
     /// abandoned and the answer it finished share one `agentMessage` item
@@ -2878,10 +2868,10 @@ mod tests {
         assert!(fold.builder.has_turn("typed"), "a later ordinary message with those words draws");
     }
 
-    /// docs/90 F-274 (recorded live 3 Dec 2026, codex-cli 0.172.0,
+    /// docs/90 (recorded live 3 Dec 2026, codex-cli 0.172.0,
     /// `async-questions.jsonl`): Codex asks two questions and goes on
     /// working. Each is a card the app can answer; the answer is one message
-    /// that steers the turn, drawn once, as the cards. F-275: the `sleep` it
+    /// that steers the turn, drawn once, as the cards. the `sleep` it
     /// waits in draws nothing.
     #[test]
     fn questions_a_turn_goes_on_past_are_cards_until_answered() {
@@ -2967,7 +2957,7 @@ mod tests {
         assert!(written.pending_asks().is_empty());
     }
 
-    /// docs/90 F-255 (Phase 6, live: a 2000-word answer read "Working…" for
+    /// docs/90 (Phase 6, live: a 2000-word answer read "Working…" for
     /// a minute and landed whole): the message is on screen from its first
     /// chunk, grows with each one, and its completion settles that same
     /// block. A steer's new answer takes the abandoned one's place as soon
@@ -3027,7 +3017,7 @@ mod tests {
         assert_eq!(started, 2, "one user turn plus one assistant turn");
     }
 
-    /// docs/90 F-257: the words a Stop cut off are offered once for Codex,
+    /// docs/90 the words a Stop cut off are offered once for Codex,
     /// with the thread they belong to; a lost child's settle and a turn that
     /// ended by itself offer nothing.
     #[test]
@@ -3074,7 +3064,7 @@ mod tests {
         // approval.jsonl updates usage twice for one turn: two model
         // requests (last 14293, then 14352; total 14293, then 28645). The
         // turn is both requests — 28645 — not the last one alone (the old
-        // reading, docs/81 B F-7), and not the sum of the totals (42938).
+        // reading), and not the sum of the totals (42938).
         let lines = fixture_lines("approval.jsonl");
         let mut fold = CodexFold::new();
         let mut seen = Vec::new();
@@ -3108,7 +3098,7 @@ mod tests {
         assert_eq!(raw_total, [14293, 28645], "cumulative totals, never summed");
     }
 
-    /// docs/81 B F-7: a tool-using turn makes several model requests and
+    /// a tool-using turn makes several model requests and
     /// Codex sends one usage update per request; `edit.jsonl` has three for
     /// one turn (`last` out 110, 72, 5; `total` out 110, 182, 187). The turn
     /// is 187 output tokens, not the last request's 5.
@@ -3649,7 +3639,7 @@ mod tests {
         assert!(rendered.contains("DONE"), "the turn still answers");
     }
 
-    /// `subagent.jsonl` (docs/90 7.2, F-111): the delegation opens one
+    /// `subagent.jsonl`: the delegation opens one
     /// `SubAgent` card, named by its path; the subagent thread's own words
     /// and command fill that card — never the lead's transcript — and the
     /// card ends done with the subagent's turn. The subagent reporting back
@@ -4291,7 +4281,7 @@ mod tests {
         );
     }
 
-    /// docs/90 2.6 (F-062): a This session press (`acceptForSession`)
+    /// docs/90 2.6: a This session press (`acceptForSession`)
     /// settles the card as "Allowed for this session", never "Allowed
     /// once"; an Allow (`accept`) still settles allowed once. Commands and
     /// file changes alike, and a stopped turn keeps the press's face.
@@ -4417,7 +4407,7 @@ mod tests {
         }
     }
 
-    /// docs/90 2.11 (F-110, rule 13): "This session" is offered where Codex
+    /// docs/90 2.11: "This session" is offered where Codex
     /// takes it. A plain command ask takes `acceptForSession` although its
     /// `availableDecisions` never lists it (probed twice: 2.6's control run
     /// and 2.11's G0 — the list omits `decline` too, and both are honoured),
@@ -4455,7 +4445,7 @@ mod tests {
         );
     }
 
-    /// docs/90 2.11 (F-110): a press that reached Codex settles the card at
+    /// docs/90 2.11: a press that reached Codex settles the card at
     /// once — its buttons go — rather than when the item ends, which in
     /// code mode can be long after (the H1 rollout: a pressed command's
     /// completion came 44 s later, when its sibling's ask was answered, and
@@ -4521,7 +4511,7 @@ mod tests {
         assert!(!fold.builder.approval_open("exec-3"), "nothing left open");
     }
 
-    /// docs/90 2.11 (F-110, S0): Codex takes one turn's answers in the
+    /// docs/90 2.11: Codex takes one turn's answers in the
     /// order it asked (probed: a later code-mode command answered first ran
     /// only when the earlier one was answered; live, two cards pressed Once
     /// behind an unseen first ask never ran). So one ask is up at a time: the
@@ -4639,7 +4629,7 @@ mod tests {
         assert_eq!(card_state(&fold.apply(&resolved("L", 5)), "e5"), None);
     }
 
-    /// docs/90 5.14 (F-131's Codex side): the task a lead hands its native
+    /// docs/90 5.14 ('s Codex side): the task a lead hands its native
     /// `spawn_agent` subagent echoes as that subagent thread's
     /// `userMessage`. It is not the person's words: no bubble, and the
     /// lead's turn neither finishes nor restarts around it. The lead
@@ -4667,7 +4657,7 @@ mod tests {
         assert_eq!(finishes(&sub), 0, "the lead's turn runs on");
     }
 
-    /// docs/90 7.2 (F-111, U6 on Codex): "run 3 subagents in parallel …
+    /// docs/90 7.2 (U6 on Codex): "run 3 subagents in parallel …
     /// then combine". The lead's `spawnAgent` call names three child
     /// threads; each child's words and commands land in its own card under
     /// the lead's turn (named by its task), not as answers of their own;
@@ -4760,7 +4750,7 @@ mod tests {
         assert!(stop.iter().any(|delta| matches!(delta, Delta::BlockUpdated { block: Block::ToolCall { kind: ToolKind::SubAgent, status: ToolStatus::Cancelled, .. }, .. })), "the running card stops with the lead");
     }
 
-    /// docs/90 7.7 (F-016): a web search draws "Search the web · <query>"
+    /// docs/90 7.7: a web search draws "Search the web · <query>"
     /// running from `item/started` and "Searched the web" when it ends —
     /// one card, never an empty "other"; a kind this build does not know
     /// keeps its own name and best words, also from its start; a search the
@@ -4811,7 +4801,7 @@ mod tests {
 
     /// A picture Codex makes is a card with the picture in it, and one it
     /// looks at is a read by its path: both were rows named by their wire
-    /// type, "imageGeneration completed" (seen live 2026-12-03).
+    /// type, "imageGeneration completed" (seen).
     #[test]
     fn a_picture_codex_makes_is_shown_and_one_it_looks_at_is_a_read() {
         let mut fold = CodexFold::new();
@@ -4838,7 +4828,7 @@ mod tests {
         assert_eq!((seen.0, seen.1.as_str(), seen.2.as_str(), seen.3), (ToolKind::Read, "Looked at", "/w/poster.png", ToolStatus::Success));
     }
 
-    /// docs/90 7.9 (F-067): Baaz's own `browser_screenshot` on Codex folds
+    /// docs/90 7.9: Baaz's own `browser_screenshot` on Codex folds
     /// into the same Browser card — running from `item/started`, then the
     /// kept picture in it, named by its file — never an MCP row.
     #[test]

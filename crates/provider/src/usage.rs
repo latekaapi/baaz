@@ -37,7 +37,7 @@ pub struct UsageReport {
     /// unchanged reading, so the menu shows the reading's true age.
     pub observed_at: Option<i64>,
     /// The reading came from a source the vendor does not document (Claude
-    /// Code's `get_usage` control request, docs/85 16.1): the Usage page
+    /// Code's `get_usage` control request): the Usage page
     /// says "unofficial" beside its age.
     pub unofficial: bool,
 }

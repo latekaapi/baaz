@@ -4,7 +4,7 @@
 //! session rides it as a [`MuseLane`], a [`provider::ProviderAdapter`] like Claude
 //! Code's and Codex's. Every wire spelling lives here: the MSP transport is
 //! this crate's [`client`] module and the fold its [`fold`] module (each once
-//! a crate of its own, merged in docs/85 10.9), and the per-command
+//! a crate of its own, merged in), and the per-command
 //! translation is in `translate`. Spawning, `initialize` and the
 //! schema-fingerprint warning live here too — [`establish`] is what `baaz`'s
 //! connection path calls.
@@ -98,7 +98,7 @@ pub(crate) fn tap_for(
 /// view events at all (`docs/01-transport.md` §4), so an app that wants a
 /// transcript may never set it.
 ///
-/// The child spawns like Claude Code's and Codex's (docs/81 B PM-12): with
+/// The child spawns like Claude Code's and Codex's: with
 /// the shared scrubbed env ([`provider::child_env`], as per-child
 /// `env_remove`s on `provider_muse::client`'s serve command — the process env is
 /// never touched), the login-shell `PATH` and then the program's own

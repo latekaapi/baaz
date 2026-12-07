@@ -1,7 +1,7 @@
-//! Baaz's own transcript store (docs/85 11.1, W5): each session's folded
+//! Baaz's own transcript store: each session's folded
 //! turns, kept in `<state>/transcript.db` for the UI — reopen, paging,
 //! search, digests. The provider's own files stay the authority for resume
-//! and fork (rule 18): this store never feeds a provider, and it never keeps
+//! and fork: this store never feeds a provider, and it never keeps
 //! a second raw copy, only the folded turns the transcript draws.
 //!
 //! A separate file from `baaz.db`: transcripts are large and rebuildable,
@@ -144,7 +144,7 @@ fn was_stopped_midway(turn: &aui_protocol::Turn) -> bool {
     blocks.len() > 1 && blocks.iter().any(|block| matches!(block, Block::Marker { kind: MarkerKind::TurnCancelled, .. }))
 }
 
-/// docs/90 F-267: the session's stopped replies as Baaz showed them. A
+/// docs/90 the session's stopped replies as Baaz showed them. A
 /// provider need not keep what had streamed when it was stopped (Muse and
 /// Codex do not), so a history it sends back has the "Stopped" row and not
 /// the words. They outlive a row that went stale or was copied as text
@@ -488,10 +488,10 @@ fn codex_item_prompt(value: &serde_json::Value) -> Option<String> {
     (!typed.is_empty()).then(|| typed.join("\n"))
 }
 
-/// How long an archived session keeps its stored turns (docs/85 11.4).
+/// How long an archived session keeps its stored turns.
 pub const KEEP_ARCHIVED_DAYS: i64 = 183;
 
-/// Retention (docs/85 11.4): forget the stored turns of `sessions` (each
+/// Retention: forget the stored turns of `sessions` (each
 /// archived for longer than [`KEEP_ARCHIVED_DAYS`], the caller's choice) —
 /// but only those whose provider record is still there to reopen from
 /// ([`source_now`] names it); any other keeps its turns. Their digest and
@@ -892,7 +892,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 F-267: what a stopped reply had said outlives the row it was
+    /// docs/90 what a stopped reply had said outlives the row it was
     /// in: a history without it, and the text copy search makes.
     #[test]
     fn a_stopped_reply_keeps_its_words() {
@@ -907,7 +907,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/85 11.4: a long-archived session gives up its turns only when
+    /// a long-archived session gives up its turns only when
     /// its provider record is there to reopen from.
     #[test]
     fn pruning_keeps_what_the_provider_could_not_give_back() {

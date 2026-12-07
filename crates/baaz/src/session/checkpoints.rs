@@ -1,4 +1,4 @@
-//! A session's turn checkpoints (docs/82 6.3), the runtime half: when a
+//! A session's turn checkpoints, the runtime half: when a
 //! live turn starts its folder is snapshotted to `refs/baaz/<uuid>/pre/<turn>`,
 //! when it ends (done, stopped, failed or its child lost) to
 //! `refs/baaz/<uuid>/<turn>`. The git work and the bookkeeping are
@@ -10,7 +10,7 @@
 //! whatever repository the probe was pointed at, which is the owner's), a
 //! replayed or read-only lane, and — in tests — any folder outside the
 //! temp dir, so a test never writes refs into the repository it runs in.
-//! Undo (docs/82 6.4, [`super::undo`]) acts only where these are on.
+//! Undo ([`super::undo`]) acts only where these are on.
 
 use super::*;
 
@@ -67,7 +67,7 @@ impl SessionRuntime {
                     this.run_checkpoint_job(next, cx);
                 }
                 if landed {
-                    // A finished turn's refs make it undoable (docs/82 6.4).
+                    // A finished turn's refs make it undoable.
                     this.refresh_undoable(cx);
                     cx.emit(super::SessionEvent::CheckpointTaken { session_id: this.session_id.clone() });
                 }

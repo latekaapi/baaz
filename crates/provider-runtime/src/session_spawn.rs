@@ -114,7 +114,7 @@ pub fn spawn_in_new_session(
                 }
             }
         }
-        // F-351: a child starts with no signal blocked and none ignored, as
+        // A child starts with no signal blocked and none ignored, as
         // `Command`'s do. It would otherwise inherit the calling thread's
         // mask — a system worker thread has every signal blocked, so a CLI
         // never heard that its own commands ended — and the Rust runtime's
@@ -165,7 +165,7 @@ mod tests {
 
     /// The child leads its own session and group, gets the env it was given,
     /// and its stdout lands where the file actions put it.
-    /// F-351: a spawn from a thread with its signals blocked, in a process
+    /// a spawn from a thread with its signals blocked, in a process
     /// that ignores SIGPIPE: the child has neither.
     #[test]
     fn a_child_starts_with_its_signals_as_a_shell_expects() {

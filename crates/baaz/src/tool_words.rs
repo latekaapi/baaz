@@ -36,7 +36,7 @@ pub(crate) fn own_tool_words(call: &ToolCall) -> Option<(String, String)> {
 }
 
 /// What a worker handed its lead, when `call` is its accepted `report`:
-/// its answer, whatever it wrote beside it (docs/90 F-354).
+/// its answer, whatever it wrote beside it.
 pub(crate) fn reported_result(call: &ToolCall) -> Option<String> {
     let (ToolKind::Mcp { server, tool }, ToolBody::Mcp { params, .. }) = (&call.kind, &call.body) else { return None };
     if server != "baaz" || call.status != ToolStatus::Success {

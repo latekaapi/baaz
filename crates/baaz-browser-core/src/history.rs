@@ -1,4 +1,4 @@
-//! R4 `browser.db` (docs/27 §7): the person's browsing history, with the words
+//! R4 `browser.db`: the person's browsing history, with the words
 //! of pages they stayed on, searched by the Field.
 //!
 //! One SQLite file at `$BAAZ_STATE_DIR/Browser/browser.db`; captures and
@@ -11,7 +11,7 @@
 //! - only `http(s)` pages: `about:`, `chrome:`, `file:`, `data:` never;
 //! - never a site on the exclusion list (Settings › Browser › Your data), and
 //!   adding a site there forgets what was already kept of it;
-//! - page words only after the page stayed shown [`DWELL_MS`] (10 s, docs/27);
+//! - page words only after the page stayed shown [`DWELL_MS`] (10 s);
 //! - history older than [`KEEP_DAYS`] is pruned at open.
 
 use std::path::{Path, PathBuf};
@@ -138,7 +138,7 @@ impl BrowserDb {
             }
         }
         let conn = Connection::open(path)?;
-        // docs/85 10.7: a new browser.db gives freed pages back
+        // a new browser.db gives freed pages back
         // (`auto_vacuum` takes effect only before the first table, so a file
         // made earlier keeps 0 until a migration rebuilds it), and the WAL is
         // cut back after a checkpoint.
@@ -301,7 +301,7 @@ impl BrowserDb {
     }
 
     /// How many pages history holds.
-    // Public since the browser core split (docs/82 4.11); a count from
+    // Public since the browser core split; a count from
     // SQL, never a collection, so no `is_empty` beside it.
     #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> u64 {
@@ -551,7 +551,7 @@ pub const PAGE_TEXT_JS: &str = "return (document.body && document.body.innerText
 mod tests {
     use super::*;
 
-    /// docs/82 8.6: a site's answers and zoom go in and come back out of
+    /// a site's answers and zoom go in and come back out of
     /// the file, and clearing a site forgets only that site.
     #[test]
     fn site_settings_round_trip_through_the_file() {

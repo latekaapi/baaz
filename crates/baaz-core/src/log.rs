@@ -1,15 +1,10 @@
-//! The one place that spells the `baaz: …` stderr prefix.
-//!
-//! Every hand-rolled `eprintln!("baaz: …")` site used to retype the
-//! prefix itself (finding `app-core-16` / `A-MECH-12`); this macro is the
-//! only place it is spelled now, so a future change to where these lines go
-//! — or whether they carry a timestamp, a level, anything — is one edit.
+//! Shared formatting for Baaz's stderr and file log messages.
 
 /// Print one line to stderr, prefixed `baaz: `, and append it to the
 /// state dir's `logs/baaz.log` once [`init_file_log`] has run.
 ///
-/// A Finder-launched Baaz has no stderr anyone reads: a hang on
-/// 2026-10-31 left no line behind. The file copy goes through a bounded
+/// The file log preserves diagnostics for launches without a terminal.
+/// It goes through a bounded
 /// channel to a writer thread, so the call site pays one format and one
 /// non-blocking send (a full channel drops the line, never waits).
 #[macro_export]

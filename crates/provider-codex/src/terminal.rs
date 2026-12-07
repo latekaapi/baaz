@@ -54,8 +54,8 @@ pub fn toml_string(value: &str) -> String {
 /// `session_id`: `-c mcp_servers.baaz.command=… -c mcp_servers.baaz.args=…
 /// -c mcp_servers.baaz.env_vars=["BAAZ_BRIDGE_TOKEN"]`: Codex hands the
 /// bridge that variable of its own environment, where [`bridge_env`] puts
-/// the session's token (docs/85 10.0), so it is on no argv another process
-/// can read (docs/90 11.8, F-123). Spliced after `app-server`, before stdio takes over.
+/// the session's token, so it is on no argv another process
+/// can read. Spliced after `app-server`, before stdio takes over.
 pub fn server_overrides(
     bridge: &std::path::Path,
     socket: &std::path::Path,
@@ -107,8 +107,7 @@ pub fn bridge_env(session_id: &str) -> (String, String) {
 /// replaced, never half-merged — see [`disable_override`]): a stdio server
 /// as its `command` and `args`; an HTTP one as its `url` and
 /// `env_http_headers` (header → child variable). Values ride only as child
-/// variables the entry names, never on this argv (probed,
-/// docs/90-evidence/4.6). Codex forwards a stdio server only the variables
+/// variables the entry names, never on this argv. Codex forwards a stdio server only the variables
 /// `env_vars` names, by those names, so a server with environment runs
 /// through `/bin/sh -c 'export KEY="$BAAZ_MCP_…"; …; exec "$0" "$@"'
 /// <command> <args…>`: it gets each value under its own name, and the
@@ -148,8 +147,7 @@ pub fn added_overrides(added: &provider::added_mcp::AddedMcp) -> Vec<String> {
 /// `-c 'mcp_servers.<name>={enabled=false,command="/bin/true"}'` per name.
 /// Full-table, because a single-key `-c mcp_servers.<name>.enabled=false`
 /// does NOT merge — it replaces the table with that one key, the transport
-/// goes invalid, and the child refuses to start at all (probed live
-/// 2026-09-27: `error loading default config after config error: invalid
+/// goes invalid, and the child refuses to start at all (`error loading default config after config error: invalid
 /// transport in mcp_servers.cua_repl`). The complete table validates, the
 /// server never spawns, and the owner's config file is never touched.
 /// A name that is not one dotted-path segment is refused rather than
@@ -175,7 +173,7 @@ pub fn disable_overrides<'a>(servers: impl IntoIterator<Item = &'a str>) -> Vec<
 }
 
 /// Codex-bundled servers that are not `[mcp_servers]` config-file tables
-/// but still start in every session: seen live 2026-09-27 on codex-cli
+/// but still start in every session: seen on codex-cli
 /// 0.144.6 (`mcpServerStatus/list` beside the bridge: `codex_app`,
 /// `codex_apps` with 97 tools, `cua_repl`, plus file-configured
 /// `computer-use` and `node_repl`). The Z5 probe (2026-09-28,
@@ -268,7 +266,7 @@ pub fn codex_config_path() -> Option<std::path::PathBuf> {
 }
 
 /// What `~/.codex/config.toml` connects besides Baaz's own server, for
-/// Settings › MCP (docs/82 8.8): its `[mcp_servers.<name>]` tables and its
+/// Settings › MCP: its `[mcp_servers.<name>]` tables and its
 /// plugins that are not `enabled = false`, read from the file — never from
 /// `codex` itself. `scripted` reads the recorded
 /// `fixtures/codex/mcp-config.toml` instead (a capture never reads the
@@ -389,7 +387,7 @@ mod tests {
         );
         assert!(extra[3].contains("\"--session\",\"s-7\""));
         // The session's token rides the child's env, named here and never
-        // on the argv (docs/85 10.0, docs/90 11.8).
+        // on the argv.
         assert_eq!(extra[4], "-c");
         assert_eq!(extra[5], "mcp_servers.baaz.env_vars=[\"BAAZ_BRIDGE_TOKEN\"]");
         let (var, token) = bridge_env("s-7");

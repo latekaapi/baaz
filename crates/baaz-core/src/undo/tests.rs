@@ -302,7 +302,7 @@ fn a_turn_that_changed_nothing_has_nothing_to_undo() {
     assert_eq!(turn_files(&root, &pre, &post), Ok(Vec::new()));
 }
 
-/// docs/82 7.2: All changes offers Revert on every row kind — a deleted
+/// All changes offers Revert on every row kind — a deleted
 /// file comes back, and a renamed file's row (its new path) puts the
 /// original back under its old name, the index clean.
 #[test]

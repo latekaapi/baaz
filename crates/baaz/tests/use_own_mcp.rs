@@ -113,7 +113,7 @@ fn codex_with_the_switch_on_builds_bridge_only() {
     );
 }
 
-/// docs/82 8.9: the switch does what its words say on Claude Code. Baaz's
+/// the switch does what its words say on Claude Code. Baaz's
 /// own Claude home does not read the person's `~/.claude.json`, so their
 /// `claude mcp add` servers ride every opted-in launch as a second
 /// `--mcp-config` — read from a fixture home here, never the real one.

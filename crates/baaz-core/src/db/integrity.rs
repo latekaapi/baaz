@@ -1,4 +1,4 @@
-//! Keeping baaz.db whole (docs/85 11.4).
+//! Keeping baaz.db whole.
 //!
 //! * **Unclean exit.** While Baaz has the database open, `baaz.db.open` sits
 //!   beside it; a clean quit removes it ([`mark_clean_exit`]). Found at the

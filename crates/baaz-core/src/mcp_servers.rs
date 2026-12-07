@@ -1,4 +1,4 @@
-//! The MCP servers a person adds in Baaz (docs/90 4.6, D14, plan rule 32).
+//! The MCP servers a person adds in Baaz.
 //!
 //! Settings › MCP's "Add an MCP server" writes here; every session open
 //! reads it ([`launch_list`]) and hands it to its provider through

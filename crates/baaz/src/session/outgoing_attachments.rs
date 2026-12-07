@@ -8,7 +8,7 @@ pub(super) struct Attachments {
     pub(super) sent_quote_spans: HashMap<(String, String), (String, aui::transcript::MessageSelection)>,
     /// docs/90 10.4: what each `!` line Baaz ran since the last message
     /// printed, for the next message to carry
-    /// ([`SessionRuntime::take_shell_notes`]). Rule 10: per session, held by this
+    /// ([`SessionRuntime::take_shell_notes`]). per session, held by this
     /// runtime only — dropped with it (delete, archive), never copied to a
     /// fork or a hand-off.
     pub(super) shell_notes: Vec<String>,

@@ -1,5 +1,5 @@
 //! The page as an agent reads it: the accessibility tree as indented text with
-//! stable `[ref=eN]` handles (docs/27 §6.1), built from
+//! stable `[ref=eN]` handles, built from
 //! `Accessibility.getFullAXTree`.
 
 use std::collections::{HashMap, HashSet};
@@ -98,7 +98,7 @@ fn states_of(node: &Value) -> Vec<String> {
         let value = property.pointer("/value/value");
         match name {
             // What changes what an action does. Not `focused`: a hint the
-            // agent never acts on (docs/85 10.6).
+            // agent never acts on.
             "disabled" | "checked" | "expanded" | "selected" | "pressed" | "required" | "invalid" => {
                 let on = match value {
                     Some(Value::Bool(on)) => *on,
@@ -125,8 +125,7 @@ fn url_of(node: &Value) -> Option<&str> {
         .as_str()
 }
 
-/// Where a link goes, as an agent needs it to open the link itself (owner
-/// 2026-11-29: with only `[ref=eN]`, a chat asked to open a link in a new
+/// Where a link goes, as an agent needs it to open the link itself (with only `[ref=eN]`, a chat asked to open a link in a new
 /// tab guessed addresses and fetched 404s). A link on the page's own site
 /// shortens to its path; `javascript:` and a jump within the page say
 /// nothing.
@@ -216,11 +215,11 @@ impl<'a> Walk<'a, '_> {
         let role = node.role;
         let actionable = INTERACTIVE.contains(&role);
         // A container with no name says nothing of its own (a list, a list
-        // item, `main`, a form): its children take its place (docs/85 10.6).
+        // item, `main`, a form): its children take its place.
         let nameless_container = !actionable && role != "StaticText" && node.name.trim().is_empty() && node.value.is_none();
         let invisible = node.ignored || TRANSPARENT.contains(&role) || nameless_container;
         // A table row is one line: its cells' words joined by `|`, with any
-        // control in it inline (docs/85 10.6).
+        // control in it inline.
         if inside && !invisible && role == "row" && !self.interactive {
             let mut cells = Vec::new();
             for child in &node.children {
@@ -250,7 +249,7 @@ impl<'a> Walk<'a, '_> {
                 for state in &node.states {
                     line.push_str(&format!(" [{state}]"));
                 }
-                // Refs only where the agent can act (docs/85 10.6).
+                // Refs only where the agent can act.
                 if let Some(backend) = node.backend.filter(|_| actionable) {
                     line.push_str(&format!(" [ref={}]", self.refs.ref_for(backend)));
                 }
@@ -576,7 +575,7 @@ mod tests {
         nodes
     }
 
-    /// docs/85 10.6: the snapshot of a docs-like page, measured. Before the
+    /// the snapshot of a docs-like page, measured. Before the
     /// compact form this page took BEFORE_CHARS characters.
     #[test]
     fn a_docs_page_snapshot_is_compact() {
@@ -597,7 +596,7 @@ mod tests {
         let shot = snap(&page(), &mut refs, SnapshotOptions::default());
         assert_eq!(
             shot.lines,
-            // Refs only where the agent can act (docs/85 10.6).
+            // Refs only where the agent can act.
             vec![
                 "- heading \"Your cart\"",
                 "- textbox \"Card number\" [ref=e1]",
@@ -608,7 +607,7 @@ mod tests {
     }
 
     /// A link says where it goes, so an agent can open it in a tab of its
-    /// own (owner 2026-11-29: an HN title had only a ref, and the chat
+    /// own (an HN title had only a ref, and the chat
     /// guessed the article's address four times). Shaped as Chromium gives
     /// it: `url` is a property, absolute, on the links and on the root.
     #[test]

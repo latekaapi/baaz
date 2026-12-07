@@ -1,4 +1,4 @@
-//! docs/85 10.8: a palette keystroke never opens the search tables' file
+//! a palette keystroke never opens the search tables' file
 //! (`transcript.db` since docs/87 18.8). The palette's
 //! query (`refresh_search` in `search_palette.rs`) reads through the kept
 //! connection (`search::with_reader`); no search path in the app opens the

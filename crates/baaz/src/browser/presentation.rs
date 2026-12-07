@@ -142,7 +142,7 @@ impl BrowserView {
             .px(metrics.item_px)
             .gap(metrics.gap)
             .child(div().flex_1().min_w_0().truncate().text_role(TextRole::Body, cx).child(label.to_owned()))
-            // Shortcut hints: `t-micro` in `ink-4` (docs/83 §7).
+            // Shortcut hints: `t-micro` in `ink-4`.
             .children(hint.map(|hint| div().flex_none().text_role(TextRole::Micro, cx).text_color(p.ink_4).child(hint.to_owned())));
         interactive(id, content).role("menuitem").label(label.to_owned()).on_click(click)
     }
@@ -342,7 +342,7 @@ impl BrowserView {
                 this.answer_shown_permission(id, answer, cx);
             }))
         };
-        // This time, or for good on this site (docs/82 8.6): the "always"
+        // This time, or for good on this site: the "always"
         // answers are kept and Settings › Browser › Site permissions lists
         // them.
         let block = answer("browse-permission-block", "Block", PermissionAnswer::Block, cx).ghost();
@@ -539,7 +539,7 @@ impl BrowserView {
     /// tab's page. With no person tab open the centre names itself and
     /// offers a New tab — drawing the centre never opens one.
     pub(super) fn render_browse_centre(&mut self, frame: BrowseFrame, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // Bookmarks and History fill the centre while open (docs/82 8.6);
+        // Bookmarks and History fill the centre while open;
         // the occlusion hides the native page under them.
         if self.library_open(cx) {
             if let Some(page) = self.library.clone() {
@@ -568,7 +568,7 @@ impl BrowserView {
                     // the centre with no library nav row of its own.
                     // (Annotate and Screenshot stay reachable through the
                     // header's ⋯ menu.)
-                    // The agent cursor (docs/82 8.6) over a page gpui draws;
+                    // The agent cursor over a page gpui draws;
                     // over a native page its own float draws it.
                     let page = aui_webview::webview_pane("browse-centre-page", &state)
                         .without_nav()
@@ -597,7 +597,7 @@ impl BrowserView {
         // shows while they stand open.
         let find = (!blank_page).then(|| self.render_browse_find(window, cx)).flatten();
         let permission = (!blank_page).then(|| self.render_browse_permission(cx)).flatten();
-        // The one-time default-browser offer (docs/82 8.7) stands in the same
+        // The one-time default-browser offer stands in the same
         // place, behind a permission ask.
         let offer = frame.offer;
         let body = if find.is_some() || permission.is_some() || offer.is_some() {
@@ -656,7 +656,7 @@ impl BrowserView {
             .children(scrim)
             .children(downloads)
             .children(peek);
-        // Flat (docs/83 §3): this fills the shell's centre column edge to
+        // Flat: this fills the shell's centre column edge to
         // edge; the native page's rect and its square corners match
         // (`browse_centre_page_rect`, `set_corner_radius`). The loading line
         // rides the column's top edge.
@@ -701,7 +701,7 @@ impl BrowserView {
         .detach();
     }
 
-    /// The Baaz new-tab page (canvas v27, owner 2026-10-11: board NewTab2 on
+    /// The Baaz new-tab page (canvas v27,: board NewTab2 on
     /// "B with C's background"). The ground is the desktop picture, blurred
     /// and dimmed with B's centre scrim ([`crate::newtab_ground`]). On it,
     /// one 560 column a quarter of the way down holds:
@@ -714,7 +714,7 @@ impl BrowserView {
     /// Adaptation: gpui has no backdrop blur, so the panel is surface-1 at
     /// 62 % over the already-blurred ground, which reads as the mock's frost.
     /// The rows are a row list: each row hovers plainly with the library's
-    /// one hover model (no gliding block, docs/83 §9).
+    /// one hover model (no gliding block).
     fn render_browse_newtab(&self, suggestions: &[OmniRow], pickup: Vec<(PickupRow, PickupTarget)>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.aui().colors;
         let metrics = cx.aui().metrics;
@@ -856,15 +856,15 @@ impl BrowserView {
             let list = list.on_press(press).on_activate(pick);
             rows = rows.child(list);
             // The frosted panel: the ground at 62 %, a `line-strong` edge and
-            // the float shadow (docs/83 §2.3). The picture under it is dimmed
+            // the float shadow. The picture under it is dimmed
             // dark in both themes, so light's white at 62 % came out mid-grey
             // under `fg-muted` text (2.4:1): light fills it opaque with the
-            // Field's own `surface-3` (docs/83 §9, the light theme).
+            // Field's own `surface-3` (the light theme).
             let panel_fill = if cx.aui().kind.is_dark() { p.bg.alpha(0.62) } else { p.surface(3) };
             let panel = aui::interact::Shape::Container.rounded(div().w_full().bg(panel_fill).border_1().border_color(p.line_strong).shadow(p.floating_shadow()).child(rows));
             column = column.child(panel);
         }
-        // The new tab is the page column, square like a page (docs/83 §3).
+        // The new tab is the page column, square like a page.
         let ground = self.newtab_ground.clone().map(|path| {
             gpui::img(path).absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).into_any_element()
         });

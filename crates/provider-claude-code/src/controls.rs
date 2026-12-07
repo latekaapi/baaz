@@ -575,7 +575,7 @@ impl ControlHub {
 
     /// A fold step panicked on the pump: clear the poison it may have left
     /// on every lock the hub shares, so the end-of-stream report and the
-    /// next send's revive can still take them (docs/81 B PM-3).
+    /// next send's revive can still take them.
     pub(crate) fn recover_from_panic(&self) {
         self.fold.clear_poison();
         self.pending.clear_poison();
@@ -628,7 +628,7 @@ impl ControlHub {
     /// one function the live pump and the tests share.
     pub fn ingest_line(&self, line: &str) {
         // Tests: a line that makes the fold panic while it holds the lock,
-        // as a real fold bug would (docs/81 B PM-3).
+        // as a real fold bug would.
         #[cfg(test)]
         if line == crate::controls::TEST_PANIC_LINE {
             let _fold = self.fold.lock().expect("fold mutex");

@@ -1,4 +1,4 @@
-//! One classification for every Baaz tool (docs/90 2.1, rule 33).
+//! One classification for every Baaz tool.
 //!
 //! Each bridge tool is a `read`, an `act` or a `consent`, with two marks:
 //! `network` (a read that reaches a URL the agent names, D36) and
@@ -200,8 +200,7 @@ pub fn entry(name: &str) -> Option<&'static ToolEntry> {
     TOOL_TABLE.iter().find(|entry| entry.name == bare)
 }
 
-/// The two tools a tool-search bridge lists beside the always-on ones
-/// (docs/85 13.7), classed like the rest (docs/90 2.4): `tool_search` is a
+/// The two tools a tool-search bridge lists beside the always-on ones, classed like the rest (docs/90 2.4): `tool_search` is a
 /// read — it finds tools and runs a read by name, so a Read-only session
 /// (Muse's `denyUnmatched` refuses every tool without `readOnlyHint`) can
 /// still reach `report`, `session_read` and the other reads — and

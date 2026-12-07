@@ -20,8 +20,7 @@ pub fn replace(conn: &mut Connection, workspace: &str, entries: &[String]) -> ru
     tx.commit()
 }
 
-/// Add one prompt to `workspace`'s history and drop what falls past `cap`
-/// (docs/85 10.8): one row written, never the whole list again. Ordinals
+/// Add one prompt to `workspace`'s history and drop what falls past `cap`: one row written, never the whole list again. Ordinals
 /// only grow; reads order by them.
 pub fn append_one(conn: &mut Connection, workspace: &str, text: &str, cap: usize) -> rusqlite::Result<()> {
     super::check_writer("append prompt history");
@@ -38,8 +37,7 @@ pub fn append_one(conn: &mut Connection, workspace: &str, text: &str, cap: usize
     tx.commit()
 }
 
-/// Forget every workspace's prompts (Settings › Data › Prompt history,
-/// docs/82 8.8). Returns how many were removed.
+/// Forget every workspace's prompts (Settings › Data › Prompt history). Returns how many were removed.
 pub fn clear_all(conn: &Connection) -> rusqlite::Result<usize> {
     super::check_writer("clear prompt history");
     super::exec(conn, "DELETE FROM prompt_history", [])

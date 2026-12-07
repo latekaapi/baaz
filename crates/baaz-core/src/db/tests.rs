@@ -82,7 +82,7 @@ fn the_windows_snapshots_write_one_row_per_session() {
     let (facts, records) = rows::load_front(&conn, &mut FrontState::default()).unwrap();
     assert!(facts.is_empty() && records.is_empty(), "but it leaves the list");
     // Forgetting takes the row and what hangs off it, and names the row it
-    // took: the uuid its checkpoint refs are under (docs/82 6.3).
+    // took: the uuid its checkpoint refs are under.
     assert_eq!(rows::forget(&mut conn, &mut front, "codex", "d-1").unwrap(), vec![uuid]);
     assert_eq!(count(&conn, "session"), 0);
     assert_eq!(count(&conn, "attachment"), 0, "cascaded");
@@ -103,7 +103,7 @@ fn an_unknown_cost_is_null_not_zero() {
     assert_eq!(super::turns::cost(&conn, "s-a", "t-1"), Some((Some(0.0), "reported".to_owned())));
 }
 
-/// docs/85 11.4: Baaz did not quit cleanly and baaz.db is damaged — the
+/// Baaz did not quit cleanly and baaz.db is damaged — the
 /// next open restores the rolling backup on its own and says so once.
 #[test]
 fn a_damaged_database_after_an_unclean_exit_opens_from_its_backup() {
@@ -199,7 +199,7 @@ fn a_fresh_schema_stores_tasks_and_goals() {
     assert_eq!(super::tasks::load(&conn, "t-1").unwrap(), Some(task));
 }
 
-/// docs/85 10.4: a compaction's ledger row is marked `role = 'compaction'`:
+/// a compaction's ledger row is marked `role = 'compaction'`:
 /// its cost is on the ledger, and the per-turn reader (`find_ledger`, which
 /// asks for assistant turns) leaves it out.
 #[test]
@@ -229,7 +229,7 @@ fn display_texts_are_keyed_by_turn() {
     assert!(displays.branch_inputs.is_empty(), "a keyed row never answers by text");
 }
 
-/// F-184: a branch shows its source's bubbles, and only by their text: the
+/// A branch shows its source's bubbles, and only by their text: the
 /// same turns have other ids there. A second copy changes nothing.
 #[test]
 fn a_branch_keeps_its_sources_bubble_texts() {
@@ -248,7 +248,7 @@ fn a_branch_keeps_its_sources_bubble_texts() {
     super::turns::copy_displays(&conn, "muse", "nobody", "c").unwrap();
 }
 
-/// F-224: a branch shows what its source's messages were sent with, paired
+/// A branch shows what its source's messages were sent with, paired
 /// by their words, once however often it is opened.
 #[test]
 fn a_branch_takes_what_its_source_was_sent_with() {
@@ -302,7 +302,7 @@ fn forgetting_offers_only_the_transcript_in_baazs_home() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Settings › Data › Prompt history (docs/82 8.8): Clear forgets every
+/// Settings › Data › Prompt history: Clear forgets every
 /// workspace's prompts and nothing else.
 #[test]
 fn clearing_prompt_history_forgets_every_workspace_and_nothing_else() {
@@ -341,7 +341,7 @@ fn muse_row(id: &str, client: Option<&str>, root: &str, prompt: &str, turns: u64
     (listed, index)
 }
 
-/// docs/90 9.1 (F-005's addendum: 4,651 rows, 36 MB on a fresh state):
+/// docs/90 9.1 ('s addendum: 4,651 rows, 36 MB on a fresh state):
 /// keeping a 5,000-session Muse index and list makes no row for a session
 /// Baaz does not hold; the one it holds keeps its facts.
 #[test]

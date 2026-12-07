@@ -145,7 +145,7 @@ fn own_mcp_switch_rides_under_both_cards_and_reaches_argv() {
     pin(&module, "use_own_mcp_row", "row under each card");
     pin(&module, "flip_use_own_mcp", "switch flip");
     pin(&module, "Applies to sessions started after this change", "row says when it applies");
-    // The switch's line is each adapter's own declaration (docs/82 5.4).
+    // The switch's line is each adapter's own declaration.
     pin(&module, "own_mcp_note", "detail read from the descriptor");
     pin(&module, "fn settings_mcp_page", "the MCP page lists beside the switch");
     pin(&module, "mcp_listing.map(|read| read(scripted))", "listing read through each adapter's declaration");
@@ -179,7 +179,7 @@ fn file_cards_show_workspace_relative_paths() {
     pin(&transcript, "display_target(call, &folds.workspace_root", "lone cards shorten");
     pin(&transcript, "display_group_block", "grouped cards shorten");
     let render = read_repo("crates/baaz/src/session/render.rs");
-    // The workspace is the session's (docs/82 4.8): the view reads it off
+    // The workspace is the session's: the view reads it off
     // its runtime.
     pin(&render, "workspace_root: self.runtime.read(cx).workspace.clone()", "view passes its root");
 }

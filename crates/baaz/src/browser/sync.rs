@@ -44,12 +44,12 @@ impl Harness {
     /// reused everywhere, so the three can never disagree.
     pub(super) fn open_dock_height_px(&self, window: &Window, cx: &gpui::App) -> Pixels {
         // The dock under the composer only: a terminal in the right pane
-        // takes none of the centre's height (docs/82 8.1).
+        // takes none of the centre's height.
         if !crate::layout::Layout::get(cx).dock_open() {
             return gpui::px(0.0);
         }
         // The centre column runs the window's height (the flat shell has
-        // no inset, docs/83 §3).
+        // no inset).
         let centre_height = f32::from(window.bounds().size.height).max(0.0);
         let want =
             crate::layout::Layout::get(cx).terminal_height.unwrap_or(crate::terminal::DOCK_DEFAULT_HEIGHT);
@@ -86,7 +86,7 @@ impl Harness {
     /// inside the clipped sidebar, which moves no column — changes
     /// nothing either side computes.
     pub(super) fn browse_centre_page_rect(&self, content: Bounds<Pixels>, window: &Window, cx: &gpui::App) -> Bounds<Pixels> {
-        // Flat (docs/83 §3): the page is the centre column edge to edge —
+        // Flat: the page is the centre column edge to edge —
         // between the sidebar column and the right column, the dock below
         // it inside the column.
         if !self.settings_open(cx) {
@@ -158,7 +158,7 @@ impl Harness {
         self.browser.update(cx, |browser, cx| browser.forget_sessions(sessions, &tabs, drop_tabs, cx));
     }
 
-    /// F-273: keep at most [`LIVE_SESSION_PAGES`] of the sessions' own pages
+    /// Keep at most [`LIVE_SESSION_PAGES`] of the sessions' own pages
     /// alive. One research turn opened 129, each a process of its own: 14 GB.
     /// The ones unused longest go to sleep; their tabs stay, and a tool that
     /// names one, or the person opening it, builds it again at its address.
@@ -232,7 +232,7 @@ impl Harness {
         // ([`screenshot_tab_key`]): the bytes go only while that tab still
         // shows, so a switch can never misattribute them — to the visible
         // composer, else through the "Add to which session?" picker
-        // (docs/82 8.2).
+        //.
         let active_key = self.browser_key(cx);
         let shown_now = self.browser.read(cx).browse_centre_shown(cx);
         let pending: Vec<String> = self.browser.read(cx).shot_pending.iter().cloned().collect();
@@ -276,7 +276,7 @@ impl Harness {
         // Task folders done for 15 minutes close their tabs (R3).
         self.close_done_task_tabs(cx);
         // The person's first page loaded in front in Browse raises the
-        // one-time default-browser offer (docs/82 8.7).
+        // one-time default-browser offer.
         if crate::layout::Layout::get(cx).onboarding.default_browser == crate::layout::Once::NotYet {
             let browser = self.browser.read(cx);
             let person_page_loaded = shown_now.is_some_and(|id| {
@@ -466,7 +466,7 @@ impl BrowserView {
         }
     }
 
-    /// R4 history (docs/27 §7): every person tab's page becomes a visit, a
+    /// R4 history: every person tab's page becomes a visit, a
     /// late title updates it, and the page in front gives up its words once
     /// it has stayed [`history::DWELL_MS`]. A session's tabs never record.
     /// Runs from the page reconcile, so it must stay cheap: map lookups, and

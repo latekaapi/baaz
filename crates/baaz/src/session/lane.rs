@@ -3,7 +3,7 @@
 //! Part of [`SessionRuntime`](super::SessionRuntime); see [`crate::session`]
 //! for what the entity owns. Every session runtime is fed by exactly one
 //! lane for its whole life, folding `ProviderEvent`s into its `Session`
-//! model whether or not a view draws it (docs/82 4.8). The lane is fixed at
+//! model whether or not a view draws it. The lane is fixed at
 //! construction — [`Lane`] has no setter — so no code path can attach a
 //! second writer. The one transition is a new session opened on the click:
 //! it starts [`Lane::Opening`] and takes its provider exactly once, when
@@ -46,8 +46,7 @@ pub(crate) fn lost_banner(provider: ProviderId) -> String {
     )
 }
 
-/// Which event stream owns a session view. Set at construction, never
-/// reassigned: there is no setter and no public field.
+/// The state of a session runtime’s provider event stream.
 pub(super) enum Lane {
     /// A provider task draining `ProviderEvent`s into the session store.
     Provider(ProviderLane),
@@ -86,7 +85,7 @@ pub(super) struct ProviderLane {
     unreported_mode: Option<aui_protocol::PermissionMode>,
 }
 
-/// A question a new provider raised, waiting on the person. The full prompt
+/// A question the provider raised, waiting on the person. The full prompt
 /// arrived as a delta; this is the tap on the shoulder, kept so the
 /// question surface can answer it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,8 +99,6 @@ pub(super) struct ExternalQuestion {
 }
 
 /// The pending provider questions of one session, keyed by provider-side id.
-///
-/// Only recorded in W1; W3 routes the answers.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ExternalQuestions {
     /// Each question with the order it arrived in.
@@ -142,7 +139,7 @@ impl ExternalQuestions {
     }
 
     /// The newest parked question's headline, by arrival — never by id
-    /// string, which sorts `q-10` before `q-9` (docs/81 A F25) — what the
+    /// string, which sorts `q-10` before `q-9` — what the
     /// sidebar row stands on while a provider lane waits on a person.
     pub(super) fn newest_headline(&self) -> Option<String> {
         self.questions.values().max_by_key(|(at, _)| *at).map(|(_, question)| question.headline.clone())
@@ -156,7 +153,7 @@ impl ExternalQuestions {
     }
 }
 
-/// docs/90 6.11 (F-142): what the project's shared memory folder looked
+/// docs/90 6.11: what the project's shared memory folder looked
 /// like when the last tool call began or ended. A tool call ending compares
 /// the folder against it: whatever changed there — by a shell (`sed`,
 /// `cat >`, `rm`), an Edit on a provider without Baaz's hook, anything —
@@ -224,7 +221,7 @@ impl SessionRuntime {
         }).detach();
     }
 
-    /// docs/90 6.11 (F-142): a tool call landed or changed (`block`): see
+    /// docs/90 6.11: a tool call landed or changed (`block`): see
     /// what it did to the project's memory folder ([`MemoryWatch`]).
     pub(super) fn watch_memory(&mut self, block: &Block, cx: &mut Context<Self>) {
         use aui_protocol::ToolStatus;
@@ -539,23 +536,20 @@ impl SessionRuntime {
         let workspace = self.workspace.clone();
         self.store.ensure_live(agent, String::new(), workspace);
         self.lane = Lane::Provider(ProviderLane { provider, unreported_mode: None });
-        // A (re)opened lane may have missed an approval or a question while
-        // it was away: pull the pending set, the way the muse lane's
-        // `reconnected` re-reads `approval/listPending` before trusting the
-        // next frame. And the model menu lists what the child returns, so
-        // the catalog is asked for on the same open.
+        // Fetch pending approvals and questions and the model catalog on
+        // open, so requests and models already known to the child are shown.
         // A read-only lane has nothing to pull: the provider's offline
         // fallbacks stand in (see `lane_live`).
         if !self.read_only {
             self.request_provider_pending(cx);
             self.request_provider_models(cx);
-            // Which finished turns Undo can offer (docs/82 6.4).
+            // Which finished turns Undo can offer.
             self.refresh_undoable(cx);
         }
         // Every lane outlives a lost child (docs/71 §2): Claude Code's
         // adapter resumes the session (`--resume`) and Codex's starts a
         // fresh app-server and `thread/resume`s it, on the next send or on
-        // Retry now; a Muse lane rides the shared child, which the hub
+        // Retry now; Muse uses the shared child, which the hub
         // respawns and re-attaches. The revived child's events arrive on
         // this same stream, so the lane keeps draining past a loss.
         self.tasks.push(cx.spawn(async move |this, cx| {
@@ -608,13 +602,13 @@ impl SessionRuntime {
                 // running, no send waiting on its echo — is history: a
                 // reopen's replay (Claude Code and Codex replay a resumed
                 // session's stored turns as one batch). Its finishes settle
-                // once, together (docs/81 A F14).
+                // once, together.
                 let replaying = self.running.is_none() && !self.submitting && self.pending_optimistic.is_empty();
                 self.note_steers_read(&deltas);
                 let deltas = self.reconcile_optimistic(deltas);
                 let deltas = self.split_steers(deltas, replaying);
                 // A history landing under the words of an open: it is a
-                // reopen, told when the model was picked (F-330).
+                // reopen, told when the model was picked.
                 if replaying && !self.told_of_auto() && self.mode_notice() == Some(super::ModeNotice::LeftAuto) {
                     self.dismiss_mode_notice(cx);
                 }
@@ -634,7 +628,7 @@ impl SessionRuntime {
                 }
                 // The card itself arrived as a delta; this is the tap on the
                 // shoulder, carrying only what a decision needs: the answers
-                // it takes, typed in the one vocabulary (docs/82 5.5).
+                // it takes, typed in the one vocabulary.
                 self.inject_external_approval(
                     ExternalApproval {
                         id: approval_id,
@@ -677,10 +671,6 @@ impl SessionRuntime {
                     self.leave_auto_if_unsupported(cx);
                 }
             }
-            // The level the session actually runs at (Codex: a resumed
-            // thread's standing level, or a Default the backend could not
-            // reset): the chip reads it, and nothing is recorded as a new
-            // pick — no project default moves.
             // The catalog the attach-time ask missed has landed (Claude
             // Code's `initialize` answer): fold it, so the effort menu
             // lists the model's levels instead of only Default.
@@ -704,6 +694,8 @@ impl SessionRuntime {
                 }
                 self.provider_goal_progress(tokens_used, cx);
             }
+            // Reflect the provider's effective effort unless a local pick
+            // is pending. The event leaves the project's default alone.
             provider::ProviderEvent::EffortInForce { session_id, effort } => {
                 if session_id != self.session_id {
                     return;
@@ -711,7 +703,7 @@ impl SessionRuntime {
                 let effort = effort.as_deref().and_then(crate::projects::parse_effort);
                 self.set_initial_effort(self.picks.held_effort.unwrap_or(effort), cx);
             }
-            // The provider's own skills (docs/82 5.5): the `/` menu lists
+            // The provider's own skills: the `/` menu lists
             // these on this session, never another provider's.
             provider::ProviderEvent::SkillsListed { session_id, skills } => {
                 if session_id != self.session_id {
@@ -728,7 +720,7 @@ impl SessionRuntime {
                     .collect();
                 cx.emit(RuntimeEvent::MenusStale);
             }
-            // The provider's own plan mode moved (docs/82 5.5): the toggle
+            // The provider's own plan mode moved: the toggle
             // follows it — entered by the toggle, or left by the agent once
             // its plan was approved.
             provider::ProviderEvent::PlanModeChanged { session_id, on } => {
@@ -753,7 +745,7 @@ impl SessionRuntime {
                     self.plan_turns.insert(turn_id.clone());
                 }
                 // The words the ack's id was kept under follow the turn, so
-                // its failure card can offer Retry (docs/82 5.5).
+                // its failure card can offer Retry.
                 if let Some(text) = self.store.command_text(&accepted).map(str::to_owned) {
                     self.remember_command(&turn_id, &text);
                 }
@@ -769,7 +761,7 @@ impl SessionRuntime {
                     headline,
                 });
                 cx.emit(RuntimeEvent::EntriesAppended);
-                // docs/90 6.9 (F-140): the row stands on the question from
+                // docs/90 6.9: the row stands on the question from
                 // the moment it is asked, not from the turn's end.
                 cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
             }
@@ -977,7 +969,7 @@ impl SessionRuntime {
     /// typed failure (docs/71 §2–§3), the transcript and the composer
     /// still there.
     fn note_child_lost(&mut self, reason: &str, stderr: Option<Vec<String>>, cx: &mut Context<Self>) {
-        // docs/90 5.10 (F-126): a child that died because its folder is
+        // docs/90 5.10: a child that died because its folder is
         // gone did not crash: the missing-folder banner says so, and holds
         // sends, instead of "stopped unexpectedly … Retry now".
         if self.folder_newly_gone() || self.banner_action() == Some(&super::BannerAction::Locate) {
@@ -1155,8 +1147,7 @@ impl SessionRuntime {
     }
 
     /// Send one neutral command on the provider lane and hand its ack to
-    /// `then` on the UI thread. A no-op on the muse lane: muse actions
-    /// never reach here, they keep their `wire_call` sites.
+    /// `then` on the UI thread.
     pub(super) fn provider_send(
         &mut self,
         command: provider::Command,
@@ -1269,7 +1260,7 @@ impl SessionRuntime {
             },
             // A command the provider turned down at run time. Its words are
             // the adapter's, written for logs: the banner names the provider
-            // in plain words and the log keeps the rest (docs/82 0.7 — the
+            // in plain words and the log keeps the rest (the
             // raw "provider refused the command" never reaches the window).
             provider::ProviderError::Rejected { reason } => {
                 crate::baaz_log!("{} rejected a command: {reason}", self.provider_kind().label());
@@ -1303,12 +1294,8 @@ impl SessionRuntime {
         self.report_provider_error(error, cx);
     }
 
-    /// Derive the running turn from the folded transcript: the muse lane
-    /// reads `turn/started`/`turn/completed`, and the provider lane has no
-    /// such events — its turns open with `TurnStarted` and settle with
-    /// `TurnFinished` (interrupted and failed turns finish too: Codex ends
-    /// `interrupt.jsonl` at `turn/completed` with `status: "interrupted"`,
-    /// Claude Code emits one `TurnFinished` per open turn). The stop
+    /// Derive the running turn from the folded transcript for providers
+    /// without separate turn lifecycle events. The stop
     /// button, the "working" indicator and
     /// [`SessionRuntime::reply_complete_for_running_turn`] all read
     /// `self.running`, so they follow this with no second source.
@@ -1316,7 +1303,7 @@ impl SessionRuntime {
     /// `replaying`: the batch landed with nothing in flight — a reopen's
     /// replayed history — so its finishes settle together in one
     /// [`SessionEvent::HistoryReplayed`](super::SessionEvent::HistoryReplayed)
-    /// after the batch, not one `ProviderTurnFinished` each (docs/81 A F14).
+    /// after the batch, not one `ProviderTurnFinished` each.
     fn note_provider_deltas(&mut self, landed: &[Delta], replaying: bool, cx: &mut Context<Self>) {
         // X1b: the Codex reorder (`reconcile_optimistic` moving the empty
         // assistant turn after the echo) passes the running turn through
@@ -1331,7 +1318,7 @@ impl SessionRuntime {
         let mut started: Vec<String> = Vec::new();
         let mut replayed: Vec<(String, aui_protocol::TurnMeta)> = Vec::new();
         // A turn that starts and ends in one batch is history: the folder as
-        // it is now is neither its before nor its after (F-247).
+        // it is now is neither its before nor its after.
         let over: HashSet<&str> = landed
             .iter()
             .filter_map(|delta| match delta {
@@ -1350,8 +1337,7 @@ impl SessionRuntime {
                         // repeat, but it never marks running — otherwise a
                         // start re-delivered after its turn finished leaves
                         // the stop button up on a settled turn (W8c).
-                        // Genuinely new work always carries a new turn id,
-                        // exactly as on the muse lane.
+                        // New work carries a new turn id.
                         // A steer's later part (docs/90 1.4) continues the
                         // running turn; the provider still finishes the turn
                         // itself, so the part never takes `running`.
@@ -1430,12 +1416,11 @@ impl SessionRuntime {
                     // The lane's terminal: the application records the
                     // byline, the ledger row and the record bump. A
                     // replayed batch's finishes wait for the batch's end,
-                    // where they settle in one `HistoryReplayed` (docs/81 A
-                    // F14), not one settle each.
+                    // where they settle in one `HistoryReplayed`, not one settle each.
                     if !replaying {
-                        // docs/85 12.1: a new idle stretch, and its timer.
+                        // a new idle stretch, and its timer.
                         self.auto_compact_turn_ended(cx);
-                        // docs/85 15.1: a goal counts each finished turn
+                        // a goal counts each finished turn
                         // once (by its id), live or settled late.
                         self.goal_turn_ended(turn_id, meta, cx);
                         cx.emit(super::SessionEvent::ProviderTurnFinished {
@@ -1491,12 +1476,12 @@ impl SessionRuntime {
                             session_id: self.session_id.clone(),
                         });
                     }
-                    // docs/90 6.11 (F-142): a tool call starting or ending
+                    // docs/90 6.11: a tool call starting or ending
                     // is when the memory folder is compared.
                     if matches!(block, Block::ToolCall { .. } | Block::ToolGroup { .. }) && !replaying {
                         self.watch_memory(block, cx);
                     }
-                    // docs/90 6.9 (F-140): a question card landing or being
+                    // docs/90 6.9: a question card landing or being
                     // answered moves the row too — it stands on the needs-you
                     // state while the card waits, and the answer stands it
                     // down (its tap goes with it).
@@ -1512,18 +1497,15 @@ impl SessionRuntime {
                 _ => {}
             }
         }
-        // A removal the batch never restarts ended its turn: the row
-        // re-reads running and pending words on this, the way a finish or
-        // a card does above — previously no event fired here and a parked
-        // row froze (B3b). Once per batch, after the fold holds the
-        // batch's world, so the row never reads a mid-batch transient.
+        // A removed turn that the batch leaves closed changes the row's
+        // running or pending state. Notify once after folding the batch.
         if removed.iter().any(|turn_id| !started.contains(turn_id)) {
             cx.emit(super::SessionEvent::ProviderApprovalsChanged {
                 session_id: self.session_id.clone(),
             });
         }
         // Every finished turn the batch replayed, settled once: a reopen of
-        // N turns is one event, not N (docs/81 A F14).
+        // N turns is one event, not N.
         if !replayed.is_empty() {
             cx.emit(super::SessionEvent::HistoryReplayed { session_id: self.session_id.clone(), turns: replayed });
         }
@@ -1565,7 +1547,7 @@ impl SessionRuntime {
         )
     }
 
-    /// docs/90 F-267: a history that comes back with a stopped reply's
+    /// docs/90 a history that comes back with a stopped reply's
     /// "Stopped" row but not all it had said gets the reply Baaz showed.
     fn restore_stopped_turns(&mut self, cx: &mut Context<Self>) {
         if self.stopped_turns.is_empty() {
@@ -1584,13 +1566,13 @@ impl SessionRuntime {
         }
         let (mut back, rest): (Vec<Turn>, Vec<Turn>) = std::mem::take(&mut self.stopped_turns).into_iter().partition(|kept| thinner.contains(kept.id()));
         self.stopped_turns = rest;
-        // Kept as it stood when it stopped, its open card too (F-366).
+        // Kept as it stood when it stopped, its open card too.
         super::settle_history(&mut back);
         let landed = self.store.apply_deltas(back.into_iter().map(|turn| Delta::TurnReplaced { turn }).collect());
         self.announce_landed(&landed, cx);
     }
 
-    /// docs/90 F-266: each echoed message takes its "sent" row away.
+    /// docs/90 each echoed message takes its "sent" row away.
     fn note_steers_read(&mut self, deltas: &[Delta]) {
         for delta in deltas {
             let Delta::TurnStarted { turn: Turn::User { text, .. } } = delta else { continue };
@@ -1607,7 +1589,7 @@ impl SessionRuntime {
         self.unread_steers.iter().filter(move |steer| running == Some(steer.turn_id.as_str())).map(|steer| steer.shown.as_str())
     }
 
-    /// docs/90 1.4 (F-073, F-019): a user turn the provider echoes while
+    /// docs/90 1.4: a user turn the provider echoes while
     /// one of its assistant turns is still open and already holds work (a
     /// Codex steer echoed as a `userMessage` of the same turn; any provider
     /// that echoes a steer mid-turn) splits that turn where the steer came:
@@ -1627,7 +1609,7 @@ impl SessionRuntime {
     ///
     /// Only the running turn splits, or one this batch opened — in a
     /// replayed history, one whose finish comes later in the same batch, so
-    /// a reopened session keeps the order it had live (F-209). A provider
+    /// a reopened session keeps the order it had live. A provider
     /// whose finished turns carry no finish delta (Muse settles by lifecycle
     /// event) never does.
     fn split_steers(&mut self, deltas: Vec<Delta>, replaying: bool) -> Vec<Delta> {
@@ -1699,7 +1681,7 @@ impl SessionRuntime {
                     // yet): the turn itself moves below the echo — the
                     // same move `reconcile_optimistic` makes when it is the
                     // last turn, here when a sent bubble already sits below
-                    // it (F-019's "steer drawn after the answer").
+                    // it ('s "steer drawn after the answer").
                     let lifecycle = self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents);
                     let below_it = |id: &String| {
                         self.store.session().and_then(|session| session.turns.last().map(|turn| turn.id() != id.as_str())).unwrap_or(false)
@@ -1773,7 +1755,7 @@ impl SessionRuntime {
                     finished.insert(turn_id.clone());
                     // The parts stay known after the finish: a question a
                     // turn ended on settles when it is answered, after it
-                    // (F-345: the answered card stood open).
+                    // (the answered card stood open).
                     if let Some(mut parts) = self.steer_splits.remove(&turn_id) {
                         parts.retain(|(_, part)| {
                             let part = part.clone();
@@ -1898,7 +1880,7 @@ impl SessionRuntime {
 
     /// Tell the list when a turn begins over an idle session. A turn the
     /// person sent is already working by then; one the agent starts itself
-    /// has no send to move its row (F-373).
+    /// has no send to move its row.
     fn say_turn_began(&self, cx: &mut Context<Self>) {
         if !self.working() {
             cx.emit(super::SessionEvent::TurnBegan { session_id: self.session_id.clone() });
@@ -2056,7 +2038,7 @@ impl SessionRuntime {
 #[cfg(test)]
 mod tests {
     use crate::test_support::*;
-    /// docs/81 A F25: the newest question is the last to arrive, not the
+    /// the newest question is the last to arrive, not the
     /// largest id string ("q-9" > "q-10" as strings).
     #[test]
     fn the_newest_question_is_the_last_to_arrive() {
@@ -2218,7 +2200,7 @@ mod tests {
         });
     }
 
-    /// T3b, typed since docs/82 5.5: an MCP tool-call elicitation tap
+    /// T3b, typed since an MCP tool-call elicitation tap
     /// parks with the answers it takes, in the one vocabulary, and the
     /// card's first digit travels as one `DecideApproval` carrying the
     /// option's own choice id (`accept`) — read off the seam's typed
@@ -2353,9 +2335,7 @@ mod tests {
         }));
     }
 
-    /// The facts a provider reports beside its transcript drive the same
-    /// surfaces Muse's fold used to: the running turn and its settle, the
-    /// queue strip, a prompt handed back, a failure that means signed out.
+    /// Provider facts update the turn, queue, restored prompt and sign-in state.
     #[gpui::test]
     fn facts_running_settled_and_restored_prompts_reach_the_view(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -2621,7 +2601,7 @@ mod tests {
         assert_eq!(observed.try_recv().unwrap(), (true, false), "hang-up must use an existing background worker");
     }
 
-    /// docs/81 A F12: hanging a lane up never waits on the UI thread for a
+    /// hanging a lane up never waits on the UI thread for a
     /// command in flight. The lane's mutex is held (a revive on a hung
     /// child, say); the hang-up reaches the child while its command lock is held.
     #[gpui::test]
@@ -2802,7 +2782,7 @@ mod tests {
         });
     }
 
-    /// docs/90 11.8 (F-125), 12.1 (A-01): in Auto a command through Baaz's
+    /// docs/90 11.8, 12.1: in Auto a command through Baaz's
     /// terminal tools puts a card up on every provider — Once, This session,
     /// Deny — that answers the held call; Once frees nothing else; This
     /// session covers the next command, not a push, which has its own; a
@@ -2910,7 +2890,7 @@ mod tests {
         }
     }
 
-    /// F-177: Muse asked about a command on its own card, and Baaz asked
+    /// Muse asked about a command on its own card, and Baaz asked
     /// again for the same one. A yes there answers Baaz's question for that
     /// command, once; "This session" there is "This session" here, and a
     /// push still has its own; nothing outlives the turn.
@@ -2953,7 +2933,7 @@ mod tests {
         say(vc, "mcp__baaz__terminal_run", "ls d", "session");
         assert!(runs(vc, AskKind::Command, "ls d") && runs(vc, AskKind::Command, "ls e"), "this session");
         assert!(!runs(vc, push, "git push"), "never a push");
-        // F-235: the same in Ask, where the provider's "This session" frees
+        // The same in Ask, where the provider's "This session" frees
         // its whole tool: commands run on it, a push has Baaz's card.
         let in_ask = |vc: &mut gpui::VisualTestContext, kind: AskKind, line: &str| {
             let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
@@ -3525,7 +3505,7 @@ mod tests {
         });
     }
 
-    /// docs/90 4.11 (F-122): a skill picked from the `/` menu — by Enter or
+    /// docs/90 4.11: a skill picked from the `/` menu — by Enter or
     /// by a click — and a typed `/name` reach each provider as the mention
     /// it runs: `$name` on Codex (seen live: `/name` never reached the
     /// skill), `/name` on Claude Code and Muse. The bubble keeps what the
@@ -3582,7 +3562,7 @@ mod tests {
         assert_eq!(*parts, vec![provider::SubmissionPart::Text("/usr/bin is where it lives".to_owned())]);
     }
 
-    /// docs/90 7.3 (F-021, F-022): Enter while a turn runs does one thing
+    /// docs/90 7.3: Enter while a turn runs does one thing
     /// per capability. Codex and Muse (steering Native) add it to the running
     /// turn; Claude Code (Emulated) holds it in the queued strip, labelled
     /// and removable, and sends it as its own turn when the running one
@@ -3605,7 +3585,7 @@ mod tests {
             vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("also the tests".to_owned(), cx))));
             vc.run_until_parked();
             assert_eq!(handle.commands_of("steer-input").len(), 1, "{provider_id}: Enter steers");
-            // docs/90 11.8 (F-122): a typed `/name` steered into the turn is
+            // docs/90 11.8: a typed `/name` steered into the turn is
             // the mention Codex runs, as a sent one is (4.11).
             vc.update(|_, cx| view.update(cx, |view, cx| {
                 view.runtime().as_mut(cx).picks.provider_skills = vec![crate::skills::Skill { id: "walkthrough".into(), name: "walkthrough".into(), description: Some("Walk through an app".into()), ..Default::default() }];
@@ -3663,7 +3643,7 @@ mod tests {
         vc.update(|_, cx| assert!(view.read(cx).rt(cx).held.is_empty()));
     }
 
-    /// docs/90 7.8 (F-009): a message sent while the session is still
+    /// docs/90 7.8: a message sent while the session is still
     /// starting shows at once — its bubble, with "Starting…" under it — and
     /// goes when the start lands (the send folds its own bubble then). A
     /// failed start or Stop takes the bubble down and hands the words back.
@@ -3741,7 +3721,7 @@ mod tests {
             }
             other => panic!("a steer must travel as SteerInput, travelled as {other:?}"),
         }
-        // F-193: a comment on lines goes with a steer too, and needs no words.
+        // A comment on lines goes with a steer too, and needs no words.
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| {
             let location = crate::session::QuoteLocation { path: "calc.py".into(), first: 2, last: 2, side: crate::session::QuoteSide::File };
             rt.attachments.quotes = vec![crate::session::QuoteDraft { id: "q".into(), text: "return b / a".into(), source: None, code: Some(("python".into(), 1)), span: None, location: Some(location), note: Some("Swap them.".into()) }];
@@ -3788,7 +3768,7 @@ mod tests {
         });
     }
 
-    /// docs/90 7.1 (F-014, F-116): once anything from the agent has
+    /// docs/90 7.1: once anything from the agent has
     /// arrived, Stop keeps it — the lane is asked to stop without a
     /// retract. And a framed message (Baaz's wake, a lead's brief) handed
     /// back by a retract never lands in the composer; the person's own
@@ -3831,7 +3811,7 @@ mod tests {
         vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).pending_prompt.as_deref(), Some("my own words")));
     }
 
-    /// docs/82 0.8: Stop on a Claude Code lane travels as InterruptTurn
+    /// Stop on a Claude Code lane travels as InterruptTurn
     /// (the adapter's interrupt-or-end, tested in its own crate), the turn
     /// settles, and the composer takes the next message.
     #[gpui::test]
@@ -4288,7 +4268,7 @@ mod tests {
         });
     }
 
-    /// docs/90 7.6 (F-081): "pick all that apply" on a Claude question card
+    /// docs/90 7.6: "pick all that apply" on a Claude question card
     /// (no Muse prompt behind it) keeps every pick: two clicks, then
     /// Continue, send both labels; a third click on a picked box unticks it.
     #[gpui::test]
@@ -4328,7 +4308,7 @@ mod tests {
         }
     }
 
-    /// docs/90 F-274: a question with nothing to pick shows its text field
+    /// docs/90 a question with nothing to pick shows its text field
     /// from the start, takes no keys from the composer, and its button sends
     /// the words.
     #[gpui::test]
@@ -4364,7 +4344,7 @@ mod tests {
         assert!(matches!(&handle.question_commands()[..], [provider::Command::ClarifyQuestion { text, .. }] if text == "Kite"));
     }
 
-    /// docs/90 F-264: a provider that asks several questions in cards alone
+    /// docs/90 a provider that asks several questions in cards alone
     /// (Claude Code) gets the one-at-a-time card and the needs-you banner a
     /// reported prompt gets: a pick goes on, Back comes back, typed words
     /// answer too, and the answers leave together, each naming its card.
@@ -4503,7 +4483,7 @@ mod tests {
 
     #[gpui::test]
     fn shell_escape_is_not_offered_where_no_clean_run_is_on_record(cx: &mut gpui::TestAppContext) {
-        // docs/82 0.7: no provider's table offers the out-of-turn shell
+        // no provider's table offers the out-of-turn shell
         // (Claude Code and Codex refuse it; Muse never ran one cleanly), so
         // `!` sends nothing and says so in plain words.
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -4519,7 +4499,7 @@ mod tests {
         }
     }
 
-    /// docs/82 0.7: the raw "provider refused the command" never reaches
+    /// the raw "provider refused the command" never reaches
     /// the window — a run-time refusal names the provider in plain words.
     #[gpui::test]
     fn a_rejected_command_never_shows_the_raw_refusal(cx: &mut gpui::TestAppContext) {
@@ -4814,7 +4794,7 @@ mod tests {
         vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).mode_label(), "Read-only"));
     }
 
-    /// docs/90 11.5 (F-026): the line saying why the mode left Auto outlasts
+    /// docs/90 11.5: the line saying why the mode left Auto outlasts
     /// the next message — it went with it, seconds after the pick — and goes
     /// when a model that can run Auto is picked. The mode stays put then.
     #[gpui::test]
@@ -4858,7 +4838,7 @@ mod tests {
         vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None));
     }
 
-    /// docs/90 F-330: a session reopened on a model without Auto stands in
+    /// docs/90 a session reopened on a model without Auto stands in
     /// Ask and says nothing again: the words hid what the reopen had to say.
     #[gpui::test]
     fn a_reopen_does_not_say_again_why_the_mode_left_auto(cx: &mut gpui::TestAppContext) {
@@ -4883,7 +4863,7 @@ mod tests {
         });
     }
 
-    /// docs/90 11.5 (F-114): a mode picked while a turn runs says it counts
+    /// docs/90 11.5: a mode picked while a turn runs says it counts
     /// from the next turn, where the provider holds the running one to its
     /// mode, and says nothing with no turn running or where it applies live.
     #[gpui::test]
@@ -5156,7 +5136,7 @@ mod tests {
         });
     }
 
-    /// docs/82 5.5: the meter shows real context use where the CLI reports
+    /// the meter shows real context use where the CLI reports
     /// it and is absent otherwise. A Claude Code or Codex lane has no meter
     /// until its first reading (a finished turn's tokens alone never draw
     /// one — the old summed "N tokens" is gone); the reading draws a
@@ -5207,7 +5187,7 @@ mod tests {
                 // Cost is shown where the provider reports one.
                 let status = view.read(cx).rt(cx).status_text(cx);
                 assert!(status.contains("Cost: $0.2500"), "{status}");
-                // docs/85 16.1: the session's cache share, from its turns.
+                // the session's cache share, from its turns.
                 assert!(status.contains("Cache: 25% of input read from cache"), "{status}");
             });
         }
@@ -5635,7 +5615,7 @@ mod tests {
         }
     }
 
-    /// docs/82 5.5: a Claude Code or Codex turn that fails leaves its
+    /// a Claude Code or Codex turn that fails leaves its
     /// error card — the fold's `Block::Error` — and the card offers Retry:
     /// the sent words are kept under the provider's own turn id, so Retry
     /// resends them as a new turn.
@@ -5692,7 +5672,7 @@ mod tests {
         }
     }
 
-    /// docs/82 5.5, rule 13 ratchet: for every registered provider, every
+    ///  ratchet: for every registered provider, every
     /// control the composer and the session header offer is one its own
     /// declaration supports — capabilities `Native`/`Emulated`, its plan
     /// mode, its traits, its modes. A control that would be refused is
@@ -5755,7 +5735,7 @@ mod tests {
         }
     }
 
-    /// docs/85 12.5: the suggestion's yes appends the note, under its
+    /// the suggestion's yes appends the note, under its
     /// title, to the repo's AGENTS.md — a plain edit, nothing committed;
     /// "Not now" writes nothing.
     #[gpui::test]
@@ -5786,7 +5766,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&repo);
     }
 
-    /// docs/85 12.3: the project's memory index rides the first message
+    /// the project's memory index rides the first message
     /// of a Codex session as a Baaz notice, once; Claude Code loads
     /// MEMORY.md itself and never gets it from Baaz.
     #[gpui::test]
@@ -5846,7 +5826,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// docs/85 12.1: automatic compaction on a long, idle Claude Code
+    /// automatic compaction on a long, idle Claude Code
     /// session on a subscription — once, at the decision's moment, with a
     /// focus line; never after a key in the composer; and a topic switch
     /// above the threshold compacts before the message goes.
@@ -5916,11 +5896,11 @@ mod tests {
         billing::reset();
     }
 
-    /// docs/82 5.5: a typed escape the provider cannot run is not
+    /// a typed escape the provider cannot run is not
     /// intercepted and refused — `/name` where the provider has no such
     /// command goes to the agent as the person's words, never a "Not
     /// available" banner. (`!` is a shell line on every provider since
-    /// docs/90 10.4: `tests::shell_line`.) docs/85 10.4: `/compact` typed in
+    /// docs/90 10.4: `tests::shell_line`.) `/compact` typed in
     /// the composer compacts on Claude Code and Codex — one
     /// `CompactSession`, no words sent.
     #[gpui::test]
@@ -5950,12 +5930,12 @@ mod tests {
         }
     }
 
-    /// docs/82 5.5 (docs/81 F H): the `/` menu's skills come from the
+    ///  (F H): the `/` menu's skills come from the
     /// session's own provider — the managed catalog on Muse, what Claude
     /// Code's `init` listed on Claude Code, none on Codex — never Muse's
     /// list on another provider; `/skills` (the managed page) is offered
     /// on every provider while the provider that manages skills is set up,
-    /// and on none while it is not (docs/82 8.9, rule 13).
+    /// and on none while it is not.
     #[gpui::test]
     fn the_slash_menu_lists_the_session_providers_own_skills(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -6005,7 +5985,7 @@ mod tests {
         }
     }
 
-    /// docs/82 5.5: one Plan toggle turns on each provider's own plan mode.
+    /// one Plan toggle turns on each provider's own plan mode.
     /// Muse's is a skill (the Read-only switch, the `/plan ` prefix on the
     /// send); Claude Code's is native (`SetPlanMode`, no mode switch, the
     /// words go as typed); Codex has none, so the toggle is absent: `/plan`
@@ -6180,11 +6160,8 @@ mod tests {
         });
     }
 
-    /// Owner 2026-10-21: a new Claude Code session's effort menu offered
-    /// only Default. The attach-time `ListModels` beat the child's
-    /// `initialize` answer, folded the effort-less fallback, and nothing
-    /// asked again. The adapter now says when the catalog lands; the lane
-    /// asks again and the menu lists the model's levels.
+    /// Refresh the effort menu when Claude Code's model catalog arrives
+    /// after the initial model query.
     #[gpui::test]
     fn a_late_claude_catalog_brings_the_effort_levels(cx: &mut gpui::TestAppContext) {
         use crate::overlays::EffortOptions;
@@ -6224,8 +6201,7 @@ mod tests {
     fn plan_mode_stands_down_on_refusal(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
         let vc = cx.add_empty_window();
-        // A plan skill's lane (Codex has no plan mode since docs/82 5.5),
-        // over a stand-in that refuses the session's settings.
+        // Exercise plan through a skill when the provider refuses session settings.
         let refusing = provider::scripted::ScriptedProvider::new().refusing(provider::Capability::SessionConfig);
         let (view, _tx) = open_lane_view_on(vc, "s-1", "meta", refusing);
         vc.run_until_parked();
@@ -6242,7 +6218,7 @@ mod tests {
         });
     }
 
-    /// docs/85 11.6: the one hold is not one provider's. A Codex login that
+    /// the one hold is not one provider's. A Codex login that
     /// went from its ChatGPT plan to an API key holds the send with the
     /// same question; "Send anyway" sends it, and the next send is not
     /// held. (The billing tier's own walk is `send_anyway_sends_the_held_back_message`.)
@@ -6534,7 +6510,7 @@ mod tests {
         });
     }
 
-    /// docs/90 11.2 (F-006): a fresh Claude Code start reads the same model
+    /// docs/90 11.2: a fresh Claude Code start reads the same model
     /// every time — before its child's catalog lands and after it, whatever
     /// another session last ran on — and a model the person's `claude`
     /// settings name is the one it reads, both times, checked in the menu.
@@ -7412,7 +7388,7 @@ mod tests {
         });
     }
 
-    /// docs/90 5.14 (F-131): Claude's own sub-agents, through the real
+    /// docs/90 5.14: Claude's own sub-agents, through the real
     /// Claude fold into a Claude lane. While the three sub-agents run the
     /// session stays running (Stop, the Working line) and the person's
     /// message is the only bubble; the parent's `result` stands it down.
@@ -7574,7 +7550,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 1.4 (F-073, F-019): the recorded failing worker
+    /// docs/90 1.4: the recorded failing worker
     /// (`rollout-2026-11-30T11-00-51-01a22aef…`, J4): Codex turn
     /// `01a22aef-3f1d-…` ran tools, the lead's `task_send` was echoed as a
     /// `userMessage` of the same turn at 05:44:36, the turn went on (an
@@ -7661,7 +7637,7 @@ mod tests {
             assert!(rt.running.is_none(), "the provider's finish stands the turn down");
             assert_eq!(rt.session().expect("session").turns.len(), 3, "the part with work stays");
         });
-        // F-345: a card below the steer settles after the finish (a question
+        // A card below the steer settles after the finish (a question
         // the turn ended on, answered), by its whole-turn index.
         send(vec![Delta::BlockUpdated { turn_id: turn.into(), block_index: 4, block: text("answered") }]);
         vc.run_until_parked();
@@ -7672,7 +7648,7 @@ mod tests {
         });
     }
 
-    /// docs/90 F-267 (Phase 6, B3 live on Muse): a stopped reply keeps its
+    /// docs/90 (Phase 6, B3 live on Muse): a stopped reply keeps its
     /// words through a reopen whose history has only its "Stopped" row.
     #[gpui::test]
     fn a_reopened_stopped_reply_gets_its_words_back(cx: &mut gpui::TestAppContext) {
@@ -7683,7 +7659,7 @@ mod tests {
         let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
         let marker = || Block::Marker { kind: MarkerKind::TurnCancelled, text: "Stopped".into() };
         let reply = |id: &str, blocks: Vec<Block>| Turn::Assistant { id: id.into(), blocks, meta: TurnMeta::default(), timestamp: None };
-        // F-366: kept as it stood, with a card nobody had answered.
+        // Kept as it stood, with a card nobody had answered.
         let card = |state| Block::approval("ask-1", "Bash", "cat ink.txt", "", "/tmp", Vec::new(), aui_protocol::ApprovalScope::ThisSession, state, None);
         let kept = reply("a-1", vec![Block::text("Ink was first"), card(aui_protocol::ApprovalState::Pending), marker()]);
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, _| rt.stopped_turns = vec![kept.clone()])));
@@ -7702,7 +7678,7 @@ mod tests {
         });
     }
 
-    /// docs/90 F-266 (Phase 6, B4 live on Muse): a message sent into a running
+    /// docs/90 (Phase 6, B4 live on Muse): a message sent into a running
     /// turn shows above the composer until the provider echoes it, and only
     /// while that turn runs.
     #[gpui::test]
@@ -7736,10 +7712,8 @@ mod tests {
         assert!(waiting(vc).is_empty(), "nothing waits on a turn that ended");
     }
 
-    /// docs/90 F-256 (Phase 6, B2 live): scrolling up while a reply streams
-    /// keeps the place read — the next chunk used to snap the transcript back
-    /// to its end — on a reply longer than the list measures at once and with
-    /// a row added under the reader. Scrolling back to the end follows again.
+    /// Readers keep their place while a long reply streams and appends a row.
+    /// Scrolling to the end resumes following the tail.
     #[gpui::test]
     fn a_reader_who_scrolls_up_stays_there_while_the_reply_streams(cx: &mut gpui::TestAppContext) {
         use aui_protocol::{Block, Delta, Turn, TurnMeta};
@@ -7801,7 +7775,7 @@ mod tests {
         send(vec![Delta::TextDelta { turn_id: "t-1".into(), block_index: 13, text: para.repeat(3) }]);
         draw(vc);
         assert!(at_end(vc), "and followed from there");
-        // Sending from further up shows the person their own message (F-263).
+        // Sending from further up shows the person their own message.
         wheel(vc, 900.0);
         draw(vc);
         assert!(!at_end(vc));
@@ -7811,7 +7785,7 @@ mod tests {
         assert!(at_end(vc), "a send goes to the end");
     }
 
-    /// docs/90 F-320: a running turn is followed when the row at its end
+    /// docs/90 a running turn is followed when the row at its end
     /// grows in a layout no change of the transcript asked for (an approval
     /// card that drew taller); a fold the person opens there is not.
     #[gpui::test]
@@ -7858,7 +7832,7 @@ mod tests {
         assert!(!vc.update(|_, cx| view.read(cx).list.follow), "the person's own change is not");
     }
 
-    /// docs/90 F-262: a search lands on its match, not on the top of the
+    /// docs/90 a search lands on its match, not on the top of the
     /// long answer the match is in. The answer is above the viewport, so it
     /// has no height until the first scroll has drawn it.
     #[gpui::test]
@@ -7903,7 +7877,7 @@ mod tests {
         });
     }
 
-    /// docs/90 5.5 (F-084): the person's Stop on a running turn tells the
+    /// docs/90 5.5: the person's Stop on a running turn tells the
     /// window it was theirs (a worker's task stops with it); Stop with no
     /// turn running, and Baaz's own interrupt, say nothing.
     #[gpui::test]
@@ -7942,7 +7916,7 @@ mod tests {
         assert_eq!(*heard.borrow(), vec!["s-1".to_owned()]);
     }
 
-    /// docs/90 5.4 (rule 35): a message Baaz delivers (a lead's steer, a
+    /// docs/90 5.4: a message Baaz delivers (a lead's steer, a
     /// fix message) is sent framed; the optimistic row and the provider's
     /// echo of it are one turn — never a second bubble — on Codex and on
     /// Claude Code, and that one turn reads as its sender's.
@@ -7974,7 +7948,7 @@ mod tests {
         }
     }
 
-    /// docs/90 1.4, F-019 (live, Gate 1): Codex may think a while
+    /// docs/90 1.4, (live, Gate 1): Codex may think a while
     /// before its first words or work, so when the person steers, the running
     /// turn is still empty and their sent bubble already sits below it. The
     /// steer's echo moves the empty turn below the steer, and the answer
@@ -8015,7 +7989,7 @@ mod tests {
     /// docs/90 1.4: no split where nothing is running — a new message after
     /// a finished turn, a Muse turn settled with no finish delta — and an
     /// empty part leaves at the turn's finish. A steer inside a replayed turn
-    /// splits it as it did live (F-209).
+    /// splits it as it did live.
     #[gpui::test]
     fn only_the_running_turn_splits_on_an_echo(cx: &mut gpui::TestAppContext) {
         use aui_protocol::{Block, Delta, Turn, TurnMeta};
@@ -8211,7 +8185,7 @@ mod tests {
         assert_eq!(user_turns(&view, vc).len(), 1, "the finish keeps the one bubble");
     }
 
-    // ------------------------------------- live 2026-10-17: a settled field
+    // -------------------------------------: a settled field
 
     /// A window whose root is the real application, with the bound keymap,
     /// showing a provider lane over the recording double — so keys travel
@@ -8434,13 +8408,8 @@ mod tests {
         }
     }
 
-    /// The floating stack (status, banners) rides the composer band's
-    /// measured height even when the column was built before the band was
-    /// measured — a window whose frame source was stopped (display asleep)
-    /// draws its first column at inset 0 and measures the band inside that
-    /// same draw. That in-draw notify used to be dropped, so every later
-    /// draw reused the cached column and the lost banner sat behind the
-    /// composer (`child-lost-banner`, 2026-11-16).
+    /// Status and banners clear the composer after its first measurement,
+    /// even if the column initially rendered without an inset.
     #[gpui::test]
     fn the_stack_clears_the_band_measured_inside_a_draw(cx: &mut gpui::TestAppContext) {
         let sandbox = crate::providers::TestEnvSandbox::enter("stack-clears-band");
@@ -8600,7 +8569,7 @@ mod tests {
         }
     }
 
-    /// A Muse lane with one turn open and its reply whole: `work` sent,
+    /// A Muse session with one turn open and its reply whole: `work` sent,
     /// a finished text block on its reply turn. Returns the turn id.
     fn muse_reply_whole(
         vc: &mut gpui::VisualTestContext,
@@ -8633,7 +8602,7 @@ mod tests {
         turn_id
     }
 
-    /// docs/90 12.4 (A-04): what the message carries beside the typed words
+    /// docs/90 12.4: what the message carries beside the typed words
     /// (a folded paste, a file, a quote) never sets or offers a goal.
     #[gpui::test]
     fn an_attached_paste_or_quote_sets_no_goal(cx: &mut gpui::TestAppContext) {
@@ -8665,7 +8634,7 @@ mod tests {
         });
     }
 
-    /// docs/90 11.9 (F-148): a message that is only a long paste says the
+    /// docs/90 11.9: a message that is only a long paste says the
     /// pasted words everywhere a person reads it — the bubble, what the
     /// provider is told to show, the title — while the model still gets the
     /// line that frames the file.
@@ -8706,7 +8675,7 @@ mod tests {
         assert_eq!(title.as_deref(), Some("Build habit packs for Tally"));
     }
 
-    /// docs/90 11.9 (F-147): two silent minutes over a provider's own open
+    /// docs/90 11.9: two silent minutes over a provider's own open
     /// call read "Waiting on <provider>" with Stop; a fresh event, a call
     /// Baaz itself answers, or a question to the person does not.
     #[gpui::test]
@@ -8756,7 +8725,7 @@ mod tests {
         tx.unbounded_send(deltas(Delta::BlockUpdated { turn_id: again.clone(), block_index: index, block: mcp })).expect("open");
         vc.run_until_parked();
         assert!(row(vc, 121_000).is_none_or(|row| row.stop.is_none()));
-        // With nothing running, the provider owes the next words (F-374).
+        // With nothing running, the provider owes the next words.
         let done = match call(ToolKind::Shell) {
             Block::ToolCall { id, kind, verb, target, body, .. } => Block::ToolCall { id, kind, verb, target, status: ToolStatus::Success, duration_ms: Some(1), body, diff_stat: None },
             other => other,
@@ -8766,7 +8735,7 @@ mod tests {
         assert_eq!(row(vc, 121_000).expect("a stalled service").phase, "Waiting on Muse");
     }
 
-    /// Owner 2026-10-30: a Muse reply that is whole reads as a finished
+    /// A complete Muse reply reads as a finished
     /// turn while Muse saves memories before `turn/completed` — no working
     /// row, a sendable composer, a quiet note — and the row re-reads.
     /// A whole reply alone is not enough: until a token reading says the
@@ -8792,7 +8761,7 @@ mod tests {
             assert!(!view.rt(cx).saving_memories(), "no token reading yet: the call may still be composing a tool call");
             assert!(view.rt(cx).working());
         });
-        // F-176: the call ended asking for a tool Muse is still reviewing.
+        // The call ended asking for a tool Muse is still reviewing.
         vc.update(|_, _| {
             let side = provider::facts::SessionSide { calls_tools: true, ..usage_side(20) };
             tx.unbounded_send(provider::ProviderEvent::SessionFacts { session_id: "s-1".into(), side }).expect("the lane channel is open");
@@ -8874,7 +8843,7 @@ mod tests {
         });
     }
 
-    /// docs/90 F-268 (Phase 6, B8 live on Muse): a plan asked for while
+    /// docs/90 (Phase 6, B8 live on Muse): a plan asked for while
     /// another turn runs waits for a turn of its own, and one queued behind
     /// the tail is still a plan: both end on the plan card.
     #[gpui::test]
@@ -9007,7 +8976,7 @@ mod tests {
         drop(sandbox);
     }
 
-    /// docs/90 8.8, F-025 (rule 13): the drop overlay's subtitle says what
+    /// docs/90 8.8,: the drop overlay's subtitle says what
     /// the session's provider takes: every one of them takes images.
     #[gpui::test]
     fn the_drop_overlay_says_what_the_provider_takes(cx: &mut gpui::TestAppContext) {
@@ -9023,7 +8992,7 @@ mod tests {
         drop(sandbox);
     }
 
-    /// docs/90 8.8, F-025 / F-029: while a file drag is over the column the
+    /// docs/90 8.8, / while a file drag is over the column the
     /// empty-state hero stands down (the overlay does not dim the sheet, so
     /// their text collided) and comes back when the drag ends; a flag left
     /// standing with no drag in progress — a drag that ended during a

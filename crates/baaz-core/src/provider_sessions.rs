@@ -249,8 +249,7 @@ pub fn touch(store: &mut ProviderSessionStore, session_id: &str) -> bool {
 /// `live` is whether this settle ends a turn the window admitted. A replay
 /// (a reopen folding history) may raise the count — the record's own may
 /// be short: an import counts lines, a Muse list counts its own way — but
-/// never moves the time: opening a session is not activity (QA
-/// 2026-10-30, a 22 Oct row read "now" after an open).
+/// never moves the time: opening a session is not activity (a 22 Oct row read "now" after an open).
 pub fn note_settled_turn_counted(
     store: &mut ProviderSessionStore,
     session_id: &str,
@@ -356,11 +355,10 @@ pub fn clear_handoff(overrides: &mut Overrides, source: &str, dest: &str) {
 /// for it. `mode` is the approval mode the reopened session runs in (see
 /// [`provider::Command::ResumeSession`]); the folder is the record's own,
 /// which an agent that re-opens a session only in its folder needs; `env`
-/// is what its child is started with (a worktree session's variables,
-/// docs/82 6.2).
+/// is what its child is started with (a worktree session's variables).
 ///
 /// `from_store`: Baaz's own transcript store holds a fresh copy of the
-/// session (docs/85 11.1), so the provider sends no history either.
+/// session, so the provider sends no history either.
 pub fn resume_command(
     record: &ProviderSessionRecord,
     request_id: &str,
@@ -405,7 +403,7 @@ pub fn send_resume(
     }
 }
 
-/// Whether `turn` is a compaction (docs/85 10.4): an assistant turn whose
+/// Whether `turn` is a compaction: an assistant turn whose
 /// only rows are "Context compacted" markers — what `/compact` folds to on
 /// every provider. Not a person's turn: it is ledgered (as a compaction)
 /// but titles, bylines, turn counts and unread marks never read it.

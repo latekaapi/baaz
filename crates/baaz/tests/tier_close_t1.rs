@@ -20,7 +20,6 @@ fn read(name: &str) -> String {
 }
 
 /// A file of the window-free core crate, where `tier.rs` lives since
-/// docs/82 4.11.
 fn read_core(name: &str) -> String {
     fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../baaz-core/src").join(name))
         .expect("baaz-core source is readable")

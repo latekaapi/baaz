@@ -294,7 +294,7 @@ pub fn codex_waiting_line(state: &CodexLogin) -> StatusLine {
 }
 
 /// The one-time code a Codex sign-in waits on, for its row or card
-/// (docs/90 11.1, F-010: it was a small line under another provider).
+/// (docs/90 11.1, it was a small line under another provider).
 pub fn codex_device_code(state: &CodexLogin) -> Option<DeviceCode> {
     let CodexLogin::Device { url, code } = state else { return None };
     let place = url.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
@@ -709,7 +709,7 @@ pub(crate) fn status_stamp() -> StatusStamp {
 /// Why the shared child's provider (Muse) was not started at launch: the
 /// person has it off, or the last probe found it missing.
 /// [`Harness::start_muse_once_available`] starts it when that stops being
-/// true. Named from its descriptor (rule 14).
+/// true. Named from its descriptor.
 pub(crate) fn shared_off() -> String {
     format!("{} is off or not installed", crate::providers::shared_label())
 }
@@ -733,7 +733,7 @@ pub(crate) struct ConnectFacts {
     pub skip_line: String,
 }
 
-/// Which step the screen shows (docs/82 8.7).
+/// Which step the screen shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ConnectStep {
     /// "Connect your providers": the rows, the picker, Continue and Skip.
@@ -1167,7 +1167,7 @@ impl Harness {
 
     #[cfg(feature = "probe")]
     /// `first-run-folder:<path>` / `first-run-skip`: the folder step's drop
-    /// of `path` / its "Not now", as the step does (docs/82 8.7). An `Err`
+    /// of `path` / its "Not now", as the step does. An `Err`
     /// when the step is not showing, or the path is no folder.
     pub(crate) fn step_first_run_folder(
         &mut self,
@@ -1651,7 +1651,7 @@ mod tests {
     }
 
     /// The one-time code stands on Codex's own row and card, with the words
-    /// for it, never in the line under the last row (docs/90 11.1, F-010).
+    /// for it, never in the line under the last row.
     #[test]
     fn the_device_code_stands_on_the_codex_row() {
         let device = CodexLogin::Device { url: "https://auth.openai.com/codex/device".into(), code: "K7QX-9P2M".into() };
@@ -1671,7 +1671,7 @@ mod tests {
     }
 
     /// Every installed row shows its CLI's version; a too-old row says it in
-    /// the status line instead, and a missing CLI has none (F-003).
+    /// the status line instead, and a missing CLI has none.
     #[test]
     fn rows_show_the_cli_version() {
         let mut claude = connected(ProviderId::ClaudeCode);
@@ -1690,7 +1690,7 @@ mod tests {
     }
 
     /// Installed, and nobody has answered who is signed in yet: Checking,
-    /// with no button to press (F-002: it flashed "not verified" + Sign in).
+    /// with no button to press (it flashed "not verified" + Sign in).
     #[test]
     fn a_pending_sign_in_reads_checking_with_no_button() {
         let mut muse = connected(ProviderId::Muse);
@@ -1915,8 +1915,7 @@ mod tests {
         vc.update(|_, cx| {
             baaz.update(cx, |harness, cx| {
                 harness.finish_connect(cx);
-                // A first run moves on to "Where will you work?" (docs/82
-                // 8.7); the folder step opens the shell.
+                // A first run moves on to "Where will you work?"; the folder step opens the shell.
                 assert!(harness.connect_open(cx), "the screen stands for its folder step");
                 assert_eq!(harness.connect_screen.read(cx).step, ConnectStep::Folder);
             })

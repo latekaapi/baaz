@@ -90,7 +90,7 @@ fn with_the_switch_on_no_disables_but_the_bridge() {
         "opted in means nothing silenced: {extra:?}"
     );
     // And without a relay the opt-in is bare `app-server` plus what every
-    // child carries: the CLAUDE.md fallback (docs/85 10.2), the
+    // child carries: the CLAUDE.md fallback, the
     // tool-output limit, install suggestions off and the shell exclusions.
     let bare = CodexAdapter::new("codex-must-never-spawn").with_home(std::env::temp_dir().join(format!("codex-empty-owner-{}", std::process::id())));
     bare.set_use_own_mcp(true);

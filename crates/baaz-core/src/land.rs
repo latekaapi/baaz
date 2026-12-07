@@ -1,4 +1,4 @@
-//! `task_land` (docs/85 14.8, D-Q6 idea 8; docs/90 5.1): replay finished
+//! `task_land` (idea 8; docs/90 5.1): replay finished
 //! tasks' changes onto the lead's branch one at a time, with the check after
 //! each.
 //!
@@ -12,7 +12,7 @@
 //!   stops with [`Step::Overlap`], naming the paths, only when the replay
 //!   touches one of them. The person's other edits stay uncommitted and their
 //!   untracked files stay untracked.
-//! * **Landing without the overlapping paths** (docs/90 5.12, F-129): given
+//! * **Landing without the overlapping paths**: given
 //!   `skip` — only paths a land stopped on — the rest of `base..branch` lands
 //!   ([`Step::LandedWithout`]); the worker's change to the skipped files stays
 //!   on its branch (kept), named in the commit body, and the person's
@@ -28,7 +28,7 @@
 //!   conflict or a failing check puts the replayed paths back as they were
 //!   (history is never rewritten) and stops, naming the conflicted files or
 //!   the check's tail. Never resolved here.
-//! * **What the person saves while the check runs stays theirs** (F-236). The
+//! * **What the person saves while the check runs stays theirs**. The
 //!   commit is made of the replayed change itself ([`Landed`]), never of the
 //!   files as they are by then, and putting back takes the worker's change out
 //!   from under a later edit, or leaves the file and names it.
@@ -52,7 +52,7 @@ pub struct Item {
     pub base: Option<String>,
     /// Its worktree, when one of Baaz's.
     pub worktree: Option<crate::worktrees::Worktree>,
-    /// The person said to take it though its check did not pass (F-199): the
+    /// The person said to take it though its check did not pass: the
     /// check after the land does not take it back either.
     pub accepted: bool,
 }
@@ -329,8 +329,7 @@ pub fn land_skipping(state_dir: &Path, root: &Path, items: &[Item], skip: &[Stri
                 Err(why) => (false, why),
             },
         };
-        // The person's yes to work that did not pass covers this check too
-        // (F-210): the same missing tool would refuse it again here.
+        // The person's yes to work that did not pass covers this check too: the same missing tool would refuse it again here.
         if !passed && !item.accepted {
             let kept = put_back(root, &paths, &existed, Some(&landed));
             out.push(Step::CheckFailed { task_id: item.task_id.clone(), tail, kept });
@@ -384,7 +383,7 @@ mod tests {
         Item { task_id: id.into(), branch: branch.into(), base: None, worktree: None, accepted: false }
     }
 
-    /// docs/85 14.8 on a temp repository: two branches land one at a time
+    ///  on a temp repository: two branches land one at a time
     /// and their branches go; a conflict stops with the file named and
     /// leaves main as it was; a failing check aborts its merge.
     #[test]
@@ -424,7 +423,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// F-236: an edit the person saves while the check runs. When the check
+    /// An edit the person saves while the check runs. When the check
     /// fails the worker's change comes out from under it; when it passes the
     /// edit stays uncommitted and out of Baaz's commit. One on the very lines
     /// the worker changed is left as it is, and named.
@@ -496,7 +495,7 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).lines().map(str::to_owned).collect()
     }
 
-    /// docs/90 5.1 (F-071, review P0-4): a worker cut from a dirty lead's
+    /// docs/90 5.1: a worker cut from a dirty lead's
     /// snapshot lands only its own change, in one commit; the lead's tracked
     /// edit stays uncommitted and its untracked file untracked; a worker edit
     /// to a path the lead holds uncommitted work in is refused by name.
@@ -544,7 +543,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/90 5.12 (F-129): a worker that changed a file the person holds
+    /// docs/90 5.12: a worker that changed a file the person holds
     /// uncommitted edits in stops with the paths; landing again skipping
     /// exactly those lands the rest in one commit, names the skipped file,
     /// keeps the branch and never touches the person's file; a skip path

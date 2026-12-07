@@ -41,7 +41,7 @@ impl TerminalRelay {
     /// The bridge's argv tail for `session_id`: `--terminal --socket
     /// <sock> --session <id> --tool-search`, exactly what `mcp-bridge
     /// --terminal` parses. Muse loads every MCP tool up front, and the
-    /// whole list cost 4,887 tokens at session start (docs/85 13.7), so
+    /// whole list cost 4,887 tokens at session start, so
     /// its bridge lists five tools plus `tool_search` and `tool_run`.
     pub fn bridge_args(&self, session_id: &str) -> Vec<String> {
         vec![
@@ -82,8 +82,7 @@ impl TerminalRelay {
     }
 }
 
-/// The bridge's environment for `session_id`: its per-session token
-/// (docs/85 10.0), which the socket service checks on every call.
+/// The bridge's environment for `session_id`: its per-session token, which the socket service checks on every call.
 fn token_env(session_id: &str) -> std::collections::BTreeMap<String, String> {
     [(provider::bridge_token::ENV.to_owned(), provider::bridge_token::token_for(session_id))].into_iter().collect()
 }
@@ -95,7 +94,7 @@ fn token_env(session_id: &str) -> std::collections::BTreeMap<String, String> {
 /// Muse takes literal values and expands no `${VAR}`, and its stdio servers
 /// do not inherit `muse serve`'s environment, so the values ride here, over
 /// the JSON-RPC pipe — never an argv or a file; muse does not write them to
-/// its journal (probed, docs/90-evidence/4.6). Baaz's own `baaz` never
+/// its journal. Baaz's own `baaz` never
 /// comes from here.
 pub fn added_servers(added: &provider::added_mcp::AddedMcp) -> std::collections::BTreeMap<String, SessionMcpServerConfig> {
     use provider::added_mcp::AddedTransport;

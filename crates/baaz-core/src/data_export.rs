@@ -1,4 +1,4 @@
-//! Settings › Data › Export (docs/82 8.8): a folder copy of the person's own
+//! Settings › Data › Export: a folder copy of the person's own
 //! Baaz data, written where they pick.
 //!
 //! What goes, and why each is safe to hand someone:

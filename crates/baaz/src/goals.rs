@@ -1,4 +1,4 @@
-//! Goals, the app's half (docs/85 Stage 15): Baaz judges every goal turn
+//! Goals, the app's half: Baaz judges every goal turn
 //! itself, on every provider — the check the condition names (docs/90 3.4;
 //! the project's own found again each time, 3.5) when there is one, else
 //! the provider's own goal status (Codex `complete`, Claude Code's
@@ -79,7 +79,7 @@ impl Harness {
             let Some(goal) = rt.goal.clone().filter(|g| matches!(g.state, GoalState::Running | GoalState::WaitingForYou)) else { return };
             (goal, rt.last_assistant_text().unwrap_or_default(), self.session_workspace(&rt.session_id, cx), rt.asks_the_person())
         };
-        // docs/90 3.3 (F-035): a turn that asked the person something is
+        // docs/90 3.3: a turn that asked the person something is
         // never answered for them: the goal waits, nothing is sent.
         if asks {
             let reason = "Waiting for you: answer the agent, and the goal carries on.".to_owned();
@@ -99,7 +99,7 @@ impl Harness {
             return;
         }
         self.note_goal_progress(&runtime, &reply, &workspace, cx);
-        // docs/90 3.5 (F-062): the project's check is found again now, so a
+        // docs/90 3.5: the project's check is found again now, so a
         // test script the agent added during the goal is the one run.
         let check = if goal.project_check { baaz_core::goals::project_check_command(std::path::Path::new(&workspace)) } else { goal.check.clone() };
         if check != goal.check {
@@ -115,7 +115,7 @@ impl Harness {
         match check {
             Some(command) => self.run_goal_check(runtime, goal, command, workspace, cx),
             // With no check a native goal is met only on the provider's own
-            // word, never on a turn's end (F-062): Codex says `complete`
+            // word, never on a turn's end: Codex says `complete`
             // (`SessionRuntime::provider_goal_status`) and works on by itself
             // until then.
             // On Muse its goal, held for this judgement, goes now (docs/90
@@ -236,11 +236,11 @@ impl Harness {
 
     /// Muse and ACP with no check command: the cheapest model reads the
     /// turn's last words and says MET or CONTINUE. With no utility model to
-    /// ask, or not on a subscription (rule 27), the goal keeps going until
+    /// ask, or not on a subscription, the goal keeps going until
     /// the person stops it (the ceilings bound it).
     fn run_goal_evaluator(&mut self, runtime: Entity<SessionRuntime>, goal: Goal, reply: String, cx: &mut Context<Self>) {
         let session_id = goal.session.clone();
-        // Rule 27: a background model call only on a subscription.
+        // A background model call only on a subscription.
         let subscription = |p: crate::providers::ProviderId| baaz_core::billing::mode(p) == baaz_core::billing::BillingMode::Subscription;
         let Some(provider) = self.session_lane_provider(&session_id, cx).filter(|p| self.utility_available(*p) && subscription(*p)) else {
             // docs/90 3.5: nothing judges it, so the person does; it works
@@ -329,7 +329,7 @@ impl Harness {
             match state {
                 GoalState::UsageWait if resume_at.is_some_and(|at| now >= at) => runtime.update(cx, |rt, cx| rt.end_usage_wait(cx)),
                 GoalState::Running => {
-                    // Rule 36: the pill's elapsed minutes move each tick.
+                    // The pill's elapsed minutes move each tick.
                     // Stored too (docs/90 3.10): a quit keeps the time and
                     // the provider's count up to the last minute.
                     runtime.update(cx, |rt, cx| {
@@ -382,7 +382,7 @@ impl Harness {
 
     /// 15.5: the Mac stays awake while any goal runs or waits, or any
     /// delegated worker is in a turn. One whose work waits to be landed is
-    /// kept, and holds nothing: that can take the person days (F-381).
+    /// kept, and holds nothing: that can take the person days.
     pub(crate) fn update_keep_awake(&mut self, cx: &mut Context<Self>) {
         crate::keep_awake::hold(self.work_under_way(cx));
     }
@@ -437,7 +437,7 @@ impl Harness {
             self.update_keep_awake(cx);
             return;
         }
-        // The mode the session last stood in (F-227); with none kept, the
+        // The mode the session last stood in; with none kept, the
         // default, which asks.
         let mode = self.session_list.read(cx).overrides.get(&session).and_then(|meta| crate::projects::parse_standing(meta.mode.as_deref()?)).unwrap_or_default().0;
         self.run_on_main(cx, move |this, window, cx| {
@@ -457,7 +457,7 @@ impl Harness {
 
 #[cfg(feature = "probe")]
 impl Harness {
-    /// `goal-fixture:<running|met|paused|offer|relaunch>` (docs/85 15.2
+    /// `goal-fixture:<running|met|paused|offer|relaunch>` (
     /// captures, the 15.5 live check): the open session's goal pill in that
     /// state, or the offer chip, with no turn sent and no row written;
     /// keep-awake follows as it would. `relaunch` (docs/90 3.7) writes a

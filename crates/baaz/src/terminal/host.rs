@@ -6,7 +6,7 @@
 //! shell integration carrying a per-tab nonce), plus a title, an owner,
 //! the session the tab was opened from, if any, and the shell's pid. The
 //! host also keeps the task book: what each session's agent started in
-//! these tabs ([`super::tasks`], docs/82 6.5).
+//! these tabs ([`super::tasks`]).
 //!
 //! Tabs belong to the project and outlive session switches (D43). Nothing
 //! persists across app restarts.
@@ -56,10 +56,9 @@ pub struct TerminalTab {
     /// The emulator behind the tab.
     pub session: Entity<TerminalSession>,
     /// The tab's shell, when it is a real pty: the session leader whose
-    /// foreground group a task's Stop ends (docs/82 6.5).
+    /// foreground group a task's Stop ends.
     pub shell_pid: Option<u32>,
-    /// The port block a plain session's Run holds while this tab lives
-    /// (docs/82 7.4): its first port, in the shell's `BAAZ_PORT`.
+    /// The port block a plain session's Run holds while this tab lives: its first port, in the shell's `BAAZ_PORT`.
     pub port_block: Option<u16>,
 }
 
@@ -209,7 +208,7 @@ pub struct TerminalHost {
     tabs: Vec<TerminalTab>,
     next_id: u64,
     active: HashMap<PathBuf, String>,
-    /// What each session's agent started in these tabs (docs/82 6.5).
+    /// What each session's agent started in these tabs.
     pub(crate) tasks: TaskBook,
     /// The task poll is running ([`Self::ensure_task_poll`]).
     task_polling: bool,
@@ -338,7 +337,7 @@ impl TerminalHost {
         self.open_pty(project_root, cwd, title, owner, origin_session, Vec::new(), cx)
     }
 
-    /// Open the tab a session's Run starts in (docs/82 7.4): a person's
+    /// Open the tab a session's Run starts in: a person's
     /// tab of `project_root`, its shell in `cwd`, started with `env` on top
     /// of what every tab gets — a plain session's port block
     /// (`port_block`, held while the tab lives), or nothing extra for a
@@ -380,7 +379,7 @@ impl TerminalHost {
     ) -> String {
         let mut config = aui_terminal::PtyConfig::login(cwd);
         // A session in one of Baaz's worktrees (its root is the worktree):
-        // the shell gets the worktree's variables too (docs/82 6.1).
+        // the shell gets the worktree's variables too.
         for (key, value) in pty_extra_env().into_iter().chain(baaz_core::worktrees::cached_env_for_folder(project_root)).chain(extra) {
             config = config.with_env(key, value);
         }
@@ -543,7 +542,7 @@ impl TerminalHost {
     }
 }
 
-// ── tasks (docs/82 6.5) ─────────────────────────────────────────────────
+// ── tasks ─────────────────────────────────────────────────
 
 impl TerminalHost {
     /// Record a command `session`'s agent started in `tab` (its block will
@@ -553,7 +552,7 @@ impl TerminalHost {
         self.ensure_task_poll(cx);
     }
 
-    /// Record the session's Run (docs/82 7.4) started in `tab` (its block
+    /// Record the session's Run started in `tab` (its block
     /// will be `block`) and make sure the poll follows it. Returns its id.
     pub fn record_run(&mut self, session: &str, command: &str, tab: &str, block: usize, preview: bool, cx: &mut Context<Self>) -> u64 {
         let id = self.tasks.record_run(session, command, tab, block, preview);
@@ -624,7 +623,7 @@ impl TerminalHost {
         self.ensure_task_poll(cx);
     }
 
-    /// docs/90 5.16 (F-134): stop what runs in every tab an agent of
+    /// docs/90 5.16: stop what runs in every tab an agent of
     /// `sessions` opened ([`TabOwner::Agent`], its
     /// [`TerminalTab::origin_session`] one of them): [`Self::stop_tab`]'s
     /// SIGINT, then SIGTERM, to each one's foreground group. Tabs the
@@ -657,8 +656,7 @@ impl TerminalHost {
         }
     }
 
-    /// An idle tab an agent opened is the session's that runs in it next
-    /// (F-379): its job is that session's to stop, and goes when it does.
+    /// An idle tab an agent opened is the session's that runs in it next: its job is that session's to stop, and goes when it does.
     /// A tab the person opened stays theirs.
     pub fn claim_tab(&mut self, tab: &str, session: &str) {
         if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab && t.owner == TabOwner::Agent) {
@@ -671,7 +669,7 @@ impl TerminalHost {
         self.tasks.runs_in(tab)
     }
 
-    /// docs/90 5.9 (F-060): stop what runs in `tab` — its foreground
+    /// docs/90 5.9: stop what runs in `tab` — its foreground
     /// process group gets SIGINT, then SIGTERM (and SIGKILL) after
     /// [`STOP_GRACE`] each, off the UI thread; the shell stays. `Err` when
     /// the tab is gone or nothing of its own runs at its prompt — then

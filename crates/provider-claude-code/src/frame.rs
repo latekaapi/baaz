@@ -82,7 +82,7 @@ pub struct InitFrame {
     /// CLI spells it (`default`, `auto`, `bypassPermissions`, …).
     pub permission_mode: Option<String>,
     /// The skills the session can invoke as `/name` (`skills`): what the
-    /// composer's `/` menu lists on this provider (docs/82 5.5).
+    /// composer's `/` menu lists on this provider.
     pub skills: Vec<String>,
 }
 
@@ -130,7 +130,7 @@ pub struct CatalogModel {
     /// (`supportsAutoMode`). 2.1.276 sends `true` on every row that does
     /// and omits the field on Haiku, which refuses
     /// `set_permission_mode{auto}` with "auto mode unavailable for this
-    /// model" (probed live 2026-10-16). `None` when no row of the answer
+    /// model". `None` when no row of the answer
     /// names the field at all: an older CLI that never sends it is
     /// unknown, not a catalog of models without auto.
     pub supports_auto_mode: Option<bool>,
@@ -325,7 +325,7 @@ pub enum Frame {
     Init(InitFrame),
     /// A `system/status` frame naming the permission mode the child is in
     /// now (`permissionMode`): emitted after every accepted
-    /// `set_permission_mode` (probed live 2026-10-16). A status frame
+    /// `set_permission_mode`. A status frame
     /// without one is noise and decodes to [`Frame::Ignored`].
     PermissionMode {
         /// Session this belongs to.
@@ -391,7 +391,7 @@ pub enum Frame {
         /// The echoed image parts, in order.
         images: Vec<UserImage>,
     },
-    /// docs/90 7.1 (F-012, F-127): the CLI's own note that the person
+    /// docs/90 7.1: the CLI's own note that the person
     /// stopped the turn — a main-thread `user` line whose only text is
     /// `[Request interrupted by user]` (`… for tool use]` when stopped
     /// mid-tool). Never the person's words and never a turn boundary: the
@@ -419,8 +419,7 @@ pub enum Frame {
     RateLimit(crate::account::RateLimitInfo),
     /// A `system/compact_boundary` frame: the context was compacted, by a
     /// `/compact` Baaz sent (`trigger: "manual"`) or by the CLI's own
-    /// auto-compaction mid-turn (docs/85 10.4; frames recorded live 25 Nov
-    /// 2026 in docs/85-evidence/10.4).
+    /// auto-compaction mid-turn.
     CompactBoundary {
         /// Session this belongs to.
         session_id: String,
@@ -449,7 +448,7 @@ pub enum Frame {
         reasoning_tokens: u64,
         /// The process's running cost in USD (`total_cost_usd`), cumulative
         /// across the turns one child ran — the fold takes the difference
-        /// for the turn (docs/81 B D-1). Real on this provider —
+        /// for the turn. Real on this provider —
         /// never the muse `0.0` literal (addendum 2026-09-24).
         total_cost_usd: f64,
         /// Wall-clock time in milliseconds (`duration_ms`).
@@ -467,7 +466,7 @@ pub enum Frame {
         /// Only an error with an explanation gets a transcript card.
         says_why: bool,
         /// The context the turn's last request carried, and the model's
-        /// window from `modelUsage` ([`result_context`]; docs/82 5.5).
+        /// window from `modelUsage` ([`result_context`]).
         context: Option<(u64, Option<u64>)>,
     },
     /// A `control_request` with subtype `can_use_tool`: the child is
@@ -491,7 +490,7 @@ pub enum Frame {
     },
     /// A child→host `control_cancel_request`: the child withdrew a control
     /// request it raised (an ask it no longer waits on). The pending ask
-    /// leaves the answerable queue (docs/81 B PM-15).
+    /// leaves the answerable queue.
     ControlCancel {
         /// The withdrawn request's `request_id`.
         request_id: String,
@@ -513,7 +512,7 @@ pub enum Frame {
         models: Vec<CatalogModel>,
         /// The permission mode this answer reports, as the CLI spells it:
         /// `initialize`'s `current_permission_mode`, or an accepted
-        /// `set_permission_mode`'s `mode` (probed live 2026-10-16).
+        /// `set_permission_mode`'s `mode`.
         permission_mode: Option<String>,
         /// The CLI's rejection text, when this answer refuses: what the
         /// session banner shows. `None` on success.
@@ -750,7 +749,7 @@ fn text_parts(content: &Value) -> String {
 }
 
 /// The session a line belongs to: the stream spells `session_id`, the
-/// stored transcript `sessionId` (captured live 2026-09-26,
+/// stored transcript `sessionId` (captured,
 /// `fixtures/claude-code/stored-history.jsonl`).
 fn session_str(value: &Value) -> String {
     value
@@ -765,7 +764,7 @@ fn session_str(value: &Value) -> String {
 /// on the main thread. Stored lines carry `parentUuid` instead, but that
 /// is the message chain (user → attachments → assistant), not a tool-use
 /// link — mapping it here routed every stored answer into a sub-agent
-/// card (captured live 2026-09-26, `stored-history.jsonl`: the whole file
+/// card (captured, `stored-history.jsonl`: the whole file
 /// is `isSidechain: false`). So this reads the stream key only; stored
 /// sub-agent threads render inline, unverified.
 fn parent_str(value: &Value) -> String {
@@ -994,9 +993,9 @@ fn decode_user(value: &Value) -> Frame {
     // results keeps its results: suppression never eats data.
     // The same for the summary a compaction hands the model
     // (`isSynthetic` live, `isCompactSummary` in the stored transcript):
-    // the model's input, never the person's words (docs/85 10.4).
+    // the model's input, never the person's words.
     let flagged = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
-    // docs/90 5.14 (F-131, F-053): a text line inside a sub-agent
+    // docs/90 5.14: a text line inside a sub-agent
     // (`parent_tool_use_id` set: the `Agent`/`Task` call's prompt, its
     // reminders) is the sub-agent's input, never the person's words. As a
     // `UserText` it drew a person bubble and, being a turn boundary, ended
@@ -1219,7 +1218,7 @@ fn decode_turn_result(value: &Value) -> Frame {
 /// `errors`. One that says nothing is the CLI's interrupted turn (the
 /// `interrupt.jsonl` capture: `error_during_execution`, empty result, no
 /// errors), which the person's Stop or another client caused; it ends the
-/// turn without an error card (docs/82 0.8, 5.5).
+/// turn without an error card.
 fn result_says_why(value: &Value) -> bool {
     let text = value.get("result").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty());
     let errors = value
@@ -1357,7 +1356,7 @@ pub fn decode_line(line: &str) -> Result<Frame, DecodeError> {
                 // the token estimates, and the turn summaries.
                 // A `SessionStart` hook starts each child process, before
                 // its first `init`: the fold restarts the process's
-                // running cost from here (docs/81 B D-1).
+                // running cost from here.
                 "hook_started"
                     if value.get("hook_event").and_then(Value::as_str) == Some("SessionStart") =>
                 {
@@ -2056,7 +2055,7 @@ mod tests {
         assert_eq!(main_results, 1, "the agent's own answer stays main-thread");
     }
 
-    /// docs/90 5.14 (F-131): a text line inside a sub-agent (its prompt, a
+    /// docs/90 5.14: a text line inside a sub-agent (its prompt, a
     /// reminder: `parent_tool_use_id` set) is never `UserText`, so never
     /// the person's bubble; it decodes as an empty nested result. The
     /// main thread's echo is still `UserText`.

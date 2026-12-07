@@ -1,4 +1,4 @@
-//! The session's own commands for its agent (docs/90 6.4, F-047, F-078):
+//! The session's own commands for its agent:
 //! rename, compact, archive and Continue in… — what the person does with
 //! `/name`, `/compact`, `/archive` and `/continue` — as MCP tools forwarded
 //! to the app's socket. They act on the caller's own session, or a session
@@ -81,7 +81,7 @@ pub fn register_own_session_tools(registry: &mut ToolRegistry, target: &Terminal
 mod tests {
     use super::*;
 
-    /// docs/90 6.4 (F-047, F-078): each tool is declared in order, names
+    /// docs/90 6.4: each tool is declared in order, names
     /// Baaz's command and the words a person says, and the hand-off says
     /// never to open a fresh session for it.
     #[test]

@@ -92,7 +92,7 @@ impl SessionView {
     pub(super) fn dispatch_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let provider_kind = self.runtime.read(cx).provider_kind();
         // `!` is the shell escape hatch (research §1.12): a command, not a
-        // turn. docs/90 10.4 (F-040, rule 34): on every provider — the
+        // turn. docs/90 10.4: on every provider — the
         // provider's own session shell where it has one (Muse, still under
         // its approval policy), else Baaz runs the line itself and its
         // output goes with the next message.
@@ -112,15 +112,15 @@ impl SessionView {
         // The menu is one way to reach these; typing is the other, and it is
         // the only way to reach the one that takes an argument (`/name`). A
         // command not offered on this provider is not intercepted: the words
-        // go to the agent, whose own `/command` it may be (docs/82 5.5).
+        // go to the agent, whose own `/command` it may be.
         if let Some((command, argument)) = Command::parse_line(&text).filter(|(command, _)| command.offered_on(provider_kind)) {
             self.run_command_with(command, argument.to_owned(), window, cx);
             return;
         }
         // The person's own words are where they look next, wherever they
-        // were reading (docs/90 F-263).
+        // were reading.
         self.jump_list(super::ListJump::Tail, cx);
-        // docs/85 15.1: a clear end in the message sets a goal, a typed
+        // a clear end in the message sets a goal, a typed
         // `/goal` is one.
         self.runtime.update(cx, |rt, cx| rt.send_with_goal(text, cx));
     }
@@ -137,7 +137,7 @@ impl SessionRuntime {
     #[cfg(feature = "probe")]
     /// Send `text` without touching the composer — the scripting hook. It
     /// stands for the person's Enter, so a goal in the words is set as the
-    /// composer would set it (docs/85 15.1).
+    /// composer would set it.
     pub fn send_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.send_with_goal(text, cx);
     }
@@ -160,7 +160,7 @@ impl SessionRuntime {
         let Some(text) = self.folder_hold(text, cx) else { return };
         // No session stands behind the view (its start failed): nothing may
         // arm the busy state — it would never clear, and the send button
-        // stood as a stop square forever (QA 2026-10-30). The words go back.
+        // stood as a stop square forever. The words go back.
         if matches!(self.start, StartState::Failed) {
             self.restore_prompt(text, cx);
             if self.banner_text().is_none() {
@@ -190,7 +190,7 @@ impl SessionRuntime {
             self.restore_prompt(text, cx);
             return;
         }
-        // One billing rule (docs/85 11.6): the send is held when the
+        // One billing rule: the send is held when the
         // provider's billing mode changed since the last send on this
         // account, or went unknown — the same question on every provider.
         // The words go back, and the question itself says why — a held send
@@ -204,7 +204,7 @@ impl SessionRuntime {
         }
         // Images moved onto a provider that takes none (a switched draft):
         // the send is held with everything in place, never refused after it
-        // left (docs/82 0.7).
+        // left.
         if !self.attachments.images.is_empty() && !self.offers(provider::Capability::ImageInput) {
             self.set_banner(Some(self.images_refused()), cx);
             self.restore_prompt(text, cx);
@@ -216,7 +216,7 @@ impl SessionRuntime {
         if self.billing_hold.take().is_some() {
             cx.emit(RuntimeEvent::Changed);
         }
-        // docs/85 12.1: a message on another topic, above the threshold,
+        // a message on another topic, above the threshold,
         // compacts first; a check that takes over 2 s sends it as it is.
         if self.topic_check_applies() {
             self.submit_after_topic_check(text, cx);
@@ -227,17 +227,7 @@ impl SessionRuntime {
         self.submit_on_provider(text, cx);
     }
 
-    /// Submit on the provider lane: the typed text plus the composer's
-    /// attachments as one `SubmitInput`. `display_text` is what the person
-    /// typed, verbatim — what the transcript shows — while the model-visible
-    /// parts carry the files inline and the images by value.
-    ///
-    /// The chip's effort rides the turn, as on the muse lane: Codex maps it
-    /// onto `turn/start`'s `effort`, and Claude Code onto its `--effort`
-    /// launch flag (relaunching with `--resume` when the pick changed).
-    /// `None` is Default: the field is omitted and the provider decides.
-    /// The project's memory index as a notice after this session's message
-    /// (docs/85 12.3, rule 17): only on a provider that does not load
+    /// The project's memory index as a notice after this session's message: only on a provider that does not load
     /// `MEMORY.md` itself, and only when the project has notes — on the
     /// first message, and again whenever the index changed since this
     /// session's last notice (docs/90 6.5: a note another session saved,
@@ -263,7 +253,7 @@ impl SessionRuntime {
 
     /// docs/90 4.11: `text` as it leaves: a typed `/name` naming a skill
     /// this provider sees goes out as the mention it runs (`$name` on
-    /// Codex), sent or steered (docs/90 11.8, F-122).
+    /// Codex), sent or steered.
     fn mention_text(&self, text: &str) -> String {
         let wire = self.provider_kind().as_str();
         crate::skill_folders::wire_text(wire, text, || {
@@ -271,6 +261,10 @@ impl SessionRuntime {
         })
     }
 
+    /// Submit the typed prompt and its attachments as one `SubmitInput`.
+    /// The transcript displays the person's words, while the provider
+    /// receives the model-visible text, files and images.
+    /// The reasoning effort is omitted for Default.
     pub(super) fn submit_on_provider(&mut self, text: String, cx: &mut Context<Self>) {
         self.clear_banner_on_send(cx);
         self.fold_settled_workers(cx);
@@ -281,10 +275,10 @@ impl SessionRuntime {
             self.probe.send_trace_turns = Some(self.session().map_or(0, |session| session.turns.len()));
         }
         self.append_history(text.clone(), cx);
-        // docs/90 11.9 (F-148): a message that is only a long paste says the
+        // docs/90 11.9: a message that is only a long paste says the
         // pasted words — its bubble, its title and a retry read them — never
         // the line that frames them for the model. A message that is only a
-        // comment on lines (F-193) says the comment, which then goes as its
+        // comment on lines says the comment, which then goes as its
         // words rather than as the quote's note.
         let original_text = text.clone();
         let quotes = self.attachments.quotes.clone();
@@ -296,7 +290,7 @@ impl SessionRuntime {
         // before the command leaves: `retry_turn` resubmits it from here.
         self.remember_command(&request_id, &text);
         // Plan mode prefixes the model-visible input, exactly as on the
-        // muse lane; the display text stays the person's words.
+        // Muse; the display text stays the person's words.
         // docs/90 4.11: the bubble keeps what the person typed.
         let typed = self.mention_text(&typed);
         let quoted = quoted_prompt(&self.attachments.quotes, &typed);
@@ -304,19 +298,19 @@ impl SessionRuntime {
         // mode is the provider's own state, and the words go as typed.
         let skill_plan = self.asks_for_a_plan();
         let model_text = if skill_plan { plan::prefix(&quoted) } else { quoted };
-        // Undo (docs/82 6.4): what the person put back since the last
+        // Undo: what the person put back since the last
         // message rides this one's wire text — after it, through the one
-        // notice helper (docs/85 10.5, rule 17: never ahead of the
+        // notice helper (never ahead of the
         // person's words), and never in the bubble. A send that never
         // leaves puts the notes back.
         let preface = self.take_undo_preface();
         let mut notices: Vec<String> = preface.iter().flatten().map(|(_, note)| note.clone()).collect();
-        // docs/85 12.3: the project's memory index rides the first message
+        // the project's memory index rides the first message
         // of a session whose provider does not load it itself — once, so
         // the session's prefix never changes after.
         notices.extend(self.memory_index_notice());
         // docs/90 3.2: after the person stopped a goal, their next message
-        // tells the agent it is over (F-078).
+        // tells the agent it is over.
         notices.extend(self.take_goal_stop_notice(&text, cx));
         // docs/90 8.9: a download in this session's Page that no tool
         // result reported yet.
@@ -457,7 +451,7 @@ impl SessionRuntime {
                 // `TurnIdentified` re-keys what this records when it lands.
                 let turn_id = self.streamed_turn_id(&turn_id).to_owned();
                 // The turn carries the words too, so a failure card on it
-                // can resend them (Retry, docs/82 5.5): the provider's turn
+                // can resend them (Retry): the provider's turn
                 // id is not the request id the words were kept under.
                 self.remember_command(&turn_id, &text);
                 // Busy until the provider speaks (X1): the ack only admits
@@ -500,7 +494,7 @@ impl SessionRuntime {
     /// (the `@` mentions stay inline text too — no neutral spelling),
     /// then the prompt text, then every attached image by value.
     /// Whether what is attached is a message without any typed words: a
-    /// picture, a file or a comment on quoted lines (F-193). A bare quote is
+    /// picture, a file or a comment on quoted lines. A bare quote is
     /// not: it waits for what the person wants to say about it.
     pub(crate) fn carries_a_message(&self) -> bool {
         let commented = |quote: &super::QuoteDraft| quote.note.as_deref().is_some_and(|note| !note.trim().is_empty());
@@ -528,7 +522,7 @@ impl SessionRuntime {
         parts
     }
 
-    /// docs/90 7.3 (F-021, F-022): the person's message while a turn runs
+    /// docs/90 7.3: the person's message while a turn runs
     /// does one thing per capability — steers into the running turn where
     /// steering is Native (Codex, Muse), waits as a labelled, removable row
     /// for the next turn where it is Emulated (Claude Code) — and the
@@ -555,7 +549,7 @@ impl SessionRuntime {
         self.submit(text, cx);
     }
 
-    /// docs/90 F-268: plan mode through a plan skill is asked for in the
+    /// docs/90 plan mode through a plan skill is asked for in the
     /// message itself and answered with the plan card, so it needs a turn of
     /// its own: what is sent while another runs waits for it.
     fn asks_for_a_plan(&self) -> bool {
@@ -678,7 +672,7 @@ impl SessionRuntime {
         };
         let command_id = provider::new_request_id();
         self.append_history(text.clone(), cx);
-        // F-193: what the person quoted goes with the words that answer it.
+        // What the person quoted goes with the words that answer it.
         // A steered message has no strip of its own, so its bubble reads the
         // quotes as the agent does: the place, the lines, the comment.
         let quotes = std::mem::take(&mut self.attachments.quotes);
@@ -778,7 +772,7 @@ impl SessionRuntime {
             return;
         }
         // The provider lane stops with `retract` only while nothing from
-        // the agent has arrived (docs/90 7.1, F-014): Muse retracts
+        // the agent has arrived: Muse retracts
         // natively; the Claude Code and Codex folds retract or keep by the
         // same rule themselves.
         // X1b: a stop before the provider's first event — reachable
@@ -885,7 +879,7 @@ impl SessionRuntime {
 
     /// Whether what this fresh session read at its start has changed since
     /// (an MCP server added, a skill switched off): a draft then starts
-    /// again before it is used (docs/90 F-363).
+    /// again before it is used.
     pub(crate) fn launch_is_stale(&self) -> bool {
         self.picks.launch_mark.is_some_and(|mark| mark != baaz_core::providers::launch_mark(self.provider_kind()))
     }
@@ -900,7 +894,7 @@ impl SessionRuntime {
     /// ([`Self::note_fresh_thread`]), nothing was ever sent or queued for
     /// it, it is live, and no switch is already replacing it. A switch on
     /// such a thread would cost every later request the new model's
-    /// instructions (docs/85-evidence/s17); a restart costs a new child.
+    /// instructions; a restart costs a new child.
     pub(crate) fn restarts_on_model(&self, model_id: &str) -> bool {
         let Some(started_on) = &self.picks.fresh_thread_model else { return false };
         let queued = matches!(&self.start, StartState::Starting(queue) if !queue.sends.is_empty());
@@ -988,7 +982,7 @@ impl SessionRuntime {
     /// which models lack Auto), and the provider reporting Auto (a launch
     /// or resume in Auto on a remembered model). A session reopened like
     /// that was told when its model was picked: the mode moves without the
-    /// words, which stood there again at each open (docs/90 F-330).
+    /// words, which stood there again at each open.
     pub(super) fn leave_auto_if_unsupported(&mut self, cx: &mut Context<Self>) {
         self.leave_auto_on(false, cx);
     }
@@ -1152,7 +1146,7 @@ impl SessionRuntime {
             this.picks.mode_pick_in_flight = false;
             match result {
                 // The running turn keeps its mode: the chip already reads
-                // the pick, so say when it starts to count (F-114).
+                // the pick, so say when it starts to count.
                 Ok(provider::Ack::FromNextTurn) if this.turn_running() && this.picks.mode_pick_queued.is_none() => {
                     let text = format!("{} applies from the next turn.", mode.label());
                     this.show_mode_notice(ModeNotice::NextTurn, &text, cx);
@@ -1177,14 +1171,13 @@ impl SessionRuntime {
     /// `CompactSession` where the capability is anything but `Unavailable`
     /// — and a refusal banners its reason rather than going quiet (a
     /// provider without it, or a turn still running). Claude Code sends
-    /// `/compact`, Codex `thread/compact/start` (docs/85 10.4); either way
+    /// `/compact`, Codex `thread/compact/start`; either way
     /// the session shows one "Context compacted" row.
     pub(crate) fn compact(&mut self, cx: &mut Context<Self>) {
         self.compact_with(None, cx);
     }
 
-    /// [`Self::compact`] with a focus line for the summary (docs/85 12.1:
-    /// Baaz's own automatic compaction names what to keep).
+    /// [`Self::compact`] with a focus line for the summary (Baaz's own automatic compaction names what to keep).
     pub(crate) fn compact_with(&mut self, focus: Option<String>, cx: &mut Context<Self>) {
         if !crate::providers::capability_state(self.provider_kind(), provider::Capability::CompactSession)
             .allows_attempt()
@@ -1327,7 +1320,7 @@ impl SessionRuntime {
 
     // -------------------------------------------------------------- plan mode
 
-    /// The session provider's plan mode (docs/82 5.5): what the one Plan
+    /// The session provider's plan mode: what the one Plan
     /// toggle turns on, or [`provider::PlanMode::None`] when the toggle is
     /// absent.
     pub(crate) fn plan_support(&self) -> provider::PlanMode {
@@ -1335,7 +1328,7 @@ impl SessionRuntime {
     }
 
     /// Turn plan mode on or off (Shift+Tab, `/plan`, the pill's `x`): the
-    /// session provider's own (docs/82 5.5).
+    /// session provider's own.
     ///
     /// - A skill (Muse): asks for `denyUnmatched` and remembers what the
     ///   session was in; sends carry the `/plan ` prefix; the chip only
@@ -1485,7 +1478,7 @@ impl SessionRuntime {
 impl SessionView {
     /// Accept / Refine / Reject on a plan card (spec §3.1).
     pub(super) fn plan_action(&mut self, id: &str, action: PlanAction, window: &mut Window, cx: &mut Context<Self>) {
-        // docs/90 7.5 (F-027): a provider's own plan approval drawn as this
+        // docs/90 7.5: a provider's own plan approval drawn as this
         // card (Claude Code's `ExitPlanMode`; the card's id is the ask's).
         // Accept allows it, and the provider leaves plan mode and runs the
         // plan itself; Refine and Reject deny it with a note saying which.
@@ -1561,7 +1554,7 @@ fn interrupt_provider_found_turn_over(error: &provider::ProviderError) -> bool {
     }
 }
 
-/// The words of a message that is only comments (F-193): one comment becomes
+/// The words of a message that is only comments: one comment becomes
 /// the message and leaves its quote; several stay under their lines, and the
 /// message says where they are.
 fn comment_words(quotes: &mut [super::QuoteDraft]) -> Option<String> {
@@ -1580,7 +1573,7 @@ fn comment_words(quotes: &mut [super::QuoteDraft]) -> Option<String> {
 /// The model-visible prompt: the composer's quotes ahead of the person's
 /// words (docs/43 §0) — prose as a Markdown blockquote, a code quote as a
 /// fence in its language, lines from the right pane with the file and
-/// lines named on the line above their fence (docs/82 7.1) — then the
+/// lines named on the line above their fence — then the
 /// typed text. The bubble shows the typed
 /// text with the quote blocks drawn from the attachments; this is what the
 /// model reads. (Live 2026-10-21: quotes reached the bubble but never the
@@ -1654,7 +1647,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// F-193: one comment is the message; several keep their lines and the
+    /// One comment is the message; several keep their lines and the
     /// message names the files; a bare quote has nothing to say.
     #[test]
     fn a_message_of_comments_alone_has_words() {
@@ -1686,7 +1679,7 @@ mod tests {
         );
     }
 
-    /// (c) docs/82 7.1: lines from the right pane name their file and lines
+    /// (c) lines from the right pane name their file and lines
     /// on the line above the fence, so the agent knows where they are.
     #[test]
     fn pane_quotes_name_their_file_and_lines() {
@@ -2541,7 +2534,7 @@ mod tests {
         assert!(rows.iter().any(|row| row.id == "claude-code"));
     }
 
-    /// docs/82 8.7 (docs/81 F A5.3): one provider order everywhere. The
+    /// one provider order everywhere. The
     /// registry's order is Claude Code, Codex, Muse, and every list of
     /// providers reads it — the first-run Connect rows and its "New
     /// sessions start in" picker (Settings › Providers draws the same

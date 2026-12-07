@@ -39,7 +39,7 @@ fn main() {
             "--session" => {
                 session = Some(args.next().unwrap_or_else(|| usage("--session needs an id")));
             }
-            // docs/85 13.7: list five tools plus tool_search and tool_run (a provider
+            // list five tools plus tool_search and tool_run (a provider
             // that loads every tool up front, over the 4k-token line).
             "--tool-search" => tool_search = true,
             "-h" | "--help" => usage(""),

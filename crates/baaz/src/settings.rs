@@ -5,8 +5,7 @@
 //! B11: Settings is a full page (`Route::Settings`), not a modal. While it
 //! is open the left column shows the section list (with a "← Back" row at
 //! its top) instead of the session sidebar; the centre+right columns merge
-//! into one settings surface (content at most 720 px, centred, own scroll,
-//! docs/83 §7). The right pane and terminal dock are hidden, not closed —
+//! into one settings surface (content at most 720 px, centred, own scroll). The right pane and terminal dock are hidden, not closed —
 //! their state is untouched and restored on exit.
 //!
 //! The switches and the Appearance theme stay in `layout.json` — there is
@@ -133,12 +132,12 @@ pub(crate) fn set_worktree_branch_prefix(typed: &str, cx: &mut App) {
     }
 }
 
-/// The Settings content's widest measure (docs/83 §7: "content column max
+/// The Settings content's widest measure ("content column max
 /// 720"); the column adds its side padding, so its rows span at most this.
 pub(crate) const SETTINGS_CONTENT_MAX: f32 = 720.0;
 /// The Settings column's widest measure, centred in the surface: the
 /// content plus its side padding. The Skills page takes the same column
-/// (owner 2026-10-31: full width "looks too wide").
+/// (full width "looks too wide").
 pub(crate) const SETTINGS_COLUMN_MAX: f32 = SETTINGS_CONTENT_MAX + 2.0 * SETTINGS_COLUMN_PAD_X;
 /// The Shortcuts page's search field width.
 const SHORTCUT_SEARCH_W: f32 = 280.0;
@@ -146,7 +145,7 @@ const SHORTCUT_SEARCH_W: f32 = 280.0;
 pub(crate) const SETTINGS_COLUMN_PAD_X: f32 = scale::SP_5;
 
 /// Where the Settings nav's Back row starts inside the sidebar column, under
-/// the chrome row's line: the list inset (docs/83 §2.5), as the sidebar's own
+/// the chrome row's line: the list inset, as the sidebar's own
 /// rows start. The flat shell lays no fade over the column's top.
 pub(crate) const SETTINGS_NAV_TOP: f32 = LIST_INSET;
 /// Where the Settings column's heading starts under the centre header's
@@ -405,12 +404,12 @@ pub(crate) fn git_settings_rows(layout: &Layout) -> Vec<SettingsRow> {
     }]
 }
 
-/// Settings › Git & worktrees' pull-request switch (docs/82 7.3; moved
+/// Settings › Git & worktrees' pull-request switch (moved
 /// from General in 8.8), shared by the row model and the page.
 const ARCHIVE_ON_MERGE_LABEL: &str = "Archive a session when its pull request merges";
 const ARCHIVE_ON_MERGE_DETAIL: &str = "Once the pull request of a session's branch reads merged, the session is archived; a session in its own worktree keeps its work. Never while a turn runs.";
 
-/// Settings › Appearance's summary-line switch (docs/83 §4; moved from
+/// Settings › Appearance's summary-line switch (moved from
 /// Sidebar in task 2.9), shared by the row model and the page so the two
 /// cannot drift.
 const SUMMARY_LINE_LABEL: &str = "Show a summary line";
@@ -489,7 +488,7 @@ pub(crate) struct SettingsPageState {
     pub shortcut_search: String,
     /// The active session id as it was on open, restored on close.
     pub saved_active: Option<String>,
-    /// Usage (docs/85 16.1): the table's range and split, as indexes into
+    /// Usage: the table's range and split, as indexes into
     /// `aui::screens::USAGE_RANGES` and `USAGE_SPLITS` (30 days by model
     /// on first open).
     pub usage_range: Option<usize>,
@@ -613,7 +612,7 @@ pub(crate) struct SettingsFacts {
     pub history_pages: u64,
     /// Data: what the Baaz folder holds on disk, once measured.
     pub storage: Option<baaz_core::store::StorageSize>,
-    /// Data: the newest crash report kept, when there is one (docs/82 9.5).
+    /// Data: the newest crash report kept, when there is one.
     pub last_crash: Option<std::path::PathBuf>,
     /// Browser › Your data: the sites history never records.
     pub excluded_sites: Vec<String>,
@@ -622,9 +621,9 @@ pub(crate) struct SettingsFacts {
     pub sites: baaz_browser_core::sites::SiteSettings,
     /// A provider sub-page: the import offer under its card.
     pub import_line: Option<crate::import_ui::CardLine>,
-    /// Memory: each project's notes, then the personal ones (docs/85 12.3b).
+    /// Memory: each project's notes, then the personal ones.
     pub memory: Vec<MemoryGroup>,
-    /// Usage (docs/85 16.1): each provider's limits and the ledger table.
+    /// Usage: each provider's limits and the ledger table.
     pub usage: Option<aui::screens::UsagePageModel>,
 }
 
@@ -655,7 +654,7 @@ pub(crate) enum SettingsEvent {
     /// A nav row or crumb: open the page at this target (the root's
     /// `open_settings_page`, which also closes what Settings replaces).
     Navigate(String),
-    /// Usage's range or split changed (docs/85 16.1): the root gathers the
+    /// Usage's range or split changed: the root gathers the
     /// table again.
     UsageView,
     /// Back, ✕: close and restore.
@@ -924,8 +923,7 @@ impl SettingsPage {
         step
     }
 
-    /// macOS's answer about Baaz's notifications changed (docs/90 9.10,
-    /// F-153): whichever read brought it — the launch's request, the page
+    /// macOS's answer about Baaz's notifications changed: whichever read brought it — the launch's request, the page
     /// opening, Baaz becoming active — Settings › Notifications draws it
     /// when it stands open. The page's one writer of that answer's redraw.
     pub(crate) fn macos_answered(&mut self, cx: &mut Context<Self>) {
@@ -1091,7 +1089,7 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Shortcuts › Open keymap (docs/82 8.8): the keymap file, created from
+    /// Shortcuts › Open keymap: the keymap file, created from
     /// [`crate::keymap::TEMPLATE`] first when it does not exist, opened in
     /// the editor Settings › General › "Open files in" names (macOS's
     /// default app for `.json` when none is chosen). Edits install when the
@@ -1365,7 +1363,7 @@ impl SettingsPage {
             self.search.read(cx).value().trim().to_owned();
         let section = self.state.section.clone();
         let p = cx.aui().colors;
-        // A site's page is titled by its host (docs/82 8.6).
+        // A site's page is titled by its host.
         let title: String = match site_subpage_origin(&section) {
             Some(origin) => crate::browser::history::host_of(origin),
             None => page_title(&section).to_owned(),
@@ -1487,15 +1485,15 @@ impl SettingsPage {
     }
 
     /// One page section: its title, then rows split by 1 px `line` — no
-    /// card around it (docs/83 §7).
+    /// card around it.
     fn settings_group(&self, label: &str, rows: Vec<AnyElement>, _cx: &mut Context<Self>) -> AnyElement {
         section(label.to_string()).rows(rows).into_any_element()
     }
 
-    /// Git & worktrees (docs/82 8.8): the branch prefix a session's
-    /// worktree branch starts with (docs/82 6.1) as a one-line field, where
+    /// Git & worktrees: the branch prefix a session's
+    /// worktree branch starts with as a one-line field, where
     /// the per-project worktree default lives, and archiving a session when
-    /// its pull request merges (docs/82 7.3). Moved here from General.
+    /// its pull request merges. Moved here from General.
     fn settings_git_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let field = aui::data::field_frame("settings-branch-prefix", &self.branch_prefix, window, cx)
             .flex_none()
@@ -1644,7 +1642,7 @@ impl SettingsPage {
 
 
 
-    /// General › Files (docs/82 7.5): "Open files in" — Default app plus
+    /// General › Files: "Open files in" — Default app plus
     /// each editor found in `/Applications` and `~/Applications`, as a chip
     /// whose menu lists them. The file preview's open button, a Changes
     /// row's and the session ⋯ menu's "Open project in …" all follow it.
@@ -1793,7 +1791,7 @@ impl SettingsPage {
         self.settings_group("Assistant", vec![row.into_any_element()], cx)
     }
 
-    /// Settings › Browser › Agents (docs/27 §6.2, R3 board 4a; owner 8 Nov:
+    /// Settings › Browser › Agents (R3 board 4a; owner 8 Nov:
     /// built in R3): Ask or Auto before acting on a page, what a chat may do
     /// with your own tabs, and the per-site rules — each rule one row with
     /// its remove button. "Always on this site" on an approval adds one.
@@ -1928,7 +1926,7 @@ impl SettingsPage {
         self.settings_group("Your data", rows, cx)
     }
 
-    /// Browser › Site permissions (docs/82 8.6): every site with a kept
+    /// Browser › Site permissions: every site with a kept
     /// answer or zoom, each with Edit (its own page) and Remove.
     fn settings_browser_sites_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let origins = self.facts.sites.origins();
@@ -1966,7 +1964,7 @@ impl SettingsPage {
         self.settings_group("Site permissions", rows, cx)
     }
 
-    /// One site's page (docs/82 8.6): each permission kind's kept answer
+    /// One site's page: each permission kind's kept answer
     /// as Ask / Allow / Block, the agents' rule for the site, its zoom, and
     /// Forget. Opened from Site permissions › Edit, the page menu's "Site
     /// settings…" and the address line's site information.
@@ -2193,14 +2191,14 @@ impl SettingsPage {
         .into_any_element()
     }
 
-    /// Data (docs/82 8.8): where Baaz keeps its data (the folder, with
+    /// Data: where Baaz keeps its data (the folder, with
     /// Reveal in Finder, and what each file holds), Export (a new folder
     /// of the person's own data, [`baaz_core::data_export`]), and the two
     /// histories with Clear…, each through its confirm dialog that names
     /// what goes.
     fn settings_data_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let reveal = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.reveal_data_folder(cx));
-        // The size, as plain text (docs/85 10.7): Baaz keeps it small by
+        // The size, as plain text: Baaz keeps it small by
         // itself, so there is nothing to press.
         let place_text = match self.facts.storage {
             Some(size) => format!(
@@ -2254,7 +2252,7 @@ impl SettingsPage {
                 )
                 .into_any_element(),
         ];
-        // The last crash report, when Baaz kept one (docs/82 9.5): shown in
+        // The last crash report, when Baaz kept one: shown in
         // Finder or copied to pass on. Nothing is ever sent.
         let mut where_rows = vec![place];
         if let Some(report) = self.facts.last_crash.clone() {
@@ -2327,7 +2325,7 @@ impl SettingsPage {
     /// one fires; the note says so, since the switches cannot.
     fn settings_notifications_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let prefs = crate::layout::Layout::get(cx).notify_prefs();
-        // docs/90 9.6 (F-042): when macOS will not show them, the page says
+        // docs/90 9.6: when macOS will not show them, the page says
         // so above the switches, with the way to turn them on.
         let off = crate::attention::Notifier::authorization().off().then(|| {
             settings_row(NOTIFICATIONS_OFF)
@@ -2346,7 +2344,7 @@ impl SettingsPage {
             self.settings_switch_row("notify_done", "Finished", "A turn finished while you were in another session or app.", prefs.done, cx),
             self.settings_switch_row("notify_failed", "Failed", "A turn stopped with an error.", prefs.failed, cx),
         ];
-        // F-364: macOS has a switch of its own for the badge.
+        // MacOS has a switch of its own for the badge.
         let badge = if prefs.badge && crate::attention::Notifier::badge_hidden() {
             "macOS hides it. Turn on “Badge application icon” for Baaz in System Settings › Notifications."
         } else {
@@ -2649,10 +2647,10 @@ impl SettingsPage {
 
     /// Archived: archived sessions grouped by project, each with
     /// Unarchive. Empty state: one muted line.
-    /// Memory (docs/85 12.3b): per project, a plain list of the notes its
+    /// Memory: per project, a plain list of the notes its
     /// agents share — title, type and day; the title opens the note in the
     /// right pane, the bin deletes it. No editor.
-    /// docs/85 16.1: Settings › Usage — the limits and the ledger table;
+    /// Settings › Usage — the limits and the ledger table;
     /// the range and split are this page's own.
     fn settings_usage_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(model) = self.facts.usage.clone() else { return settings_sections_stack().into_any_element() };
@@ -2843,8 +2841,7 @@ impl Harness {
         self.settings_page.update(cx, |page, cx| page.open(target, active, cx));
         // Settings › Usage renders the saved statuses: fold in the readings
         // the open sessions hold first, as opening the account menu does
-        // (a Claude session's `get_usage` answer lands before any turn,
-        // docs/85 16.1; found live 26 Nov 2026 missing from the page).
+        // (a Claude session's `get_usage` answer lands before any turn,; found live 26 Nov 2026 missing from the page).
         if self.settings_page.read(cx).state.section == "usage" {
             self.refresh_account_usage(cx);
         }
@@ -3406,7 +3403,7 @@ fn site_row(host: &str, word: Option<&str>, action: impl IntoElement, _cx: &App)
     .into_any_element()
 }
 
-/// The Settings section that edits one site's settings (docs/82 8.6):
+/// The Settings section that edits one site's settings:
 /// `browser/site:<origin>`.
 pub(crate) fn site_subpage(origin: &str) -> String {
     format!("browser/site:{origin}")
@@ -3743,7 +3740,7 @@ mod tests {
         ]
     }
 
-    /// docs/82 8.6: a site's page is a Browser sub-page, titled and
+    /// a site's page is a Browser sub-page, titled and
     /// crumbed by its host, and only a real web origin names one.
     #[test]
     fn site_pages_nest_under_browser() {
@@ -3782,7 +3779,7 @@ mod tests {
     #[test]
     fn every_sidebar_switch_flips_by_id() {
         let mut layout = Layout::default();
-        // The retired chevron switch (docs/83 §9, 16 Nov) is an unknown id.
+        // The retired chevron switch (16 Nov) is an unknown id.
         assert!(!apply_setting(&mut layout, "group_chevron", true));
         assert!(apply_setting(&mut layout, "summary_line", true));
         assert!(layout.summary_line);
@@ -3841,7 +3838,7 @@ mod tests {
         assert!(!general.contains(&"archive_on_merge".to_owned()), "the pull-request switch lives on Git & worktrees only");
     }
 
-    /// docs/85 12.3b: Memory is a section, one group per project memory
+    /// Memory is a section, one group per project memory
     /// folder (worktrees share their repo's), then the personal notes.
     #[test]
     fn memory_section_is_registered_and_lists_each_projects_notes() {

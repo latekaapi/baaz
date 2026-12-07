@@ -1,4 +1,4 @@
-//! Branch from here, the app's half (docs/85 16.3): a branch is recorded in
+//! Branch from here, the app's half: a branch is recorded in
 //! baaz.db's `branch` table, nests under its source in the sidebar (the
 //! same parent map orchestration's workers use), and counts under the
 //! message it started at.
@@ -19,7 +19,7 @@ use crate::wire::WireCall as _;
 use crate::app::Harness;
 use crate::session::SessionRuntime;
 
-/// What a branch's agent is told with its first message (docs/90 F-328):
+/// What a branch's agent is told with its first message:
 /// its history names the source session's files, and Claude Code goes on
 /// reporting changes to those, so it answered for them and could edit them.
 pub(crate) fn branch_folder_note(source: &str, own: &str) -> String {
@@ -30,7 +30,7 @@ pub(crate) fn branch_folder_note(source: &str, own: &str) -> String {
     )
 }
 
-/// What a session's agent is told after its folder changed (docs/90 F-328).
+/// What a session's agent is told after its folder changed.
 pub(crate) fn moved_folder_note(from: &str, to: &str) -> String {
     format!("This session's folder is now {to}. It was {from}, which the messages above still name: use the same paths under {to}.")
 }
@@ -183,7 +183,7 @@ impl Harness {
 
 #[cfg(feature = "probe")]
 impl Harness {
-    /// `branches-fixture[:nongit]` (docs/85 16.3 captures): the open
+    /// `branches-fixture[:nongit]` (captures): the open
     /// session's last user message reads "2 branches", with no fork made and
     /// no row written; `:nongit` (docs/87 18.9) also takes the session's
     /// folder as outside git, so the count says the branches share it.

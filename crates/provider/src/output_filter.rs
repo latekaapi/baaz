@@ -1,4 +1,4 @@
-//! The shared tool-output filter (docs/85 12.2): one Rust function that
+//! The shared tool-output filter: one Rust function that
 //! trims a long command's output before the model reads it.
 //!
 //! What it drops is what a person scrolls past in a test or build log —

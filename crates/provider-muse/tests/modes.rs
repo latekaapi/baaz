@@ -123,7 +123,7 @@ fn a_resumed_session_under_another_profile_is_matched_to_its_mode() {
     let other = stub("reconcile", &["mode=promptUnmatched", "profile=:auto-review"]);
     other.resume();
     assert_eq!(other.calls(), [call("session/resume", ":ask-me")]);
-    // F-305: Read-only as it was set before comes back under the mode that
+    // Read-only as it was set before comes back under the mode that
     // lets Baaz's read tools through.
     let before = stub("reconcile-before", &["mode=denyUnmatched", "profile=:auto-review"]);
     before.resume();
@@ -162,7 +162,7 @@ fn a_fork_keeps_the_parents_mode_profile_first() {
     let _ = &stub.hub;
 }
 
-/// docs/90 10.8 (F-156): a branch the host runs in its own worktree is moved
+/// docs/90 10.8: a branch the host runs in its own worktree is moved
 /// there by its turns (`session/fork` takes no folder); a branch in its
 /// source's folder, and any session that is no fork, names none. The fork's
 /// provenance draws no row of its own: the host draws one.

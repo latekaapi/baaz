@@ -1,4 +1,4 @@
-//! The task book (docs/82 6.5): what each session's agent started through
+//! The task book: what each session's agent started through
 //! Baaz's terminal tools, for the right pane's Tasks view and the sidebar
 //! row's "N running".
 //!
@@ -7,7 +7,7 @@
 //! (`terminal_open` then `send "npm run dev" + enter`). An idle shell the
 //! agent opened is not a task until something runs in it; the person's own
 //! commands, in their tabs or in the agent's, are never recorded — except
-//! the session's Run (docs/82 7.4, [`crate::project_run`]): the project's
+//! the session's Run ([`crate::project_run`]): the project's
 //! declared `run`, started from the header menu, is a task too
 //! ([`TaskBook::record_run`]), carrying its preview's progress.
 //!
@@ -91,7 +91,7 @@ enum Span {
     Fixed(Duration),
 }
 
-/// Where a Run's preview stands (docs/82 7.4).
+/// Where a Run's preview stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preview {
     /// The project declares no `preview_url`.
@@ -129,7 +129,7 @@ pub struct Task {
     pub group: Option<i32>,
     /// The person pressed Stop.
     pub stop_asked: bool,
-    /// The session's Run (docs/82 7.4), with its preview's progress; `None`
+    /// The session's Run, with its preview's progress; `None`
     /// for what the agent started.
     pub run: Option<Preview>,
 }
@@ -206,7 +206,7 @@ impl TaskBook {
         id
     }
 
-    /// Record the session's Run (docs/82 7.4): the project's `run` started
+    /// Record the session's Run: the project's `run` started
     /// in `tab`, whose block will be `block`; `preview` says whether a
     /// preview waits on it. Returns the task's id.
     pub fn record_run(&mut self, session: &str, command: &str, tab: &str, block: usize, preview: bool) -> u64 {
@@ -654,7 +654,7 @@ mod tests {
         drop(listener);
     }
 
-    /// docs/82 7.4: a session has one Run at a time — the running one is
+    /// a session has one Run at a time — the running one is
     /// found, not doubled — and the next Run reuses the last one's tab.
     #[test]
     fn a_run_is_found_while_it_runs_and_its_tab_is_remembered() {

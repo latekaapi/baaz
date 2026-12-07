@@ -1,25 +1,15 @@
 //! One open session: its model, and the centre pane that draws it.
 //!
-//! Two entities (docs/82 4.8, audit B S-9). A [`SessionRuntime`]
-//! ([`runtime`]) is the session: one provider lane ([`lane`]) that folds
-//! the provider's neutral `ProviderEvent`s into the session's `Session`
-//! model, the turn state, the approvals and questions, the picks, the
-//! outgoing attachments and the banners. It draws nothing and lives in the
-//! application's session registry whether or not anything shows it, so a
-//! turn runs to its end with no view. A [`SessionView`] — the entity the
-//! spec calls `SessionView` (§2.3) — draws one runtime: the transcript list
-//! and its caches, the composer draft, the scroll position, which cards the
-//! person folded shut, the card fields. It sends the person's intents to
-//! the runtime and redraws on every [`RuntimeEvent`]; all but one ask it
-//! for one thing more (keep the tail, close a feedback field, rebuild its
-//! caches, re-read a menu, show a toast).
-//! Dropping a view loses only its drawing; closing the session drops the
-//! runtime, and its transcript with it.
+//! A [`SessionRuntime`] owns the session model and folds events from its
+//! provider lane. The application's session registry keeps the runtime
+//! alive, so a turn can finish without a view.
+//! A [`SessionView`] draws one runtime and holds the transcript render
+//! caches, the composer draft, scroll position and card fields. It sends
+//! the person's intents to the runtime and redraws on [`RuntimeEvent`]s.
+//! Closing the session drops the runtime and its in-memory transcript.
 //!
-//! Everything the view renders is a pure function of that model,
-//! recomputed every frame. Nothing is optimistic except the word
-//! "Working…", which the provider's first turn event immediately replaces
-//! with the real turn.
+//! A send shows a pending user bubble and a working indicator. Provider
+//! events reconcile the pending bubble and supply the turn's transcript.
 //!
 //! # The composer controls
 //!
@@ -28,11 +18,11 @@
 //! (`SelectModel`), approval mode (`SelectApprovalMode`), compaction
 //! (`CompactSession`), the queue strip (`SubmitInput` while busy, taken back
 //! with `ReclaimQueued`) and steer (`SteerInput`). A control whose capability
-//! the session's provider does not offer is not shown (docs/82 0.7).
+//! the session's provider does not offer is not shown.
 //!
-//! **Reasoning effort is the exception**: it rides on the submit and steer
-//! commands and no provider echoes it back, so the effort chip shows the
-//! client's own value.
+//! The selected reasoning effort travels with submit and steer commands.
+//! Providers can report the effective setting through
+//! [`provider::ProviderEvent::EffortInForce`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -99,9 +89,9 @@ const PAGE_LIMIT: u32 = 1000;
 /// (790 events) fetches in ~3 ms and folds in ~11 ms, so a smaller first
 /// page would buy nothing: every page, first included, runs at the ceiling.
 const FIRST_PAGE_LIMIT: u32 = PAGE_LIMIT;
-/// The transcript column's minimum side inset (docs/83 §2.5, §5): 32.
+/// The transcript column's minimum side inset: 32.
 pub(crate) const TRANSCRIPT_PAD_X: f32 = scale::TRANSCRIPT_INSET;
-/// The transcript column's maximum width (docs/83 §2.5, §5): 760, centred,
+/// The transcript column's maximum width: 760, centred,
 /// composer and the rows over it included. Centre-pane rows keep their
 /// `TRANSCRIPT_PAD_X` gutters and centre their content inside them with
 /// [`centred`], so below 760 px of content nothing changes.
@@ -162,18 +152,18 @@ fn reply_complete(turn: &Turn) -> bool {
     }
     saw_text
 }
-/// Top inset: the list starts under the centre header's line (docs/83 §3),
+/// Top inset: the list starts under the centre header's line,
 /// and the first turn sits this far below it — the 48 it sat below the v3
 /// sheet's 32 px title row (canvas "Baaz v3": 80 from the sheet's top); §5
 /// sets no other value, so task 2.6 kept it. One value for both sidebar
 /// states.
 const TRANSCRIPT_PAD_TOP: f32 = scale::SP_7 + scale::SP_5;
 /// Between blocks of one turn, and between turns: the 16 / 26 reading
-/// scale's rhythm (owner 2026-10-14; were 8 and 16).
+/// scale's rhythm (were 8 and 16).
 const BLOCK_GAP: f32 = 14.0;
 const TURN_GAP: f32 = 28.0;
 /// The space under the composer's quiet row to the column's bottom edge:
-/// 20 (owner 2026-10-14, Claude's shape: the box, its quiet row under it,
+/// 20 (Claude's shape: the box, its quiet row under it,
 /// then air).
 const COMPOSER_BOTTOM: f32 = 20.0;
 /// The key context the transcript list wears, so ⌘C reaches the selection
@@ -224,7 +214,7 @@ mod clocks;
 mod commands;
 pub(crate) use commands::is_shell_line;
 
-/// docs/90 10.5 (F-061): what a fork carries from its source to the window
+/// docs/90 10.5: what a fork carries from its source to the window
 /// that opens it — so it lands in the source's project, titled from the
 /// source, on its model and effort, with a first row saying where it
 /// branched, and (Muse) its bridge answering as the fork.
@@ -375,7 +365,7 @@ pub(crate) struct MentionRank {
 pub type ToolOutputNow = (Vec<String>, bool, Option<i32>, Option<(Vec<String>, bool)>);
 
 /// One quotation in the composer (D4): the words and their source turn,
-/// or, for lines quoted from the right pane, the file and lines (docs/82 7.1).
+/// or, for lines quoted from the right pane, the file and lines.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct QuoteDraft {
     /// The block's id.
@@ -392,7 +382,7 @@ pub(crate) struct QuoteDraft {
     /// Not kept over a quit: the quote then flashes nothing.
     #[serde(skip)]
     pub span: Option<(String, aui::transcript::MessageSelection)>,
-    /// Lines quoted from the right pane (docs/82 7.1): the file and lines
+    /// Lines quoted from the right pane: the file and lines
     /// they came from. None for a quote from the transcript or a hook.
     pub location: Option<QuoteLocation>,
     /// A comment on the quote (docs/90 10.1): the person's note on words
@@ -409,13 +399,13 @@ pub(crate) enum QuoteSide {
     DiffNew,
     /// A diff's removed lines only, numbered in the old file.
     DiffOld,
-    /// A pull request's review comment on a line (docs/82 7.3): the quote
+    /// A pull request's review comment on a line: the quote
     /// is the comment, the location the line it is on — in the old file's
     /// numbering (`old`) for a comment on a removed line.
     Review { old: bool },
 }
 
-/// Where lines quoted from the right pane came from (docs/82 7.1): the path
+/// Where lines quoted from the right pane came from: the path
 /// relative to the project root and the 1-based lines `first..=last`.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct QuoteLocation {
@@ -461,7 +451,7 @@ impl QuoteLocation {
 /// An unsent composer's content: the text plus the quotes, images and files
 /// waiting to go out with the next turn. One project's draft moved into
 /// another's session travels as one of these, and one kept for the next
-/// launch (F-207) is its JSON, without the images.
+/// launch is its JSON, without the images.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Draft {
     /// The composer's text, verbatim.
@@ -527,24 +517,24 @@ struct ParkedCardDrafts {
 
 /// What the session needs the application to do about something.
 pub enum SessionEvent {
-    /// docs/85 14.9: the Workers block's ↗: open that worker beside this
+    /// the Workers block's ↗: open that worker beside this
     /// session.
     OpenWorker { worker: String },
-    /// docs/85 14.2: the person answered an escalation card (Baaz's own
+    /// the person answered an escalation card (Baaz's own
     /// question, put up for a worker's `escalate`).
     EscalationAnswered { task_id: String, card_id: String, answer: String },
     /// Plan mode went on or off, or a mode just picked was refused: what the
-    /// session reopens in is what it stands in now (docs/90 F-239).
+    /// session reopens in is what it stands in now.
     StandingChanged,
     /// The composer's words, quotes or files changed, or a message joined or
-    /// left the queue: the application keeps them (docs/90 F-238).
+    /// left the queue: the application keeps them.
     DraftChanged,
-    /// docs/90 5.5 (F-084): the person pressed Stop (or ⌃C / Escape) on a
+    /// docs/90 5.5: the person pressed Stop (or ⌃C / Escape) on a
     /// turn this session was running — never Baaz's own interrupts.
     PersonStopped { session_id: String },
-    /// docs/85 15.1: a goal turn finished; the app judges it.
+    /// a goal turn finished; the app judges it.
     GoalTurnEnded,
-    /// docs/85 15.5: a goal started, paused, settled or stopped (what
+    /// a goal started, paused, settled or stopped (what
     /// keeps the Mac awake follows it).
     GoalChanged,
     /// Show this in a modal dialog: an identity or protocol failure.
@@ -559,7 +549,7 @@ pub enum SessionEvent {
     SignedOut,
     /// The child exited; the application owns the reconnect.
     Closed,
-    /// docs/90 5.10 (F-126): the session found its folder gone (before a
+    /// docs/90 5.10: the session found its folder gone (before a
     /// send, or when its child died): the window looks at the folder
     /// (`check_session_folder`) and marks it missing or landed.
     FolderGone,
@@ -599,7 +589,7 @@ pub enum SessionEvent {
         name: String,
     },
     /// B12: a turn fold's `+N −M` chip: open Changes on that turn's own
-    /// diff (its checkpoints, docs/82 6.3), or on the working tree with its
+    /// diff (its checkpoints), or on the working tree with its
     /// files open when it has none. Window-level, like the skill tap above.
     OpenTurnChanges {
         /// The folded turn's id.
@@ -689,20 +679,19 @@ pub enum SessionEvent {
         /// The turn's final counters, carrying the adapter-reported cost.
         meta: aui_protocol::TurnMeta,
     },
-    /// Ten minutes passed since this session's last live turn ended
-    /// (docs/85 12.4): the application decides whether a digest is due
+    /// Ten minutes passed since this session's last live turn ended: the application decides whether a digest is due
     /// and writes it.
     DigestDue {
         /// The lane session gone idle.
         session_id: String,
     },
-    /// A turn's checkpoint refs landed (docs/82 6.3): an open Changes
+    /// A turn's checkpoint refs landed: an open Changes
     /// screen on this session re-reads which scopes it can offer.
     CheckpointTaken {
         /// The session whose folder was snapshotted.
         session_id: String,
     },
-    /// Undo (docs/82 6.4) asks first: put the confirm up. Its target is
+    /// Undo asks first: put the confirm up. Its target is
     /// the session and `seq`, so only its own button runs the action.
     UndoConfirm {
         session_id: String,
@@ -727,7 +716,7 @@ pub enum SessionEvent {
     /// session's stored turns as one batch). The application does its
     /// settle work once for all of them — one seed write, one batch of
     /// ledger rows, one row rejoin — where one `ProviderTurnFinished` per
-    /// turn ran it N times (docs/81 A F14).
+    /// turn ran it N times.
     HistoryReplayed {
         /// The lane session that replayed.
         session_id: String,
@@ -743,13 +732,13 @@ pub enum SessionEvent {
     /// "Enable" on a disabled-provider banner: the application owns the
     /// Settings dialog.
     OpenProviders,
-    /// "Run in a worktree" on the shared-folder warning (docs/82 6.2): the
+    /// "Run in a worktree" on the shared-folder warning: the
     /// application moves this unsent draft into a worktree of its own.
     RunInWorktree,
     /// "Locate…" on the missing-folder banner (docs/90 5.8): the
     /// application opens the folder picker and re-homes this session.
     LocateFolder,
-    /// The new-session row's folder control (docs/82 6.6): the application
+    /// The new-session row's folder control: the application
     /// lists the projects and opens the view's folder picker on them.
     FolderMenu,
     /// A folder-picker pick: the application moves this unsent draft into
@@ -887,7 +876,7 @@ pub enum SessionEvent {
     /// its `DoneUnread` (task 3.1). Emitted on the frame the list arrives at
     /// its end, not on every frame it stays there.
     SeenToEnd,
-    /// "Check again" on the billing hold (docs/85 11.6): re-read how the
+    /// "Check again" on the billing hold: re-read how the
     /// session's provider bills.
     BillingRecheck,
     /// A transcript or terminal link to an `http(s)` URL (B9): the
@@ -920,7 +909,7 @@ pub enum SessionEvent {
 }
 
 
-/// The one billing hold over the composer (docs/85 11.6): the send the
+/// The one billing hold over the composer: the send the
 /// rule held back, and its question ([`baaz_core::billing::Hold::question`]),
 /// the same on every provider. Raised by the send itself; "Send anyway"
 /// answers it and "Check again" re-reads the mode.
@@ -1047,12 +1036,12 @@ enum StartState {
 struct StartQueue {
     model: Option<String>,
     mode: Option<PermissionMode>,
-    /// A native plan toggle made while opening (docs/82 5.5), replayed
+    /// A native plan toggle made while opening, replayed
     /// as `SetPlanMode` once the lane is up.
     plan: Option<bool>,
     models: bool,
     sends: Vec<String>,
-    /// docs/90 7.8 (F-009): the bubbles those sends show while the start is
+    /// docs/90 7.8: the bubbles those sends show while the start is
     /// on the wire, by turn id — taken down when the start lands (the send
     /// folds its own), fails, or is stopped.
     bubbles: Vec<String>,
@@ -1433,7 +1422,7 @@ impl SessionRuntime {
     }
 
     /// The agent's turns, by id, in transcript order: what the Changes
-    /// screen numbers and orders a session's checkpoints by (docs/82 6.3).
+    /// screen numbers and orders a session's checkpoints by.
     pub fn assistant_turn_ids(&self) -> Vec<String> {
         self.session()
             .map(|s| s.turns.iter().filter_map(|turn| match turn {
@@ -1607,15 +1596,14 @@ impl SessionRuntime {
     /// The model picker's note when this session runs a model its catalog
     /// does not list, or `None`. Codex only: its `model/list` names just
     /// the models the installed CLI knows, while its config may name a
-    /// newer one the CLI still runs (owner round B3: GPT-6.2 was missing
-    /// from the menu until Codex was updated). The menu then lists that
+    /// newer one the CLI still runs. The menu then lists that
     /// model as a checked row of Baaz's own (`apply_model_catalog`), and
     /// the note says why it stands apart and what fixes it. The catalog's
     /// own ids are [`picks::Picks::catalog_efforts`]'s keys. Claude Code's catalog
     /// lists aliases a resolved full id never equals, and muse's flags the
     /// session's own row, so neither gets a note.
     pub(crate) fn unlisted_model_note(&self) -> Option<String> {
-        // docs/90 9.7 (F-101): a model the account was refused is left out
+        // docs/90 9.7: a model the account was refused is left out
         // of the menu, and one row says so.
         if let Some(refused) = refused_models(self.provider_kind()).first() {
             let label = if self.provider_kind().has(provider::ProviderTrait::CatalogFlagsSessionModel) {
@@ -1639,15 +1627,10 @@ impl SessionRuntime {
         ))
     }
 
-    /// What the composer model chip reads. The muse lane shows the
-    /// session model's display label from the `model/list` catalog when a
-    /// row names it, else the model id humanised — never the bare provider
-    /// id (`muse` is a lane, not a model). A provider lane shows the
-    /// effective model's human name from the live catalog — never the
-    /// provider's wire id (`claude-code` is not a model); with no model
-    /// known yet, a Claude Code session chips the one the person's setup
-    /// names (env, `claude` settings) or the CLI's default in the catalog's
-    /// own words, anything else the provider's human label.
+    /// The composer chip's model label. Providers whose catalog marks the
+    /// session model use that label or a humanised model id. The others use
+    /// the effective model's catalog label, the configured default label or
+    /// the provider label when the model is unknown.
     pub fn model(&self) -> SharedString {
         if self.provider_kind().has(provider::ProviderTrait::CatalogFlagsSessionModel) {
             return SharedString::from(self.muse_model_label());
@@ -1707,7 +1690,7 @@ impl SessionRuntime {
             .collect();
     }
 
-    /// What the muse lane's composer chip reads: the catalog's display
+    /// What the Muse session's composer chip reads: the catalog's display
     /// label when a row names the session's model, else the model id
     /// humanised for display — never the bare provider id.
     fn muse_model_label(&self) -> String {
@@ -1771,8 +1754,7 @@ impl SessionRuntime {
     /// The context meter's state: the provider's own reading of the
     /// context the next request carries, joined with the session's
     /// cumulative counters for the breakdown. `None` — the meter absent —
-    /// until a provider that reports context has reported it (docs/82 5.5:
-    /// the meter shows real context use or nothing; the old summed "N
+    /// until a provider that reports context has reported it (the meter shows real context use or nothing; the old summed "N
     /// tokens" is gone).
     ///
     /// A provider whose context moves live ([`provider::ProviderTrait::
@@ -1832,7 +1814,7 @@ impl SessionRuntime {
         (prompt_tokens, output_tokens, cost)
     }
 
-    /// docs/85 16.1: this session's cached input as a share of its input,
+    /// this session's cached input as a share of its input,
     /// 0–100, from its turns (cache reads on Claude Code, cached tokens on
     /// Codex); `None` before any input.
     pub(crate) fn cache_pct(&self) -> Option<u32> {
@@ -1884,7 +1866,7 @@ impl SessionRuntime {
     }
 
     /// The approval modes this session's provider runs, in its own picker
-    /// order: the mode picker lists exactly these (docs/82 5.5).
+    /// order: the mode picker lists exactly these.
     pub(crate) fn modes(&self) -> Vec<PermissionMode> {
         self.provider_kind().descriptor().modes.iter().map(|declared| declared.id).collect()
     }
@@ -1917,8 +1899,7 @@ impl SessionRuntime {
         self.last_tick_secs = None;
     }
 
-    /// The session's history from Baaz's own transcript store (docs/85
-    /// 11.1): what a reopen shows when the store holds a fresh copy, in place
+    /// The session's history from Baaz's own transcript store: what a reopen shows when the store holds a fresh copy, in place
     /// of the provider re-reading and re-folding its files. The turns are
     /// history — finished, modelled from their own footers — and the tail
     /// pins as after a paged-in history.
@@ -2002,7 +1983,7 @@ impl SessionRuntime {
         self.completed_turns.contains(turn_id)
     }
 
-    /// Whether `turn` ended on questions it leaves to the person (F-338): the
+    /// Whether `turn` ended on questions it leaves to the person: the
     /// newest turn, complete, with none of its questions answered. A stopped
     /// or failed one asks nothing more.
     pub(crate) fn ended_on_questions(&self, turn: &aui_protocol::Turn) -> bool {
@@ -2089,7 +2070,7 @@ impl SessionRuntime {
             self.reply_done = None;
             return;
         }
-        // A call that ended asking for tools goes on (F-176): the words were
+        // A call that ended asking for tools goes on: the words were
         // said before them, and the calls show only once they are let through.
         if usage_landed && !self.store.side().calls_tools && self.reply_done.is_none() {
             self.reply_done = self.running.as_ref().map(|running| running.turn_id.clone());
@@ -2109,7 +2090,7 @@ impl SessionRuntime {
             && self.reply_complete_in_fold()
     }
 
-    /// The reminder tail reads as a finished turn (owner 2026-10-30): the
+    /// The reminder tail reads as a finished turn: the
     /// reply is done and nothing waits on the person. The composer is
     /// ready, the row stops reading `Working`, the transcript draws the
     /// turn settled, and a quiet note says the provider is saving
@@ -2212,7 +2193,7 @@ impl SessionRuntime {
     /// browser tools).
     pub(crate) fn answer_external(&mut self, id: &str, allow: bool, cx: &mut Context<Self>) {
         // The answer, in the one vocabulary: an allow takes Once, else This
-        // session; a refusal takes Deny (docs/82 5.5).
+        // session; a refusal takes Deny.
         let wanted: &[provider::ApprovalAnswer] = if allow {
             &[provider::ApprovalAnswer::Once, provider::ApprovalAnswer::ThisSession]
         } else {
@@ -2341,7 +2322,7 @@ impl SessionView {
     /// Changes the list's end inset without losing the end: a list that was
     /// at its end stays there. The inset arrives a frame after the first
     /// layout, so a transcript opened at its end used to sit one inset short
-    /// of it, with "Jump to latest" up (owner 2026-10-15).
+    /// of it, with "Jump to latest" up.
     ///
     /// Both callers measure in prepaint, inside a draw, where gpui-pre's
     /// `invalidate_view` records the view dirty but schedules nothing and
@@ -2442,7 +2423,7 @@ impl SessionRuntime {
     #[cfg(feature = "probe")]
     /// Fold a recording into this view: `--replay` (decision A0). The
     /// recording folds through the same translation its provider's live
-    /// lane runs (its factory's `replay`, docs/82 5.7), at once and with no
+    /// lane runs (its factory's `replay`), at once and with no
     /// child and no wire, so screenshots cost nothing. The view follows the
     /// recording's own session id, learns the prompts its turns were sent
     /// with, and a turn the recording leaves open reads running.
@@ -2573,7 +2554,7 @@ impl SessionRuntime {
     }
 
     /// Whether the server says a turn runs now (accepted, not finished):
-    /// what a steer needs (docs/85 14.2 delivers into it).
+    /// what a steer needs (delivers into it).
     pub(crate) fn turn_running(&self) -> bool {
         self.running.is_some()
     }
@@ -2634,7 +2615,7 @@ impl SessionView {
     /// The quote flow (docs/43 §0): add a quote block above the composer's
     /// text — quoting text already quoted adds nothing — and give the field
     /// the keyboard with the caret after any draft. `location`: lines quoted
-    /// from the right pane (docs/82 7.1). `note`: the person's comment on
+    /// from the right pane. `note`: the person's comment on
     /// words selected in a rendered file (docs/90 10.1); it waits with the
     /// quote and goes out under it.
     #[allow(clippy::too_many_arguments)]
@@ -2734,7 +2715,7 @@ impl SessionRuntime {
     /// Whether shutting this session down would lose work: a turn in
     /// flight, a refused draft awaiting its composer, a pending card, or a
     /// start still on the wire. Eviction never shuts such a runtime down — it
-    /// may drop the view, never the runtime (docs/81 A F1).
+    /// may drop the view, never the runtime.
     pub(crate) fn must_stay_alive(&self) -> bool {
         self.is_sending()
             || self.is_starting()
@@ -2755,11 +2736,11 @@ impl SessionRuntime {
         }
     }
 
-    /// docs/90 7.8 (F-009): a send made while the session is still
+    /// docs/90 7.8: a send made while the session is still
     /// starting waits for the start — and shows at once: its bubble folds
     /// now (a typed `/command` or `!` escape has none; it is not a message),
     /// with "Starting…" under it ([`Self::start_pending`]). The runtime holds
-    /// the bubble with the turn list it sits in (rule 9).
+    /// the bubble with the turn list it sits in.
     pub(crate) fn queue_start_send(&mut self, text: String, cx: &mut Context<Self>) {
         let bubble = (!text.starts_with('/') && !text.starts_with('!')).then(|| format!("starting-{}", provider::new_request_id()));
         let Some(queue) = self.start_queue() else { return };
@@ -2782,7 +2763,7 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::Changed);
     }
 
-    /// docs/90 7.10 (F-048): Baaz is quitting under a running turn. The
+    /// docs/90 7.10: Baaz is quitting under a running turn. The
     /// turn ends here, in the view, with what streamed kept (a streaming
     /// block settles) and one "Interrupted — Baaz quit" row — on the reply
     /// when one was drawn, else on its own after the ask — and the turn list
@@ -2851,7 +2832,7 @@ impl SessionRuntime {
 
 /// Stored turns as history: nothing in them waits or runs any more, so a
 /// card left open by a quit (or a crash) offers no buttons, an unanswered
-/// question reads so, and a call that never finished reads stopped (F-189).
+/// question reads so, and a call that never finished reads stopped.
 pub(crate) fn settle_history(turns: &mut [Turn]) {
     use aui_protocol::{ApprovalState, ToolStatus};
     let stop = |status: &mut ToolStatus| {
@@ -2966,7 +2947,7 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::Changed);
     }
 
-    /// The new-session row's facts (docs/82 6.6), or `None` to hide it.
+    /// The new-session row's facts, or `None` to hide it.
     /// The window sets them on every activation.
     pub(crate) fn set_new_row(&mut self, row: Option<pickers::NewRow>, cx: &mut Context<Self>) {
         if self.new_row != row {
@@ -3029,13 +3010,13 @@ pub enum BannerAction {
     /// Revive a lane whose child died, now, without sending a turn
     /// ("Retry now", docs/71 §2).
     RetryNow,
-    /// docs/90 5.8 (F-093): the session's folder is gone. "Locate…" asks
+    /// docs/90 5.8: the session's folder is gone. "Locate…" asks
     /// the application for the folder picker; sends are held while it shows.
     Locate,
-    /// docs/90 5.8 (F-059): the session's worktree went after landing — a
+    /// docs/90 5.8: the session's worktree went after landing — a
     /// fact, said once on the quiet banner; its button only dismisses.
     Landed,
-    /// The shared-folder warning (docs/82 6.2): another session has a turn
+    /// The shared-folder warning: another session has a turn
     /// running in this session's folder. `worktree` when the session is an
     /// unsent draft that can move into a worktree of its own ("Run in a
     /// worktree"); otherwise the banner only dismisses.
@@ -3043,10 +3024,10 @@ pub enum BannerAction {
         /// The draft can move into a worktree.
         worktree: bool,
     },
-    /// docs/90 8.9 (F-057): a download in the session's Page landed here —
+    /// docs/90 8.9: a download in the session's Page landed here —
     /// "Show in Finder" reveals it.
     RevealDownload(std::path::PathBuf),
-    /// docs/85 12.5: five sessions used this memory note — add it to the
+    /// five sessions used this memory note — add it to the
     /// repo's `AGENTS.md` (a visible edit Baaz never commits).
     AddToAgentsMd {
         /// The note's file.
@@ -3056,11 +3037,11 @@ pub enum BannerAction {
     },
 }
 
-/// The shared-folder warning's words (docs/82 6.2). No provider name
-/// (rule 14).
-/// docs/90 5.8 (F-093): the banner on a session whose folder is gone.
+/// The shared-folder warning's words. No provider name
+/// .
+/// docs/90 5.8: the banner on a session whose folder is gone.
 pub(crate) const FOLDER_MISSING_TEXT: &str = "This session's folder was moved or deleted.";
-/// docs/90 5.8 (F-059): the banner on a session whose worktree was removed
+/// docs/90 5.8: the banner on a session whose worktree was removed
 /// after its branch landed.
 pub(crate) const LANDED_TEXT: &str = "This session's worktree was removed after landing. It now belongs to the project folder.";
 pub(crate) const SHARED_FOLDER_TEXT: &str = "Another session is working in this folder. Edits from both will mix.";
@@ -3568,7 +3549,7 @@ fn fork_time(meta: &aui_protocol::TurnMeta) -> String {
 }
 
 /// Models a provider answered "does not exist or you lack access" for, this
-/// run (docs/90 9.7, F-101): the model menu leaves them out on every
+/// run: the model menu leaves them out on every
 /// session of that provider, and its note says so. Kept for the run, not
 /// stored: an account's access can change.
 static REFUSED_MODELS: std::sync::Mutex<Vec<(crate::providers::ProviderId, String)>> = std::sync::Mutex::new(Vec::new());
@@ -3854,7 +3835,7 @@ mod tests {
         });
     }
 
-    /// F-382: a server left running redraws its card when it prints, and
+    /// A server left running redraws its card when it prints, and
     /// never on the clock.
     #[gpui::test]
     fn a_quiet_terminal_card_redraws_nothing(cx: &mut gpui::TestAppContext) {

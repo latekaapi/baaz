@@ -1,4 +1,4 @@
-//! The service for the agent's tools over a unix socket (D46, Z7b).
+//! The Unix socket service for Baaz's agent tools.
 //!
 //! The app serves the `docs/14-terminal.md` §4 contract on
 //! `<support_dir>/run/terminal-<pid>.sock` (dir `0700`, socket `0600`).
@@ -11,8 +11,7 @@
 //! One listener thread accepts connections; one thread per connection reads
 //! line-delimited JSON requests (`{id, session, tool, params}`) and blocks
 //! on a reply channel. No socket thread ever touches gpui: each request is
-//! queued, and [`TerminalService::drain`] — called on the UI thread, every
-//! 15 ms by the harness's pump task — executes the queue against
+//! queued, and the UI-thread pump calls [`TerminalService::drain`] to execute it against
 //! [`TerminalHost`] (and the browser registry, for `browser_*`) and
 //! answers. A `terminal_run` with `wait: exit` stays a [`PendingRun`]
 //! across drains: each drain pumps the tab once and checks the block, so a
@@ -21,18 +20,13 @@
 //! sends at most one script and collects what the page answered, so a slow
 //! page never stalls a frame either.
 //!
-//! Only session ids the app registered ([`register_session`][TerminalService::register_session],
-//! D53) are served; anything else is refused. Every request also carries
-//! the session's token (`{id, session, token, tool, params}`, minted by
-//! `provider::bridge_token` and handed to the bridge by environment); a
-//! wrong or missing one is refused before the call is queued (docs/85 10.0). The socket file is removed
-//! at quit ([`shut_down`][TerminalService::shut_down], which the app's quit
-//! hook calls because a quit exits without dropping the window) and when
-//! the service drops (its window's Harness is freed).
+//! The socket serves registered sessions. Each request carries a session
+//! token, which is checked before the call queues. The owning service
+//! removes its socket at shutdown, and launch sweeps sockets of dead processes.
 //!
 //! Every `terminal_run`, and every command line `terminal_send` types at the
 //! prompt of a tab the agent opened, is recorded on the host as the calling
-//! session's task (docs/82 6.5): the Tasks view and the row's "N running".
+//! session's task: the Tasks view and the row's "N running".
 //!
 //! Terminal output belongs in the socket replies. Diagnostics here only
 //! describe the lifecycle of the listener.
@@ -89,10 +83,7 @@ const LONG_RUN: Duration = Duration::from_secs(3);
 pub const RUN_DEFAULT_TIMEOUT_MS: u64 = 30_000;
 /// `terminal_run`'s maximum `timeout_ms`.
 pub const RUN_MAX_TIMEOUT_MS: u64 = 600_000;
-/// How often the listener notices the shutdown flag. A connection never
-/// waits for it: the listener blocks in `poll(2)` and wakes the moment one
-/// arrives (it used to sleep 50 ms between non-blocking accepts, ~25 ms on
-/// every agent terminal call).
+/// The longest the listener polls for a new connection before checking shutdown.
 const ACCEPT_POLL: Duration = Duration::from_millis(250);
 /// The socket path for a support dir and pid:
 /// `<support_dir>/run/terminal-<pid>.sock`.
@@ -272,7 +263,7 @@ struct Shared {
     /// stamped agent-owned once each has appeared ([`MarkWatch`]).
     marks: Mutex<Vec<MarkWatch>>,
     activity: Mutex<Option<ActivityHook>>,
-    /// What the harness does for the pane tools (docs/85 13.1–13.4).
+    /// What the harness does for the pane tools (13.4).
     pane: Mutex<Option<PaneHook>>,
     /// docs/90 2.4: the turns of a session's live runtime, for
     /// `session_read`.
@@ -376,9 +367,9 @@ impl Typed {
 /// What an agent's terminal command waits for the person about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AskKind {
-    /// docs/90 12.1 (A-01): any command, or text typed into the terminal.
+    /// docs/90 12.1: any command, or text typed into the terminal.
     Command,
-    /// docs/90 11.8 (F-125): a command that sends work to a remote.
+    /// docs/90 11.8: a command that sends work to a remote.
     Push(provider::shell_guard::Push),
 }
 
@@ -421,8 +412,7 @@ struct PendingRun {
     reply: mpsc::Sender<String>,
 }
 
-/// A pane tool's call, answered by the harness. `session` is the bridge's
-/// (rule 20), resolved to the lane's current id; `root` its project root.
+/// A pane tool's call, answered by the harness. `session` is the bridge's, resolved to the lane's current id; `root` its project root.
 pub struct PaneCall {
     pub tool: String,
     pub session: String,
@@ -457,7 +447,7 @@ type LiveTurnsHook = Box<dyn Fn(&mut App, String, LiveTurnsReply) + Send + Sync>
 /// blocks that predate the run. Dropped once the block has appeared and is
 /// stamped, or the tab goes away: later blocks are someone else's, and a dev
 /// server's block stays open for hours, which kept the pump at full speed
-/// (F-380).
+///.
 struct MarkWatch {
     tab: String,
     before: usize,
@@ -598,7 +588,7 @@ impl TerminalService {
     }
 
     /// The root `id` is trusted for: where its agent's tabs open, and its
-    /// Run's (docs/82 7.4). Tests read it too.
+    /// Run's. Tests read it too.
     pub fn session_root(&self, id: &str) -> Option<PathBuf> {
         self.shared.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(id).cloned()
     }
@@ -680,7 +670,7 @@ impl TerminalService {
     /// served as `to` (the lane's thread id): later tool calls naming `from`
     /// resolve to `to`. Called on the UI thread when the lane's thread id
     /// lands. Idempotent; `from == to` stores nothing. Tasks the lane's
-    /// tools started under `from` follow it to `to` (docs/82 6.5).
+    /// tools started under `from` follow it to `to`.
     pub fn alias_session(&self, from: &str, to: &str, cx: &mut App) {
         if from == to {
             return;
@@ -758,7 +748,7 @@ impl TerminalService {
             send(&job.reply, &job.id, false, json!({"error": refusal}));
             return;
         }
-        // docs/90 11.8 (F-125), 12.1 (A-01): the harness is asked about
+        // docs/90 11.8, 12.1: the harness is asked about
         // every command before it is typed, whatever provider the session is
         // on; it lets one through where the mode or the person already did.
         if matches!(job.tool.as_str(), names::TERMINAL_RUN | names::TERMINAL_SEND) {
@@ -793,7 +783,7 @@ impl TerminalService {
             self.page_tools.browser_tool(&session, &job.tool, &job.params, &job.id, job.reply, cx);
             return;
         }
-        // docs/85 12.3: past sessions and memory notes, answered on a worker
+        // past sessions and memory notes, answered on a worker
         // thread (baaz.db and the transcript store stay off this one).
         if family == Some(ToolFamily::Memory) {
             let Job { id, tool, params, reply, .. } = job;
@@ -818,7 +808,7 @@ impl TerminalService {
             }
             return;
         }
-        // docs/85 13.1–13.4: the pane tools, answered by the harness.
+        // –13.4: the pane tools, answered by the harness.
         // docs/90 6.4: the session's own commands go the same way.
         if matches!(family, Some(ToolFamily::Pane | ToolFamily::Orchestra | ToolFamily::OwnSession)) {
             let Job { id, tool, params, reply, .. } = job;
@@ -920,8 +910,6 @@ fn accept_loop(listener: UnixListener, shared: Arc<Shared>, shutdown: Arc<Atomic
 
 /// Remove `terminal-<pid>.sock` files in `run` whose process is gone.
 ///
-/// A quit removes its own socket, but a crash or a force-quit never does:
-/// 3,419 dead ones had piled up in one support dir (perf audit 2026-10-16).
 /// Only names this service writes are touched, and never `own_pid`'s.
 pub(crate) fn sweep_dead_sockets(run: &Path, own_pid: u32) -> usize {
     let Ok(entries) = std::fs::read_dir(run) else { return 0 };
@@ -1006,8 +994,7 @@ fn serve_conn(stream: UnixStream, shared: Arc<Shared>, limits: ConnLimits) {
                 let tool = map.remove("tool").and_then(|v| v.as_str().map(str::to_owned));
                 let params = map.remove("params").unwrap_or_else(|| json!({}));
                 match (session, tool) {
-                    // The caller is who its token says (docs/85 10.0, rule
-                    // 20): a call without its session's token is refused
+                    // The caller is who its token says: a call without its session's token is refused
                     // here, before anything is queued.
                     (Some(session), Some(_)) if !provider::bridge_token::verify(&session, token.as_deref()) => {
                         let _ = write_reply(reader.get_mut(), &id, false, json!({"error": REFUSED_TOKEN}));
@@ -1070,7 +1057,7 @@ fn mode_refusal(tool: &str, params: &Value, mode: aui_protocol::PermissionMode) 
         .then(|| format!("{REFUSED_MODE} ({}): {tool} may not run here", mode.label()))
 }
 
-/// The refusal for a call without its session's bridge token (docs/85 10.0).
+/// The refusal for a call without its session's bridge token.
 pub const REFUSED_TOKEN: &str = "refused: this call did not carry its session's bridge token";
 
 /// Write one malformed-request reply line.
@@ -1093,8 +1080,8 @@ impl TerminalService {
         &self.shared.host
     }
 
-    /// docs/90 5.9 (F-060): every tab of the project, with who opened it —
-    /// `owner` (`user` or `agent`, no provider name: rule 14), the opening
+    /// docs/90 5.9: every tab of the project, with who opened it —
+    /// `owner` (`user` or `agent`, no provider name: ), the opening
     /// `session` and whether it is the caller's own (`mine`), so an agent
     /// finds its own job and leaves another session's alone.
     fn list(&self, root: &Path, caller: &str, cx: &mut App) -> Result<Value, String> {
@@ -1121,7 +1108,7 @@ impl TerminalService {
         Ok(json!({"tabs": tabs.collect::<Vec<_>>()}))
     }
 
-    /// docs/90 5.9 (F-060): `terminal_stop {tab}` — the caller stops a job
+    /// docs/90 5.9: `terminal_stop {tab}` — the caller stops a job
     /// it started: SIGINT, then SIGTERM, to what runs at the tab's prompt
     /// ([`TerminalHost::stop_tab`]); the tab and its shell stay. Refused
     /// for the person's tabs unless the caller's own command runs there, and
@@ -1276,7 +1263,7 @@ impl TerminalService {
             });
             self.typed.borrow_mut().remove(&id);
         }
-        // The session's Tasks view lists it from now on (docs/82 6.5).
+        // The session's Tasks view lists it from now on.
         if let Some(session) = origin.as_deref() {
             self.host().update(cx, |host, cx| {
                 host.claim_tab(&id, session);
@@ -1533,7 +1520,7 @@ impl TerminalService {
         }
         let session = self.host().read(cx).get(&tab).expect("checked").session.clone();
         // A command line typed at the prompt of a tab the agent opened is a
-        // task like a `terminal_run` (docs/82 6.5): the tab is idle, there is
+        // task like a `terminal_run`: the tab is idle, there is
         // text, and it ends in Enter. An answer to a running program's
         // prompt is not one.
         let entered = keys.last().is_some_and(|key| key == "enter") || (keys.is_empty() && text.ends_with(['\n', '\r']));
@@ -1566,7 +1553,7 @@ impl TerminalService {
         })
     }
 
-    /// docs/90 4.10 (F-120), 11.8: whether what `tool` would type installs a
+    /// docs/90 4.10, 11.8: whether what `tool` would type installs a
     /// plugin, a skill or an MCP server into the person's own setup. The
     /// dock's shell is not a provider's, so neither Claude Code's guard nor
     /// Codex's execpolicy sees it; it gets the same refusal from the same
@@ -1592,7 +1579,7 @@ impl TerminalService {
         std::iter::once(command.to_owned()).chain(before.into_iter().map(|before| format!("{before}{command}"))).collect()
     }
 
-    /// docs/90 11.8 (F-120): the command lines `text` may complete on
+    /// docs/90 11.8: the command lines `text` may complete on
     /// `tab`: with what agents typed there since the last Enter, and — at a
     /// shell prompt — with what the shell has drawn after its prompt
     /// (history, completion, the person's own typing). Where the prompt ends
@@ -2097,9 +2084,8 @@ mod tests {
         assert_eq!(ok["ok"], json!(true), "room again: {ok}");
     }
 
-    /// A Read-only session's `terminal_run` that reaches the socket is
-    /// refused there, and nothing is typed: it used to run with no card,
-    /// trusting the provider to have refused it.
+    /// A read-only session's terminal run is refused at the socket and
+    /// leaves the terminal untouched.
     #[gpui::test]
     fn a_read_only_terminal_run_is_refused_and_types_nothing(cx: &mut gpui::TestAppContext) {
         let fx = fixture(cx, "ro-run");
@@ -2108,8 +2094,8 @@ mod tests {
         assert!(cx.update(|cx| fx.host.read(cx).tabs_for(&fx.root).is_empty()), "no tab opened, nothing typed");
     }
 
-    /// docs/85 13.1: a pane tool reaches the harness's hook with the
-    /// bridge's own session and root (rule 20) and answers from there; with
+    /// a pane tool reaches the harness's hook with the
+    /// bridge's own session and root and answers from there; with
     /// no hook it says the tools are not available.
     #[gpui::test]
     fn a_pane_tool_reaches_the_hook_with_the_bridges_session_and_root(cx: &mut gpui::TestAppContext) {
@@ -2423,7 +2409,7 @@ mod tests {
         assert!(err_text(&call(cx, &fx, "terminal_list", json!({}))).contains("unknown session"), "a fresh token finds no session");
     }
 
-    /// docs/85 10.0: a registered session id alone is not enough — a call
+    /// a registered session id alone is not enough — a call
     /// with a missing, wrong or another session's token is refused before
     /// it is queued, and the right token is served.
     #[gpui::test]
@@ -3267,7 +3253,7 @@ mod tests {
         panic!("the condition never came true");
     }
 
-    // ── tasks (docs/82 6.5) ─────────────────────────────────────────────
+    // ── tasks ─────────────────────────────────────────────
 
     /// `session`'s tasks as rows, after one host poll.
     fn polled_rows(cx: &mut gpui::TestAppContext, fx: &Fixture, session: &str) -> Vec<super::super::tasks::TaskRow> {
@@ -3311,7 +3297,7 @@ mod tests {
         let rows = polled_rows(cx, &fx, "s1");
         assert_eq!(rows[0].state, TaskState::Running);
         assert_eq!(cx.read(|cx| fx.host.read(cx).tasks.running_counts()), vec![("s1".to_owned(), 1)]);
-        // F-380: a server left running keeps its agent mark and does not
+        // A server left running keeps its agent mark and does not
         // keep the pump awake.
         cx.update(|cx| fx.service.drain(cx, &unjudged));
         assert_eq!(fx.service.pace(), None, "nothing is waiting");
@@ -3364,7 +3350,7 @@ mod tests {
         }
     }
 
-    /// docs/90 4.10 (F-120): a CLI plugin install or MCP add an agent sends
+    /// docs/90 4.10: a CLI plugin install or MCP add an agent sends
     /// through `terminal_run` or `terminal_send` — bare, chained, by path,
     /// under `sh -c` — is refused with the one refusal every provider gives,
     /// before a tab is opened or a byte typed; an allowed command still runs
@@ -3412,7 +3398,7 @@ mod tests {
         assert!(typed().contains("echo claude plugin"), "allowed text is typed: {:?}", typed());
     }
 
-    /// docs/90 12.1 (A-01): every command and every typed line waits for the
+    /// docs/90 12.1: every command and every typed line waits for the
     /// harness, as the line the terminal would run; stopping, moving about
     /// and reading never do; a call the tool refuses asks nobody; and a line
     /// that changed while it waited is asked about again.
@@ -3504,9 +3490,9 @@ mod tests {
         assert_eq!(asks(&["ls", "make"]), Some((AskKind::Command, "ls".to_owned())));
     }
 
-    /// docs/90 11.8 (F-125): a push through the terminal tools waits for the
+    /// docs/90 11.8: a push through the terminal tools waits for the
     /// harness before anything is typed — run whole, or typed in pieces —
-    /// and is typed on a yes, refused on a no. (F-120 addendum) An install
+    /// and is typed on a yes, refused on a no. (addendum) An install
     /// split across calls is refused at the piece that completes it, and a
     /// recalled line's Enter comes in a call of its own.
     #[gpui::test]
@@ -3563,7 +3549,7 @@ mod tests {
         result(&breceive(cx, &fx, &mut reader, id));
         // The Enter cleared the line: the next one starts afresh.
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "git status", "keys": ["enter"]})));
-        // F-120: an install in pieces, by send or by a run after a send.
+        // An install in pieces, by send or by a run after a send.
         result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "codex plu"})));
         let refused = call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "gin add x", "keys": ["enter"]}));
         assert_eq!(err_text(&refused), provider::shell_guard::OWNER_CONFIG_REFUSAL);
@@ -3579,7 +3565,7 @@ mod tests {
         assert!(asks.lock().expect("asks").is_empty());
     }
 
-    /// docs/90 11.8 (F-120 addendum): a line the shell recalled or completed
+    /// docs/90 11.8 (addendum): a line the shell recalled or completed
     /// is read off the prompt, so its bare Enter is checked too.
     #[gpui::test]
     fn a_recalled_line_is_checked_as_the_shell_drew_it(cx: &mut gpui::TestAppContext) {
@@ -3620,7 +3606,7 @@ mod tests {
         assert!(body.contains("self.owner_config_line("), "checked before a tool runs");
     }
 
-    /// docs/90 5.9 (F-060): two sessions of one project — a main session
+    /// docs/90 5.9: two sessions of one project — a main session
     /// and a worktree one — each see whose tab is whose (`owner` is
     /// `agent`, never a provider; `session`; `mine`); an agent stops its own
     /// job by handle (SIGINT reaches the job, the shell stays) and is
@@ -3692,7 +3678,7 @@ mod tests {
         let idle = err_text(&call_as(cx, &fx, "s-tree", "terminal_stop", json!({"tab": theirs})));
         assert!(idle.contains("nothing is running"), "{idle}");
 
-        // F-379: the idle tab is the next session's that runs in it, and an
+        // The idle tab is the next session's that runs in it, and an
         // agent stops its own command in the person's tab too.
         for tab in [&theirs, &persons] {
             result(&call_as(cx, &fx, "s-main", "terminal_run", json!({"command": "sleep 60", "tab": tab, "wait": "none"})));

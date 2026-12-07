@@ -61,8 +61,7 @@ pub const PASTE_FOLD_LINES: usize = 20;
 pub const PASTE_FOLD_BYTES: usize = 2 * 1024;
 
 /// Whether a text paste is long enough to go into the composer as a
-/// "Pasted text · N lines" file chip instead of into the field (docs/90 7.4,
-/// F-083): over [`PASTE_FOLD_LINES`] lines or [`PASTE_FOLD_BYTES`] bytes.
+/// "Pasted text · N lines" file chip instead of into the field: over [`PASTE_FOLD_LINES`] lines or [`PASTE_FOLD_BYTES`] bytes.
 /// A short snippet stays inline.
 pub fn folds_paste(text: &str) -> bool {
     !text.trim().is_empty() && (text.len() > PASTE_FOLD_BYTES || text.lines().count() > PASTE_FOLD_LINES)
@@ -86,7 +85,7 @@ const FRAME_HEAD: &str = "--- file: ";
 const FRAME_TAIL: &str = " ---";
 
 /// `text` without the [`framed`] line it starts with, if it does: the line is
-/// for the model, so no title and no bubble reads it (docs/90 11.9, F-148).
+/// for the model, so no title and no bubble reads it.
 pub fn unframed(text: &str) -> &str {
     let Some((head, rest)) = text.split_once('\n') else { return text };
     if head.starts_with(FRAME_HEAD) && head.trim_end().ends_with(FRAME_TAIL) { rest } else { text }
@@ -331,7 +330,7 @@ fn size_label(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    /// docs/90 11.9 (F-148): the line that tells the model where a file
+    /// docs/90 11.9: the line that tells the model where a file
     /// starts is never what the message says.
     #[test]
     fn a_message_of_files_says_the_persons_words_never_the_frame() {
@@ -348,7 +347,7 @@ mod tests {
         assert_eq!(said("", &[]), "");
     }
 
-    /// docs/90 7.4 (F-083, D24): a paste over 20 lines or 2 kB folds into a
+    /// docs/90 7.4: a paste over 20 lines or 2 kB folds into a
     /// "Pasted text · N lines" chip that keeps its words exactly; a short
     /// snippet stays inline.
     #[test]

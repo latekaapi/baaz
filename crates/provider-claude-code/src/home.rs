@@ -1,9 +1,6 @@
 //! Baaz's own Claude home: `CLAUDE_CONFIG_DIR` for every claude child.
 //!
-//! Baaz used to write into the owner's `~/.claude` (`projects/`,
-//! `sessions/`), which is exactly the store Claude for Mac scans — and a
-//! Baaz launched from a desktop agent session stamped its transcripts as
-//! the desktop's own. Children now run with
+//! Baaz-owned children run with
 //! `CLAUDE_CONFIG_DIR=<state dir>/claude-home` plus an empty
 //! `CLAUDE_SECURESTORAGE_CONFIG_DIR` (empty, not unset: only the empty form
 //! keeps the shared `Claude Code-credentials` Keychain item instead of a
@@ -14,7 +11,7 @@
 //! link per skill, and its own `plugins/` folder: hooks, permissions,
 //! skills and plugins keep applying, while `projects/` and `sessions/` stay
 //! private to Baaz. Links are created only when absent, never overwritten.
-//! `settings.json` is a copy, not a link (docs/90 1.0, rule 32): re-made
+//! `settings.json` is a copy, not a link: re-made
 //! from the owner's file at every spawn, so a CLI's own write in a Baaz
 //! session (a plugin's `enabledPlugins`, a `/model` pick) lands in Baaz's
 //! copy and never in the owner's `~/.claude`. Baaz's own keys ride
@@ -23,7 +20,7 @@
 //! as the CLI's read-only plugin seed ([`plugin_seed_env`]), so an install
 //! or a marketplace refresh in a Baaz session writes Baaz's folder only.
 //!
-//! One folder is shared on purpose (docs/85 10.1): Claude's per-project
+//! One folder is shared on purpose: Claude's per-project
 //! auto memory. Every Baaz-homed child carries `--settings
 //! {"autoMemoryDirectory": …}` naming `~/.claude/projects/<slug>/memory` —
 //! the folder the terminal's `claude` reads and writes for the same repo
@@ -32,7 +29,7 @@
 //! writes nothing inside the owner's `~/.claude`, and transcripts stay in
 //! the private home. Under redirected state (`BAAZ_STATE_DIR`, which the
 //! check build always sets) the folder is `<state>/claude-memory/<slug>/`
-//! instead, so a scratch run never touches the owner's files (rule 25).
+//! instead, so a scratch run never touches the owner's files.
 
 use std::path::{Path, PathBuf};
 use crate::ClaudeCodeAdapter;
@@ -51,7 +48,7 @@ pub const PLUGINS_DIR: &str = "plugins";
 /// shaped like `~/.claude/plugins` whose marketplaces and cached plugins it
 /// registers and loads in place, never writing there, with the seed's
 /// marketplaces set to `autoUpdate: false` in the home's own
-/// `known_marketplaces.json` (probed 1 Dec 2026, docs/90-evidence/4.1).
+/// `known_marketplaces.json`.
 pub const PLUGIN_SEED_ENV: &str = "CLAUDE_CODE_PLUGIN_SEED_DIR";
 
 /// Owner files the Baaz home holds as its own copy (docs/90 1.0): a CLI
@@ -70,7 +67,7 @@ pub fn ensure_entries(home: &Path, owner_config: &Path) -> std::io::Result<()> {
     ensure_plugins_dir(home, owner_config)
 }
 
-/// The home's `plugins/` (docs/90 4.1, rule 32): Baaz's own folder, so a
+/// The home's `plugins/`: Baaz's own folder, so a
 /// `claude plugin install`, a marketplace refresh or a plugin's data write
 /// in a Baaz session lands here and never in the owner's
 /// `~/.claude/plugins`. A whole-folder link Baaz made before is removed
@@ -114,7 +111,7 @@ pub fn ensure_plugins_dir(home: &Path, owner_config: &Path) -> std::io::Result<(
 }
 
 /// Drop the records of Baaz's own `installed_plugins.json` and
-/// `known_marketplaces.json` whose files are gone (F-165). The CLI copies the
+/// `known_marketplaces.json` whose files are gone. The CLI copies the
 /// owner's plugins and marketplaces from the seed into these two files, by
 /// path, so after the person uninstalls one in their own setup the record
 /// stayed here, listed as installed, and the next start downloaded its
@@ -213,8 +210,7 @@ pub fn plugin_seed_env(home: &Path, owner_config: &Path) -> Option<(String, Stri
     Some((PLUGIN_SEED_ENV.to_owned(), seed.to_string_lossy().into_owned()))
 }
 
-/// The skill folders whose skills the home's `skills/` links one by one
-/// (docs/85 16.2), first wins on a name two hold: the owner's own Claude
+/// The skill folders whose skills the home's `skills/` links one by one, first wins on a name two hold: the owner's own Claude
 /// skills, the shared `~/.agents/skills` every provider reads, then the
 /// owner's Codex skills, so every skill of the person's reaches Claude Code
 /// with no Share control (docs/90 4.5). Codex's `.system` built-ins hold no
@@ -223,20 +219,19 @@ pub fn skill_sources(owner_home: &Path) -> Vec<PathBuf> {
     vec![owner_config_dir(owner_home).join("skills"), owner_home.join(".agents").join("skills"), owner_home.join(".codex").join("skills")]
 }
 
-/// The home's `skills/`: a real folder of one link per skill (docs/85
-/// 16.2), so `~/.agents/skills` joins the owner's own without anything
+/// The home's `skills/`: a real folder of one link per skill, so `~/.agents/skills` joins the owner's own without anything
 /// being written into either ([`provider::child_env::ensure_skill_links`]).
 pub fn ensure_skills_dir(home: &Path, sources: &[PathBuf]) -> std::io::Result<()> {
     provider::child_env::ensure_skill_links(&home.join("skills"), sources)
 }
 
 /// The folder Baaz hands Claude Code as `--add-dir` so it sees a repo's
-/// `.agents/skills` (docs/85 16.2): claude 2.1.276 reads only
+/// `.agents/skills`: claude 2.1.276 reads only
 /// `.claude/skills` (probed live 26 Nov 2026), and lists the skills in an
 /// added folder's `.claude/skills` under their own names (a
 /// `--plugin-dir` would prefix them). The folder is
 /// `<state_dir>/claude-repo-skills/<slug>` with one link per skill in
-/// `.claude/skills/`; nothing is written into the repo (rule 21). A name
+/// `.claude/skills/`; nothing is written into the repo. A name
 /// the repo's own `.claude/skills` or any of `taken` (the home's skill
 /// folders) already holds is left to them. `None` when the repo has no
 /// `.agents/skills` skill to add.
@@ -339,7 +334,7 @@ fn worktree_main_root(dot_git_file: &Path) -> Option<PathBuf> {
 
 /// The repo's AGENTS.md text when the folder `cwd` is in has one and no
 /// CLAUDE.md (at the repo root or in `cwd`): what a CLI that does not read
-/// AGENTS.md would otherwise miss (docs/85 10.2). Reads only.
+/// AGENTS.md would otherwise miss. Reads only.
 pub fn agents_md_only(cwd: &Path) -> Option<String> {
     let root = project_root(cwd);
     let has_claude_md = [root.as_path(), cwd].iter().any(|dir| dir.join("CLAUDE.md").is_file());
@@ -352,7 +347,7 @@ pub fn agents_md_only(cwd: &Path) -> Option<String> {
 /// Name of the redirected memory root under a redirected state dir.
 pub const REDIRECTED_MEMORY_DIR: &str = "claude-memory";
 
-/// The auto-memory folder for a session in `cwd` (docs/85 10.1, rule 25):
+/// The auto-memory folder for a session in `cwd`:
 /// `<owner_config>/projects/<slug>/memory` for the owner's own run, or
 /// `<state>/claude-memory/<slug>` when `redirected_state` (the
 /// `BAAZ_STATE_DIR` override) is set — then nothing points into the owner's
@@ -483,7 +478,7 @@ impl ClaudeCodeAdapter {
         let home = self.resolved_config_dir();
         let owner_root = self.owner_config_dir();
         let _ = crate::home::ensure_entries(&home, &owner_root);
-        // docs/85 16.2: `skills/` is one link per skill, the owner's own and
+        // `skills/` is one link per skill, the owner's own and
         // the shared `~/.agents/skills`, re-made on every spawn.
         if let Some(owner_home) = owner_root.parent() {
             let _ = crate::home::ensure_skills_dir(&home, &crate::home::skill_sources(owner_home));
@@ -542,7 +537,7 @@ mod tests {
         assert_eq!(home_dir(&state), PathBuf::from("/tmp/baaz-state/claude-home"));
     }
 
-    /// docs/85 16.2 (probed 26 Nov 2026): a repo's `.agents/skills` reaches
+    /// A repo's `.agents/skills` reaches
     /// claude as links in a state-dir folder handed over with `--add-dir`;
     /// a session in a subfolder finds the repo root; a name the repo's
     /// `.claude/skills` or the home's folders hold is left to them; a skill
@@ -591,7 +586,7 @@ mod tests {
         out
     }
 
-    /// docs/85 16.2: a home made before had `skills` as one link to the
+    /// a home made before had `skills` as one link to the
     /// owner's folder; it becomes a real folder of per-skill links, the
     /// owner's skills untouched, the owner's own name winning over a
     /// shared skill of the same name.
@@ -636,7 +631,7 @@ mod tests {
         );
         // docs/90 1.0: settings.json is Baaz's own copy, not a link.
         assert!(std::fs::symlink_metadata(home.join("settings.json")).expect("copied").file_type().is_file());
-        // docs/85 16.2: skills/ is a real folder of per-skill links.
+        // skills/ is a real folder of per-skill links.
         assert!(!std::fs::symlink_metadata(home.join("skills")).expect("made").file_type().is_symlink());
         assert_eq!(
             std::fs::read_to_string(home.join("settings.json")).expect("reads through"),
@@ -681,7 +676,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// docs/90 1.0 (rule 32): the home's `settings.json` carries the whole
+    /// docs/90 1.0: the home's `settings.json` carries the whole
     /// of the owner's file — hooks, plugins, env, apiKeyHelper — as a copy;
     /// an old link is replaced; a CLI's write to it never reaches the owner;
     /// no link in the home points at a file a CLI writes.
@@ -719,7 +714,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Rule 32's link test: every link in `home` (not following one) that
+    ///  Link test: every link in `home` (not following one) that
     /// resolves to a file or folder a CLI writes in the owner's `~/.claude`
     /// — `settings.json`, the `plugins` folder itself or its two records.
     fn writable_owner_links(home: &Path, owner_config: &Path) -> Vec<PathBuf> {
@@ -766,7 +761,7 @@ mod tests {
         std::fs::write(owner_plugins.join("known_marketplaces.json"), known.to_string()).expect("known");
     }
 
-    /// docs/90 4.1 (rule 32): the home's `plugins/` is Baaz's own folder.
+    /// docs/90 4.1: the home's `plugins/` is Baaz's own folder.
     /// The old whole-folder link is replaced without touching the owner's
     /// folder; the owner's plugin reaches a Baaz session as the CLI's
     /// read-only seed; a CLI's write to Baaz's `installed_plugins.json`
@@ -821,7 +816,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// F-165: a plugin and its marketplace the person removed from their own
+    /// A plugin and its marketplace the person removed from their own
     /// setup leave Baaz's records too, before the next session starts; what
     /// still has its files, and a file that is not JSON, stay as they are.
     #[test]
@@ -970,7 +965,7 @@ mod tests {
             owner.join("projects").join(project_slug(&plain)).join("memory"),
             "a folder outside git is its own"
         );
-        // Redirected state (rule 25): inside the state dir, never ~/.claude.
+        // Redirected state: inside the state dir, never ~/.claude.
         let state = Path::new("/tmp/baaz-check-state");
         let redirected = memory_dir(&worktree, owner, Some(state));
         assert_eq!(redirected, state.join("claude-memory").join(project_slug(&main)));

@@ -1,5 +1,5 @@
 //! The window's own traffic lights, hidden while the sidebar is closed and
-//! back for the peek and the open column (owner 2026-10-13: closed shows
+//! back for the peek and the open column (closed shows
 //! nothing, not even the lights). The lights belong to the sidebar's row, so
 //! they go and come with it; nothing else in the app moves them.
 
@@ -7,7 +7,7 @@
 /// them back where the shell's row wants them: AppKit lays the standard
 /// buttons out again at their default (9, 9) whenever one's hidden state
 /// changes, which undid gpui's placement and left the lights 6 pt above the
-/// row's centre (owner 2026-10-13: "squished up"; traced with
+/// row's centre ("squished up"; traced with
 /// `BAAZ_LIGHTS_TRACE=1`). The placement therefore follows the hiding.
 #[cfg(target_os = "macos")]
 pub(crate) fn set_traffic_lights_hidden(window: &gpui::Window, hidden: bool, cx: &gpui::App) {

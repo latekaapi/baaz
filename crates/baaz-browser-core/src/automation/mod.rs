@@ -1,4 +1,4 @@
-//! The agent's control of a page (docs/27 §6, R2): tools written as linear async
+//! The agent's control of a page: tools written as linear async
 //! jobs over the engine's `PageAutomation` (aui-webview, in the app).
 //!
 //! A tool is an `async fn` that awaits DevTools calls through a [`Ctx`]. The
@@ -41,15 +41,14 @@ pub struct TabAgent {
     pub domains_on: bool,
     /// The last screenshot's hash, for `if_changed`.
     pub last_shot: Option<u64>,
-    /// Page CSS pixels per pixel of the last viewport screenshot (docs/85
-    /// 10.6): `browser_act`'s `x`, `y` are read in that picture's pixels
+    /// Page CSS pixels per pixel of the last viewport screenshot: `browser_act`'s `x`, `y` are read in that picture's pixels
     /// and scaled back by this. `None` until a viewport shot is taken (a
     /// full-page or element shot is not the viewport and leaves it).
     pub shot_scale: Option<f64>,
     /// Which document [`Self::refs`] belongs to ([`PageLog::documents`]).
     pub refs_document: u64,
     /// Where the last action landed, in the page's CSS pixels from its
-    /// top-left (docs/82 8.6): what the agent cursor the window draws over
+    /// top-left: what the agent cursor the window draws over
     /// the page points at. `None` until an action lands on a point.
     pub last_point: Option<(f64, f64)>,
     /// The width the agent last gave this page (`browser_emulate`); `None`

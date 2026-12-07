@@ -1,4 +1,4 @@
-//! The `worktree` table (docs/82 6.1): one row per worktree Baaz made for a
+//! The `worktree` table: one row per worktree Baaz made for a
 //! session, and the session row's `worktree_id` that ties the two.
 //!
 //! A row is written before its folder exists ([`reserve`]): that is what
@@ -72,7 +72,7 @@ pub fn setup_ran(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     Ok(stamp.is_none_or(|stamp| stamp.is_some()))
 }
 
-/// Record that the worktree `id` is archived: its snapshot (docs/82 6.2).
+/// Record that the worktree `id` is archived: its snapshot.
 /// Written, and committed, before its folder is removed, so a crash
 /// between the two never loses where the work went.
 pub fn mark_archived(conn: &Connection, id: &str, snapshot: &Snapshot) -> rusqlite::Result<()> {

@@ -1,8 +1,6 @@
 //! Everything the app asks a provider to do, neutrally named.
 //!
-//! The list is derived from what the app actually sends today (the `muse`
-//! transport's request surface), but no variant, field, or capability name
-//! may carry a wire spelling: adapters translate *into* this vocabulary.
+//! Adapters translate these commands into their own wire protocols.
 //!
 //! One flat enum, deliberately: a single dispatch point where an exhaustive
 //! `match` forces every provider to answer every capability explicitly —
@@ -40,7 +38,7 @@ pub enum SubmissionPart {
 impl SubmissionPart {
     /// `chunk` after `text`, for a lane that sends one text: a blank line
     /// between two parts, so a file's last line never runs into the words
-    /// typed under it (F-162).
+    /// typed under it.
     pub fn join(text: &mut String, chunk: &str) {
         if !text.is_empty() && !chunk.is_empty() {
             text.push_str("\n\n");
@@ -98,7 +96,7 @@ pub enum Command {
         /// guessing it.
         mode: Option<PermissionMode>,
         /// Variables the session's child is started with on top of its
-        /// own environment (docs/82 6.1: a worktree session's
+        /// own environment (a worktree session's
         /// `BAAZ_WORKTREE_PATH`, `BAAZ_PROJECT_ROOT`, `BAAZ_PORT`,
         /// `BAAZ_PORT_COUNT`), so the agent's own commands see them. A
         /// backend whose sessions share one child cannot take them per
@@ -132,7 +130,7 @@ pub enum Command {
         /// app has no folder for the session.
         workspace: Option<String>,
         /// Variables the resumed session's child is started with, as in
-        /// [`Command::OpenSession`] (docs/82 6.2: a worktree session keeps
+        /// [`Command::OpenSession`] (a worktree session keeps
         /// its port block across a restart). A backend whose sessions
         /// share one child ignores them (Muse).
         env: Vec<(String, String)>,
@@ -187,7 +185,7 @@ pub enum Command {
         session_id: String,
         /// The run whose context to compact.
         through_turn: Option<String>,
-        /// What the summary must keep (docs/85 12.1: the user's
+        /// What the summary must keep (the user's
         /// instructions word for word, the task just finished). Claude
         /// Code sends it after `/compact`; a provider whose compaction
         /// takes no instruction ignores it.
@@ -218,7 +216,7 @@ pub enum Command {
         mode: PermissionMode,
     },
     /// Turn the provider's own plan mode on or off: offered only where the
-    /// descriptor declares [`crate::PlanMode::Native`] (docs/82 5.5). Off
+    /// descriptor declares [`crate::PlanMode::Native`]. Off
     /// returns the session to the approval mode it was in.
     SetPlanMode {
         /// Client-minted idempotency handle.
@@ -228,7 +226,7 @@ pub enum Command {
         /// Plan mode on or off.
         on: bool,
     },
-    /// Set, pause or clear the session's native goal (docs/85 15.1): only
+    /// Set, pause or clear the session's native goal: only
     /// where the descriptor declares [`crate::ProviderTrait::GoalCommand`]
     /// (Codex `thread/goal/set` / `thread/goal/clear`).
     SetGoal {

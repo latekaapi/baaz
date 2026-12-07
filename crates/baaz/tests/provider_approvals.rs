@@ -109,7 +109,7 @@ fn claude_write_ask_faces_the_path_with_a_preview() {
             assert_eq!(*state, ApprovalState::Pending);
             assert_eq!(command, "/tmp/w4b/outside-claude.txt", "the path, not the JSON");
             assert!(reason.contains("/tmp/w4b/outside-claude.txt"), "the path: {reason}");
-            // F-187: what would be written is the card's own diff.
+            // What would be written is the card's own diff.
             assert!(format!("{changes:?}").contains("APPROVED"), "the content: {changes:?}");
             assert!(!reason.contains("toolu_"), "no wire ids: {reason}");
             assert!(!reason.contains("\"file_path\""), "no raw JSON: {reason}");
@@ -117,7 +117,7 @@ fn claude_write_ask_faces_the_path_with_a_preview() {
             assert!(!cwd.trim().is_empty(), "the run's directory, never blank");
             let ids: Vec<&str> = choices.iter().map(|choice| choice.id.as_str()).collect();
             assert_eq!(ids, ["allow", "deny"], "the full choice set the lane answers");
-            // The one vocabulary (docs/82 5.5): no session or always scope
+            // The one vocabulary: no session or always scope
             // the lane was never seen to carry.
             assert_eq!(labels(choices), ["Once", "Deny"]);
         }
@@ -212,7 +212,7 @@ fn codex_command_ask_waits_then_runs() {
             assert!(!reason.contains('{'), "no raw JSON: {reason}");
             let ids: Vec<&str> = choices.iter().map(|choice| choice.id.as_str()).collect();
             assert_eq!(ids, ["accept", "accept-for-session", "decline"]);
-            // The one vocabulary (docs/82 5.5): Deny and stop is no answer
+            // The one vocabulary: Deny and stop is no answer
             // in it, and nothing Codex keeps is reachable, so no Always here.
             assert_eq!(labels(choices), ["Once", "This session", "Deny"]);
         }
@@ -256,7 +256,7 @@ fn codex_approved_command_completes() {
     );
 }
 
-/// `codex/mcp-terminal.jsonl` (captured live 2026-09-27): the MCP
+/// `codex/mcp-terminal.jsonl` (captured): the MCP
 /// tool-call gate cards an answerable approval — the gated command from
 /// the call's arguments, the terminal tool face, exactly the two wire
 /// answers — and the refused call reads denied under its own command

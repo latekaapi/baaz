@@ -1,5 +1,4 @@
-//! Muse's listing and index facts, kept in the `session` table (docs/85
-//! 11.2): baaz.db is the one list source for every provider. Only for the
+//! Muse's listing and index facts, kept in the `session` table: baaz.db is the one list source for every provider. Only for the
 //! Muse sessions Baaz holds (docs/90 9.1): a row with a provider record or
 //! the window's facts — made or adopted in this state — carries what its
 //! `session/list` row said (`listing`, JSON, in the server's order) and
@@ -129,8 +128,7 @@ pub fn load_index(conn: &Connection) -> rusqlite::Result<HashMap<String, IndexEn
 /// The kept Muse list (`None` when none was kept) and the index facts.
 pub type ListAndIndex = (Option<ListCache<ListedRow>>, HashMap<String, IndexEntry>);
 
-/// What a boot paints the sidebar from, in one query over the session table
-/// (docs/85 11.2): the kept Muse list (`None` when none was kept) and the
+/// What a boot paints the sidebar from, in one query over the session table: the kept Muse list (`None` when none was kept) and the
 /// index facts.
 pub fn load_both(conn: &Connection) -> rusqlite::Result<ListAndIndex> {
     super::check_writer("load list and index");

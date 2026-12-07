@@ -62,7 +62,7 @@ impl gpui::Render for SessionView {
     }
 }
 
-/// docs/90 F-266: a message sent into the running turn, until the provider
+/// docs/90 a message sent into the running turn, until the provider
 /// reads it: the queued row's look, with nothing to press (it has left).
 fn sent_row(at: usize, text: &str, cx: &gpui::App) -> AnyElement {
     let p = cx.aui().colors;
@@ -106,7 +106,7 @@ impl SessionView {
         let billing_hold = self.render_billing_hold(cx);
         let queue = self.render_queue(cx);
         let caret_menu = self.render_caret_menu(window, cx);
-        // The composer floats over the transcript (owner 2026-10-15): the
+        // The composer floats over the transcript: the
         // list fills the whole centre and scrolls under the band, and this
         // stack — status, approvals, banners, queue, the caret menus'
         // anchor — floats just above the band, reporting its height so
@@ -204,7 +204,7 @@ impl SessionView {
     /// 8 above whatever stands on the composer, while the reader has scrolled
     /// up from the tail — unless the needs-you banner is up, which points the
     /// same way and says why. Seated on the composer it covered their words
-    /// (owner 2026-11-04). The caller hangs it off the top of the measured
+    ///. The caller hangs it off the top of the measured
     /// band, the signed-out banner included; the session's own stack floats
     /// right above that and reports its height.
     pub fn render_jump_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -235,8 +235,7 @@ impl SessionView {
     /// statically through `at_rest`. Composed live by the application root
     /// beside the composer band, so the overlay covers the whole pane.
     ///
-    /// Its subtitle says what this session's provider takes (docs/90 8.8,
-    /// F-025, rule 13): the library's "images become screenshots" only
+    /// Its subtitle says what this session's provider takes: the library's "images become screenshots" only
     /// where the lane takes images. A flag that stands with no drag in
     /// progress comes down here: a drag that ended while a session switch
     /// was pending never reached [`Self::end_drag_over`] (the root's
@@ -260,7 +259,7 @@ impl SessionView {
     }
 
     /// The drop overlay's line under its title: what this session's provider
-    /// takes (rule 13). The library's default promises screenshots, which a
+    /// takes. The library's default promises screenshots, which a
     /// lane that takes no images refuses on drop.
     pub(crate) fn drop_overlay_subtitle(&self, cx: &gpui::App) -> &'static str {
         if self.runtime.read(cx).offers(provider::Capability::ImageInput) {
@@ -291,7 +290,7 @@ impl SessionView {
     /// An external drag ended anywhere but on this column — it left the
     /// window, was cancelled, or dropped on the right pane or the sidebar
     /// ([`crate::app::Harness::end_file_drag`]): take the overlay down
-    /// (F-028: nothing did, so it stood until the next drop here).
+    /// (nothing did, so it stood until the next drop here).
     /// The root composes the overlay every frame; the notify brings back
     /// the empty-state hero the overlay hid (docs/90 8.8).
     pub(crate) fn end_drag_over(&mut self, cx: &mut Context<Self>) {
@@ -340,12 +339,8 @@ impl SessionView {
             return self.empty_or_loading(window, cx);
         }
         let folds = self.fold_intents(window, cx);
-        // A running terminal block refreshes its D51 mirror on a timer, not
-        // every frame, and redraws only when what it shows changed: gpui
-        // dirties every ancestor of a notified view, so a frame per look drew
-        // the whole window for as long as a dev server ran (perf audit
-        // 2026-10-16; F-382). A settled transcript requests nothing — which
-        // is what `bench-idle` asserts.
+        // A timer checks live terminal output. Request a redraw only when
+        // its visible contents change, since a notification dirties ancestors.
         if folds.terminal_live && self.terminal_tick.is_none() {
             self.watch_terminal_mirror(Rc::clone(&folds.terminal_mirror), cx);
         }
@@ -375,7 +370,7 @@ impl SessionView {
             return Self::loading_row();
         }
         // The drop overlay does not dim the sheet (docs/41 §2.9), so the
-        // hero's text ran through its own (docs/90 8.8, F-025): the hero
+        // hero's text ran through its own: the hero
         // stands down while a drag is over the column.
         if self.dragging {
             return div().size_full().into_any_element();
@@ -425,7 +420,7 @@ impl SessionView {
             // any) holding its copy check.
             now_ms: self.list.frame_now_ms(),
             copied: Rc::new(self.copied_turn.iter().cloned().collect()),
-            // Rule 13: only where the fork cuts at the turn (Claude Code, Codex, Muse).
+            // Only where the fork cuts at the turn (Claude Code, Codex, Muse).
             branchable: self.runtime.read(cx).offers(provider::Capability::ForkSession)
                 && self.runtime.read(cx).provider_kind().has(provider::ProviderTrait::ForkAtTurn)
                 && crate::providers::fork_works(self.runtime.read(cx).provider_kind()),
@@ -637,7 +632,7 @@ impl SessionView {
                 Some(Rc::new(move |turn: String, words: String, window: &mut Window, cx: &mut gpui::App| scroll(&(turn, words), window, cx)))
             },
             tool_starts: Rc::clone(&self.list.tool_first_seen),
-            // docs/82 6.4: "Undo turn" on the fold rows of the turns Undo
+            // "Undo turn" on the fold rows of the turns Undo
             // can act on now, and the note under an undone turn.
             undo_turn: self.rt(cx).undo_offered().map(|offered| {
                 let ask = cx.listener(|this: &mut Self, turn_id: &String, _, cx| {
@@ -754,8 +749,7 @@ impl SessionView {
 
     /// The virtualised list itself, built from the cache and nothing else.
     pub(super) fn transcript_list(&mut self, folds: Folds, quote_bar: Option<gpui::AnyElement>, cx: &mut Context<Self>) -> AnyElement {
-        // The turn's progress, inline under the last message (owner
-        // 2026-10-14, after Claude Desktop): it scrolls with the transcript
+        // The turn's progress, inline under the last message (after Claude Desktop): it scrolls with the transcript
         // instead of standing pinned over the composer.
         let progress = self.inline_progress(cx);
         // Whether the list stood at its end as this frame began (see
@@ -826,7 +820,7 @@ impl SessionView {
             })
             // The wheel is taken over the whole column, margins included —
             // on the 760 px measure alone, a wheel beside the text scrolled
-            // nothing (owner 2026-10-15). Positioned, so the capture's
+            // nothing. Positioned, so the capture's
             // absolute canvas spans this box.
             .relative()
             .child(wheel_capture(cx))
@@ -840,7 +834,7 @@ impl SessionView {
                     // The measure plus the quiet rows' bleed on each side:
                     // the list clips its rows to this box, and on the bare
                     // measure it cut the rows' rounded hover ends off square
-                    // (owner 2026-10-15). Every row pads back in by the bleed,
+                    //. Every row pads back in by the bleed,
                     // so text sits on the measure exactly as before.
                     .max_w(px(TRANSCRIPT_MEASURE + 2.0 * aui::transcript::QUIET_ROW_BLEED))
                     .mx_auto()
@@ -942,7 +936,7 @@ impl SessionView {
                             };
                             let settled = !is_live || crate::runtime::captures() || idle;
                             let item = item.child(transcript::turn_row(turn, row, settled, &folds, window, cx));
-                            // docs/82 6.4: an undone turn ends in its note.
+                            // an undone turn ends in its note.
                             match folds.undone.get(turn.id()).filter(|_| last_of_turn) {
                                 Some(note) => item.child(transcript::undone_note(note, cx)).into_any_element(),
                                 None => item.into_any_element(),
@@ -1027,7 +1021,7 @@ impl SessionView {
     pub(super) fn toggle_fold(&mut self, key: String, cx: &mut Context<Self>) {
         self.toggled_gen += 1;
         // A fold opened at the end keeps its head in view: the growth is
-        // the person's, not the turn's (F-320).
+        // the person's, not the turn's.
         self.hold_the_end();
         let toggled = Rc::make_mut(&mut self.toggled);
         if !toggled.remove(&key) {
@@ -1155,7 +1149,7 @@ impl SessionView {
                 self.set_draft(text, window, cx);
                 self.focus_composer(window, cx);
             }
-            // docs/85 16.3: a new session through this message's answer.
+            // a new session through this message's answer.
             aui::transcript::UserTurnAction::Branch => {
                 self.runtime.update(cx, |rt, cx| rt.branch_from(&turn_id, cx));
             }
@@ -1388,7 +1382,7 @@ impl SessionView {
         // is: the cards are handed an element and never a character.
         // Each sits in the library's field frame: the composer's quiet edge
         // that brightens with focus, never the kit's accent ring and halo
-        // (owner 2026-10-31: the heavy blue box was off the design system).
+        // (the heavy blue box was off the design system).
         let feedback_slot = self.feedback_open.is_some().then(|| {
             aui::data::field_frame("approval-feedback-field", &self.feedback, window, cx)
                 .w_full()
@@ -1491,11 +1485,11 @@ impl SessionView {
             status_row("status", "Loading history\u{2026}").lead(StatusLead::Spinner).shimmer(true)
         } else if self.runtime.read(cx).start_pending() {
             // docs/90 7.8: the first message shows at Enter; this says it
-            // waits on the session's start (rule 14: no provider name).
+            // waits on the session's start (no provider name).
             status_row("status", "Starting\u{2026}").lead(StatusLead::Spinner).shimmer(true)
         } else if self.runtime.read(cx).saving_memories() {
             // The reply is done and the provider is saving memories before
-            // it closes the turn (owner 2026-10-30): one quiet line by the
+            // it closes the turn: one quiet line by the
             // composer — no spinner, no timer — gone at `turn/completed`.
             status_row("status", format!("{} is saving memories\u{2026}", self.runtime.read(cx).provider_kind().label()))
         } else {
@@ -1532,7 +1526,7 @@ impl SessionView {
         let queued = self.runtime.read(cx).store.side().queued.len() + self.runtime.read(cx).held.len();
         let note = (queued > 0).then(|| format!("{queued} queued"));
         if let Some(silent_ms) = self.waiting_on_provider(cx) {
-            // The registry's label, as the row's own name (rule 14).
+            // The registry's label, as the row's own name.
             let phase = format!("Waiting on {}", self.runtime.read(cx).provider_kind().label());
             let runtime = self.runtime.downgrade();
             let stop: StopHandler = Rc::new(move |cx| {
@@ -1553,7 +1547,7 @@ impl SessionView {
         }
     }
 
-    /// docs/90 11.9 (F-147): how long the provider has said nothing while the
+    /// docs/90 11.9: how long the provider has said nothing while the
     /// next word is its own — one of its calls has neither a result nor a
     /// question for the person (a long command, an approval the CLI parked
     /// on itself), or nothing runs at all — once that
@@ -1585,7 +1579,7 @@ impl SessionView {
             })
             .collect();
         // With nothing running at all the provider owes the next words:
-        // its service can stall for minutes (F-374).
+        // its service can stall for minutes.
         let waits = running.is_empty() || running.contains(&false);
         (waits && !asks).then_some(silent_ms as u64)
     }
@@ -1704,7 +1698,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         if let Some(crate::session::BannerAction::SharedFolder { worktree }) = action {
             return Some(self.render_shared_folder(&message, *worktree, cx));
         }
-        // docs/85 12.5: the one-line AGENTS.md suggestion — a question, not
+        // the one-line AGENTS.md suggestion — a question, not
         // an error: the quiet banner, its yes and its "Not now".
         if matches!(action, Some(crate::session::BannerAction::AddToAgentsMd { .. })) {
             let press = cx.listener(|this: &mut Self, _: &(), _, cx| this.runtime.update(cx, |rt, cx| rt.run_banner_action(cx)));
@@ -1765,8 +1759,8 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         Some(div().w_full().px(px(TRANSCRIPT_PAD_X)).pb(px(scale::SP_3)).child(centred(row)).into_any_element())
     }
 
-    /// The shared-folder warning (docs/82 6.2): a fact, not an error — the
-    /// quiet banner (docs/83 §5: `surface-2`, radius 10, no border, 36 px,
+    /// The shared-folder warning: a fact, not an error — the
+    /// quiet banner (`surface-2`, radius 10, no border, 36 px,
     /// `t-body`) with its text actions at the right: "Run in a worktree"
     /// when the session is an unsent draft that can move, and Dismiss.
     /// Each library button names itself (role Button, its label).
@@ -1789,7 +1783,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// The lost banner grown into the typed failure (docs/71 §2–§3): the
     /// lane's child died twice in a row, so it stops coming back on its
     /// own. Same frame and place as the quiet banner, under the transcript
-    /// and over the composer — both stay (owner 2026-10-30) — now with
+    /// and over the composer, with
     /// the kind's sentence, the failure's words when they add anything,
     /// the child's last stderr lines in a mono well (at most twelve), and
     /// Retry · the kind's action · Providers…, each with a role and label.
@@ -1865,7 +1859,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     }
 
     /// The billing hold, directly over the composer because it is about
-    /// the thing the composer is for (docs/85 11.6): one question, the same
+    /// the thing the composer is for: one question, the same
     /// on every provider — "Send anyway" answers it, "Check again" re-reads
     /// the mode.
     pub(super) fn render_billing_hold(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2002,7 +1996,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // The rows' cap: the room above the composer, under the centre
         // header, less the panel's padding and footer — so the whole
         // panel, footer and bottom corners included, always fits. The
-        // panel is never clipped from outside (owner 2026-10-14: an outer
+        // panel is never clipped from outside (an outer
         // 560 px clip around a 560 px row column cut the footer and the
         // bottom corners off a long `/` menu).
         let room = f32::from(window.viewport_size().height) - CARET_MENU_CHROME;
@@ -2107,12 +2101,11 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     }
 
     /// The `/` menu's two sections, filtered by what has been typed.
-    /// The skills the `/` menu lists: the session provider's own (docs/82
-    /// 5.5) — the managed catalog for a provider whose skills the Skills
+    /// The skills the `/` menu lists: the session provider's own — the managed catalog for a provider whose skills the Skills
     /// page manages (Muse), else what the provider itself listed (Claude
     /// Code's `init`), else none. Never another provider's list.
     ///
-    /// docs/85 16.2: plus the shared skill folders — the ones this
+    /// plus the shared skill folders — the ones this
     /// provider loads, described and minus the switched-off; on a provider
     /// that loads no folder, the same skills to paste.
     pub(super) fn menu_skills(&self, cx: &gpui::App) -> Vec<skills::Skill> {
@@ -2269,8 +2262,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         let plus_item = plus_menu(
             "plus",
             vec![
-                // Photos only where the provider takes images (docs/82
-                // 5.5): a Codex session attaches files.
+                // Photos only where the provider takes images: a Codex session attaches files.
                 PlusMenuItem::new(
                     "attach",
                     IconName::Paperclip,
@@ -2368,8 +2360,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         } else {
             element = element.effort(crate::overlays::effort_label(rt.picks.effort));
         }
-        // The meter only where the provider reported real context (docs/82
-        // 5.5): absent, never a running token sum.
+        // The meter only where the provider reported real context: absent, never a running token sum.
         if let Some(meter) = self.runtime.read(cx).context() {
             element = element.context(meter);
         }
@@ -2394,7 +2385,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// The model picker's rows: the catalog, each model with its context
     /// limit and its `default` / `active` badges; with no catalog and a
     /// reason, the one reason row (never an empty menu). Effort is the
-    /// composer's own chip: a row opens no submenu (owner 2026-11-27).
+    /// composer's own chip: a row opens no submenu.
     pub(crate) fn model_menu_rows(&self, cx: &gpui::App) -> Vec<PickerRow> {
         let mut rows: Vec<PickerRow> = self
             .rt(cx).picks.models
@@ -2434,7 +2425,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         rows
     }
 
-    /// The new-session row (docs/83 §5) for the composer: the folder
+    /// The new-session row for the composer: the folder
     /// control and, where it works, the worktree toggle — on an unsent
     /// draft only; both wait while the draft moves.
     fn composer_new_row(&self, cx: &gpui::App) -> Option<aui::composer::ComposerNewRow> {
@@ -2579,8 +2570,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 vec![(ComposerChipAnchor::Effort, menu.into_any_element())]
             }
             MenuKind::Mode => {
-                // The session provider's own modes, in its words (docs/82
-                // 5.5): the registry's declaration, never a fixed list.
+                // The session provider's own modes, in its words: the registry's declaration, never a fixed list.
                 let agent_modes = self.runtime.read(cx).agent_modes();
                 let rows: Vec<PickerRow> = if let Some(modes) = agent_modes {
                     modes.available.into_iter().map(|mode| PickerRow::new(mode.id, mode.name, "")).collect()
@@ -2872,7 +2862,7 @@ mod tests {
     use super::*;
 
     /// The pill clears whatever stands on the composer. Seated on the
-    /// composer alone it covered the plan banner's words (owner 2026-11-04);
+    /// composer alone it covered the plan banner's words;
     /// with nothing there it stays where docs/41 §2.9 has it.
     #[test]
     fn the_jump_pill_clears_the_stack_over_the_composer() {
@@ -2940,7 +2930,7 @@ mod tests {
         });
     }
 
-    /// docs/82 5.7: an ACP recording (`fixtures/acp/permission.jsonl`) folds
+    /// an ACP recording (`fixtures/acp/permission.jsonl`) folds
     /// through the registry — its provider's own `replay`, no adapter named
     /// here — into the blocks the transcript draws, on a session of that
     /// provider, and the view draws them.
@@ -3326,7 +3316,7 @@ mod tests {
         });
     }
 
-    /// docs/82 7.1: lines from the right pane land as a code quote that
+    /// lines from the right pane land as a code quote that
     /// keeps its location, the chip's caption names the file and lines,
     /// and the same lines from another file are a second quote.
     #[gpui::test]
@@ -3361,7 +3351,7 @@ mod tests {
         });
     }
 
-    /// docs/82 7.3: the quotes become the composer's drafts and the model's prompt the
+    /// the quotes become the composer's drafts and the model's prompt the
     /// way 7.1's do: the line comment with its location above the fence.
     #[gpui::test]
     fn sent_quotes_land_as_drafts_with_their_location(cx: &mut gpui::TestAppContext) {
@@ -3927,7 +3917,7 @@ mod tests {
             Some(reason.to_owned()),
             "the failed pack turn reports the turn's reason"
         );
-        // The muse lane folds the short display form, not the full pack:
+        // Muse folds the short display form, not the full pack:
         // the same failure still reports.
         let view_display = handoff_destination(vc, "dest-fd", "muse");
         vc.update(|_, cx| {

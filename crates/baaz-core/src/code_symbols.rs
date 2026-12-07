@@ -1,4 +1,4 @@
-//! Symbol definitions for `code_find` (docs/85 12.6): Rust, TypeScript and
+//! Symbol definitions for `code_find`: Rust, TypeScript and
 //! JavaScript, and Python through tree-sitter (the grammars gpui-kit
 //! already builds); Go through a small scanner of its declarations
 //! (`func`, `type`), since its grammar is not in the build. Every other

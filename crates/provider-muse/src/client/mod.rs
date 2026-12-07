@@ -1,4 +1,4 @@
-//! `provider_muse::client` — the transport for Meta's Muse Code agent (once the `provider_muse::client` crate, docs/85 10.9).
+//! `provider_muse::client` — the transport for Meta's Muse Code agent (once the `provider_muse::client` crate).
 //!
 //! One `muse serve` child, spoken to over **JSON-RPC 2.0 as newline-delimited
 //! JSON on stdio**. This module frames, routes and surfaces; it holds no policy
@@ -50,7 +50,7 @@
 #![deny(rustdoc::broken_intra_doc_links)]
 
 // The client itself, kept under its old file name when the crate became this
-// module (docs/85 10.9).
+// module.
 #[allow(clippy::module_inception)]
 mod client;
 mod error;

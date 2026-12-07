@@ -1,9 +1,9 @@
 //! A child's output, one line at a time, whatever the bytes are.
 //!
-//! `BufRead::lines()` ends the stream at the first invalid UTF-8 byte and
+//! `BufRead::lines` ends the stream at the first invalid UTF-8 byte and
 //! buffers a line of any length. On a pump that read as "the child exited"
 //! while it was still running; on a stderr drain it dropped the read end and
-//! the child met `EPIPE` (docs/81 B PM-6). [`LineReader`] reads with
+//! the child met `EPIPE`. [`LineReader`] reads with
 //! `read_until` semantics instead: bytes become text lossily (U+FFFD for what
 //! is not UTF-8), and a line longer than [`LINE_CAP`] is dropped — never
 //! buffered past the cap — and reported as such, so the reader keeps going

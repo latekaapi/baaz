@@ -7,7 +7,7 @@
 # Default bundle: a copy of target/check/Baaz.app (`scripts/baaz-check.sh
 # build`). The bundle must carry the probe — every scenario is a
 # `--no-connect --screenshot` capture — so the owner's target/bundle, built
-# without it (docs/82 4.10), is never a candidate. It is copied and renamed to
+# without it, is never a candidate. It is copied and renamed to
 # the bundle ID sh.baaz.leaktest, so this only ever touches that ID's clone
 # directory, and only ever kills pids it started.
 # Exit 0 pass · 1 a scenario failed · 0 with SKIP where there is no CEF to test.

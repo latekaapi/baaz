@@ -4,10 +4,8 @@
 //! [`Waiter`] until the answer lands, the deadline passes, or the child's
 //! stream ends and [`RequestMap::close`] fails everything still open.
 //!
-//! "Closed" lives under the same lock as the waiters, so a request inserted
-//! after the stream ended fails at once instead of sitting out its deadline
-//! on a dead child: Muse used to check a flag, insert, and miss the reader
-//! draining the map in between (docs/81 B PM-9).
+//! Closed state lives under the same lock as the waiters. Inserting a
+//! request after the stream closes fails immediately.
 
 use std::collections::HashMap;
 use std::hash::Hash;

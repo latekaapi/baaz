@@ -129,7 +129,7 @@ fn browse_centre_hides_the_library_nav_row() {
 
 /// The new-tab field carries the placeholder; its list drops in flow under
 /// the centred field, and away from the new tab the Field is the one
-/// library panel, centred (docs/83 §7) — in the overlay window or, with
+/// library panel, centred — in the overlay window or, with
 /// the sidebar hidden, in the main window.
 #[test]
 fn newtab_placeholder_and_dropdown_anchors() {
@@ -179,8 +179,8 @@ fn suggestions_pickup_and_row_presses() {
     assert!(leave.contains("focus_root"), "leaving falls back to the root, never a dead handle");
 }
 
-/// One Ask (docs/82 8.2): the Field's Ask opens the agent card (the one
-/// chat, owner 2026-11-28) and asks there — never a session, never a draft, never `active`, never a
+/// One Ask: the Field's Ask opens the agent card (the one
+/// chat) and asks there — never a session, never a draft, never `active`, never a
 /// navigation. ⌘↵ rides the input's own binding, so the commit never also
 /// fires. What a page sends a session it is not showing (a parcel) is keyed
 /// by that session's id: `new_session_in` drops an untargeted one on every

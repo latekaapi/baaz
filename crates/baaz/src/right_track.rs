@@ -1,8 +1,8 @@
-//! "Track changes" on a plain folder (docs/90 8.7, F-051, concept 6): the
+//! "Track changes" on a plain folder: the
 //! Changes screen's "Not a git repository" state offers a local git
 //! repository with a first commit, behind a sheet that shows what will be
 //! committed first. Why a button and not automatic: Baaz never writes into a
-//! folder unasked (docs/85 rule 21). The plan and the repository are
+//! folder unasked. The plan and the repository are
 //! [`baaz_core::track`]'s; this is the pane's half.
 //!
 //! State lives on the Changes screen's own [`crate::right_changes::ChangesUi`]
@@ -113,16 +113,16 @@ impl RightPane {
     }
 }
 
-/// The "Not a git repository" state with its offer (rule 13: git runs the
+/// The "Not a git repository" state with its offer (git runs the
 /// same for every provider, so the control works on all of them).
 pub(crate) fn not_git_state(root: &Path, cx: &mut Context<RightPane>) -> AnyElement {
-    // A folder that went away is not one to track (F-368).
+    // A folder that went away is not one to track.
     if !root.exists() {
         return state_block("right-changes-gone", IconName::Folder, "This folder is gone")
             .line("It was moved or deleted. Locate… above the composer points the session at where it is now.")
             .into_any_element();
     }
-    // Nothing here works without git, and a bare Mac has none (F-378).
+    // Nothing here works without git, and a bare Mac has none.
     if provider::env_path::git_missing() {
         return state_block("right-changes-nogit", IconName::Git, "Git isn't installed")
             .line("Changes, Undo and branches need it. It comes with Apple's command line tools, which macOS downloads and installs.")

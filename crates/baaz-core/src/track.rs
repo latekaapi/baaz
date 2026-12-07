@@ -1,7 +1,7 @@
-//! "Track changes" for a plain folder (docs/90 8.7, F-051, concept 6): a
+//! "Track changes" for a plain folder: a
 //! local git repository with a first commit of the folder's files, so
 //! Changes and checkpoints work there. Nothing is pushed and nothing happens
-//! unasked (docs/85 rule 21): [`plan`] reads the folder and writes nothing;
+//! unasked: [`plan`] reads the folder and writes nothing;
 //! [`apply`] runs only from the person's own confirm on the sheet that shows
 //! the plan.
 //!

@@ -1,16 +1,16 @@
-//! Run and preview (docs/82 7.4): the project's declared `run` started in a
+//! Run and preview: the project's declared `run` started in a
 //! terminal tab of the session's own, on the session's ports, and its
 //! `preview_url` opened in the session's Page once the port answers.
 //!
 //! * **Where Run lives.** The centre header's ⋯ menu, beside the session's
 //!   other one-off acts (Fork, Undo last turn, Move back): `Run` while
 //!   nothing runs; `Show run` and `Stop run` while it does. Only when the
-//!   session's folder declares `run` in `.baaz/project.toml` (rule 13: a
+//!   session's folder declares `run` in `.baaz/project.toml` (a
 //!   control is shown only if it works). Its running copy is a task in the
 //!   right pane's Tasks (6.5), which already draws state, port, duration
 //!   and Stop — so Run adds one menu row, not a toolbar.
 //! * **Shown first.** The file is the project's, so anyone who can write
-//!   there — an agent too — decides what Run types (docs/90 11.8, F-120).
+//!   there — an agent too — decides what Run types.
 //!   A command the person has not run here yet is shown in a confirm before
 //!   it runs; the one they ran last is remembered per project root
 //!   (`<state>/run-commands.json`), so an unchanged one is asked about once.
@@ -186,7 +186,7 @@ fn project_config(folder: &Path, project_root: &Path) -> ProjectConfig {
 #[derive(Clone, Copy)]
 pub(crate) enum Declared {
     Run,
-    /// A new worktree's `setup` (F-163).
+    /// A new worktree's `setup`.
     Setup,
     /// The `check` (or `test`) Baaz runs on finished work (docs/90 12.9).
     Check,

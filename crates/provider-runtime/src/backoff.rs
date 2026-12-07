@@ -1,9 +1,7 @@
 //! Respawn backoff: how long to wait before starting a crashed child
 //! again, and when to stop trying.
 //!
-//! Muse's one shared child used to be respawned the moment it exited, with
-//! no limit: a child that died on start crash-looped as fast as it could
-//! spawn (docs/81 B PM-7). [`RespawnBackoff`] counts the crashes inside a
+//! [`RespawnBackoff`] counts crashes inside a
 //! sliding window: the first respawns at once, each next one waits twice as
 //! long (up to a cap), and once `limit` crashes fall inside the window it
 //! says [`Respawn::GiveUp`] — the wire is reported down and a person's

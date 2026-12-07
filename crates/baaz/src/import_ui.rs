@@ -210,7 +210,7 @@ pub(crate) fn card_line(
     imported: (usize, Option<i64>),
 ) -> Option<CardLine> {
     let tally = *tally;
-    // The provider's own card: its name from its descriptor (rule 14).
+    // The provider's own card: its name from its descriptor.
     let label = ProviderId::parse_known(provider).map_or(provider, |id| id.label());
     let (count, when) = imported;
     if count > 0 {
@@ -990,7 +990,7 @@ impl ImportSheetView {
         );
         let (listed, rest) = (&choose.listed, &choose.rest);
         // The folder list is an object on the sheet: one fill step up, no
-        // edge (docs/83 §1 rule 3); its rows split by 1 px `line`.
+        // edge; its rows split by 1 px `line`.
         let mut list = Shape::Container
             .rounded(v_flex())
             .id("import-folders")
@@ -1522,7 +1522,7 @@ mod tests {
         };
         assert_eq!(result_line(&run), "2 sessions imported into 1 project.");
         // A folder that is no project lands its sessions in the sidebar's
-        // Unfiled group: the sentence names where they are (QA 2026-10-30).
+        // Unfiled group: the sentence names where they are.
         run.other_folders.insert("/x".into());
         assert_eq!(result_line(&run), "2 sessions imported into 1 project and Unfiled.");
         run.other_folders.insert("/y".into());

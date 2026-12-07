@@ -76,7 +76,7 @@ pub fn ensure_linked_dir(dir: &PathBuf, owner_root: &std::path::Path, names: &[&
     Ok(())
 }
 
-/// A provider home's `skills/` (docs/85 16.2, docs/90 4.2): a real folder
+/// A provider home's `skills/`: a real folder
 /// of one link per skill found in `sources` (a folder holding `SKILL.md`),
 /// first source wins on a name both hold, so a skill install by the CLI
 /// lands in Baaz's folder and never in a source. A whole-folder link Baaz
@@ -132,13 +132,10 @@ pub fn sync_skill_links(dir: &std::path::Path, wanted: &[(String, PathBuf)]) -> 
     Ok(())
 }
 
-/// Make `dir/name` Baaz's own copy of the owner's `owner_root/name` (docs/90
-/// 1.0, rule 32): the text `merge(owner_text, previous_copy)` returns,
+/// Make `dir/name` Baaz's own copy of the owner's `owner_root/name`: the text `merge(owner_text, previous_copy)` returns,
 /// written atomically, owner-only (0600: a settings file may name an
-/// `apiKeyHelper`, a config an MCP server's env). A link there — the way the
-/// homes used to carry these files — is removed first (the link only, never
-/// what it points at), so a CLI's own write lands in the copy and never in
-/// the owner's file. Re-made on every call, so an edit the owner makes
+/// `apiKeyHelper`, a config an MCP server's env). A symlink at the destination is
+/// unlinked before writing, so the CLI's writes stay in Baaz's copy. Re-made on every call, so an edit the owner makes
 /// reaches the next spawn; unchanged text is not rewritten. No owner file:
 /// a link is removed and a real copy is left as it is. A file that is not
 /// UTF-8 is copied byte for byte.

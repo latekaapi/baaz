@@ -160,17 +160,16 @@ pub struct SessionEntry {
     /// `session/branchChanged`; this is the index's last derived value.
     pub branch: Option<String>,
     /// How many commands this session's agent started in Baaz's terminal
-    /// still run (docs/82 6.5). Stamped by the window from the terminal
+    /// still run. Stamped by the window from the terminal
     /// host's task book on every list build — never stored, never on the
     /// wire — and read by the app's `SessionEntry::summary` for the row's
     /// "N running".
     pub tasks_running: u32,
-    /// How many web pages (tabs of its own) this session owns (docs/82
-    /// 8.4). Stamped by the window from the browser's tab ownership on
+    /// How many web pages (tabs of its own) this session owns. Stamped by the window from the browser's tab ownership on
     /// every list build — never stored, never on the wire — and read by the
     /// app's `SessionEntry::summary` for the row's "N pages".
     pub pages: u32,
-    /// The pull request of this row's branch (docs/82 7.3), when the
+    /// The pull request of this row's branch, when the
     /// Changes pane has read one for the row's folder and branch. Stamped
     /// by the window from the session list's PR book on every list build
     /// — never stored, never on the wire — and read by the app's
@@ -352,7 +351,7 @@ pub fn held_here(recorded: bool, meta: Option<&SessionMeta>) -> bool {
 
 /// The folders the shown sessions ran in that no project holds, newest
 /// first, with how many shown sessions ran there: what the Add-project
-/// palette suggests (docs/90 9.1, F-050). Only rows the sidebar shows count,
+/// palette suggests. Only rows the sidebar shows count,
 /// so a folder seen only in another client's (or a wiped install's)
 /// sessions is never offered.
 pub fn shown_workspaces(rows: &[SessionEntry]) -> Vec<(String, usize)> {

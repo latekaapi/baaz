@@ -3,7 +3,7 @@
 //! typed commands into the setup sheet's own terminal.) Pick the tab
 //! by D43's rule, bracketed-paste the command, send Enter unless asked not
 //! to, and focus the grid — the rerun comes from a grid that already shows,
-//! in whichever place the terminal sits (docs/82 8.1). Entirely local: no turn, no
+//! in whichever place the terminal sits. Entirely local: no turn, no
 //! wire, so it works under `--replay` too.
 
 use std::path::Path;

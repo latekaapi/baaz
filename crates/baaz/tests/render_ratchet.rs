@@ -1,4 +1,4 @@
-//! Render composes (task 4.9, audit A F19): the ratchet.
+//! Render composes (task 4.9, F19): the ratchet.
 //!
 //! `Harness::render` used to run a per-frame hook first: it opened, moved
 //! and closed the overlay windows, set the window title, settled a resize

@@ -1,4 +1,4 @@
-//! Orchestration's task record (docs/85 14.1, D-Q6 idea 1): one row per
+//! Orchestration's task record (idea 1): one row per
 //! piece of work a lead session hands to a worker, durable in baaz.db
 //! ([`crate::db::tasks`]), reconciled when the app opens.
 //!
@@ -15,13 +15,13 @@
 //!   its generation, a wake is one message per settle).
 //! * **Generation fencing** (Orca): every attempt at a task has a number.
 //!   A retry raises it; a worker's `report` names the generation its session
-//!   was started for (from the bridge's session, rule 20), and a report from
+//!   was started for (from the bridge's session), and a report from
 //!   an older attempt is refused, so a stale worker never completes a
 //!   retried task.
 
 use serde::{Deserialize, Serialize};
 
-/// What a task's worker may do (docs/85 14.3): a writer gets its own
+/// What a task's worker may do: a writer gets its own
 /// worktree; a reviewer reads the writer's worktree and changes nothing; a
 /// helper works in the lead's folder, read-only too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,14 +142,14 @@ impl Status {
             (Passed, Landed) => true,
             (Failed | NeedsYou | Stopped, Queued) => true,
             (NeedsYou, Running) => true,
-            // A fix asked for after it settled (docs/85 14.9).
+            // A fix asked for after it settled.
             (Passed | Failed, Running) => true,
             _ => false,
         }
     }
 }
 
-/// How a criterion is proven (docs/85 14.4): a command check, the
+/// How a criterion is proven: a command check, the
 /// reviewer's verdict, or the person. Anything else is "not proven".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -167,7 +167,7 @@ pub struct Criterion {
     pub proof: Proof,
 }
 
-/// A task's ceiling (docs/85 14.2): tokens and minutes, then pause and ask.
+/// A task's ceiling: tokens and minutes, then pause and ask.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Budget {
     pub tokens: u64,
@@ -193,7 +193,7 @@ impl Default for Budget {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: String,
-    /// The lead: its session id and provider (the bridge's, rule 20).
+    /// The lead: its session id and provider (the bridge's).
     pub lead_session: String,
     pub lead_provider: String,
     /// The worker, once started (or the watched session, 14.2).
@@ -238,7 +238,7 @@ pub struct Task {
     /// Automatic fix-up turns spent on a failing check (one, 14.5).
     #[serde(default)]
     pub fixups: u8,
-    /// The stall rules' step (docs/85 14.7): 1 nudged, 2 interrupted and
+    /// The stall rules' step: 1 nudged, 2 interrupted and
     /// resent; and when that step was taken (ms).
     #[serde(default)]
     pub stall: Option<(u8, i64)>,
@@ -247,7 +247,7 @@ pub struct Task {
     /// task ([`idle_step`]); a fix-up, an answer or a retry clears it.
     #[serde(default)]
     pub prodded: Option<i64>,
-    /// docs/90 5.7 (F-070): the reasoning effort the lead asked for
+    /// docs/90 5.7: the reasoning effort the lead asked for
     /// (`"xhigh"`), applied to the worker before its first send. `None` is
     /// the provider's default.
     #[serde(default)]
@@ -343,7 +343,7 @@ pub fn permission_rank(mode: aui_protocol::PermissionMode) -> u8 {
 }
 
 /// The worker's mode: never more permitted than its parent's, and
-/// Read-only for a reviewer or a helper (docs/85 14.2, 14.3).
+/// Read-only for a reviewer or a helper.
 pub fn child_mode(parent: aui_protocol::PermissionMode, role: Role) -> aui_protocol::PermissionMode {
     let cap = if role.writes() { aui_protocol::PermissionMode::AllowAll } else { aui_protocol::PermissionMode::DenyUnmatched };
     if permission_rank(cap) < permission_rank(parent) { cap } else { parent }
@@ -358,7 +358,7 @@ pub fn over_budget(task: &Task, now: i64) -> Option<String> {
     (minutes >= i64::from(task.budget.minutes)).then(|| format!("ran {minutes} minutes of its {}", task.budget.minutes))
 }
 
-/// Where a task's worker works (docs/85 14.3).
+/// Where a task's worker works.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
     /// A writer's own new worktree, to be made.
@@ -383,7 +383,7 @@ pub fn place_for(task: &Task, all: &[Task], root: &str) -> Place {
 }
 
 /// What the worker is told: the task, its inputs, its criteria and how to
-/// finish (rule 20: it never says who it is; Baaz knows). The criteria are
+/// finish (it never says who it is; Baaz knows). The criteria are
 /// the worker's to meet, not to change; its lead may revise them
 /// ([`Task::amend`], docs/90 5.3), and its messages say they are the lead's.
 pub fn worker_prompt(task: &Task) -> String {
@@ -481,7 +481,7 @@ pub struct Claim {
     pub evidence: String,
 }
 
-/// A worker's claims, checked against the frozen criteria (docs/85 14.4):
+/// A worker's claims, checked against the frozen criteria:
 /// a claim may name a criterion by its text or its number; one that names
 /// no frozen criterion is an amendment, refused.
 pub fn match_claims(criteria: &[Criterion], claims: &[Claim]) -> Result<Vec<Option<Claim>>, Refusal> {
@@ -547,7 +547,7 @@ pub fn apply_review(reviewer: &Task, reviewed: &mut [Task]) -> Vec<String> {
     changed
 }
 
-/// Quiet before the first nudge (docs/85 14.7, Synara's rule).
+/// Quiet before the first nudge (Synara's rule).
 pub const STALL_NUDGE_MS: i64 = 10 * 60_000;
 /// Quiet after a nudge before the interrupt and resend, and after that
 /// before "needs you".
@@ -631,13 +631,13 @@ pub struct OutboxItem {
     pub effect: Effect,
 }
 
-/// What reopening the app must do (docs/85 14.1).
+/// What reopening the app must do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reconcile {
     /// Carry out an outbox item that never finished.
     Replay(OutboxItem),
     /// A running task whose worker session is not live: resume it from the
-    /// provider's own files (rule 18) with "Continue from where you
+    /// provider's own files with "Continue from where you
     /// stopped", same generation.
     Resume { task_id: String },
     /// A waiting task whose `after` tasks all passed meanwhile.
@@ -662,7 +662,7 @@ pub fn reconcile(tasks: &[Task], pending: &[OutboxItem], live: &dyn Fn(&str) -> 
     out
 }
 
-/// A refusal's typed code (docs/85 14.2): the tools answer with it so a
+/// A refusal's typed code: the tools answer with it so a
 /// lead can act on the kind, not parse words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -803,7 +803,7 @@ mod tests {
         );
     }
 
-    /// docs/85 14.2's limits: depth 2, four writers, a child never more
+    /// 's limits: depth 2, four writers, a child never more
     /// permitted than its parent, the ceiling.
     #[test]
     fn the_limits_hold() {
@@ -829,7 +829,7 @@ mod tests {
         assert!(over_budget(&t, 0).unwrap().contains("tokens"));
     }
 
-    /// docs/85 14.3: roles decide where a worker works.
+    /// roles decide where a worker works.
     #[test]
     fn writers_get_a_worktree_and_reviewers_read_the_writers() {
         let mut writer = sample("w", Status::Passed);
@@ -856,7 +856,7 @@ mod tests {
         assert!(worker_prompt(&t).contains("Change nothing"));
     }
 
-    /// docs/85 14.4: a worker reports against the frozen criteria, by text
+    /// a worker reports against the frozen criteria, by text
     /// or number; anything else is an amendment, refused.
     #[test]
     fn a_worker_cannot_amend_the_criteria() {
@@ -870,7 +870,7 @@ mod tests {
         assert_eq!(criterion_line(&criteria[1], matched[0].as_ref(), Some(true), None)["state"], "not proven", "a worker's word alone proves nothing");
     }
 
-    /// docs/90 5.3 (F-077): the lead may revise its task — the criteria in
+    /// docs/90 5.3: the lead may revise its task — the criteria in
     /// the row change, so a claim against a new one matches and one against
     /// the old wording does not; the brief says the lead may revise; an
     /// ended task takes no amendment.
@@ -893,7 +893,7 @@ mod tests {
         assert_eq!(task.amend(&amendment, |_| Proof::NotProven, 9).unwrap_err().code, Code::WrongState);
     }
 
-    /// docs/85 14.7 on a frozen clock.
+    ///  on a frozen clock.
     #[test]
     fn the_stall_rules_nudge_then_interrupt_then_need_you() {
         let m = 60_000;

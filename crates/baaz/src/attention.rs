@@ -15,7 +15,7 @@
 //! which is exactly when a notification matters.
 //!
 //! The last-seen states live in a gpui global ([`Notifier`]), not on
-//! [`Harness`] (docs/82 §1 rule 9).
+//! [`Harness`].
 
 use std::collections::HashMap;
 
@@ -34,7 +34,7 @@ pub(crate) struct Post {
     pub session_id: String,
     /// The session's name.
     pub title: String,
-    /// What happened, in a few words. Never a provider name (rule 14).
+    /// What happened, in a few words. Never a provider name.
     pub body: String,
 }
 
@@ -135,7 +135,7 @@ pub(crate) struct Notifier {
 
 impl Global for Notifier {}
 
-/// What macOS says about Baaz posting notifications (docs/90 9.6, F-042).
+/// What macOS says about Baaz posting notifications.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NotifyAuth {
     /// Not read yet (a capture, a bare binary, or before the first answer).
@@ -245,7 +245,7 @@ pub(crate) fn authorization_channel() -> futures::channel::mpsc::UnboundedReceiv
     receiver
 }
 
-/// The launch's permission request answered (docs/90 9.10, F-153): a
+/// The launch's permission request answered: a
 /// grant is Allowed; a refusal — the person's, or macOS's own with an
 /// error (an app it will not let post) — is Off at once, so the page says
 /// so even when the settings read that follows brings nothing it can place.
@@ -266,7 +266,7 @@ pub(crate) fn request_answered(granted: bool, error: bool) {
 
 /// A settings read answered with `status` (`None`: no settings object).
 /// Only an answer it can place is stored: a status it does not know never
-/// overwrites what the request said (F-153: live, the refused request was
+/// overwrites what the request said (live, the refused request was
 /// followed by nothing the page could show).
 fn settings_answered(status: Option<isize>) {
     let auth = status.map(NotifyAuth::from_status).unwrap_or(NotifyAuth::Unknown);
@@ -464,9 +464,8 @@ fn app_is_active() -> bool {
     }
 }
 
-/// Whether the person can be reading what Baaz shows: another app in front
-/// means the open session's finished turn is not read as it lands (docs/90
-/// F-364). A capture has no person and no front app, so it counts as here.
+/// Whether to treat the open session's finished turn as read. A different
+/// frontmost app prevents automatic acknowledgement. Captures count as present.
 pub(crate) fn person_is_here() -> bool {
     #[cfg(test)]
     {
@@ -524,7 +523,7 @@ fn ask_permission() {
                 request_answered(granted.as_bool(), !error.is_null());
             });
             // Badge, sound and alert. gpui asks for the last two only, and
-            // macOS hides a Dock badge nobody asked leave for (F-364).
+            // macOS hides a Dock badge nobody asked leave for.
             let options: usize = 1 | (1 << 1) | (1 << 2);
             let _: () = msg_send![center, requestAuthorizationWithOptions: options, completionHandler: &*done];
         }
@@ -727,7 +726,7 @@ mod tests {
         assert_eq!(look.needs_you, 1, "only the visible row counts");
     }
 
-    /// docs/90 9.6 (F-042): what macOS answers decides whether Settings ›
+    /// docs/90 9.6: what macOS answers decides whether Settings ›
     /// Notifications says they are off — a refusal and a never-answered
     /// alert both are; a grant (provisional too) is not; not knowing says
     /// nothing. The stubbed answer is what the page reads.

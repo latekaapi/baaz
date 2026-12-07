@@ -20,7 +20,7 @@ BIN="$APP/Contents/MacOS/Baaz"
 case "${1:-}" in
 build)
     # The check build is driven by `--steps`: it keeps the probe the
-    # owner's bundle leaves out (docs/82 4.10).
+    # owner's bundle leaves out.
     BAAZ_PROBE=1 BAAZ_BUNDLE_DIR="$DIR" BAAZ_BUNDLE_ID=sh.baaz.check exec "$ROOT/scripts/bundle.sh"
     ;;
 run)

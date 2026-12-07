@@ -1,4 +1,4 @@
-//! A worktree per session (docs/82 6.1; design input docs/26b).
+//! A worktree per session (design input).
 //!
 //! A session that opts in runs in its own `git worktree`, made under
 //! `<worktrees root>/<project>/<name>` ([`worktrees_root`]) on a new branch `<prefix><name>`
@@ -21,7 +21,7 @@
 //!   copied.
 //! * **`.baaz/project.toml`** declares `setup`, `run` and `preview_url`
 //!   ([`ProjectConfig`]). `run` and `preview_url` are the session's Run
-//!   (docs/82 7.4, in the app). `setup` runs once per worktree, in it, through
+//!   (in the app). `setup` runs once per worktree, in it, through
 //!   `sh -c`, in its own session and process group (the `posix_spawn`
 //!   helper, never `pre_exec`), with a timeout and its output in a log file
 //!   beside the worktree ([`run_setup_once`]). A failing setup keeps the
@@ -33,7 +33,7 @@
 //!   the top of the range down, so it never meets a worktree's row.
 //! * **An unused worktree goes** ([`discard_unused`]): `git worktree remove`
 //!   without `--force`, so a worktree with changes in it stays.
-//! * **Archive and unarchive** (docs/82 6.2, docs/26b §2.8): [`archive`]
+//! * **Archive and unarchive**: [`archive`]
 //!   preserves the work (when it has any: a clean folder, ignored files
 //!   aside, keeps only its head) to `refs/baaz/preserved/<session uuid>`
 //!   through a temporary index ([`preserve`], on [`crate::checkpoints::write_tree`]),
@@ -94,7 +94,7 @@ pub struct Worktree {
     /// The bare id of the session it was made for, once known.
     pub created_by_session: Option<String>,
     /// Set while it is archived: its folder is gone and this is what
-    /// [`restore`] brings back (docs/82 6.2).
+    /// [`restore`] brings back.
     pub snapshot: Option<Snapshot>,
 }
 
@@ -132,7 +132,7 @@ impl Worktree {
 
 /// Every worktree Baaz makes lives under here: `<state>/worktrees`, or for
 /// a state folder under "Application Support" `~/Library/Baaz/<its
-/// name>/worktrees`. No space in it (docs/90 F-324): Claude Code asked
+/// name>/worktrees`. No space in it: Claude Code asked
 /// before every `ls` of such a folder, and links into it are not markdown.
 /// No dot folder either, which file watchers skip.
 pub fn worktrees_root(state_dir: &Path) -> PathBuf {
@@ -151,8 +151,7 @@ pub fn is_worktree_folder(state_dir: &Path, folder: &Path) -> bool {
 
 /// Whether `folder` lies in a git repository: it or an ancestor holds a
 /// `.git` (a directory, or a worktree's file). A few `stat`s, no git: what
-/// the new-session row checks before offering "Own worktree" (docs/82
-/// 6.6); [`create`] still asks git itself.
+/// the new-session row checks before offering "Own worktree"; [`create`] still asks git itself.
 pub fn in_git_repository(folder: &Path) -> bool {
     folder.ancestors().any(|dir| dir.join(".git").exists())
 }
@@ -232,7 +231,7 @@ fn remote_default(root: &Path) -> Option<String> {
 /// fetched first (that branch only, within [`FETCH_TIMEOUT`]; a fetch that
 /// fails or times out leaves the cached ref, and says so in the log) — or,
 /// when the local branch of that name is ahead of it (the person's latest
-/// work not pushed yet, docs/90 5.8, F-113), the local branch — else the
+/// work not pushed yet, docs/90 5.8), the local branch — else the
 /// project's `HEAD` when it tracks no remote.
 pub fn resolve_base(root: &Path) -> Result<Base, String> {
     if let Some(branch) = remote_default(root) {
@@ -460,7 +459,7 @@ pub fn create_from(spec: &CreateSpec) -> Result<(Worktree, Base), String> {
 }
 
 /// A session branch's worktree, as its turn's `checkpoint` left the files
-/// (docs/90 F-327): cut from the commit the checkpoint was taken on, with
+/// (docs/90): cut from the commit the checkpoint was taken on, with
 /// what was uncommitted then uncommitted again. The checkpoint itself is
 /// Baaz's own commit and must never be one the branch lands.
 pub fn create_at_checkpoint(spec: &CreateSpec, checkpoint: &str) -> Result<Worktree, String> {
@@ -644,7 +643,7 @@ impl Lent {
     }
 }
 
-/// docs/90 5.10 (F-124), 5.11 (F-128), 5.15 (F-132, a session's own
+/// docs/90 5.10, 5.11, 5.15 (a session's own
 /// worktree too): give `worktree` the lead (or project) folder's
 /// installed dependencies, so a check (and the worker's own commands) run
 /// there as they do in the lead. Each git-ignored folder of the lead's
@@ -739,7 +738,7 @@ fn link_folder(source: &Path, target: &Path, rel: &str) -> bool {
 // ----------------------------------------------------------- project.toml
 
 /// What a project declares in `.baaz/project.toml`. Stage 6 runs `setup`;
-/// the session's Run starts `run` and opens `preview_url` (docs/82 7.4).
+/// the session's Run starts `run` and opens `preview_url`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProjectConfig {
     /// Runs once in each new worktree.
@@ -878,7 +877,7 @@ pub enum SetupOutcome {
 /// what the script inherits before [`Worktree::env`]; `timeout` bounds it,
 /// after which its whole group is killed. Anyone who can write the project's
 /// file, an agent too, decides what `setup` says, so only the command the
-/// person agreed to (`agreed`) runs (F-163). Blocks; off the UI thread.
+/// person agreed to (`agreed`) runs. Blocks; off the UI thread.
 pub fn run_setup_once(
     state_dir: &Path,
     worktree: &Worktree,
@@ -973,7 +972,7 @@ fn run_script(script: &str, worktree: &Worktree, base_env: &[(OsString, OsString
 
 // ------------------------------------------------------- plain-session ports
 
-/// The block a Run of a session in no worktree gets (docs/82 7.4): the
+/// The block a Run of a session in no worktree gets: the
 /// highest block whose first port is not in `taken` (blocks this run's
 /// other Run tabs hold) and that `free` says nothing listens on. From the
 /// top down, where [`create`]'s rows fill from the bottom up, so the two
@@ -1217,7 +1216,7 @@ pub fn release_ended_task(state_dir: &Path, worktree: &Worktree, key: &str) -> R
 pub const PRESERVED_PREFIX: &str = "refs/baaz/preserved/";
 
 /// Write the worktree's uncommitted and untracked work (ignored files
-/// aside) to `refs/baaz/preserved/<key>` (docs/26b §2.8): the folder's
+/// aside) to `refs/baaz/preserved/<key>`: the folder's
 /// whole state as a tree through a temporary index
 /// ([`crate::checkpoints::write_tree`], the mechanism the turn checkpoints
 /// share), a commit of it on the branch head written as Baaz, `update-ref`.
@@ -1259,8 +1258,7 @@ fn remove_folder(worktree: &Worktree) -> Result<(), String> {
 /// The snapshot of a worktree about to go: [`preserve`] when its folder
 /// holds work git would keep (a change or an untracked file), else just
 /// the branch's tip — a clean folder, or one whose only extras are
-/// ignored (a worker's `node_modules`), leaves no preserved ref behind
-/// (docs/90 5.10, F-124); nothing else is left to keep.
+/// ignored (a worker's `node_modules`), leaves no preserved ref behind; nothing else is left to keep.
 fn snapshot_of(worktree: &Worktree, key: &str) -> Result<Snapshot, String> {
     if worktree.path.exists() {
         let clean = git_ok(&worktree.path, &["status", "--porcelain"]).is_ok_and(|status| status.is_empty());
@@ -1284,7 +1282,7 @@ fn record_archived(state_dir: &Path, worktree: &Worktree, snapshot: &Snapshot) -
     }
 }
 
-/// Archive a worktree (docs/82 6.2): [`preserve`] its work under `key`
+/// Archive a worktree: [`preserve`] its work under `key`
 /// (when it has any: a clean one keeps only its head, [`snapshot_of`]),
 /// record the snapshot on its row (committed first), then unlock and
 /// remove the folder. Its branch, port block and row stay, so [`restore`]
@@ -1312,7 +1310,7 @@ pub struct Restored {
     pub note: Option<String>,
 }
 
-/// Unarchive a worktree (docs/82 6.2): `git worktree add` its branch at its
+/// Unarchive a worktree: `git worktree add` its branch at its
 /// old folder (a fresh name beside it when something is there now; a
 /// branch deleted meanwhile is made again at the snapshot's head), put the
 /// preserved work back — tracked changes unstaged, everything new
@@ -1423,7 +1421,7 @@ fn apply_between(objects_in: &Path, from: &str, to: &str, into: &Path, check_onl
     result
 }
 
-/// "Move back to the project folder" (docs/82 6.2): hand the worktree's
+/// "Move back to the project folder": hand the worktree's
 /// changes — its branch's commits since [`Worktree::base`] and its
 /// uncommitted work — to the project root as uncommitted changes, then
 /// archive the worktree for good (preserved, folder removed, branch kept)

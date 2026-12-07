@@ -1,4 +1,4 @@
-//! Settings › Browser › Agents (docs/27 §6.2, R3; owner 8 Nov: built in R3):
+//! Settings › Browser › Agents (owner 8 Nov: built in R3):
 //! how far a browser agent may go on its own.
 //!
 //! - **Before acting on a page**: Ask (also before using your tabs) or Auto

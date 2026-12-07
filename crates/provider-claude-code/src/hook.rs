@@ -1,9 +1,8 @@
-//! Claude Code's `PostToolUse` hook, run as `baaz --tool-output-hook`
-//! (docs/85 12.2): the shared output filter
+//! Claude Code's `PostToolUse` hook, run as `baaz --tool-output-hook`: the shared output filter
 //! ([`provider::output_filter`]) applied to what a tool returned, handed
 //! back as `updatedToolOutput` in the tool's own shape.
 //!
-//! Probed live on claude 2.1.276 (docs/85-evidence/12.2): the hook's stdin
+//! Probed live on claude 2.1.276: the hook's stdin
 //! carries `tool_name` and `tool_response`; an answer of
 //! `{"hookSpecificOutput": {"hookEventName": "PostToolUse",
 //! "updatedToolOutput": …}}` replaces what the model reads, for the
@@ -65,7 +64,7 @@ pub fn before_command_settings(exe: &std::path::Path) -> serde_json::Map<String,
 ///   provider gives ([`provider::shell_guard::refuses_owner_config`], docs/90
 ///   1.0), in every mode;
 /// * a push to a remote asks ([`provider::shell_guard::push_in`], docs/90
-///   11.8, F-125), a git alias for one too, read in the command's own folder
+///   11.8), a git alias for one too, read in the command's own folder
 ///   (12.2), unless the session is in Full access. In 2.1.276 a
 ///   hook's `ask` goes to the host as a `can_use_tool` request without the
 ///   auto mode's classifier or an allow rule deciding it first, and a deny
@@ -346,8 +345,8 @@ mod tests {
         Some(answer["hookSpecificOutput"]["permissionDecision"].as_str().expect("decision").to_owned())
     }
 
-    /// docs/90 11.8 (F-125): a push asks in Auto (and Ask), never in Full
-    /// access; the shared refusal list denies in every mode (F-120); any
+    /// docs/90 11.8: a push asks in Auto (and Ask), never in Full
+    /// access; the shared refusal list denies in every mode; any
     /// other command, and a call the hook cannot read, is left alone.
     #[test]
     fn a_push_asks_unless_full_access_and_an_install_is_always_denied() {

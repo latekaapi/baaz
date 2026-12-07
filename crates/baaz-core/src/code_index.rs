@@ -1,4 +1,4 @@
-//! `code_find`'s index (docs/85 12.6, D-Q7 "code map"): a project's file
+//! `code_find`'s index ("code map"): a project's file
 //! contents and symbol definitions, searchable by the agent through one
 //! bridge tool — never a repo map in the prompt (generated context files
 //! cost 20–23% more and help nothing, arXiv 2602.11988).
@@ -343,7 +343,7 @@ mod tests {
     }
 }
 
-/// A project's index kept fresh (docs/85 12.6): a watcher (FSEvents, through
+/// A project's index kept fresh: a watcher (FSEvents, through
 /// `notify`) collects the files that change under the project — edits made
 /// outside Baaz included — and a move of `.git/HEAD` or the refs (a branch
 /// switch) asks for a full re-check. [`Watched::find`] applies what was

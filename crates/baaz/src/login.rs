@@ -69,7 +69,7 @@ pub(crate) enum Auth {
     SignedIn(#[allow(dead_code)] Identity),
 }
 
-/// The sign-in flow's own state, an entity (docs/82 4.9c): the screen itself
+/// The sign-in flow's own state, an entity: the screen itself
 /// is stateless (it is the library's `aui::screens::login`); this owns the
 /// [`LoginState`], the device flow's URL and code, which method is running,
 /// and the API-key field. The Muse sheet ([`MuseSheetView`]) reads it and
@@ -285,7 +285,7 @@ impl Harness {
     }
 
     /// The connection has no login on it: nobody will ask it for a session
-    /// list, so the sidebar settles too (F-377).
+    /// list, so the sidebar settles too.
     pub(crate) fn land_signed_out(&mut self, cx: &mut Context<Self>) {
         self.auth = Auth::SignedOut;
         self.login_back_to_choose(cx);
@@ -631,7 +631,7 @@ impl Harness {
     /// `--no-connect --login <state>`: sample state for captures — the
     /// signed-in shell with sample identity, or the first-run connect
     /// screen. (The whole-window Muse login screen and its five sample
-    /// states are gone, docs/82 0.16.)
+    /// states are gone)
     pub(crate) fn apply_login_sample(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         match self.args.login {
             LoginSample::Choose => {
@@ -785,7 +785,7 @@ impl Render for MuseSheetView {
             flow.update(cx, |login, _| login.revealed = next);
         });
         // The sheet signs in over the shared connection: that provider's
-        // own sheet, named and marked from its descriptor (rule 14).
+        // own sheet, named and marked from its descriptor.
         let (product, mark) = match crate::providers::Registry::shared_id() {
             Some(id) => (id.label(), crate::providers::ProviderMark::icon(id)),
             None => (crate::providers::shared_label(), aui_icons::Provider::Muse),

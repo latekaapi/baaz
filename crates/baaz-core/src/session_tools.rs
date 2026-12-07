@@ -1,4 +1,4 @@
-//! `session_search` and `session_read` (docs/85 12.3): the agent finding
+//! `session_search` and `session_read`: the agent finding
 //! past work.
 //!
 //! **Search.** The agent passes 3–5 phrasings of what it is looking for;
@@ -110,7 +110,7 @@ pub fn merge(lists: &[Vec<SessionHit>]) -> Vec<(SessionHit, f64)> {
 /// The search: phrasings run with `run`, merged, kept when `in_scope`
 /// takes the session's folder (`None`: every project), each result filled
 /// from `facts`. The calling session (`caller`) is never a result (docs/90
-/// 2.9, F-030: every new task found itself and read its own prompt as
+/// 2.9, every new task found itself and read its own prompt as
 /// "earlier work"); its own earlier turns are `session_read` with no
 /// session.
 pub fn search(
@@ -127,7 +127,7 @@ pub fn search(
     let lists: Vec<Vec<SessionHit>> = phrasings.iter().map(|q| run(q)).collect();
     let mut found = Vec::new();
     // A session asked for by its name comes first, however well others
-    // match its words (F-386).
+    // match its words.
     let named = |hit: &SessionHit| phrasings.iter().any(|q| q.eq_ignore_ascii_case(hit.label.trim()));
     let (first, rest): (Vec<_>, Vec<_>) = merge(&lists).into_iter().partition(|(hit, _)| named(hit));
     for (hit, _) in first.into_iter().chain(rest) {
@@ -169,7 +169,7 @@ fn day(ms: i64) -> String {
 }
 
 /// Sessions whose sidebar title holds `query`, the one named exactly that
-/// first, then the newest (F-386): their words may never say their name.
+/// first, then the newest: their words may never say their name.
 pub fn titled(conn: &Connection, query: &str, limit: usize) -> rusqlite::Result<Vec<SessionHit>> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -235,7 +235,7 @@ pub fn turn_text(turn: &aui_protocol::Turn) -> String {
 /// case-blind), [`READ_CONTEXT`] each side; the last turns when `query`
 /// finds nothing or is empty. Scrubbed, capped at [`READ_CHARS`].
 pub fn read(turns: &[aui_protocol::Turn], query: Option<&str>) -> String {
-    // docs/90 5.5 (F-112): an assistant turn with nothing in it yet (a
+    // docs/90 5.5: an assistant turn with nothing in it yet (a
     // lane that opened its turn before echoing the prompt) is not shown: a
     // fresh worker read as "Assistant: (nothing)" before its own prompt and
     // was judged stalled.
@@ -337,7 +337,7 @@ mod tests {
         assert_eq!(order, ["b", "c", "a"], "found by three phrasings beats found first by one");
     }
 
-    /// F-386: "my session Git rebase versus merge" is that session, though
+    /// "my session Git rebase versus merge" is that session, though
     /// another one's words match the phrasings better.
     #[test]
     fn a_session_asked_for_by_name_comes_first() {
@@ -371,7 +371,7 @@ mod tests {
         Turn::Assistant { id: "a".into(), blocks: vec![Block::Text { text: text.into(), streaming: false }], meta: TurnMeta::default(), timestamp: None }
     }
 
-    /// The class-10 recall scenario (docs/84 eval class 10): a decision made
+    /// The class-10 recall scenario (eval class 10): a decision made
     /// in an earlier session of the project is found by a later session
     /// that asks in other words, and read back around the hit.
     #[test]
@@ -411,7 +411,7 @@ mod tests {
         let text = read(&sessions["old"].1, Some("regex"));
         assert!(text.contains("We decided: GB postcodes use the official regex"), "{text}");
         assert!(text.contains("[turn 1] User: How should GB postcodes be checked?"), "the question around it");
-        // docs/90 5.5 (F-112): an assistant turn with nothing in it yet is
+        // docs/90 5.5: an assistant turn with nothing in it yet is
         // not read as one before the prompt.
         let fresh = [
             aui_protocol::Turn::Assistant { id: "a-0".into(), blocks: Vec::new(), meta: Default::default(), timestamp: None },

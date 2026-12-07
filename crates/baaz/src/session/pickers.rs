@@ -1,6 +1,6 @@
 //! The composer's [`Picker`]s (plan 4.6): the model picker on the model
 //! chip, the `@` file mention at the caret, and the new-session row's
-//! folder picker (docs/82 6.6).
+//! folder picker.
 //!
 //! Both keep the composer's caret: the draft holds the keyboard, and the
 //! composer's own menu keys (↑ ↓ ← → ↩, see [`SessionView::move_menu`] and
@@ -21,7 +21,7 @@ pub(crate) type MentionPicker = Picker<MentionDelegate>;
 /// The new-session row's folder picker.
 pub(crate) type FolderPicker = Picker<FolderDelegate>;
 
-/// What the new-session row shows (docs/82 6.6, docs/83 §5), set by the
+/// What the new-session row shows, set by the
 /// window when an unsent draft activates.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NewRow {
@@ -102,7 +102,7 @@ impl PickerDelegate for FolderDelegate {
 
 /// The model picker's rows, pushed by the session each frame. A pick is the
 /// row's id: a model, or the "Models unavailable" reason row. Effort is
-/// the composer's own chip, never a submenu here (owner 2026-11-27: the
+/// the composer's own chip, never a submenu here (the
 /// nested submenu flickered as the pointer crossed rows, and said what the
 /// effort chip already says).
 #[derive(Default)]

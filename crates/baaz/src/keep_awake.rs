@@ -1,9 +1,8 @@
-//! Keep the Mac awake while a goal or a delegated worker works (docs/85
-//! 15.5): one power assertion, taken when work starts and released when it
+//! Keep the Mac awake while a goal or a delegated worker works: one power assertion, taken when work starts and released when it
 //! settles. The assertion is `caffeinate -i -w <our pid>`'s (an
 //! IOPMAssertion "PreventUserIdleSystemSleep", listed by `pmset -g
 //! assertions`): it also ends with Baaz, so a crash never leaves the Mac
-//! held awake. Spawned plainly (rule 5: never `pre_exec`).
+//! held awake. Spawned plainly (never `pre_exec`).
 //!
 //! The one holder is this module's static: no entity owns it.
 

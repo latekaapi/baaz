@@ -258,7 +258,7 @@ impl SessionView {
                 if let Some(command) = commands.get(selected).copied() {
                     self.run_command(command, window, cx);
                 } else if let Some(skill) = skill_rows.get(selected.saturating_sub(commands.len())) {
-                    // docs/85 16.2: a provider that loads no skill folder
+                    // a provider that loads no skill folder
                     // gets the skill itself, pasted (capped); docs/90 4.11:
                     // otherwise the mention this provider runs.
                     let insertion = crate::skill_folders::insertion(self.runtime.read(cx).provider_kind().as_str(), skill);
@@ -415,7 +415,7 @@ impl SessionRuntime {
     }
 
     /// The effort a branch takes from its source, or a reopened session from
-    /// its last time here (F-227): it stands against the provider's report
+    /// its last time here: it stands against the provider's report
     /// of the thread's own level until the first turn says it.
     pub(crate) fn hold_effort(&mut self, effort: Option<ReasoningEffort>, cx: &mut Context<Self>) {
         self.picks.held_effort = Some(effort);
@@ -599,7 +599,7 @@ impl SessionView {
     }
 
     /// Open the provider menu (never a toggle): the row menu's Continue
-    /// in… on this session (docs/82 8.5).
+    /// in… on this session.
     pub(crate) fn open_provider_menu(&mut self, cx: &mut Context<Self>) {
         if self.own_menu(cx).is_none_or(|menu| menu.kind != MenuKind::Provider) {
             self.toggle_picker(MenuKind::Provider, cx);
@@ -628,7 +628,7 @@ impl SessionView {
         self.own_menu(cx).is_some_and(|menu| menu.kind == MenuKind::Plus)
     }
 
-    /// The open menu, unless it is another composer's (F-341): a worker
+    /// The open menu, unless it is another composer's: a worker
     /// beside its lead opened its model menu in both.
     pub(crate) fn own_menu<'a>(&self, cx: &'a gpui::App) -> Option<&'a Menu> {
         let mine = self.composer.entity_id();
@@ -642,7 +642,7 @@ impl SessionRuntime {
     /// Every provider by mark and name, the current one checked (D4). A
     /// fresh session swaps to the pick; a session with turns keeps its
     /// lane, so the pick opens the hand-off confirm and the menu reads
-    /// "Continue in…" (docs/82 8.5). Plain wire ids name built-in rows
+    /// "Continue in…". Plain wire ids name built-in rows
     /// and `acp:<id>` names an individual configured agent. Both go
     /// through [`SessionView::pick_provider`].
     pub(super) fn provider_rows(current: ProviderId, has_turns: bool) -> Vec<ProviderRow> {
@@ -804,7 +804,7 @@ impl SessionRuntime {
         let queued = self.store.side().queued.len();
         let _ = cx;
         // Context only where the provider reported it; cost only where it
-        // reports one (Claude Code) — docs/82 5.5.
+        // reports one (Claude Code) —.
         let (prompt, output, cost) = self.turn_totals();
         let (prompt, output, total) = match self.context() {
             Some(meter) if self.provider_kind().has(provider::ProviderTrait::LiveContextMeter) => {
@@ -814,13 +814,13 @@ impl SessionRuntime {
         };
         let context = self.context().map_or_else(|| "not reported".to_owned(), |meter| meter.label());
         let cost = if cost > 0.0 { format!("\nCost: ${cost:.4}") } else { String::new() };
-        // docs/85 16.1: the one usage line this sheet gains — the rest is
+        // the one usage line this sheet gains — the rest is
         // Settings › Usage.
         let cache = match self.cache_pct() {
             Some(pct) => format!("\nCache: {pct}% of input read from cache (Settings › Usage has every session)"),
             None => String::new(),
         };
-        // Rule 13: only where the provider has a plan mode.
+        // Only where the provider has a plan mode.
         let plan = match self.plan_support() {
             provider::PlanMode::None => "",
             _ if self.plan => "\nPlan mode: on",
@@ -903,7 +903,7 @@ impl SessionView {
 impl SessionRuntime {
     // ----------------------------------------------------------------- images
 
-    /// An image offered to a provider that takes none (docs/82 0.7): it
+    /// An image offered to a provider that takes none: it
     /// never becomes a chip that would be refused at send.
     pub(super) fn images_refused(&self) -> Banner {
         Banner::plain(format!("Images are not available in {}.", self.provider_kind().label()))
@@ -911,7 +911,7 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-    /// ⌘V of files copied in Finder (docs/90 11.8, F-150): they attach as
+    /// ⌘V of files copied in Finder: they attach as
     /// a drop of them would — an image as an image, a folder or a text file
     /// as its chip — instead of their paths pasting as text. Returns `false`
     /// when the clipboard holds no files.
@@ -940,7 +940,7 @@ impl SessionView {
     /// keystroke.
     pub fn paste_image(&mut self, cx: &mut Context<Self>) -> bool {
         // A provider that takes no images: ⌘V is the text field's own paste
-        // (docs/82 5.5) — never an image refused after the press.
+        //  — never an image refused after the press.
         if !self.runtime.read(cx).offers(provider::Capability::ImageInput) {
             return false;
         }
@@ -955,7 +955,7 @@ impl SessionView {
         pasted
     }
 
-    /// ⌘V of a long text (docs/90 7.4, F-083): over 20 lines or 2 kB it
+    /// ⌘V of a long text: over 20 lines or 2 kB it
     /// goes into the composer as a "Pasted text · N lines" file chip — the
     /// chip a dropped text file gets — instead of a wall of text in the
     /// field. Returns `false` for anything else (a short snippet, no text),
@@ -1011,10 +1011,8 @@ impl SessionRuntime {
                     continue;
                 }
                 let id = self.attachments.next_id("img");
-                // The chip goes up now; the read, the decode and the
-                // thumbnail happen on the background executor and replace it
-                // when they land (finding `performance-14`). A ten-megabyte
-                // photo used to stall the frame it was dropped on.
+                // Show a placeholder while the background executor reads,
+                // decodes and prepares a thumbnail for the image.
                 self.attachments.images.push(images::placeholder(id.clone(), images::display_name(&path)));
                 let work_id = id.clone();
                 self.wire_call(
@@ -1273,7 +1271,7 @@ impl SessionView {
     /// Open the system picker for a file. Image extensions attach as images;
     /// everything else is extracted to text, so the prompt accepts any file.
     /// The composer takes the keyboard first, so what is typed once the picker
-    /// closes lands beside the attachment (F-169).
+    /// closes lands beside the attachment.
     pub fn prompt_for_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_composer(window, cx);
         let paths = crate::file_panel::pick_paths(true, false, true, None, cx);

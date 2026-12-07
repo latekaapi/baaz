@@ -1,4 +1,4 @@
-//! "No child survives a killed Baaz" (docs/82 5.1), as a process test.
+//! "No child survives a killed Baaz", as a process test.
 //!
 //! A parent stand-in — this test binary re-run as [`parent_stand_in`] —
 //! installs the pid ledger, spawns a stubborn stand-in child through

@@ -25,7 +25,7 @@ pub mod memory;
 pub mod pane;
 /// The orchestration relay: delegate to other agents; workers report back.
 pub mod orchestra;
-/// One classification for every tool (docs/90 2.1, rule 33).
+/// One classification for every tool.
 pub mod classes;
 /// The session's own commands: rename, compact, archive, Continue in….
 pub mod own_session;
@@ -156,12 +156,12 @@ pub struct ToolRegistry {
     tools: Vec<ToolDef>,
     index: HashMap<String, usize>,
     instructions: Option<String>,
-    /// docs/85 13.7: the tool-search mode's always-on tools. `Some`, the
+    /// the tool-search mode's always-on tools. `Some`, the
     /// list shows only these plus [`TOOL_SEARCH`]; every tool still runs.
     always_on: Option<Vec<String>>,
 }
 
-/// docs/85 13.7 (T3's pattern): the one tool that finds the rest when a
+///  (T3's pattern): the one tool that finds the rest when a
 /// provider loads every tool up front and the list costs too much. It runs
 /// a read by name; anything else goes through [`TOOL_RUN`] (docs/90 2.4).
 pub const TOOL_SEARCH: &str = "tool_search";
@@ -240,7 +240,7 @@ impl ToolRegistry {
         self.instructions = Some(instructions.into());
     }
 
-    /// docs/85 13.7: list only `always_on` (those registered),
+    /// list only `always_on` (those registered),
     /// [`TOOL_SEARCH`], which finds the rest by words and runs a read by
     /// name, and [`TOOL_RUN`], which runs any by name.
     pub fn set_tool_search(&mut self, always_on: &[&str]) {
@@ -273,10 +273,8 @@ impl ToolRegistry {
     }
 }
 
-/// A tool name as an agent may spell it, back to the bare name the bridge
-/// registers: agents carry their own host's prefix over (Claude's
-/// `mcp__baaz__pane_show`; Muse once called `mcp__baaz.terminal_open`, owner
-/// 2026-11-28), and a call by the prefixed name must still reach the tool.
+/// Resolve a tool name with a provider's bridge prefix to the bare
+/// name registered by the bridge.
 pub fn bare_tool_name(name: &str) -> &str {
     for prefix in ["mcp__baaz__", "mcp__baaz.", "baaz__", "baaz."] {
         if let Some(rest) = name.strip_prefix(prefix) {
@@ -658,7 +656,7 @@ mod tool_search_tests {
         serde_json::from_str(&handle_line(&request.to_string(), registry).expect("a reply")).unwrap()
     }
 
-    /// docs/85 13.7: in tool-search mode the list is the five always-on
+    /// in tool-search mode the list is the five always-on
     /// tools plus tool_search; a query finds the rest by the words a person
     /// says; a call by name runs a tool the list does not show, through its
     /// own schema check. Without the mode the list is everything.

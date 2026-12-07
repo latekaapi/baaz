@@ -30,7 +30,7 @@ fn quit_flushes_a_pending_tabs_write_in_both_quit_paths() {
 }
 
 /// The debounced write leaves the UI thread through the tabs store's one
-/// writer (docs/82 1.7): `save_soon` queues a snapshot that waits the
+/// writer: `save_soon` queues a snapshot that waits the
 /// store's delay, a newer one replaces it while keeping the first due time
 /// (the max-delay cap), and the quit flush writes the current model
 /// synchronously, superseding anything queued. The ordering and the cap

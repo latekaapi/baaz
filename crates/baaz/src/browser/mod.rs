@@ -124,16 +124,16 @@ fn screenshot_tab_id(key: &str) -> Option<TabId> {
 /// What a webview opens on when its session never navigated anywhere.
 const BLANK: &str = "about:blank";
 
-/// The shell header's height in pixels (docs/83 §2.5: the bar, 44 incl.
+/// The shell header's height in pixels (the bar, 44 incl.
 /// its line): the centre's content and the right pane's page hang under it.
 const HEADER_PX: f32 = aui_tokens::scale::BAR_DEFAULT;
 
-/// A region divider (docs/83 §1 rule 2): the right column's 1 px left edge,
+/// A region divider: the right column's 1 px left edge,
 /// which the pane's page sits past.
 const DIVIDER_PX: f32 = 1.0;
 
 /// The Browse page's rect for the window's `content` box: the flat shell's
-/// centre column edge to edge (docs/83 §3) — past the `sidebar` column (0
+/// centre column edge to edge — past the `sidebar` column (0
 /// when closed; its divider is its own last pixel), short of the `right`
 /// column (0 when closed; its divider is its own first pixel) and above the
 /// open dock. Pure, for tests.
@@ -162,8 +162,7 @@ fn window_content_bounds(window: &Window) -> Bounds<Pixels> {
 /// content box: the right column hangs off the content's right edge,
 /// `right_width` wide, its first pixel the divider; the page sits under the
 /// Page's nav row ([`aui::workbench::PAGE_NAV_H`]), which is the pane's
-/// title bar at the column's top — Sessions has no tab row over it (owner
-/// 2026-11-27), and Browse's pane never shows a page. Pure so tests can
+/// title bar at the column's top — Sessions has no tab row over it, and Browse's pane never shows a page. Pure so tests can
 /// drive it.
 pub(crate) fn browser_page_bounds(content: Bounds<Pixels>, right_width: Pixels) -> Bounds<Pixels> {
     let bar = gpui::px(aui::workbench::PAGE_NAV_H);
@@ -284,7 +283,7 @@ pub(crate) fn annotations_draft_block(annotations: &[Annotation], url: &str) -> 
 
 /// The words the person sent with an annotation batch: the turn's text
 /// without the batch's own block ([`annotations_draft_block`]), which the
-/// card draws as the batch (docs/90 10.2, F-049: words typed in the
+/// card draws as the batch (docs/90 10.2, words typed in the
 /// composer with a pinned note reached the agent but never the card). A
 /// note line the person edited in the draft is still the note's line (it
 /// starts with its pin's number); a text with no block is all words.
@@ -300,7 +299,7 @@ pub(crate) fn annotation_words(text: &str, batch: &crate::sent::SentAnnotations)
         let line = format!("{}. {} — {}", note.index, note.selector, note.note);
         let numbered = format!("{}. ", note.index);
         // The draft ends on the last note's line, so words typed at its end
-        // follow the note on that line (F-228).
+        // follow the note on that line.
         if let Some(after) = rest.strip_prefix(&line) {
             rest = after.strip_prefix('\n').unwrap_or(after);
         } else if rest.starts_with(&numbered) {
@@ -486,7 +485,7 @@ pub(crate) enum FieldAction {
     AgentColumn,
 }
 
-/// What the Field finds by name (docs/27 §4.4): the page's own commands.
+/// What the Field finds by name: the page's own commands.
 const FIELD_COMMANDS: [(&str, &str, FieldAction); 21] = [
     ("new-tab", "New tab", FieldAction::Page(aui::screens::sidebar::PageAction::NewTab)),
     ("find", "Find in page", FieldAction::Page(aui::screens::sidebar::PageAction::Find)),
@@ -499,24 +498,23 @@ const FIELD_COMMANDS: [(&str, &str, FieldAction); 21] = [
     ("forget-site", "Never remember this site", FieldAction::ForgetSite),
     ("clear-history", "Clear history…", FieldAction::ClearHistory),
     ("bookmark", "Bookmark this page", FieldAction::Bookmark),
-    // docs/82 8.6: the Bookmarks & History page (one row each — docs/07
+    // the Bookmarks & History page (one row each — docs/07
     // §1a, Bookmarks and History), and the site's own page.
     ("bookmarks", "Bookmarks", FieldAction::Page(aui::screens::sidebar::PageAction::Bookmarks)),
     ("history", "History", FieldAction::Page(aui::screens::sidebar::PageAction::History)),
     ("site-settings", "Site settings…", FieldAction::Page(aui::screens::sidebar::PageAction::SiteSettings)),
     ("ads-here", "Allow ads on this site", FieldAction::AdsHere),
-    // The agent window's two sizes (docs/27): ⌘J or ⌘E, ⇧⌘E.
+    // The agent window's two sizes: ⌘J or ⌘E, ⇧⌘E.
     ("agent-card", "Ask about this page", FieldAction::AgentCard),
     ("agent-column", "Dock the agent as a column", FieldAction::AgentColumn),
-    // docs/82 8.3: listed only where they work (`field_command_offered`).
+    // listed only where they work (`field_command_offered`).
     ("send-page", "Send page to session…", FieldAction::Page(aui::screens::sidebar::PageAction::SendPage)),
     ("send-selection", "Send selection to session…", FieldAction::Page(aui::screens::sidebar::PageAction::SendSelection)),
     ("keep-tab", "Keep this tab", FieldAction::Page(aui::screens::sidebar::PageAction::Keep)),
     ("collapse", "Back to the session's Page", FieldAction::Page(aui::screens::sidebar::PageAction::Collapse)),
 ];
 
-/// Whether the Field lists `action` for a page that offers `offers`
-/// (rule 13): the page-and-session commands only where they work; every
+/// Whether the Field lists `action` for a page that offers `offers`: the page-and-session commands only where they work; every
 /// other command always.
 pub(crate) fn field_command_offered(action: FieldAction, offers: aui::screens::sidebar::MenuOffers) -> bool {
     use aui::screens::sidebar::PageAction;
@@ -552,7 +550,7 @@ mod tests {
     use aui_webview::WebBackend as _;
     use super::tabs::should_remember;
 
-    /// Flat (docs/83 §3): the Browse page fills its column edge to edge —
+    /// Flat: the Browse page fills its column edge to edge —
     /// from the sidebar column's edge to the right column's, top to bottom,
     /// above the dock.
     #[test]
@@ -896,7 +894,7 @@ mod tests {
         );
     }
 
-    /// docs/90 10.2 (F-049): the words typed around a batch are the
+    /// docs/90 10.2: the words typed around a batch are the
     /// card's words; the batch's own lines are not repeated under it.
     #[test]
     fn the_words_sent_with_a_batch_are_the_text_without_its_block() {
@@ -906,7 +904,7 @@ mod tests {
         assert_eq!(super::annotation_words(&block, &batch), "");
         assert_eq!(super::annotation_words(&format!("{block}\n\nAlso the footer."), &batch), "Also the footer.");
         assert_eq!(super::annotation_words(&format!("Look at this:\n\n{block}\n\nThanks"), &batch), "Look at this:\n\nThanks");
-        // Words typed at a note's end are the message's (F-228); a note
+        // Words typed at a note's end are the message's; a note
         // rewritten in the draft is still the note's line.
         assert_eq!(super::annotation_words(&format!("{block} And the footer."), &batch), "And the footer.");
         let edited = block.replace("Price is wrong", "Use $12");

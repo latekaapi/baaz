@@ -51,7 +51,7 @@ fn annotation_batch(sent: &crate::sent::SentAnnotations) -> aui::transcript::Ann
     }
 }
 
-/// What Baaz's own card for landing unproven work (F-199) is filed under.
+/// What Baaz's own card for landing unproven work is filed under.
 pub(crate) const UNPROVEN_LAND: &str = "task_land_unproven";
 
 /// The question an approval title asks, per tool: what the tool would do,
@@ -80,7 +80,7 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
 }
 
 /// What the call of a tool with no command, file or address of its own does,
-/// in words (F-241): one of Baaz's own, or another MCP server's by its name
+/// in words: one of Baaz's own, or another MCP server's by its name
 /// and whose it is.
 fn tool_does(tool: &str) -> String {
     let (server, name) = transcript_core::approval::mcp_name(tool);
@@ -130,7 +130,7 @@ fn is_terminal_tool_name(tool: &str) -> bool {
 }
 
 /// The pending question for one approval card: what is asked, never which
-/// provider asks ("Write this file?", docs/82 5.5) — the same words on
+/// provider asks ("Write this file?") — the same words on
 /// every provider.
 pub fn approval_title(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String {
     format!("{}?", approval_question(kind, tool))
@@ -189,7 +189,7 @@ pub struct Folds {
     pub assistant_action: Option<AssistantActionHandler>,
     /// Bottom-row actions on user turns: turn id plus its text (C6).
     pub user_action: Option<UserActionHandler>,
-    /// docs/85 16.3: user turns offer Branch (the provider forks), and how
+    /// user turns offer Branch (the provider forks), and how
     /// many branches start at each message, by its turn id.
     pub branchable: bool,
     pub branches: Rc<HashMap<String, u32>>,
@@ -268,14 +268,14 @@ pub struct Folds {
     /// run rows tick from the run's first member start, never from summed
     /// durations; unknown ids fall back to the turn timestamp.
     pub tool_starts: Rc<HashMap<String, u64>>,
-    /// docs/82 6.4: the turns (by checkpoint ref component) whose fold row
+    /// the turns (by checkpoint ref component) whose fold row
     /// offers "Undo turn", and its tap (the turn id, out). `None` while
     /// nothing can be undone (a turn running, no checkpoints, a replay): no
     /// action is drawn.
     pub undo_turn: Option<(Rc<HashSet<String>>, CardHandler)>,
-    /// docs/82 6.4: turn id → the quiet note drawn under that undone turn.
+    /// turn id → the quiet note drawn under that undone turn.
     pub undone: Rc<HashMap<String, String>>,
-    /// docs/82 7.5: the find bar's marks by markdown view — a user turn's
+    /// the find bar's marks by markdown view — a user turn's
     /// id, an assistant text block's [`block_key`]. Empty while the bar is
     /// closed (one shared map, nothing per frame).
     pub find_marks: Rc<HashMap<String, Rc<Vec<aui::transcript::FindMark>>>>,
@@ -568,7 +568,7 @@ pub fn session_edited_paths(turns: &[Turn]) -> Vec<String> {
     ordered
 }
 
-/// The files each agent turn's calls name, by turn id (F-237): `None` when
+/// The files each agent turn's calls name, by turn id: `None` when
 /// one of them may have touched any file — a command, an MCP server's tool,
 /// an agent whose own calls are not here, a patch of several files.
 pub fn turn_calls(turns: &[Turn]) -> crate::right_scopes::TurnCalls {
@@ -643,7 +643,7 @@ fn home_dir() -> String {
 }
 
 /// A command in one line: several plain lines are several commands, joined
-/// by `;` (F-302: a failed `curl` stood under "Ran ls -la"). A heredoc, an
+/// by `;` (a failed `curl` stood under "Ran ls -la"). A heredoc, an
 /// open quote or a continued line ends it: what follows is not a command.
 fn command_line(command: &str) -> String {
     let mut shown: Vec<&str> = Vec::new();
@@ -897,8 +897,7 @@ fn approval_folds(state: &ApprovalState) -> bool {
 /// B12: count one tool call's family for the fold summary — only work
 /// that happened: a call that succeeded, or a command that ran and exited
 /// non-zero. A denied command or a write the mode refused did nothing,
-/// and the summary read `ran 1 command` / `edited 1` for them (live
-/// 2026-10-17); they stay visible as their own failed cards instead.
+/// and the summary read `ran 1 command` / `edited 1` for them; they stay visible as their own failed cards instead.
 fn count_call(plan: &mut FoldPlan, call: &ToolCall) {
     let ran = match call.status {
         ToolStatus::Success => true,
@@ -911,7 +910,7 @@ fn count_call(plan: &mut FoldPlan, call: &ToolCall) {
     match &call.kind {
         ToolKind::Read => plan.reads += 1,
         ToolKind::Edit | ToolKind::Write => plan.edits += 1,
-        // F-309: answering a prompt or reading a tab ran no command.
+        // Answering a prompt or reading a tab ran no command.
         ToolKind::Shell if transcript_core::Verbs::is_terminal_other(&call.verb) => {}
         ToolKind::Shell => plan.commands += 1,
         _ => {}
@@ -929,7 +928,7 @@ fn call_failed(call: &ToolCall) -> bool {
     matches!(call.status, ToolStatus::Error | ToolStatus::Cancelled)
 }
 
-/// docs/90 7.9 (F-067): an agent's screenshot is something to look at, not
+/// docs/90 7.9: an agent's screenshot is something to look at, not
 /// work to count: its card (the picture in it) stays out of the fold.
 /// Past [`SHOTS_SHOWN`] the earlier ones fold: a turn that took twelve
 /// would stand three screens above its own answer.
@@ -941,14 +940,14 @@ fn shows_screenshot(call: &ToolCall) -> bool {
 /// ones, which show the end state.
 const SHOTS_SHOWN: usize = 3;
 
-/// docs/90 F-259: a `!` line is the person's own and they asked to see what
+/// docs/90 a `!` line is the person's own and they asked to see what
 /// it printed: never counted as the agent's work, never folded. `$` is the
 /// face both Muse's session shell and Baaz's own line take.
 fn persons_shell_line(call: &ToolCall) -> bool {
     matches!(call.kind, ToolKind::Shell) && call.verb == "$"
 }
 
-/// docs/85 12.3: a memory note saved or removed, or past sessions found,
+/// a memory note saved or removed, or past sessions found,
 /// is an outcome the person should see: its row stays out of the fold.
 fn memory_outcome(call: &ToolCall) -> bool {
     if native_memory_note(call) {
@@ -959,14 +958,14 @@ fn memory_outcome(call: &ToolCall) -> bool {
     call.status == ToolStatus::Success && matches!(tool, "memory_save" | "memory_edit" | "session_search")
 }
 
-/// docs/90 F-356: a provider's own subagent can outlive the turn that
+/// docs/90 a provider's own subagent can outlive the turn that
 /// started it. While it works its row stays in view: the turn's fold said
 /// "Worked for 9 s" and the chat looked finished.
 fn agent_at_work(call: &ToolCall) -> bool {
     matches!(call.kind, ToolKind::SubAgent) && call.status == ToolStatus::Running
 }
 
-/// docs/90 F-354: a worker's answer stands in its chat as its words, not
+/// docs/90 a worker's answer stands in its chat as its words, not
 /// inside a closed row: "Full answer" in the lead's reply opened a chat that
 /// only said "Reported." `None` when the worker wrote the answer out as well
 /// (a text of its own at least half as long): then the report is work.
@@ -1004,7 +1003,7 @@ fn tool_identity(call: &ToolCall) -> (std::mem::Discriminant<ToolKind>, &str, &s
 /// B12fix: whether a failed top-level tool call recovered later in the
 /// turn: a successful call with the same tool identity sits past it.
 /// Recovered failures fold; unrecovered ones stay visible. A page that would
-/// not be read is no failure of the work once another is (docs/90 F-279:
+/// not be read is no failure of the work once another is (docs/90
 /// five refused fetches stood over a finished answer).
 fn recovered_failure(blocks: &[Block], index: usize, call: &ToolCall) -> bool {
     let identity = tool_identity(call);
@@ -1016,7 +1015,7 @@ fn recovered_failure(blocks: &[Block], index: usize, call: &ToolCall) -> bool {
 
 /// Whether `call` is a command that only looks (`cat brief.md; ls AGENTS.md`):
 /// a file it did not find is an answer, not a failure of the work, once the
-/// agent went on (docs/90 F-279). A command this cannot read through is not.
+/// agent went on. A command this cannot read through is not.
 fn looks_around(call: &ToolCall) -> bool {
     if !matches!(call.body, ToolBody::Shell { .. }) {
         return false;
@@ -1309,7 +1308,7 @@ pub fn fold_plan_cached(turn: &Turn, settled: bool, toggled: &HashSet<String>) -
         if cache.len() >= FOLD_CACHE_CAP {
             // Least recently used half out, not the whole cache: clearing
             // made every frame of a long transcript a miss once more than
-            // the cap's turns had been seen (perf audit 2026-10-16).
+            // the cap's turns had been seen.
             let mut ages: Vec<u64> = cache.values().map(|(_, used)| *used).collect();
             ages.sort_unstable();
             let cutoff = ages[ages.len() / 2];
@@ -1344,7 +1343,7 @@ pub struct LiveRun {
     /// measured total.
     pub running: bool,
     /// Whether the named call waits on the person (it has not run): the row
-    /// draws neither the spinner nor the done check (docs/90 11.9, F-108).
+    /// draws neither the spinner nor the done check.
     pub waiting: bool,
 }
 
@@ -1355,7 +1354,7 @@ pub struct LiveRun {
 /// verb, which every fold writes past-tense on completion ("Ran",
 /// "Searched", "Read") — so a finished shell never reads "Running".
 ///
-/// docs/90 2.10 (F-094): a call waiting on the person (Pending: its own
+/// docs/90 2.10: a call waiting on the person (Pending: its own
 /// card, or queued behind another call's card) reads "Waiting to …",
 /// never "Running" and never its past tense.
 pub fn run_verb_target(call: &ToolCall) -> (String, String) {
@@ -1463,7 +1462,7 @@ fn same_file(a: &str, b: &str) -> bool {
 /// Q1b: the block indices an approval and its call leave out, one of each
 /// pair: a call and the card that asked for it are one row. The card
 /// stands for the call, except that an allowed edit or tool is its own row,
-/// with its changed lines or its result, and the card goes (F-215).
+/// with its changed lines or its result, and the card goes.
 ///
 /// Each approval covers a single call: the nearest matching call at or
 /// before the card (the live wire cards the `tool_use` before its
@@ -1536,7 +1535,7 @@ pub fn live_runs(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>) -> Vec
                 }
                 // Q1b: a finished member contributes its measured duration;
                 // an unmeasured finished call contributes nothing.
-                // F-355: calls that ran side by side count their time once.
+                // calls that ran side by side count their time once.
                 let took = call.duration_ms.unwrap_or(0);
                 run_ms = run_ms.saturating_add(match starts.get(&call.id) {
                     Some(start) => {
@@ -1871,7 +1870,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             if row != 0 {
                 return div().into_any_element();
             }
-            // docs/90 5.4 (rule 35): words Baaz, a lead or another session
+            // docs/90 5.4: words Baaz, a lead or another session
             // sent are not the person's bubble — one line saying who sent
             // them, no Edit, no Branch.
             if let Some((origin, body)) = baaz_core::origin::parse(text) {
@@ -1882,7 +1881,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             let sent = folds.sent.get(id);
             let shown: Vec<aui_protocol::Attachment> = sent.map(|item| item.attachments.clone()).unwrap_or_else(|| attachments.clone());
             // An annotation turn draws its batch, then only the words the
-            // person added to it (docs/90 10.2, F-049); selecting in them
+            // person added to it; selecting in them
             // reads those words.
             let mut batches: Vec<_> = sent.into_iter().flat_map(|item| item.annotation_batches()).collect();
             let words = if batches.is_empty() { baaz_core::attachments::unframed(text).to_owned() } else {
@@ -1913,7 +1912,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             if folds.copied.contains(id) {
                 turn = turn.copied(true);
             }
-            // docs/85 16.3: Branch from here, where the provider forks; the
+            // Branch from here, where the provider forks; the
             // count of branches started at this message under its bubble.
             if folds.branchable {
                 turn = turn.actions(&[UserTurnAction::Edit, UserTurnAction::Copy, UserTurnAction::Branch]);
@@ -2018,7 +2017,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
 /// files, edited 3, ran 5 commands" with the `+N −M` chip opening
 /// Changes. The header toggles the fold; the chip opens the turn's diff.
 /// The library owns the row's roles and labels; only the two intents are
-/// wired — plus, on a turn Undo can act on (docs/82 6.4), the quiet text
+/// wired — plus, on a turn Undo can act on, the quiet text
 /// action "Undo turn" at the row's right end, shown while the row is hovered
 /// (its box always laid out, so nothing shifts under the pointer).
 fn fold_header_row(turn_id: &str, plan: &FoldPlan, open: bool, folds: &Folds, cx: &App) -> AnyElement {
@@ -2065,7 +2064,7 @@ fn fold_header_row(turn_id: &str, plan: &FoldPlan, open: bool, folds: &Folds, cx
         .into_any_element()
 }
 
-/// docs/82 6.4: the quiet note under an undone turn ("Turn undone · 2
+/// the quiet note under an undone turn ("Turn undone · 2
 /// files restored"): one line, `t-caption`, `fg-muted`, on the quiet
 /// rows' height and bleed. Not interactive.
 pub fn undone_note(text: &str, cx: &App) -> AnyElement {
@@ -2167,7 +2166,7 @@ fn generic_header<'a>(kind: &'a str, status: &'a str) -> (std::borrow::Cow<'a, s
 /// Whether the agent said anything after the block at `index`. Once true it
 /// stays true while the turn grows, so a failed card closes once: the turn's
 /// answer comes and goes as words and calls alternate, and the cards flipped
-/// with it (F-389).
+/// with it.
 fn words_follow(blocks: &[Block], index: usize) -> bool {
     blocks[index..].iter().skip(1).any(|block| matches!(block, Block::Text { text, .. } if !text.trim().is_empty()))
 }
@@ -2180,7 +2179,7 @@ fn words_follow(blocks: &[Block], index: usize) -> bool {
 /// `None` on a silent turn, which gets Baaz's own footer row instead
 /// (see [`silent_footer_row`]): the library must not draw its own underneath.
 /// `answered` is a block with words of the agent's below it: a failure it
-/// got past keeps its line and starts closed (docs/90 F-279).
+/// got past keeps its line and starts closed.
 /// `timestamp` is the turn's wire time, carried so the closing block can sign
 /// off with the same age caption the user bubble draws.
 #[allow(clippy::too_many_arguments)]
@@ -2275,7 +2274,7 @@ fn handoff_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElement
     }
 }
 
-/// docs/90 5.4 (rule 35, concept 5): a message the person did not write —
+/// docs/90 5.4: a message the person did not write —
 /// from Baaz, from the worker's lead, from another session — as one quiet
 /// row: who sent it, then its first line; a click shows the whole message
 /// and, when the sender is a session, a link to it. It carries no Edit and
@@ -2536,7 +2535,7 @@ fn tool_group_card(id: ElementId, key: &str, block: &Block, folds: &Folds) -> An
 
 /// The pending approval's subtitle (docs/41 §2.6): what is wanted, where —
 /// "The agent wants to run a shell command in acme-web". It names no
-/// provider (docs/82 5.5, rule 14): the card is the same on every one.
+/// provider: the card is the same on every one.
 pub fn approval_subtitle(kind: aui_protocol::ApprovalBodyKind, tool: &str, workspace_root: &str) -> String {
     let who = "The agent";
     let what = match kind {
@@ -2553,9 +2552,9 @@ pub fn approval_subtitle(kind: aui_protocol::ApprovalBodyKind, tool: &str, works
     }
 }
 
-/// Why a card asks, when Baaz knows: its own says it (F-210), and one a
+/// Why a card asks, when Baaz knows: its own says it, and one a
 /// provider put up for a push Baaz stopped carries Baaz's words among its own
-/// (F-240). One the provider asks for itself says nothing of it, so the
+///. One the provider asks for itself says nothing of it, so the
 /// command is read; only Baaz's own cards can say "every time".
 fn why_it_asks(approval_id: &str, reason: &str, command: &str) -> Option<String> {
     use provider::shell_guard::Push;
@@ -2568,7 +2567,7 @@ fn why_it_asks(approval_id: &str, reason: &str, command: &str) -> Option<String>
     })
 }
 
-/// What a card shows of a call to one of Baaz's own tools (F-375): while it
+/// What a card shows of a call to one of Baaz's own tools: while it
 /// waits, what the call was given, with another session by its title — the
 /// card's own title says what the tool does; once answered, one line of
 /// words. Any other card's words are the call's own.
@@ -2854,13 +2853,13 @@ fn output_range(span: &MessageSelection) -> Option<std::ops::Range<usize>> {
     (span.anchor.cell == span.focus.cell).then(|| span.anchor.offset.min(span.focus.offset)..span.anchor.offset.max(span.focus.offset))
 }
 
-/// A Baaz session or memory tool's answer as one quiet row (docs/85 12.3)
+/// A Baaz session or memory tool's answer as one quiet row
 /// instead of a tool card: "Saved to project memory · <title>" opening the
 /// note, "Removed from project memory · <title>", and one row per found
 /// session whose Open shows a read-only copy in the right pane. Any other
 /// call, a failed one, or an answer that does not parse stays a card.
 fn memory_tool_row(id: &ElementId, call: &ToolCall, folds: &Folds) -> Option<AnyElement> {
-    // docs/90 6.5 (F-075): a note Claude wrote or edited itself in the
+    // docs/90 6.5: a note Claude wrote or edited itself in the
     // project's shared memory folder is the same outcome as memory_save's.
     if native_memory_note(call) {
         let path = call.target.clone();
@@ -2914,7 +2913,7 @@ fn memory_tool_row(id: &ElementId, call: &ToolCall, folds: &Folds) -> Option<Any
                     .text("Found \u{b7} ")
                     .strong(text("title"))
                     .text(format!(" \u{b7} {label} \u{b7} {}", crate::usage_page::day_words(&text("date"), crate::usage_page::today())));
-                // docs/90 8.5 (F-074): Open selects the found session at
+                // docs/90 8.5: Open selects the found session at
                 // the hit; its read-only copy shows only when the session
                 // cannot be opened.
                 let session = text("session");
@@ -3099,7 +3098,7 @@ pub fn unfold_key(key: &str) -> String {
 /// says which: an empty `Answer` after a cancel would otherwise read as
 /// "Answered:" with nothing after it.
 ///
-/// It reads the question too (owner 2026-10-31: "show the question as well
+/// It reads the question too ("show the question as well
 /// as the answer"): "Language — What is your favorite…" over "✓ Answered
 /// `Python`".
 fn settled_row(
@@ -3116,7 +3115,7 @@ fn settled_row(
         .map(|o| SharedString::from(o.label.clone()))
         .collect();
     let outcome = match (chips.is_empty(), &answer.other) {
-        // The turn ended under it (F-146): nobody answered.
+        // The turn ended under it: nobody answered.
         (true, Some(text)) if text == provider::facts::QUESTION_STOPPED_TEXT => QuestionOutcome::Interrupted,
         // A settlement with free text and no chosen option is a clarification:
         // the person wrote instead of picking.
@@ -3144,7 +3143,7 @@ fn marker(id: ElementId, kind: &MarkerKind, text: &str, folds: &Folds, cx: &mut 
     match kind {
         // docs/90 3.2: the goal's stop rides this kind with its prefix
         // (`session::goals::GOAL_STOPPED_PREFIX`): "Goal stopped" and the
-        // condition, said by Baaz in a row (rule 35).
+        // condition, said by Baaz in a row.
         MarkerKind::SessionStarted if text.starts_with(crate::session::goals::GOAL_STOPPED_PREFIX) => row
             .glyph(IconName::X, None)
             .text("Goal stopped ")
@@ -3325,7 +3324,7 @@ mod tests {
 
     /// One list row per block, plus the bubble: the virtual list's item
     /// count is the sum of these over the cached turns. Billed reasoning
-    /// with no reasoning block adds no row of its own (owner 2026-10-14):
+    /// with no reasoning block adds no row of its own:
     /// the count rides the library's hover footer.
     #[test]
     fn rows_are_blocks_only() {
@@ -3484,7 +3483,7 @@ mod tests {
         assert!(default_open(&shell_call("Ran", "npm test")));
     }
 
-    /// 11.7 (F-058): an edit a sub-agent made is the session's, and the cache
+    /// 11.7: an edit a sub-agent made is the session's, and the cache
     /// key moves when the sub-agent makes another.
     #[test]
     fn session_edits_descend_into_sub_agents() {
@@ -3514,7 +3513,7 @@ mod tests {
         assert_ne!(edited_paths_cache_key(&one), edited_paths_cache_key(&two));
     }
 
-    /// F-237: a turn of reads and edits names its files; a command, a patch
+    /// A turn of reads and edits names its files; a command, a patch
     /// of several files or an agent with no calls of its own may have touched
     /// any.
     #[test]
@@ -3692,7 +3691,7 @@ mod tests {
         );
     }
 
-    /// F-302: lines that are commands of their own are all named.
+    /// Lines that are commands of their own are all named.
     #[test]
     fn a_header_names_every_command_of_several_lines() {
         let shown = |command: &str| display_target(&shell_call("Ran", command), "/ws", "/home/u");
@@ -3761,7 +3760,7 @@ mod tests {
         assert_eq!(display_target(&read, "/ws", "/home/u"), "~/notes/todo.md");
     }
 
-    /// W7b, provider-free since docs/82 5.5: the pending question says
+    /// W7b, provider-free since the pending question says
     /// what is asked and fits the tool, the same on every provider; a tool
     /// the table does not name asks by its body kind. Drop a verb arm and
     /// its line here names the fallback instead.
@@ -3882,7 +3881,7 @@ mod tests {
         }
     }
 
-    /// docs/90 5.4 (rule 35): a message the person did not write draws as
+    /// docs/90 5.4: a message the person did not write draws as
     /// one row naming its sender — its first line, a link to the sending
     /// session once opened — with no Edit and no Branch; the person's own
     /// words keep their bubble and its actions.
@@ -3937,7 +3936,7 @@ mod tests {
         assert!(!baaz.iter().any(|l| l.starts_with("Open ")), "Baaz is no session to open: {baaz:?}");
     }
 
-    /// docs/90 10.2 (F-049): a Page note sent with words typed in the
+    /// docs/90 10.2: a Page note sent with words typed in the
     /// composer draws both on its card — the batch, then the words; a batch
     /// sent alone draws no words row.
     #[gpui::test]
@@ -4084,7 +4083,7 @@ mod tests {
         Block::tool_call(call)
     }
 
-    /// F-389: a failure closes when the agent goes on in words, and a call
+    /// A failure closes when the agent goes on in words, and a call
     /// after those words does not open it again.
     #[test]
     fn a_failed_card_closes_once() {
@@ -4158,7 +4157,7 @@ mod tests {
         assert_eq!(turn_mapped_rows(&turn, true, &empty_toggled(), false), 7);
     }
 
-    /// docs/90 F-259: the person's own `!` line shows what it printed, alone
+    /// docs/90 the person's own `!` line shows what it printed, alone
     /// or beside the agent's work, and is not counted as the agent's.
     #[test]
     fn a_persons_shell_line_never_folds() {
@@ -4234,7 +4233,7 @@ mod tests {
         assert_eq!(turn_mapped_rows(&turn, true, &empty_toggled(), true), 6);
     }
 
-    /// docs/90 6.5 (F-075): Claude's own Write of a note in the project's
+    /// docs/90 6.5: Claude's own Write of a note in the project's
     /// shared memory folder is a memory outcome, kept out of the fold like
     /// memory_save's row; a Write anywhere else folds.
     #[test]
@@ -4266,7 +4265,7 @@ mod tests {
         assert_eq!(plan.folded, vec![0, 2, 3], "the index and other files fold");
     }
 
-    /// docs/90 F-356: a subagent that outlives its turn stays in view while
+    /// docs/90 a subagent that outlives its turn stays in view while
     /// it works, and folds away when it is done.
     #[test]
     fn a_subagent_at_work_stays_out_of_the_fold() {
@@ -4287,7 +4286,7 @@ mod tests {
         assert_eq!(plan(aui_protocol::ToolStatus::Success).folded, vec![0]);
     }
 
-    /// docs/90 F-354: a worker's reported answer is read in its chat; one it
+    /// docs/90 a worker's reported answer is read in its chat; one it
     /// also wrote out as its message folds with the work.
     #[test]
     fn a_workers_report_stands_as_its_words() {
@@ -4502,7 +4501,7 @@ mod tests {
         assert_eq!(plan.answer, Some(3));
     }
 
-    /// docs/90 F-279: a fetch a site refused folds once the agent read
+    /// docs/90 a fetch a site refused folds once the agent read
     /// another page; with nothing read after it, it stays.
     #[test]
     fn a_refused_fetch_folds_once_another_page_was_read() {
@@ -4540,7 +4539,7 @@ mod tests {
         assert_eq!(fold_plan(&turn(3)).expect("folds").visible, vec![0, 1, 2]);
     }
 
-    /// docs/90 F-279: a look that found nothing folds once the agent went on;
+    /// docs/90 a look that found nothing folds once the agent went on;
     /// a command that does more, or cannot be read through, does not.
     #[test]
     fn a_look_that_found_nothing_folds_once_the_agent_went_on() {
@@ -4713,7 +4712,7 @@ mod tests {
         assert_eq!(runs[0].elapsed_ms, 60_000);
     }
 
-    /// docs/90 F-355: two calls that ran side by side took the time they
+    /// docs/90 two calls that ran side by side took the time they
     /// took together, not the sum; the gap before a later one is not counted.
     #[test]
     fn a_finished_run_counts_calls_side_by_side_once() {
@@ -4801,7 +4800,7 @@ mod tests {
         assert_eq!(turn_mapped_rows(&turn, false, &empty_toggled(), true), 1);
     }
 
-    /// docs/90 2.10 (F-094), from Claude's own control frames through the
+    /// docs/90 2.10, from Claude's own control frames through the
     /// Claude fold: two Bash calls at once. Both parked → a card each, in
     /// arrival order, and no row besides (each card is its call's row).
     /// Only the first parked (the second queued behind the person's
@@ -4948,7 +4947,7 @@ mod tests {
         assert_eq!(runs[0].blocks, vec![0, 2]);
     }
 
-    /// F-215: an edit and the card that asked for it are one row: the card
+    /// An edit and the card that asked for it are one row: the card
     /// while it stands, the changed lines once allowed, the refusal when
     /// denied. A read Codex asked about is joined by its item.
     #[test]
@@ -5006,7 +5005,7 @@ mod tests {
     /// Q1c: a denied command settles to exactly one visible item — the
     /// approval card — folded, expanded, and with folding off. The
     /// covered call takes no row or card anywhere, and the header does not
-    /// count it: it never ran (live 2026-10-17, "ran 1 command" for a denial).
+    /// count it: it never ran ("ran 1 command" for a denial).
     #[test]
     fn a_denied_command_settles_to_only_its_approval_card() {
         let mut denied = shell_call("Denied", "echo hi");

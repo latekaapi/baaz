@@ -38,7 +38,7 @@ pub fn append(workspace: &str, text: &str) -> Vec<String> {
     let (workspace, text) = (workspace.to_owned(), text.to_owned());
     crate::db::call(crate::db::path(), move |db| {
         let mut entries = crate::db::history::read(&db.conn, &workspace).unwrap_or_default();
-        // One row written, not the list again (docs/85 10.8); a repeat of a
+        // One row written, not the list again; a repeat of a
         // recent prompt writes nothing.
         if !is_recent_duplicate(&entries, &text) {
             if let Err(error) = crate::db::history::append_one(&mut db.conn, &workspace, &text, CAP) {
@@ -89,7 +89,7 @@ fn with_unsent(entries: &mut Vec<String>, was: Option<&str>, now: Option<&str>) 
 }
 
 /// Forget every prompt kept, in every workspace, on the writer
-/// (Settings › Data › Prompt history, docs/82 8.8): what ↑ in a composer
+/// (Settings › Data › Prompt history): what ↑ in a composer
 /// walks. Sessions and their transcripts are untouched. Blocks; returns how
 /// many prompts went, `None` when the database did not answer.
 pub fn clear_all() -> Option<usize> {
@@ -170,8 +170,7 @@ impl Cursor {
     }
 
     /// Step to the newer prompt, or back to the draft.
-    // A cursor step, not an iterator: public since the core crate split
-    // (docs/82 4.11), and `prev` is its pair.
+    // A cursor step, not an iterator: public since the core crate split, and `prev` is its pair.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<String> {
         let at = self.at?;
@@ -192,7 +191,7 @@ mod tests {
         Cursor::new(vec!["one".into(), "two".into(), "three".into()])
     }
 
-    /// F-238: a new session's words are one entry while they change, and the
+    /// A new session's words are one entry while they change, and the
     /// send leaves one.
     #[test]
     fn unsent_words_are_one_entry() {

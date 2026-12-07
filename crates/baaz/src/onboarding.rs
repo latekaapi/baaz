@@ -1,4 +1,4 @@
-//! The first run after Connect (docs/82 8.7; docs/81 F A4, A6): one calm
+//! The first run after Connect: one calm
 //! step asks where the person will work, and the composer opens there with
 //! the window's four regions named once; the first page the person opens
 //! in Browse is followed by a one-time offer to make Baaz the default
@@ -12,7 +12,7 @@
 //!   default provider; "Not now" opens the new session where any new
 //!   session with no folder chosen starts — the current project when the
 //!   launch adopted one, else `~/baaz-sessions` on **every** provider
-//!   (docs/82 0.9; `Harness::unfiled_workspace`), never `/`.
+//!   (`Harness::unfiled_workspace`), never `/`.
 //! - **The regions strip** ([`regions_strip`]) stands at the top of the
 //!   session column while [`crate::layout::Onboarding::regions`] is `Due` —
 //!   set by the folder step, so only a first run ever sees it — and names
@@ -76,7 +76,7 @@ pub(crate) fn skip_line(current: Option<&str>, default_workspace: &str) -> Strin
     }
 }
 
-/// The folder step (docs/82 8.7): "Where will you work?", a drop target,
+/// The folder step: "Where will you work?", a drop target,
 /// "Not now" and "Choose a folder…", and the line saying where "Not now"
 /// starts. `on` hears each intent.
 pub(crate) fn folder_step(
@@ -191,7 +191,7 @@ const REGIONS: [Region; 4] = [
 /// whole of it.
 pub(crate) const REGIONS_LABEL: &str = "Where things are in the window";
 
-/// The four regions named once (docs/82 8.7): one strip at the top of the
+/// The four regions named once: one strip at the top of the
 /// session column on the first composer, the four side by side, and "Got
 /// it". `dismiss` ends it for good (Escape does too, through the root's
 /// cancel).
@@ -243,7 +243,7 @@ pub(crate) fn regions_strip(dismiss: impl Fn(&gpui::ClickEvent, &mut Window, &mu
 /// The default-browser offer's words.
 pub(crate) const OFFER_TEXT: &str = "Make Baaz your default browser? Links you open in other apps would open here, in Browse.";
 
-/// The default-browser offer (docs/82 8.7): one row in the chrome above
+/// The default-browser offer: one row in the chrome above
 /// the Browse page, like the permission strip, with "Not now" and "Make
 /// default". `answer(true)` makes Baaz the default; either answer ends the
 /// offer for good.
@@ -313,7 +313,7 @@ pub(crate) fn offer_due(state: Once, capture: bool, handler: Option<Option<&str>
 
 impl Harness {
     /// The regions strip for this frame: on the session column while it is
-    /// due (docs/82 8.7).
+    /// due.
     pub(crate) fn render_regions_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if crate::layout::Layout::get(cx).onboarding.regions != Once::Due {
             return None;
@@ -335,7 +335,7 @@ impl Harness {
         true
     }
 
-    /// The first run's folder step answered (docs/82 8.7): the screen goes,
+    /// The first run's folder step answered: the screen goes,
     /// a chosen or dropped `folder` becomes the current project, the
     /// regions strip is due, and a new session opens — in the folder, or
     /// where a session with no folder chosen starts (the current project,
@@ -380,7 +380,7 @@ impl Harness {
     }
 
     /// The default-browser offer for this frame: above the Browse page
-    /// while it is due (docs/82 8.7).
+    /// while it is due.
     pub(crate) fn render_default_browser_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if crate::layout::Layout::get(cx).onboarding.default_browser != Once::Due {
             return None;

@@ -131,14 +131,14 @@ pub struct ClaudeCodeAdapter {
     /// servers ride beside it ([`Self::set_owner_mcp_source`]). Applies to
     /// sessions started after the change.
     use_own_mcp: Mutex<bool>,
-    /// The account bills by API key (docs/85 10.6): its children ask for
+    /// The account bills by API key: its children ask for
     /// the one-hour prompt cache a subscription already has.
     bills_by_key: Mutex<bool>,
     /// The person's `~/.claude.json`, read (never written) at each launch
     /// while [`Self::use_own_mcp`] is on: Claude Code runs under Baaz's own
     /// `CLAUDE_CONFIG_DIR`, whose `.claude.json` is not that file, so the
     /// servers `claude mcp add` put there reach the session only as a
-    /// second `--mcp-config` (docs/82 8.9). `None` (tests, and any adapter
+    /// second `--mcp-config`. `None` (tests, and any adapter
     /// the factory did not set up) reads nothing.
     owner_mcp_source: Mutex<Option<PathBuf>>,
     /// The servers the person added in Baaz (docs/90 4.6), set by the
@@ -154,7 +154,7 @@ pub struct ClaudeCodeAdapter {
 /// How long Stop waits for the child to close its turn after the
 /// `interrupt` control request. Past it, Stop ends the child, marks the turn
 /// interrupted and leaves the session to resume on the next send: Stop
-/// always stops, whether or not this CLI honours the request (docs/82 0.8).
+/// always stops, whether or not this CLI honours the request.
 pub use provider::runtime::deadlines::TURN_SETTLE as INTERRUPT_GRACE;
 
 /// Where the terminal relay lives: the bridge to spawn and the socket to
@@ -225,7 +225,7 @@ impl ClaudeCodeAdapter {
     }
 
     /// Whether the account bills by API key, as the app's last sign-in
-    /// probe read it (docs/85 10.6).
+    /// probe read it.
     pub fn set_bills_by_key(&self, bills_by_key: bool) {
         *self.bills_by_key.lock().expect("bills mutex") = bills_by_key;
     }
@@ -255,8 +255,7 @@ impl ClaudeCodeAdapter {
     /// Carry the added servers onto `launch` (docs/90 4.6): their file,
     /// `<session>-added.json` beside the bridge's (the relay's directory,
     /// else `mcp/` in Baaz's Claude home), as one more `--mcp-config` —
-    /// it loads under `--strict-mcp-config` too (probed,
-    /// docs/90-evidence/4.6). The named file contains references. At spawn
+    /// it loads under `--strict-mcp-config` too. The named file contains references. At spawn
     /// the provider reads this launch's resolved configuration from a private
     /// descriptor, so its tool shells inherit no credential carriers.
     fn with_added_mcp(&self, mut launch: SessionLaunch) -> SessionLaunch {
@@ -304,7 +303,7 @@ impl ClaudeCodeAdapter {
     }
 
     /// Add the person's own servers to an opted-in `launch` as a second
-    /// `--mcp-config` (docs/82 8.9): user scope plus the launch folder's
+    /// `--mcp-config`: user scope plus the launch folder's
     /// local scope from their `~/.claude.json`
     /// ([`terminal::own_mcp_servers`]), written fresh beside the bridge's
     /// config (the relay's directory, else `mcp/` in Baaz's Claude home).
@@ -492,7 +491,7 @@ impl ClaudeCodeAdapter {
         let request_id = self.next_control_id();
         let pending = PendingControl::new(PendingControlKind::Initialize, request_id.clone());
         let _ = self.send_control(&initialize_control_request(&request_id), pending);
-        // The plan's limits before the first turn (docs/85 16.1): the
+        // The plan's limits before the first turn: the
         // `rate_limit_event` only comes with a turn.
         let usage_id = self.next_control_id();
         let line = controls::control_request(&usage_id, serde_json::json!({"subtype": "get_usage", "skip_behaviors": true}));
@@ -527,7 +526,7 @@ impl ClaudeCodeAdapter {
     /// A switch onto a model the catalog says has no auto mode, made while
     /// the session is in Auto, asks the child into its asking mode and says
     /// why. The CLI accepts such a `set_model` and keeps reporting `auto`
-    /// (probed live 2026-10-16: sonnet in auto → `set_model{haiku}` answered
+    /// (sonnet in auto → `set_model{haiku}` answered
     /// success, the next `initialize` still said `auto`, and
     /// `set_permission_mode{auto}` then failed with "auto mode unavailable
     /// for this model"), so without this the chip would claim a mode the
@@ -839,9 +838,8 @@ impl ClaudeCodeAdapter {
     /// What every Baaz-homed child carries beyond its launch, added at
     /// spawn: on `--settings` (merged into the launch's one layer,
     /// [`argv::with_settings`]) `autoMemoryDirectory`, the project memory
-    /// the terminal's `claude` shares (docs/85 10.1,
-    /// [`crate::home::memory_dir`]; skipped without a known folder);
-    /// `idleCompaction` on a claude that has it (docs/85 12.1); the
+    /// the terminal's `claude` shares ([`crate::home::memory_dir`]; skipped without a known folder);
+    /// `idleCompaction` on a claude that has it; the
     /// output-trimming `PostToolUse` hook, Baaz's own binary (12.2,
     /// [`hook`]); the refusal of CLI plugin and MCP installs (docs/90 1.0,
     /// [`argv::owner_config_guard_settings`]) and the ask before a push
@@ -851,8 +849,7 @@ impl ClaudeCodeAdapter {
     /// to refuse (docs/90 6.2, [`argv::inbound_refuse_settings`]); the owner's plugin folder
     /// as the CLI's read-only plugin seed (docs/90 4.1,
     /// [`crate::home::plugin_seed_env`]); and
-    /// `--append-system-prompt` with the session's stored note (docs/85
-    /// 10.5, [`Self::note_for`]).
+    /// `--append-system-prompt` with the session's stored note ([`Self::note_for`]).
     fn with_session_settings(&self, launch: SessionLaunch) -> SessionLaunch {
         let launch = self.with_added_mcp(launch);
         let known = self.workspace.lock().expect("workspace mutex").clone();
@@ -869,13 +866,13 @@ impl ClaudeCodeAdapter {
         if reads_agents_md {
             extra.extend(argv::agents_md_settings());
         }
-        // docs/85 12.1: a claude that compacts idle sessions itself does
+        // a claude that compacts idle sessions itself does
         // it on the 1 h cache; Baaz runs no timer of its own for it.
         let version = self.version.lock().expect("version mutex").clone();
         if argv::compacts_idle_itself(version.as_deref()) {
             extra.extend(argv::idle_compaction_settings());
         }
-        // docs/85 12.2: Baaz's own binary is the PostToolUse hook that trims
+        // Baaz's own binary is the PostToolUse hook that trims
         // long Bash output (and, from 2.1.317, stubs a repeated read); with
         // the memory folder it also turns a Write or Edit there into a
         // memory event (docs/90 6.5).
@@ -902,16 +899,16 @@ impl ClaudeCodeAdapter {
         // docs/90 6.2: one drawn route between sessions — Baaz's.
         extra.extend(argv::inbound_refuse_settings());
         extra.extend(argv::token_settings());
-        // docs/85 16.2: the skills the person switched off on the Skills
+        // the skills the person switched off on the Skills
         // page, as Claude's own `skillOverrides` on the settings layer
-        // (rule 26: never in the home's settings.json, a copy since docs/90 1.0).
+        // (never in the home's settings.json, a copy since docs/90 1.0).
         let off = provider::skill_switches::load(&provider::child_env::state_dir()).off_for("claude-code");
         if !off.is_empty() {
             let overrides: serde_json::Map<String, serde_json::Value> = off.into_iter().map(|name| (name, serde_json::Value::String("off".into()))).collect();
             extra.insert("skillOverrides".into(), serde_json::Value::Object(overrides));
         }
         let mut launch = argv::with_settings(launch, extra);
-        // docs/85 16.2: the repo's `.agents/skills`, which claude does not
+        // the repo's `.agents/skills`, which claude does not
         // read itself (probed 26 Nov 2026), as links in a folder it is
         // handed with `--add-dir`. A name the home's skills already hold
         // stays theirs.
@@ -937,7 +934,7 @@ impl ClaudeCodeAdapter {
     }
 
     /// Whether this CLI reads AGENTS.md itself, given the plugin setting
-    /// ([`argv::agents_md_settings`]): from 2.1.277 (docs/85 10.2; not
+    /// ([`argv::agents_md_settings`]): from 2.1.277 (not
     /// verifiable on 2.1.276, so unit-tested only — "not verified live").
     /// An unknown version reads as no.
     fn reads_agents_md(&self) -> bool {
@@ -948,7 +945,7 @@ impl ClaudeCodeAdapter {
             .is_some_and(|version| provider::version::compare_versions(version, argv::AGENTS_MD_VERSION) != std::cmp::Ordering::Less)
     }
 
-    /// Baaz's appended note as this build composes it (docs/85 10.5): the
+    /// Baaz's appended note as this build composes it: the
     /// bridge's tools are named only when the bridge rides the session.
     fn compose_note(&self, agents_md_from: Option<&std::path::Path>) -> String {
         let bridge = self.terminal.lock().expect("terminal mutex").is_some();
@@ -964,7 +961,7 @@ impl ClaudeCodeAdapter {
     /// fork and relaunch of the session sends the same bytes.
     /// `agents_md_from`: the session's folder when this CLI does not read
     /// AGENTS.md itself — a repo with AGENTS.md and no CLAUDE.md then has it
-    /// in the note, read once at open (docs/85 10.2).
+    /// in the note, read once at open.
     fn note_for(&self, session_id: &str, agents_md_from: Option<&std::path::Path>) -> String {
         provider::note::for_session(&self.note_state_dir(), session_id, || self.compose_note(agents_md_from))
     }
@@ -1448,7 +1445,7 @@ impl ClaudeCodeAdapter {
         let workspace =
             self.workspace.lock().expect("workspace mutex").as_ref().map(|path| path.to_string_lossy().into_owned());
         let launch = if self.find_stored(&launch.session_id).is_none() {
-            // docs/90 10.5 (F-061): a branch that has saved nothing yet (no
+            // docs/90 10.5: a branch that has saved nothing yet (no
             // turn reached it, or its first one failed) starts as the fork
             // again — opened fresh it was a new, empty conversation under the
             // branch's name, its history on screen only decoration.
@@ -1473,7 +1470,7 @@ impl ClaudeCodeAdapter {
         // epoch-gated (a replaced child's never reaches the fold), so
         // nothing else clears them, and a stale one would pair the new
         // child's next turn with an old ack. And so do its asks: an answer
-        // under its request id must never reach the new child (PM-14).
+        // under its request id must never reach the new child.
         let (session_id, dropped) = {
             let mut fold = self.fold.lock().expect("fold mutex");
             fold.forget_submissions();
@@ -1497,8 +1494,7 @@ impl ClaudeCodeAdapter {
 
     /// Split neutral submission parts into the turn's text plus its image
     /// parts: text joins in order, a blank line between two parts, images
-    /// ride as base64 `source` blocks (probed live 2026-09-26,
-    /// `fixtures/claude-code/image.jsonl`).
+    /// ride as base64 `source` blocks, as in `fixtures/claude-code/image.jsonl`.
     fn split_parts(parts: &[provider::SubmissionPart]) -> (String, Vec<argv::ImageInput>) {
         let mut text = String::new();
         let mut images = Vec::new();
@@ -1642,10 +1638,10 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             }
             Command::ResumeSession { session_id, fork, mode, env, metadata_only, workspace, .. } => {
                 // The resumed lane's children carry the session's variables
-                // as an opened one's do (docs/82 6.2).
+                // as an opened one's do.
                 *self.session_env.lock().expect("session env mutex") = env;
                 // The folder the host keeps the session in, over the one its
-                // transcript began in (docs/90 F-321, F-325): a branch's own
+                // transcript began in: a branch's own
                 // worktree, the project folder after a landing. The CLI finds
                 // a session by its id from any folder and goes on in the
                 // same file (probed 4 Dec 2026, 2.1.276).
@@ -1653,7 +1649,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 // No transcript anywhere under the config dir: `--resume`
                 // can only die on it ("No conversation found"), which read
                 // as a lost child and promised to "pick up where it left
-                // off" over an empty view (QA 2026-10-30). Refused typed
+                // off" over an empty view. Refused typed
                 // instead, before any spawn.
                 if let Some(fork) = fork {
                     let folder = here.or_else(|| fork.workspace.clone().filter(|path| std::path::Path::new(path).is_dir()));
@@ -1682,7 +1678,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 // child never repeats it). No file, no history: the lane
                 // opens empty and the next turn still appends.
                 // `metadata_only`: the host shows the transcript from its
-                // own store (docs/85 11.1) — nothing is folded or sent.
+                // own store — nothing is folded or sent.
                 if metadata_only {
                     return Ok(ack);
                 }
@@ -1712,7 +1708,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                         reason: format!("no stored transcript for session {session_id}, so there is nothing to fork"),
                     });
                 }
-                // docs/85 16.3: a branch through a turn is cut at that
+                // a branch through a turn is cut at that
                 // turn's last transcript row. A turn the transcript does
                 // not hold is refused, never forked whole.
                 let cut = match through_turn {
@@ -1748,7 +1744,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             }),
             // `/compact` sent as a user message compacts the session and
             // answers with a `compact_boundary` (probed live 24 and 25 Nov
-            // 2026, docs/85-evidence/10.4). It runs as a turn of its own —
+            // 2026). It runs as a turn of its own —
             // never the person's: its echo does not bubble, and the app
             // knows the turn by its lone "Context compacted" row (no
             // title, byline, count or unread from it). A turn in flight
@@ -1771,7 +1767,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             Command::SelectModel { session_id, model, .. } => self.select_model(&session_id, model),
             Command::SelectApprovalMode { session_id, mode, .. } => self.select_approval_mode(session_id, mode),
             // Its own `plan` permission mode, live over the control
-            // channel (docs/82 5.5). Off returns to the mode the chip
+            // channel. Off returns to the mode the chip
             // reads: plan folds to no neutral mode, so the fold still holds
             // the mode the session was in. The child's `status` frame then
             // reports the move, and the pump says so with
@@ -1826,18 +1822,17 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 self.submit_parts(&session_id, &text, &images, request_id, display_text.as_deref(),
                     last_idle_stop.expect("submit sequence"))
             }
-            // A second stdin frame mid-turn is the only lane the process
-            // shape offers (probed: docs/90-evidence/6.2).
+            // Steer by writing a second stdin frame during the turn.
             Command::SteerInput { request_id, session_id, parts, .. } => {
                 let _ = request_id;
                 let (text, images) = Self::split_parts(&parts);
                 self.check_session(&session_id)?;
                 // The CLI answered a mid-turn line with a turn and a
-                // `result` of its own (probed live 2026-10-16); 2.1.276
+                // `result` of its own; 2.1.276
                 // holds it to the next tool result, echoes it as a plain
                 // `user` line under this uuid (`isReplay`, no `isMeta`)
                 // and folds it into the running turn — one `result`
-                // (docs/90-evidence/6.2). Noted as a steer under its own
+                //. Noted as a steer under its own
                 // uuid, so either shape closes the steer and never a queued
                 // submission.
                 let uuid = argv::line_uuid();
@@ -1850,7 +1845,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 }
                 Ok(Ack::Accepted)
             }
-            // TurnControl is Emulated (docs/82 0.8): ask the child to
+            // TurnControl is Emulated: ask the child to
             // interrupt, and if the turn has not closed within the grace,
             // end the child and mark the turn interrupted — Stop always
             // stops.
@@ -1948,7 +1943,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             }
             Command::AnswerQuestion { session_id, question, answers, .. } => {
                 // Each question is a card of its own here; an answer names
-                // the card it is for, and several come together (F-264).
+                // the card it is for, and several come together.
                 let mut replies = Vec::new();
                 for answer in answers {
                     let card = if answer.question_id.is_empty() { question.clone() } else { answer.question_id };
@@ -2045,7 +2040,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
     fn shutdown(&self) {
         self.hub.owner.shutdown();
         // Poison-tolerant: the child is hung up even when a panic left the
-        // lock poisoned (docs/81 B PM-3).
+        // lock poisoned.
         let mut child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(running) = child.as_mut() {
             running.shutdown();
@@ -2074,7 +2069,7 @@ mod tests {
         r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1790384400,"rateLimitType":"seven_day","utilization":0.97,"isUsingOverage":true,"surpassedThreshold":0.75,"unifiedWindows":{"five_hour":{"utilization":0.9,"resetsAt":1790187000},"seven_day":{"utilization":0.97,"resetsAt":1790384400}}}}"#
     }
 
-    /// F-162: an attached file and the typed words are two paragraphs.
+    /// An attached file and the typed words are two paragraphs.
     #[test]
     fn an_attached_files_text_never_runs_into_the_typed_words() {
         let text = |t: &str| provider::SubmissionPart::Text(t.into());
@@ -2420,7 +2415,7 @@ mod tests {
         );
     }
 
-    /// docs/85 10.3: a level raised live clears back to Default over the
+    /// a level raised live clears back to Default over the
     /// control channel — `apply_flag_settings{effortLevel: null}` — with no
     /// relaunch (no spawn: the stand-in program must never run); a level
     /// the child was launched with (`--effort`) still relaunches flagless.
@@ -2581,7 +2576,7 @@ mod tests {
         assert!(matches!(error, ProviderError::Unavailable { .. }));
 
         // A session the app keeps in another folder than its file began in
-        // reads by its exact id (docs/90 F-326).
+        // reads by its exact id.
         let (moved, _) = adapter.stored_history("sess-moved").expect("a moved session reads");
         assert!(!moved.is_empty(), "the moved file folds too");
 
@@ -2712,7 +2707,7 @@ mod tests {
         assert!(adapter.home_env_for(&id).is_some(), "a cleared pin resumes Baaz-homed");
     }
 
-    /// docs/85 16.3 (probed live 26 Nov 2026): Branch through a turn on a
+    /// Branch through a turn on a
     /// running session. The source's adapter holds its own child, so it
     /// only checks the cut and acks the branch id (forking in place was
     /// refused live as "already holds a session child"); the branch's own
@@ -2822,7 +2817,7 @@ mod tests {
         (read("cwd"), read("config"))
     }
 
-    /// docs/82 6.1: `OpenSession.env` reaches the session's child — a
+    /// `OpenSession.env` reaches the session's child — a
     /// worktree session's port block is what the agent's own commands
     /// see. Against a stand-in `claude` that prints its environment.
     #[test]
@@ -2868,7 +2863,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&out).expect("recorded"), "/w/s-1|/p|41010|10");
     }
 
-    /// docs/85 10.1: a spawned child carries the shared project memory on
+    /// a spawned child carries the shared project memory on
     /// its one `--settings` layer — the owner's `~/.claude/projects/<slug
     /// of the main repo>/memory` (here a stand-in owner home), merged with
     /// the Read-only layer when the session is Read-only. Against a
@@ -2918,7 +2913,7 @@ mod tests {
             assert_eq!(settings["autoMemoryDirectory"], serde_json::json!(expected.to_string_lossy()), "{settings}");
             assert!(!expected.to_string_lossy().contains("-src"), "the main repo's slug, not the subfolder's: {}", expected.display());
             assert_eq!(settings.get("disableSkillShellExecution").is_some(), mode.is_some(), "Read-only rides the same layer: {settings}");
-            // docs/85 12.2: the output hook is this binary, on Bash, in the
+            // the output hook is this binary, on Bash, in the
             // same one layer.
             let hook = &settings["hooks"]["PostToolUse"][0];
             // docs/90 6.5: and on Write and Edit, told the memory folder.
@@ -2929,7 +2924,7 @@ mod tests {
         }
     }
 
-    /// docs/85 10.5: every spawn of a session carries Baaz's note on one
+    /// every spawn of a session carries Baaz's note on one
     /// `--append-system-prompt` (never `--system-prompt`), and it is the
     /// note the session was opened with: the stored bytes win over this
     /// build's wording, so a relaunch keeps the prompt prefix.
@@ -2955,7 +2950,7 @@ mod tests {
         flag(&twice);
     }
 
-    /// docs/85 10.2: AGENTS.md reaches Claude exactly once, without a file
+    /// AGENTS.md reaches Claude exactly once, without a file
     /// written in the repo — from 2.1.277 through the CLI's own plugin
     /// setting (unit-tested only: not verifiable on 2.1.276), below it as a
     /// section of the note when the repo has AGENTS.md and no CLAUDE.md.
@@ -2996,7 +2991,7 @@ mod tests {
         assert_eq!(listing(&repo), before, "nothing is written in the repo");
     }
 
-    /// docs/85 10.6: every spawn carries the token settings — Bash output
+    /// every spawn carries the token settings — Bash output
     /// cut inline at 12,000 characters, NotebookEdit left out — and only an
     /// account that bills by API key asks for the one-hour prompt cache.
     #[test]
@@ -3187,7 +3182,7 @@ mod tests {
         }
     }
 
-    /// docs/82 6.2: `ResumeSession.env` reaches the resumed child too — a
+    /// `ResumeSession.env` reaches the resumed child too — a
     /// worktree session reopened after a restart keeps its port block.
     #[test]
     fn a_resume_starts_the_child_with_the_sessions_env() {
@@ -3328,7 +3323,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// docs/90 F-325 (found live 4 Dec): a branch ran in its source
+    /// docs/90 (found live 4 Dec): a branch ran in its source
     /// session's worktree, where it could have changed the source's files.
     /// The folder the host names wins over the one the transcript began
     /// in, for a fork and for a plain resume; a folder that is gone does not.
@@ -3381,7 +3376,7 @@ mod tests {
         assert_eq!(ran_in("named-fork", &branch, &own_tree, ack.unwrap().into_fork().unwrap().1), real(&own_tree), "the branch runs in its own folder");
         assert_eq!(ran_in("named-resume", &source, &own_tree, None), real(&own_tree), "a resume runs where the host keeps it");
         // Its history is found by the same id, though the file lives under
-        // the folder it began in (docs/90 F-326: it read as an empty chat).
+        // the folder it began in (docs/90 it read as an empty chat).
         let moved = ClaudeCodeAdapter::new("claude-must-never-spawn").with_config_dir(config.clone()).with_workspace(own_tree.clone());
         let (deltas, _) = moved.stored_history(&source).expect("the history is read");
         assert!(format!("{deltas:?}").contains("hi"), "{deltas:?}");
@@ -3434,7 +3429,7 @@ mod tests {
             std::fs::symlink_metadata(home.join("settings.json")).expect("meta").file_type().is_file(),
             "settings.json is copied at spawn, not linked (docs/90 1.0)"
         );
-        // docs/85 16.2: `skills/` is a real folder of one link per skill.
+        // `skills/` is a real folder of one link per skill.
         assert!(home.join("skills").is_dir(), "the skills folder is made");
         assert_eq!(std::fs::read_dir(home.join("skills")).expect("reads").count(), 0, "no skills yet");
         // The owner adds a skill later, and one in ~/.agents/skills: the
@@ -3493,7 +3488,7 @@ mod tests {
         adapter
     }
 
-    /// docs/90 2.10 (F-094): two `can_use_tool` requests parked at once are
+    /// docs/90 2.10: two `can_use_tool` requests parked at once are
     /// both answerable, in either order: the later one first, then the
     /// earlier, each its own `control_response` naming its own id, and
     /// nothing is left waiting. Pure decode-and-fold, no CLI.
@@ -3524,7 +3519,7 @@ mod tests {
         assert!(adapter.fold.lock().expect("fold mutex").pending_approvals().is_empty(), "nothing left waiting");
     }
 
-    /// docs/90 11.8 (F-125): a push's card offers Once, This session and
+    /// docs/90 11.8: a push's card offers Once, This session and
     /// Deny (any other command's has no This session); after This session
     /// the next push is answered with an allow and raises nothing, while
     /// another command still asks; the first card settles saying so.
@@ -4023,7 +4018,7 @@ mod tests {
         assert!(control_notices(&drain_events(&adapter)).is_empty(), "no stale banner");
     }
 
-    /// docs/81 B PM-14: an ask the replaced child raised is gone after a
+    /// an ask the replaced child raised is gone after a
     /// relaunch — a late decision for it is refused, never written to the
     /// new child under the old request id.
     #[test]
@@ -4063,7 +4058,7 @@ mod tests {
         );
     }
 
-    /// docs/81 B PM-15: a withdrawn ask (`control_cancel_request`) is no
+    /// a withdrawn ask (`control_cancel_request`) is no
     /// longer answerable; an unknown control subtype raises the needs-you
     /// tap as well as its card.
     #[test]
@@ -4286,7 +4281,7 @@ mod tests {
             .collect()
     }
 
-    /// docs/82 5.5: the Plan toggle turns on the CLI's own `plan` mode over
+    /// the Plan toggle turns on the CLI's own `plan` mode over
     /// `set_permission_mode`, and off returns to the mode the chip reads.
     /// The toggle follows the child's reports: entering plan announces it
     /// once and moves no neutral mode; leaving it (the agent's plan was
@@ -4651,7 +4646,7 @@ mod tests {
         );
     }
 
-    /// docs/85 16.1: the spawn handshake asks `get_usage`, and its answer
+    /// the spawn handshake asks `get_usage`, and its answer
     /// — matched by request id like every control answer — fills the
     /// account meter before any turn; an answer under a foreign id does not.
     #[test]
@@ -5302,7 +5297,7 @@ mod tests {
         })
     }
 
-    /// docs/82 0.8: Stop sends the protocol's `interrupt`; the child
+    /// Stop sends the protocol's `interrupt`; the child
     /// answers and ends the turn, which settles Interrupted (not Failed),
     /// and the child is kept.
     #[test]
@@ -5370,7 +5365,7 @@ mod tests {
         }
     }
 
-    /// docs/82 0.8, the fallback: a child that does not end the turn within
+    /// the fallback: a child that does not end the turn within
     /// the grace is ended; the turn closes Interrupted with no error card
     /// and no lost-connection report, and the next send resumes.
     #[test]
@@ -5410,7 +5405,7 @@ mod tests {
         );
     }
 
-    /// docs/81 B PM-3: a fold that panics on the pump ends the session like
+    /// a fold that panics on the pump ends the session like
     /// a lost child — the open turn closes, ConnectionLost is reported —
     /// instead of reading Working forever, and the poisoned lock is usable.
     #[test]
@@ -5493,7 +5488,7 @@ mod tests {
                 assert!(!spawned.argv.iter().any(|arg| arg.contains("s3cret")), "no value on the argv: {:?}", spawned.argv);
                 let file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&files[1]).expect("added file")).expect("json");
                 assert_eq!(file["mcpServers"]["echo"]["type"], "stdio");
-                // docs/90 11.8 (F-123): every server's carriers are gone
+                // docs/90 11.8: every server's carriers are gone
                 // before it starts; its own value is in its own `env`.
                 let script = "unset BAAZ_MCP_0_E0 BAAZ_MCP_1_H0; exec \"$0\" \"$@\"";
                 assert_eq!(file["mcpServers"]["echo"]["command"], "/bin/sh");
@@ -5537,7 +5532,7 @@ mod tests {
         assert!(!bare.env.iter().any(|(key, _)| key.starts_with("BAAZ_MCP_")));
     }
 
-    /// docs/82 8.9: with "Use my own MCP servers" on, every launch — the
+    /// with "Use my own MCP servers" on, every launch — the
     /// open, a resume, and a relaunch that resumes — carries the person's
     /// own servers (from a fixture `~/.claude.json`, never the real one) as
     /// a second `--mcp-config` beside the bridge's, once; off, or with no
@@ -5750,7 +5745,7 @@ mod tests {
         }
     }
 
-    /// THE KILLED CHILD (docs/82 5.1). A stand-in child SIGKILLed under a
+    /// THE KILLED CHILD. A stand-in child SIGKILLed under a
     /// live session: the adapter reports the connection lost, and nothing
     /// it holds stays locked — a send right after is answered at once, and
     /// the hang-up returns promptly.

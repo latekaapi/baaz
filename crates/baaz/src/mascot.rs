@@ -27,7 +27,7 @@ use gpui::{AssetSource, SharedString, div, img, prelude::*, px, AnyElement, App,
 pub const BOOT_GREETING: &str = "mascot/boot/greeting-wave.png";
 
 /// Layout size of the hero mascot on the first-run screen (no project yet):
-/// the one branded moment keeps the large greeting (docs/83 §7).
+/// the one branded moment keeps the large greeting.
 pub const BOOT_PT: f32 = 132.0;
 /// Layout size of the error mascot, in points.
 pub const ERROR_PT: f32 = 56.0;
@@ -206,7 +206,7 @@ pub fn boot_mascot(window: &mut Window, cx: &mut App) -> AnyElement {
     mascot_hero_element(BOOT_GREETING, "baaz-boot-mascot", (BOOT_PT, BOOT_PT), window, cx)
 }
 
-/// An empty state's mascot (docs/83 §7: "mascot at 72 px max"): the
+/// An empty state's mascot ("mascot at 72 px max"): the
 /// greeting at [`EMPTY_PT`], with the hero's one-time fade. The first-run
 /// screen keeps [`boot_mascot`].
 pub fn empty_mascot(window: &mut Window, cx: &mut App) -> AnyElement {

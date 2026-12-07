@@ -1,11 +1,11 @@
-//! The declared set, from the agent's own handshake (docs/81 B S-4).
+//! The declared set, from the agent's own handshake.
 //!
 //! An ACP agent says what it can do in its `initialize` answer: whether it
 //! re-opens stored sessions (`loadSession`) and which content a prompt may
 //! carry (`promptCapabilities`). Those cells come from that answer; the rest
 //! are what ACP v1 itself carries for every agent, cell for cell against
 //! the hand-written fixtures in `fixtures/acp/` — no ACP agent was ever run
-//! for these (docs/82 5.7: trying one live is the owner's).
+//! for these (trying one live is the owner's).
 //!
 //! The adapter reads its own handshake. The registry has no lane yet, so
 //! its handshake-dependent cells are unverified.

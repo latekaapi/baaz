@@ -1,6 +1,6 @@
 //! The adapter against a stand-in agent (`tests/fixtures/acp_agent.py`)
 //! playing each hand-written recording in `fixtures/acp/` over a real
-//! pipe: never a real agent and never a model (docs/82 5.7).
+//! pipe: never a real agent and never a model.
 //!
 //! What each recording proves, through the adapter's real child, pump and
 //! fold: a plain answer; a permission allowed and denied (decided once, a
@@ -561,7 +561,7 @@ fn contract_initialize_rejects_a_version_mismatch_and_times_out_when_silent() {
     assert_eq!(error.message, "initialize timed out");
 }
 
-/// docs/82 6.1: `OpenSession.env` reaches the agent child. The child
+/// `OpenSession.env` reaches the agent child. The child
 /// started at connect has no session; the open restarts it with the
 /// session's variables (a worktree session's port block), which every
 /// child the stand-in's wrapper starts records.
@@ -603,7 +603,7 @@ fn an_open_starts_the_agent_with_the_sessions_env() {
     assert_eq!(lines, vec!["|||".to_owned(), "/w/s-1|/p|41010|10".to_owned()], "connect's child had none; the session's child has them");
 }
 
-/// docs/82 6.2: a resumed session's agent starts with its variables too,
+/// a resumed session's agent starts with its variables too,
 /// as an opened one's does.
 #[test]
 fn a_resume_starts_the_agent_with_the_sessions_env() {

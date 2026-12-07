@@ -2,7 +2,7 @@
 //!
 //! Anything with a fixture proving the round trip is `Native`. What the
 //! adapter refuses in `dispatch` (out-of-turn shell, question answers) is `Unavailable` with the adapter's reason, so the app
-//! never offers the control (docs/81 F D1). What has no command and no
+//! never offers the control. What has no command and no
 //! evidence (client-tool registration, sub-agent turns) stays `Unverified`,
 //! which the gate also refuses; promote a cell only with a fixture.
 //!
@@ -36,16 +36,15 @@ pub fn capabilities() -> CapabilitySet {
     CapabilitySet::new([
         // thread/start mints the thread; the session mapping stores it.
         // thread/resume rejoins it with its turns[] history, executed
-        // live 2026-09-26 (`fixtures/codex/resume.jsonl`).
+        //  (`fixtures/codex/resume.jsonl`).
         (Capability::SessionLifecycle, CapabilityState::Native),
         // Native: `thread/fork {threadId, lastTurnId}` executed live
-        // (25 Nov 2026, docs/85-evidence/16.3): the fork holds the turns
+        // (25 Nov 2026): the fork holds the turns
         // through lastTurnId, the source all of its own. Sent by the
         // branch's own app-server since docs/90 10.5: a fork stays the
-        // writer of the server that made it (docs/90-evidence/10.5).
+        // writer of the server that made it.
         (Capability::ForkSession, CapabilityState::Native),
-        // Native: `thread/compact/start` executed live (24 + 25 Nov 2026,
-        // docs/85-evidence/10.4): a turn of its own with one
+        // Native: `thread/compact/start` executed live (24 + 25 Nov 2026): a turn of its own with one
         // `contextCompaction` item.
         (Capability::CompactSession, CapabilityState::Native),
         // thread/start and turn/start both carry an explicit model.
@@ -101,7 +100,7 @@ pub fn capabilities() -> CapabilitySet {
         // No sub-agent turn shape was captured.
         (Capability::SubagentTurns, CapabilityState::Unverified),
         // turn/start and turn/steer take an image by value as a data URL
-        // (schema `UserInput`, codex-cli 0.172.0; F-200).
+        // (schema `UserInput`, codex-cli 0.172.0).
         (Capability::ImageInput, CapabilityState::Native),
     ])
 }

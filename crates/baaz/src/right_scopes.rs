@@ -1,4 +1,4 @@
-//! The Changes screen's scopes (docs/82 6.3): what the list is a diff of.
+//! The Changes screen's scopes: what the list is a diff of.
 //!
 //! * **All changes** — the working tree against `HEAD` (the default, and the
 //!   only scope the commit box, Push and the PR act in). Its "This session"
@@ -19,7 +19,7 @@
 //! scope row shows only when that index has a finished turn: a folder
 //! without git, a session that has not finished a turn here, or a capture
 //! (unless a probe step loads the fixture index) shows today's screen and
-//! no control (rule 13). Every read runs in the background; a file's diff
+//! no control. Every read runs in the background; a file's diff
 //! is read when its row opens, never the whole list.
 
 use std::path::Path;
@@ -276,8 +276,7 @@ pub(crate) struct ScopeState {
     open_when_listed: Option<Vec<String>>,
     /// The open session the pane last drew for (set each frame).
     pub shown_session: Option<String>,
-    /// Whether that session can revert a file in this folder now (docs/82
-    /// 6.4; set each frame): Changes rows offer "Revert" only then.
+    /// Whether that session can revert a file in this folder now (set each frame): Changes rows offer "Revert" only then.
     pub revert: bool,
     /// A probe step asked for the fixture index (captures read no refs).
     #[cfg(feature = "probe")]
@@ -297,7 +296,7 @@ impl ScopeState {
         Some((scopes.iter().map(|scope| index.label(scope)).collect(), scopes, active))
     }
 
-    /// What a row's "Revert" puts back in a scoped list (docs/82 6.4): the
+    /// What a row's "Revert" puts back in a scoped list: the
     /// shown turn's id, number and ends in Last turn and Turn N; `None` —
     /// no Revert — in This session (whose ends span turns and the
     /// person's own edits, so "revert" has no one meaning) or while
@@ -322,7 +321,7 @@ impl ScopeState {
     /// edits count beside the checkpoints too, so a file just written does
     /// not stand under "Other changes" until the next read lands. While the
     /// session's first read is out, it may have written anything: only its
-    /// edits are ticked, never every file (F-254).
+    /// edits are ticked, never every file.
     pub(crate) fn own_files(&self, session_id: Option<&str>, root: Option<&Path>, edits: Vec<String>) -> OwnFiles {
         match self.session_files.as_ref().filter(|read| Some(read.index.session_id.as_str()) == session_id) {
             Some(read) => read.own(root.unwrap_or(Path::new("")), edits),
@@ -388,7 +387,7 @@ impl RightPane {
         Some(SessionFacts::of(view.read(cx).rt(cx)))
     }
 
-    /// Whether a Changes row offers "Revert" (docs/82 6.4): the open
+    /// Whether a Changes row offers "Revert": the open
     /// session can act now ([`crate::session::SessionRuntime::undo_ready`])
     /// and the pane reads that session's own folder.
     pub(crate) fn revert_offered(&self, cx: &Context<Self>) -> bool {
@@ -747,7 +746,7 @@ impl RightPane {
 }
 
 impl RightPane {
-    /// `pane_show`'s Changes half (docs/85 13.1): the list on `scope` with
+    /// `pane_show`'s Changes half: the list on `scope` with
     /// `files` opened. All opens the rows at once; a scoped list opens them
     /// when it lands. `Err` when the index cannot answer the scope (the
     /// scope row's own refusals).
@@ -831,7 +830,7 @@ mod own_files_tests {
         assert_eq!(none, OwnFiles { agent: vec!["a.rs".into()], ..Default::default() });
     }
 
-    /// F-237: in a turn that only edited files the person's own edit is
+    /// In a turn that only edited files the person's own edit is
     /// theirs, whatever way the calls name the agent's; a project below the
     /// top of its repository too.
     #[test]
@@ -862,7 +861,7 @@ mod own_files_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// F-254: until what the session changed is known, only its edits are its.
+    /// Until what the session changed is known, only its edits are its.
     #[test]
     fn a_read_still_out_ticks_no_file_of_the_persons() {
         let own = |reading| ScopeState { session_files_reading: reading, ..Default::default() }.own_files(Some("s"), None, vec!["a.rs".into()]);

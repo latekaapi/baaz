@@ -1,6 +1,4 @@
-//! Site permissions (task 4.5 split of `browser/mod.rs`; persisted in
-//! docs/82 8.6): the shown tab's asks, the person's answers, and the
-//! answers kept for good. "Always allow" and "Always block" store an
+//! The shown tab’s permission requests, responses and saved decisions. "Always allow" and "Always block" store an
 //! answer per (origin, kind) in `browser.db` (through [`super::data`]),
 //! and every later ask of exactly those kinds on that origin — on the person's Browse pages,
 //! in any run — is answered from the store without asking. Settings ›

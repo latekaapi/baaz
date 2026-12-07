@@ -26,7 +26,7 @@ impl Harness {
         self.dismiss_browse_popovers(cx);
     }
 
-    /// docs/90 8.9 (F-057): a download that ended in a session's Page is
+    /// docs/90 8.9: a download that ended in a session's Page is
     /// told to the session (its row) and queued for its agent (the next
     /// tool result or message, [`crate::download_notes`]).
     pub(crate) fn report_session_downloads(&mut self, cx: &mut Context<Self>) {
@@ -100,7 +100,7 @@ impl BrowserView {
         self.download_started.retain(|key, _| live.contains(key));
     }
 
-    /// docs/90 8.9 (F-057): the downloads that ended in a session's page
+    /// docs/90 8.9: the downloads that ended in a session's page
     /// since the last call, with the session — each once. A person's tab's
     /// downloads are the Browse popover's alone.
     pub(crate) fn take_session_download_ends(&mut self, cx: &gpui::App) -> Vec<(String, DownloadState)> {

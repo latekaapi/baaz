@@ -1,4 +1,4 @@
-//! The `branch` table (docs/85 16.3): which session is a branch of which,
+//! The `branch` table: which session is a branch of which,
 //! and the user message it started at — what nests a branch under its
 //! source in the sidebar and counts "2 branches" under the message.
 //!

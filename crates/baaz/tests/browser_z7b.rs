@@ -79,7 +79,7 @@ fn agent_open_updates_the_saved_pane_state() {
         "the terminal attachment wires the service to the browser registry"
     );
     assert!(boot.contains("open_browser_for_agent"), "the hook opens the pane deferred");
-    // F-028: the hook's path builds the session's page for its tools
+    // The hook's path builds the session's page for its tools
     // whether or not the session is on screen.
     let open = right.split("fn open_browser_for_agent").nth(1).expect("the agent open path").split("\n    }\n").next().unwrap_or_default();
     assert!(open.contains("show_browser_for_agent") && open.contains("ensure_agent_page"), "the open path shows the pane and builds the page");

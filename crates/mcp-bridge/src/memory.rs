@@ -1,5 +1,4 @@
-//! The memory relay: past sessions and shared memory notes as MCP tools
-//! (docs/85 12.3), forwarded to the app's socket beside the terminal and
+//! The memory relay: past sessions and shared memory notes as MCP tools, forwarded to the app's socket beside the terminal and
 //! browser tools — same routing, same token, same absence rule.
 
 use crate::names;

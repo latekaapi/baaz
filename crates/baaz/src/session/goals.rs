@@ -1,4 +1,4 @@
-//! A session's goal (docs/85 15.1, 15.2, 15.4): "keep going until the tests
+//! A session's goal: "keep going until the tests
 //! pass" on every provider. The session holds the record
 //! ([`baaz_core::goals::Goal`]); the app judges each goal turn
 //! (`crate::goals`), so this half only starts, counts, pauses and stops.
@@ -32,7 +32,7 @@ pub(crate) const GOAL_STOPPED_PREFIX: &str = "Goal stopped: ";
 
 /// The pill's line when the provider had no goal to pause (docs/90 3.10):
 /// nothing more is sent, and Resume sets the goal again. No provider name
-/// (rule 14).
+/// .
 pub(crate) const PAUSE_REFUSED: &str = "Paused here. The agent held no goal to pause; Resume sets it again.";
 
 /// How long a reopened session's own events get to land (a turn the
@@ -57,7 +57,7 @@ pub(crate) fn work_toward_text(condition: &str) -> String {
 }
 
 /// What a typed `/goal` asks for: set one, or one of its verbs (docs/90
-/// 3.7: `/goal resume` once made a goal called "resume", F-065).
+/// 3.7: `/goal resume` once made a goal called "resume").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Typed {
     Set(String),
@@ -112,7 +112,7 @@ impl SessionRuntime {
                 return;
             }
             match typed {
-                // F-346: where the goal is a command of its own, a typed goal
+                // Where the goal is a command of its own, a typed goal
                 // left no words: an empty transcript under "New session".
                 // Its words go as the person's message too, as a goal said in
                 // a sentence does. Mid-turn it only sets the goal.
@@ -167,7 +167,7 @@ impl SessionRuntime {
     pub(crate) fn start_goal(&mut self, condition: String, first: Option<String>, cx: &mut Context<Self>) {
         let provider = self.provider_kind();
         // docs/90 3.4: a check only when the condition names one — never
-        // the folder's test command for any goal (F-063, F-066).
+        // the folder's test command for any goal.
         let named = baaz_core::goals::named_check(&condition);
         let check = match &named {
             baaz_core::goals::NamedCheck::Command(command) => Some(command.clone()),
@@ -183,7 +183,7 @@ impl SessionRuntime {
         self.goal = Some(goal);
         self.goal_offer = None;
         self.save_goal(cx);
-        // docs/90 3.9 (F-118): on Muse the person's message goes first, as
+        // docs/90 3.9: on Muse the person's message goes first, as
         // its own turn, and the goal is set when it has finished: Muse's
         // goal turn then starts on an idle session (the probed case) and
         // nothing waits queued behind it.
@@ -264,7 +264,7 @@ impl SessionRuntime {
         goal.count_turn(meta.tokens_in + meta.tokens_out);
         // A turn's own footer can count less than the running total did
         // (cached input): what the pill showed stays the goal's, so the
-        // next turn adds to it (docs/90 11.8, F-121).
+        // next turn adds to it.
         if goal.provider_tokens.is_none() {
             goal.tokens = goal.tokens.max(shown);
         }
@@ -276,7 +276,7 @@ impl SessionRuntime {
     }
 
     /// Pause: nothing more is sent until Resume, and the person's own
-    /// words are never taken back (docs/90 3.9, F-118). What the running
+    /// words are never taken back. What the running
     /// turn spent so far stays the goal's.
     ///
     /// On Muse ([`provider::ProviderTrait::GoalQueuesMessages`]) the pause
@@ -284,7 +284,7 @@ impl SessionRuntime {
     /// a stop beside it once retracted that turn and released the
     /// person's queued message. A goal not set on Muse yet (its message's
     /// turn still runs) has no goal turn to pause: that turn is stopped
-    /// (F-350: the pill said Paused while it worked on). So it is elsewhere,
+    /// (the pill said Paused while it worked on). So it is elsewhere,
     /// without a retract.
     pub(crate) fn pause_goal(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
         let running_turn = self.running.as_ref().map(|r| r.turn_id.clone());
@@ -356,8 +356,7 @@ impl SessionRuntime {
     /// message. The composer's Stop still stops the turn.
     ///
     /// One turn is ended: Claude Code's own goal loop, which runs inside
-    /// the `/goal` turn until the goal is met (probed, docs/90-evidence/3.5:
-    /// a clear queued behind it waited through 13 iterations). That turn
+    /// the `/goal` turn until the goal is met. That turn
     /// is the goal, not the person's, so it stops without a retract.
     pub(crate) fn stop_goal(&mut self, cx: &mut Context<Self>) {
         let Some(goal) = self.goal.as_mut().filter(|g| g.state != GoalState::Stopped) else { return };
@@ -428,7 +427,7 @@ impl SessionRuntime {
     }
 
     /// The transcript's one-line row: "Goal stopped · <condition>"
-    /// (rule 35: what Baaz did is drawn as a row, never a bubble).
+    /// (what Baaz did is drawn as a row, never a bubble).
     fn note_goal_stopped(&mut self, condition: &str, cx: &mut Context<Self>) {
         let id = format!("goal-stopped-{}", now());
         let text = format!("{GOAL_STOPPED_PREFIX}{condition}");
@@ -437,7 +436,7 @@ impl SessionRuntime {
     }
 
     /// The notice the person's next message carries after a stop, once
-    /// (F-078: a stopped goal kept steering the next turn). Never on a
+    /// (a stopped goal kept steering the next turn). Never on a
     /// `/` command, which the provider would no longer read as one.
     pub(super) fn take_goal_stop_notice(&mut self, text: &str, cx: &mut Context<Self>) -> Option<String> {
         if text.starts_with('/') {
@@ -523,7 +522,7 @@ impl SessionRuntime {
             return;
         }
         // Plain words: the pill's caption draws no Markdown; no provider
-        // name in the copy (rule 14).
+        // name in the copy.
         self.bank_running_turn();
         let reason = "The agent says it is blocked. It needs you: answer it, then Resume.".to_owned();
         self.settle_goal(GoalState::Blocked, None, Some(reason), None, cx);
@@ -531,7 +530,7 @@ impl SessionRuntime {
 
     /// The backend settles its goal before the turn that did the work ends,
     /// and a settled goal counts no turn: that turn is counted here, once
-    /// (F-347).
+    ///.
     fn bank_running_turn(&mut self) {
         let turn = self.running.as_ref().map(|r| r.turn_id.clone());
         let total = self.store.side().totals.total_tokens;
@@ -583,7 +582,7 @@ impl SessionRuntime {
     /// The wait is over: the goal runs again. A provider that holds the
     /// goal (Codex, Muse) has its own goal set again, which wakes its turn:
     /// no words of Baaz's, which would wait queued behind that turn
-    /// (docs/90 3.10, F-118 addendum). Elsewhere the continue goes.
+    /// (docs/90 3.10, addendum). Elsewhere the continue goes.
     pub(crate) fn end_usage_wait(&mut self, cx: &mut Context<Self>) {
         let goal_command = self.provider_kind().has(provider::ProviderTrait::GoalCommand);
         let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::UsageWait) else { return };
@@ -601,7 +600,7 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::Changed);
     }
 
-    /// docs/85 15.6, docs/90 3.10 (F-119): a goal the last run left
+    /// a goal the last run left
     /// running, on the runtime that reopened its session. A provider that
     /// holds the goal (Codex, Muse) gets no words of Baaz's — the restart's
     /// "Continue from where you stopped" waited queued behind the turn Muse
@@ -633,7 +632,7 @@ impl SessionRuntime {
 
     /// The reopened session has settled: with no turn running, the
     /// provider's goal is set (the held objective, else the goal's own
-    /// words), which wakes its turn (probed, docs/90-evidence/3.8).
+    /// words), which wakes its turn.
     pub(crate) fn set_native_goal_if_idle(&mut self, cx: &mut Context<Self>) {
         if self.turn_running() || self.submitting {
             return;
@@ -659,7 +658,7 @@ impl SessionRuntime {
     }
 
     /// The app is quitting: a goal still pursued is stored as it stands
-    /// now, on this thread (docs/90 11.8, F-121: its time was lost back to
+    /// now, on this thread (docs/90 11.8, its time was lost back to
     /// the last change).
     pub(crate) fn save_goal_at_quit(&mut self) {
         let session_total = self.store.side().totals.total_tokens;
@@ -671,7 +670,7 @@ impl SessionRuntime {
     }
 
     /// The provider's goal paused. A provider that holds no goal to pause
-    /// refuses (F-119: Muse's `missing_goal` after a relaunch lost its
+    /// refuses (Muse's `missing_goal` after a relaunch lost its
     /// `goal/set`): the pill says so rather than a plain "Paused", and
     /// Resume sets the goal again because the provider no longer holds it.
     fn send_pause_command(&mut self, objective: String, cx: &mut Context<Self>) {
@@ -710,7 +709,7 @@ pub(crate) fn token_words(tokens: u64) -> String {
 }
 
 /// The pill's model for `goal` at `now`, with the session's running token
-/// total (`session_total`, for the running turn's share; rule 36);
+/// total (`session_total`, for the running turn's share);
 /// `None` once it was stopped.
 pub(crate) fn pill_model(goal: &Goal, now: i64, session_total: u64) -> Option<aui::transcript::GoalPillModel> {
     use aui::transcript::GoalPillState as P;
@@ -741,7 +740,7 @@ pub(crate) fn pill_model(goal: &Goal, now: i64, session_total: u64) -> Option<au
 }
 
 impl super::SessionView {
-    /// docs/85 15.2: the goal pill above the composer (Pause or Resume,
+    /// the goal pill above the composer (Pause or Resume,
     /// Stop), or the offer chip for a possible goal (15.1). `None` with
     /// neither.
     pub(crate) fn render_goal(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {

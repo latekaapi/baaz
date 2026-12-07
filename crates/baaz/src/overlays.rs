@@ -81,11 +81,10 @@ pub enum DialogAction {
     /// Clear the sessions' sign-ins (Settings › Browser › Agents, docs/90
     /// 12.7): confirmed, it cannot be undone; Browse keeps its own.
     ClearSessionSignIns,
-    /// Clear every project's prompt history (Settings › Data, docs/82
-    /// 8.8): confirmed, it cannot be undone; sessions stay.
+    /// Clear every project's prompt history (Settings › Data): confirmed, it cannot be undone; sessions stay.
     ClearPromptHistory,
     /// Show the crash report in `archive_target` (its path) in Finder: the
-    /// one-time notice after Baaz quit unexpectedly (docs/82 9.5).
+    /// one-time notice after Baaz quit unexpectedly.
     RevealCrash,
     /// Flip a space's own sign-ins (R4); the space id rides the dialog.
     SpaceSignIns,
@@ -93,12 +92,12 @@ pub enum DialogAction {
     /// the Trash (D-8). The paths ride the dialog's `archive_target`, one
     /// per line; dismissing any other way keeps them.
     TrashTranscript,
-    /// Delete the session in `archive_target` for good (docs/82 8.5): what
+    /// Delete the session in `archive_target` for good: what
     /// Baaz kept for it goes, and its transcript is offered for the Trash
     /// ([`Self::TrashTranscript`]). Only this button deletes; dismissing
     /// any other way keeps everything.
     DeleteSession,
-    /// Undo a turn or revert a file (docs/82 6.4): the session and the
+    /// Undo a turn or revert a file: the session and the
     /// ask's number ride `archive_target` (`<session id>\n<n>`), so only
     /// this button runs the action; dismissing any other way changes
     /// nothing.
@@ -107,10 +106,10 @@ pub enum DialogAction {
     /// `archive_target`, so only this button, on the command it shows, runs
     /// it; dismissing any other way runs nothing.
     RunProject,
-    /// Run a new worktree's `setup`, which the dialog showed (F-163): the
+    /// Run a new worktree's `setup`, which the dialog showed: the
     /// worktree's folder, a line break and the command ride the dialog.
     SetupWorktree,
-    /// An agent's `changes_commit {push: true}` (docs/85 13.4, rule 29):
+    /// An agent's `changes_commit {push: true}`:
     /// Baaz's own approval for the push. The ask's number rides
     /// `archive_target`; dismissing any other way pushes nothing.
     AgentPush,
@@ -127,7 +126,7 @@ pub enum MenuKind {
     Mode,
     /// The provider picker, anchored to the composer's provider chip.
     Provider,
-    /// The new-session row's folder picker (docs/82 6.6), anchored to its
+    /// The new-session row's folder picker, anchored to its
     /// folder control.
     Folder,
     /// The `/` command menu, above the composer.
@@ -144,14 +143,14 @@ pub enum MenuKind {
     /// The target project id lives on [`Menu::project`] (`None` is "Other
     /// workspaces"), because the kind itself stays `Copy`.
     Project,
-    /// A sidebar session row's `⋯` menu (docs/83 §4): Pin, Rename,
+    /// A sidebar session row's `⋯` menu: Pin, Rename,
     /// Archive. The session id lives on [`Menu::session`]; the screen draws
     /// and drives it.
     SessionRow,
     /// The right pane's view menu, under the title bar's (or Browse's tab
-    /// row's) `＋` (docs/83 §6):
+    /// row's) `＋`:
     /// Changes, Files, Page, Terminal, Tasks, and (in Sessions) the views that
-    /// can stack below (docs/82 8.1), the ones showing checked.
+    /// can stack below, the ones showing checked.
     RightViews,
     /// The composer's `+` menu: attach, mention, slash commands. A menu like
     /// the chip pickers, so one menu stands at a time with no extra rule.
@@ -184,11 +183,11 @@ pub struct Menu {
     pub session: Option<String>,
     /// For [`MenuKind::SessionRow`]: where a right-click on the row landed,
     /// in window coordinates — the menu stands there. `None`: under the
-    /// row's `⋯` (docs/82 8.5).
+    /// row's `⋯`.
     pub point: Option<gpui::Point<gpui::Pixels>>,
     /// For the composer's own menus: whose composer it is (the field's
     /// entity). Two composers can be on screen — a worker beside its lead —
-    /// and only this one draws and drives the menu (F-341).
+    /// and only this one draws and drives the menu.
     pub composer: Option<gpui::EntityId>,
 }
 
@@ -232,7 +231,7 @@ impl Menu {
         Self { session: Some(session), ..Self::picker(MenuKind::SessionRow, 0) }
     }
 
-    /// The same row menu, opened by a right-click at `point` (docs/82 8.5).
+    /// The same row menu, opened by a right-click at `point`.
     pub fn session_row_at(session: String, point: gpui::Point<gpui::Pixels>) -> Self {
         Self { point: Some(point), ..Self::session_row(session) }
     }
@@ -306,7 +305,7 @@ pub struct Overlays {
     /// wrappers on their triggers — what `aui::overlay::anchored_menu`
     /// seats them at (menus anchor to their triggers, never constants).
     anchors: [Option<gpui::Bounds<gpui::Pixels>>; 2],
-    /// The transcript's find bar (⌘F, docs/82 7.5): one per window, naming
+    /// The transcript's find bar (⌘F): one per window, naming
     /// the session it searches ([`crate::session::find`]). `None` while
     /// closed — the transcript's frame then reads no marks at all.
     pub(crate) transcript_find: Option<gpui::Entity<crate::session::find::TranscriptFind>>,
@@ -529,7 +528,7 @@ impl Overlays {
         )
     }
 
-    /// Show where something went (docs/82 8.2: a screenshot, notes, a
+    /// Show where something went (a screenshot, notes, a
     /// hand-off) with Open, which takes the person to `session`. The
     /// action's id carries the session ([`toast_open_target`]).
     pub fn toast_open(&mut self, title: impl Into<String>, body: impl Into<String>, session: &str, cx: &mut gpui::Context<Self>) -> String {
@@ -660,7 +659,7 @@ pub enum Command {
     /// Search past sessions and created files.
     Search,
     /// Archive this session (`/archive`; `/hide` still parses onto it —
-    /// Hide folded into Archive, docs/82 8.9).
+    /// Hide folded into Archive).
     Archive,
     /// Show sessions with no turns in the sidebar again.
     Empty,
@@ -755,7 +754,7 @@ impl Command {
     /// The command as typed, leading slash included.
     /// The provider capability the command's work needs, when it needs one
     /// that not every provider has: the menus offer the command only where
-    /// [`crate::providers::offers`] says so (docs/82 0.7).
+    /// [`crate::providers::offers`] says so.
     pub fn needs(&self) -> Option<provider::Capability> {
         match self {
             Command::Compact => Some(provider::Capability::CompactSession),
@@ -766,8 +765,7 @@ impl Command {
 
     /// Whether the command is offered on `id`'s sessions: a capability it
     /// needs, `/plan` only where the provider has a plan mode and `/logout`
-    /// only where the account lives on the connection (docs/82 5.5, rule
-    /// 13). `/skills` is not the session provider's: it is offered on every
+    /// only where the account lives on the connection. `/skills` is not the session provider's: it is offered on every
     /// provider while the Skills page works at all
     /// ([`crate::skills_page::skills_offered`], which the menus apply).
     pub fn offered_on(&self, id: crate::providers::ProviderId) -> bool {

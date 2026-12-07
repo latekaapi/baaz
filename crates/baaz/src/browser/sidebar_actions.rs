@@ -208,7 +208,7 @@ impl Harness {
     }
 
     /// A press outside a name field, or the page taking the keyboard
-    /// (owner 2026-11-28: a new space's field stayed up after a click
+    /// (a new space's field stayed up after a click
     /// elsewhere): a typed name is kept, as Enter would; an empty one is
     /// dropped, so a new space is not made and a folder keeps its name.
     /// Nothing when that field is no longer up. No focus moves.
@@ -268,7 +268,7 @@ impl Harness {
         }
     }
 
-    /// The ✦ Ask button: the one Ask (docs/82 8.2) — the agent card opens
+    /// The ✦ Ask button: the one Ask — the agent card opens
     /// on the page shown, ready to type. Never a session, never a draft.
     pub(crate) fn browse_ask_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_agent_card(window, cx);

@@ -205,7 +205,7 @@ pub(crate) fn build_bindings() -> Vec<gpui::KeyBinding> {
 /// registration order (Baaz binds after the libraries). The plain binding
 /// stays for when focus is elsewhere in the composer (a chip clicked).
 ///
-/// ⌘V met the same wall (F-024, docs/90 7.4): the textarea binds `cmd-v` →
+/// ⌘V met the same wall: the textarea binds `cmd-v` →
 /// its own text-only `Paste`, so `PasteMaybeImage` never fired with the
 /// field focused and an image on the clipboard pasted nothing. Its twin
 /// lets the composer's paste see the clipboard first; a plain short text
@@ -661,7 +661,7 @@ pub fn path() -> std::path::PathBuf {
 }
 
 /// What a missing keymap file starts as when the Shortcuts page's "Open
-/// keymap" creates it (docs/82 8.8): one empty global block, valid as it
+/// keymap" creates it: one empty global block, valid as it
 /// stands (it loads with no warning and changes nothing), in the shape the
 /// module doc describes, so the person sees where a binding goes.
 pub(crate) const TEMPLATE: &str = "[\n  {\n    \"context\": null,\n    \"bindings\": {}\n  }\n]\n";
@@ -1367,7 +1367,7 @@ mod tests {
             assert_eq!(claims, 1, "{keystroke:?} is claimed {claims} times");
         }
         // The effort picker moved to ⌃⌘E (owner 8 Nov) so ⌘⇧E docks the
-        // agent column (docs/27 §9).
+        // agent column.
         let effort = KEYMAP.iter().find(|row| row.action == "OpenEffortMenu").expect("effort row");
         assert_eq!(effort.keystroke, "ctrl-cmd-e");
     }
@@ -2005,7 +2005,7 @@ mod tests {
         assert!(claimed_has(&claimed, "cmd-l"), "the rest of the set is untouched");
     }
 
-    /// docs/90 7.4 (F-024): ⌘V with the composer's text field focused
+    /// docs/90 7.4: ⌘V with the composer's text field focused
     /// resolves to `PasteMaybeImage`, not the field's own text-only `Paste`
     /// — the library binds `cmd-v` on `Input`, which matches deeper than
     /// `BaazComposer`, so without the field-depth twin an image on the
@@ -2031,7 +2031,7 @@ mod tests {
         assert_eq!(winner(&[root, field]).as_deref(), Some("Paste"), "another field keeps its own paste");
     }
 
-    /// docs/82 7.5: ⌘F opens the transcript's find at the Sessions root, and
+    /// ⌘F opens the transcript's find at the Sessions root, and
     /// never takes ⌘F from Browse (whose root wears `BaazBrowse`), Settings
     /// or Skills (deeper nodes), nor ⌘G from anything; the find keys stay out
     /// of the set a focused web page yields to the app.

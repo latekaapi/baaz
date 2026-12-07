@@ -1,4 +1,4 @@
-//! `baaz.db`: Baaz's one database (docs/82 4.12, docs/81 B §c.2).
+//! `baaz.db`: Baaz's one database.
 //!
 //! Every fact Baaz keeps about a session lives in one SQLite file under the
 //! state dir: the session row (keyed by provider and the provider's own id,
@@ -126,8 +126,7 @@ pub struct Opened {
     last_used: u64,
 }
 
-/// A database the writer lets go of runs `PRAGMA optimize` first (docs/85
-/// 10.8): SQLite's own advice, cheap, and the statistics help the planner
+/// A database the writer lets go of runs `PRAGMA optimize` first: SQLite's own advice, cheap, and the statistics help the planner
 /// next time.
 impl Drop for Opened {
     fn drop(&mut self) {
@@ -135,14 +134,14 @@ impl Drop for Opened {
     }
 }
 
-/// One statement through the connection's statement cache (docs/85 10.8):
+/// One statement through the connection's statement cache:
 /// the same SQL is parsed once per connection, not on every call.
 pub(crate) fn exec<P: rusqlite::Params>(conn: &Connection, sql: &str, params: P) -> rusqlite::Result<usize> {
     conn.prepare_cached(sql)?.execute(params)
 }
 
 /// The writer checkpoints and truncates a database's WAL every this many
-/// uses (docs/85 10.8), so the WAL never grows between quits.
+/// uses, so the WAL never grows between quits.
 const CHECKPOINT_EVERY: u64 = 500;
 
 /// The writer thread's state: the databases it holds open.
@@ -307,7 +306,7 @@ pub fn read<R: Send + 'static>(path: PathBuf, work: impl FnOnce(&mut Opened) -> 
     queued_read(path, work).wait()
 }
 
-/// A clean quit (docs/85 11.4): every queued job has run, so the open
+/// A clean quit: every queued job has run, so the open
 /// marker beside this run's database goes.
 pub fn mark_clean_exit() {
     flush();
@@ -367,7 +366,7 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
             let _ = std::fs::create_dir_all(parent);
         }
     }
-    // docs/85 11.4: after an unclean exit the file is checked, and a
+    // after an unclean exit the file is checked, and a
     // damaged one comes back from its newest good backup. An in-memory
     // database (`:memory:`) has no file to keep whole: no marker, no
     // backups beside it.
@@ -380,7 +379,7 @@ pub fn open_at(path: &Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
     let _ = conn.busy_timeout(BUSY_TIMEOUT);
     let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
-    // docs/85 10.8: WAL makes NORMAL durable across a crash of the app (only
+    // WAL makes NORMAL durable across a crash of the app (only
     // a power loss can drop the last commits); temporary b-trees stay in
     // memory; the statement cache holds every statement the jobs reuse.
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;")?;

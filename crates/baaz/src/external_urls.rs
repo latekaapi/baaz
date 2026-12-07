@@ -475,7 +475,7 @@ mod tests {
     /// shell is up — through the connect screen's own Finish
     /// ([`Harness::finish_connect`]), never a direct flush call and never a
     /// frame (task 4.5b), so the test pins the path a real first run takes.
-    /// (It was the capture-only login screen until docs/82 0.16 deleted it.)
+    /// (It was the capture-only login screen until deleted it.)
     #[gpui::test]
     fn urls_before_the_shell_open_when_the_connect_screen_finishes(cx: &mut gpui::TestAppContext) {
         use crate::browser::Owner;

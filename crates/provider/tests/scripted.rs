@@ -266,7 +266,7 @@ fn unimplemented_commands_are_typed_refusals_not_success() {
     }
 }
 
-/// The session's settings are taken as asked (docs/82 5.9): the app's
+/// The session's settings are taken as asked: the app's
 /// offline lanes run this double under every provider's descriptor, and a
 /// control the descriptor offers must not come back refused. The mode and
 /// the plan are echoed as events, the way a real adapter reports what it

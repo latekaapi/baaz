@@ -81,7 +81,7 @@ impl Harness {
         self.browser.update(cx, |browser, _| browser.browse_completed = None);
         self.browser.update(cx, |browser, _| browser.browse_completed_text = None);
         // "Send selection to session…" is listed once the page says what is
-        // selected (docs/82 8.3).
+        // selected.
         if let Some(tab) = self.browser.read(cx).browse_centre_shown(cx) {
             self.browser.update(cx, |browser, cx| browser.ask_selection(tab, cx));
         }
@@ -185,7 +185,7 @@ impl Harness {
     /// Runs on the input's enter.
     pub(crate) fn commit_browse_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // ⇧⏎ and ⌥⏎ are the click modifiers' keyboard twins: the address opens
-        // in a Peek over the page, or in a Split beside it (docs/27 §5).
+        // in a Peek over the page, or in a Split beside it.
         let gesture = field_gesture(window);
         // A Tab completion remembers its ROW: Enter opens that row even
         // after the ranking moved under it — never an index into the
@@ -215,7 +215,7 @@ impl Harness {
         }
     }
 
-    /// The Field's Ask (its Ask row, ⌘↵): the one Ask (docs/82 8.2) —
+    /// The Field's Ask (its Ask row, ⌘↵): the one Ask —
     /// the agent card opens on the page shown and asks `query` there, as
     /// the card's own send would. Never a session, never a draft;
     /// "Continue in a session…" is the card's second step. With no page

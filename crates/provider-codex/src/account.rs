@@ -1,5 +1,5 @@
 //! The Codex account snapshot: the latest `account/rateLimits/*` reading,
-//! kept beside the fold (moved out of `fold.rs` in docs/82 5.3 — it is the
+//! kept beside the fold (moved out of `fold.rs` in — it is the
 //! money guard's feed, not transcript), the same split Claude Code's
 //! `account.rs` makes.
 

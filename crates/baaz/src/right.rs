@@ -1,16 +1,8 @@
-//! The right pane's four bodies: real read-only data, inert labelled actions.
+//! Data and rendering for the right pane.
 //!
-//! [`render`] dispatches on [`RightKind`](crate::layout::RightKind) to one
-//! builder per pane (Tasks draws from [`crate::right_tasks`]). It never touches a subprocess or the filesystem: it draws
-//! whatever [`RightCache`] holds, and an empty cache draws the pane's loading
-//! state. The reads — an expansion-aware directory walk, a handful of
-//! read-only `git` invocations each with a timeout — happen in
-//! [`read_snapshot`], which the [`RightPane`](crate::right_pane::RightPane) refresh path
-//! runs on a background task and applies with an update + notify. The file
-//! tree's Refresh, Toggle and Select are wired (re-read, expand, preview);
-//! a previewed text file's bytes arrive on a second background task through
-//! [`complete_file_preview`]. Every other action button is inert by owner
-//! decision and says so through [`inert`].
+//! [`render_screen`] dispatches the active screen and draws from [`RightCache`].
+//! [`RightPane`] refreshes the project-keyed cache on a background task using
+//! [`read_snapshot_for_cached`]. Selecting a file starts a separate preview read.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -127,13 +119,6 @@ pub(crate) struct Stamped<T> {
     pub value: T,
 }
 
-/// Everything the right pane shows, read off the render path: the last
-/// [`GitStatus`] (`None` means fetched and not a repo, as opposed to never
-/// fetched), the last parsed working-tree diff, and the last file-tree listing
-/// with its cap flag — each stamped with the root it was read for and the
-/// instant it was read. [`render`] only reads this; the
-/// [`RightPane`](crate::right_pane::RightPane) refresh path writes it from a background
-/// task.
 /// What the Files pane previews, and how.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PreviewContent {
@@ -146,7 +131,7 @@ pub(crate) enum PreviewContent {
         /// The file's UTF-8 bytes.
         code: String,
     },
-    /// A `.md` file: its bytes in a `markdown_view`.
+    /// Markdown source rendered by the right pane's Markdown view.
     Markdown {
         /// The file's UTF-8 bytes.
         text: String,
@@ -179,7 +164,7 @@ pub(crate) struct FilePreview {
     pub mtime: Option<std::time::SystemTime>,
     /// What the pane draws.
     pub content: PreviewContent,
-    /// "View source" (owner 2026-10-21): the raw text with line numbers,
+    /// "View source": the raw text with line numbers,
     /// even for a file that otherwise renders (Markdown).
     pub source: bool,
 }
@@ -242,6 +227,8 @@ impl RowDiff {
     }
 }
 
+/// The right pane's read results and screen state. Filesystem and Git
+/// results carry their project root so the pane can reject stale results.
 #[derive(Default)]
 pub(crate) struct RightCache {
     /// The open session's terminal tasks, copied from the host's book each
@@ -253,7 +240,7 @@ pub(crate) struct RightCache {
     /// never the whole tree) and again when what it is a diff of moves
     /// (docs/90 10.7).
     pub file_diffs: HashMap<String, RowDiff>,
-    /// docs/85 13.3: agents' line comments (`changes_comment`), by root
+    /// agents' line comments (`changes_comment`), by root
     /// then path, drawn under that file's diff in Changes. Kept for the run.
     pub agent_comments: crate::pane_tools::Comments,
     /// D6: unchanged runs a diff row expanded: (path, hunk index) → lines.
@@ -263,7 +250,7 @@ pub(crate) struct RightCache {
     /// The Changes state of the projects not shown, as each was left.
     pub changes_parked: HashMap<PathBuf, crate::right_changes::ChangesUi>,
     /// Bumped each time a landed snapshot's working tree differs from the
-    /// last: what the This session scope follows (docs/82 6.3).
+    /// last: what the This session scope follows.
     pub git_generation: u64,
     /// D6: the Page screen's "Search or enter an address" field.
     pub page_address: Option<gpui::Entity<gpui_kit::base::input::InputState>>,
@@ -312,8 +299,7 @@ pub(crate) struct RightCache {
     /// of the view menu ([`crate::overlays::MenuKind::RightViews`]). Never
     /// persists.
     pub views_menu_seat: Option<gpui::Bounds<gpui::Pixels>>,
-    /// Lines selected in a diff or the preview, for the quote bar (docs/82
-    /// 7.1). Never persists.
+    /// Lines selected in a diff or the preview, for the quote bar. Never persists.
     pub line_select: crate::right_quote::LineSelectUi,
 }
 
@@ -560,7 +546,7 @@ pub(crate) struct BrowserPane<'a> {
     pub state: Option<&'a Entity<aui_webview::WebviewState>>,
     /// The window the pane's screens request frames on.
     pub window: &'a mut Window,
-    /// What the Page's nav row offers for the tab it shows (docs/82 8.3):
+    /// What the Page's nav row offers for the tab it shows:
     /// Send page to session, Keep this tab — only where they work.
     pub offers: aui::workbench::PageNavExtras,
 }
@@ -577,10 +563,9 @@ pub(crate) fn screen_index(kind: RightKind) -> usize {
     }
 }
 
-/// The pane's tabs in Browse (docs/83 §6): Changes · Files · Page ·
+/// The pane's tabs in Browse: Changes · Files · Page ·
 /// Terminal, then Tasks when `tasks` (it shows, or the session has tasks),
-/// each keyed by its kind's slug. Sessions has no tab row (owner
-/// 2026-11-27): the centre header's toggles pick the screen.
+/// each keyed by its kind's slug. Sessions has no tab row: the centre header's toggles pick the screen.
 pub(crate) fn pane_tab_list(kind: RightKind, tasks: bool) -> Vec<aui::workbench::PaneTab> {
     RightKind::ALL
         .into_iter()
@@ -603,8 +588,7 @@ pub(crate) fn screen_glyph(kind: RightKind) -> IconName {
 /// One screen on the strip (D6, docs/43 §2.2): the screen's own 44 px row —
 /// Files' path and filter, a pushed view's ←, the Page's nav row, the
 /// terminal's tabs, or else the screen's name — over its body. In Sessions
-/// that row is the pane's title bar at the column's top (owner 2026-11-27:
-/// no tab row, the centre header's toggles pick the screen) and ends in
+/// that row is the pane's title bar at the column's top (no tab row, the centre header's toggles pick the screen) and ends in
 /// `controls`, the pane's own; in Browse it sits under the tab row the shell
 /// draws in the column's header, and `controls` is `None`. The pane is
 /// `complementary` "Right pane"; each screen a group named for itself.
@@ -665,7 +649,7 @@ pub(crate) fn render_screen(
                 // chevron); before one shows, the screen has none.
                 let merged = crate::right_page::shows_page(browser.state, cx);
                 // Over a native page the menu sits in its own window: a press
-                // anywhere else in this one closes it (live 2026-10-19).
+                // anywhere else in this one closes it.
                 let overlay_menu = page_menu
                     && browser.state.is_some_and(|st| st.read(cx).is_native() && !crate::right_page::page_covered(st.read(cx), cache));
                 let menu = crate::right_page::page_menu_in_window(page_menu, browser.state, browser.offers, cache, width, merged, cx);
@@ -686,7 +670,7 @@ pub(crate) fn render_screen(
                 let pushed = project.as_ref().is_some_and(|(root, _)| cache.preview_for(root).is_some());
                 (row, body, pushed)
             }
-            // docs/82 8.1: the terminal's own header is the screen's
+            // the terminal's own header is the screen's
             // sub-header, inside the dock's body.
             (RightKind::Terminal, _) => (None, terminal.update(cx, |dock, cx| dock.pane_screen("right-terminal", &mut controls, browser.window, cx)), false),
             (RightKind::Tasks, _) => (None, crate::right_tasks::tasks_body(&cache.tasks, cx), false),
@@ -725,7 +709,7 @@ pub(crate) fn render_screen(
 }
 
 /// The screen's row with the pane's controls at its end — the pane's title
-/// bar (owner 2026-11-27). A screen with no row of its own (Changes over its
+/// bar. A screen with no row of its own (Changes over its
 /// list, Tasks, the Page with no page yet) is titled with its name so the
 /// controls and the header line stand there too. Without controls (Browse,
 /// the lower pane) the row stands as it is. The Page's nav row and the
@@ -746,10 +730,9 @@ fn title_bar(row: Option<AnyElement>, controls: Option<AnyElement>, kind: RightK
 }
 
 impl RightPane {
-    /// The pane's tab row in Browse (docs/83 §6): the tabs
+    /// The pane's tab row in Browse: the tabs
     /// ([`pane_tab_list`]), `＋` (the view menu) and ✕. No maximise: Browse's
-    /// centre is the page, and maximise belongs to Sessions (owner
-    /// 2026-11-28; switching to Browse restores the chat). What
+    /// centre is the page, and maximise belongs to Sessions (switching to Browse restores the chat). What
     /// [`Region::actions`](crate::region::Region::actions) hands the shell.
     pub(crate) fn render_tabs(&self, kind: RightKind, tasks: bool, cx: &mut Context<Self>) -> AnyElement {
         let tabs = pane_tab_list(kind, tasks);
@@ -774,7 +757,7 @@ impl RightPane {
     }
 
     /// The pane's own controls at the end of the shown screen's row — its
-    /// title bar in Sessions (owner 2026-11-27): `＋` (the view menu, which
+    /// title bar in Sessions: `＋` (the view menu, which
     /// also reaches Tasks and the lower pane), maximise / restore and ✕.
     /// Maximised, the pane fills the window right of the sidebar and the
     /// chat hides ([`crate::app::Harness::toggle_right_maximised`]).
@@ -835,7 +818,7 @@ impl RightPane {
         self.begin_file_preview_as(root, id, highlight, false, cx);
     }
 
-    /// "View source" (owner 2026-10-21): preview `id` as raw text with
+    /// "View source": preview `id` as raw text with
     /// line numbers, even when it would render (Markdown) or open in the
     /// Page (HTML, SVG).
     pub(crate) fn begin_file_source_for(&mut self, root: &Path, id: &str, cx: &mut Context<Self>) {
@@ -893,8 +876,7 @@ impl RightPane {
     /// selected marker kept. What the preview's back control and Escape
     /// call. Returns whether one was open.
     pub(crate) fn close_file_preview_for(&mut self, root: &Path, cx: &mut Context<Self>) -> bool {
-        // The keyboard goes on from the file that was open (live 2026-10-19:
-        // ↓ after Back started at the top).
+        // The keyboard goes on from the file that was open (↓ after Back started at the top).
         if let Some(path) = self.cache.preview_for(root).map(|p| p.path.clone()) {
             self.cache.files_ui.cursor = Some(path);
         }
@@ -969,7 +951,7 @@ impl Harness {
     /// previews banded on `highlight`. A path outside the project falls
     /// back to Finder with a toast — the tree cannot show it —
     /// except a small `.md`/`.txt` file (a memory note, a found session's
-    /// copy), which reads in the pane as text (docs/85 12.3).
+    /// copy), which reads in the pane as text.
     /// Never touches the filesystem itself.
     pub(crate) fn reveal_link_path(
         &mut self,
@@ -1024,7 +1006,7 @@ impl Harness {
     /// What an agent's `browser_navigate` (or a page tool's ask) opens: a
     /// browser chat's tab in Browse (R3), else the session's Page — and, for
     /// every coding session, foreground or not, the page its tools act on,
-    /// built and registered with the main window in hand (F-028: only the
+    /// built and registered with the main window in hand (only the
     /// session on screen got one, so a background agent's navigate timed
     /// out with "the page did not answer").
     pub(crate) fn open_browser_for_agent(&mut self, session_id: &str, cx: &mut Context<Self>) {
@@ -1365,7 +1347,7 @@ fn walk_level_cached(
     // Bounded: a max-heap holds at most `cap + 1` entries, so a huge folder
     // never builds an unbounded Vec, and what stays is the `cap` smallest
     // names — the folder's real first `cap`, not the first the disk handed
-    // back (live 2026-10-19: f117 was followed by f120).
+    // back (f117 was followed by f120).
     let mut heap: std::collections::BinaryHeap<(String, bool)> = std::collections::BinaryHeap::new();
     let mut total = 0usize;
     match std::fs::read_dir(dir) {
@@ -1451,7 +1433,7 @@ fn append_cached_entries(
             nodes.push(FileNode::dir(id.clone(), name.clone(), open).depth(depth));
             if open {
                 // `cap` is per folder: a capped child ends with its own line
-                // and the walk goes on to its siblings (live 2026-10-19, the
+                // and the walk goes on to its siblings (the
                 // folders after a 350-file one vanished). The tree's total
                 // is bounded by FILE_TREE_TOTAL_CAP at the loop's top.
                 walk_level_cached(
@@ -1641,8 +1623,7 @@ fn outside_link(path: &Path, is_dir: bool) -> OutsideLink {
     }
 }
 
-/// Whether a file opens rendered in the Page rather than in the preview
-/// (owner 2026-10-21): HTML and SVG as a browser draws them, PDFs in
+/// Whether a file opens rendered in the Page rather than in the preview: HTML and SVG as a browser draws them, PDFs in
 /// Chromium's viewer (which aui-cef must let load — it was cancelled as an
 /// app scheme and drew an empty grey page).
 pub(crate) fn opens_in_page(path: &str) -> bool {
@@ -2712,7 +2693,7 @@ mod tests {
     /// library's `webview_pane`. What this pins is the data contract the pane
     /// renders: navigating the state moves the URL the nav row shows, and the
     /// scripted backend (what tests and captures run on) is never native.
-    /// F-245: what is typed over a suggested commit message replaces it; the
+    /// what is typed over a suggested commit message replaces it; the
     /// person's own words are gone on with.
     #[gpui::test]
     fn a_suggested_commit_message_is_typed_over(cx: &mut TestAppContext) {
@@ -2738,7 +2719,7 @@ mod tests {
         assert_eq!(opened_with("My own words", true), 12..12);
     }
 
-    /// F-254: a suggested message stands over the files Commit would take;
+    /// A suggested message stands over the files Commit would take;
     /// with every one unticked it goes, and one still being written does not
     /// land. The person's own words stay.
     #[gpui::test]
@@ -2956,7 +2937,7 @@ mod tests {
         assert!(!super::opens_in_page("notes.md"));
     }
 
-    /// F-028: the file-drop cover lasts only while the drag does. A drag
+    /// The file-drop cover lasts only while the drag does. A drag
     /// that leaves the window, or drops where the session column does not
     /// catch it, used to leave the cover up for good — every session's Page
     /// hidden under its URL until the next drop on the column.
@@ -2997,7 +2978,7 @@ mod tests {
         restore_state(state);
     }
 
-    /// F-028: an agent's `browser_navigate` in a session that is not on
+    /// An agent's `browser_navigate` in a session that is not on
     /// screen gets a page registered for its tools. Only the session on
     /// screen, with the pane open on the Page, used to get one, so the tool
     /// waited out the job and answered "the page did not answer".

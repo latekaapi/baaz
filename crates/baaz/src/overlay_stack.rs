@@ -1,4 +1,4 @@
-//! One overlay stack (plan 4.6, audit A R5 / F18).
+//! One overlay stack (plan 4.6, R5 / F18).
 //!
 //! Everything that opens over the window and closes again — a dialog, a
 //! palette, a menu, a popover, a sheet, an inline rename — is one typed
@@ -104,7 +104,7 @@ pub(crate) enum Layer {
     PageMenu,
     /// The Settings page's assistant picker.
     AssistantMenu,
-    /// Settings › General's "Open files in" picker (docs/82 7.5).
+    /// Settings › General's "Open files in" picker.
     EditorMenu,
     /// The connect screen's footer menu ("New sessions start in").
     ConnectMenu,
@@ -112,7 +112,7 @@ pub(crate) enum Layer {
     DefaultProviderMenu,
     /// The agent card's hand-off picker.
     HandoffPicker,
-    /// "Add to which session?" (docs/82 8.2): the hand-off picker's rows
+    /// "Add to which session?": the hand-off picker's rows
     /// for a page's screenshot or notes when no composer is on screen. It
     /// holds what goes, so closing it unpicked attaches nothing anywhere.
     AttachPicker(Box<crate::browser::Parcel>),

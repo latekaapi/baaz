@@ -1,4 +1,4 @@
-//! How a login pays for a turn (docs/85 11.6): one vocabulary every adapter
+//! How a login pays for a turn: one vocabulary every adapter
 //! reports in, so the app keeps one billing rule instead of one provider's
 //! guard.
 

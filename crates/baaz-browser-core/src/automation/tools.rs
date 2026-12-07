@@ -1,4 +1,4 @@
-//! The tools of docs/27 §6.1, one `async fn` each. The service chooses the tab,
+//! The tools of, one `async fn` each. The service chooses the tab,
 //! checks URLs and owns tab lifecycle; everything here talks to one page.
 
 use std::time::Duration;
@@ -129,7 +129,7 @@ pub async fn snapshot(ctx: Ctx, params: Value) -> Result<Value, String> {
 /// The landed page's address, title and whether it has a password field.
 const PAGE_FACTS: &str = "return {url: location.href, title: document.title, password: !!document.querySelector('input[type=password]')}";
 
-/// docs/90 6.6 (F-069): add `login_wall: true` and the hand-over to `out`
+/// docs/90 6.6: add `login_wall: true` and the hand-over to `out`
 /// when `page` (the [`PAGE_FACTS`]) is a login wall.
 fn mark_login_wall(out: &mut Value, page: &Value) {
     let text = |key: &str| page.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -204,7 +204,7 @@ async fn point_of(ctx: &Ctx, node: Option<i64>, params: &Value) -> Result<(f64, 
         return Ok((x, y));
     }
     // x, y are read off the last viewport screenshot, which was shrunk:
-    // scaled back to the page's own pixels (docs/85 10.6).
+    // scaled back to the page's own pixels.
     let scale = ctx.tab.borrow().shot_scale.unwrap_or(1.0);
     match (params.get("x").and_then(Value::as_f64), params.get("y").and_then(Value::as_f64)) {
         (Some(x), Some(y)) => Ok((x * scale, y * scale)),
@@ -367,7 +367,7 @@ const ELEMENT_AT: &str = r#"((x, y) => {
 })"#;
 
 /// The element an action is on: `node`; the one under `point` for a click
-/// there (docs/90 F-323: it was judged by whatever had the focus, so a Pay
+/// there (docs/90 it was judged by whatever had the focus, so a Pay
 /// button pressed by its place asked nobody); else the focused one.
 async fn object_of(ctx: &Ctx, node: Option<i64>, point: Option<(f64, f64)>) -> Option<String> {
     let (answer, at) = match (node, point) {
@@ -405,7 +405,7 @@ const DROPDOWN: &str = r#"function (key) {
   return {chosen: all[to] ? all[to].label : '', options: all.slice(0, 40).map((o) => o.label + (o.value === o.label ? '' : ' (value ' + o.value + ')'))};
 }"#;
 
-/// A click or a key on a closed dropdown (docs/90 F-322): opening it puts up
+/// A click or a key on a closed dropdown: opening it puts up
 /// a menu of macOS's own that only the person can close, and the page
 /// answers nothing until they do. A key that moves the choice moves it in
 /// the page (`None`: go on and read what changed); one that would open the
@@ -446,8 +446,8 @@ async fn inspect(ctx: &Ctx, object: Option<&str>, snapshot_name: &str) -> Target
 ///
 /// Settings › Browser › Agents (R3) shapes it: a site's Never refuses
 /// outright and its Always never asks; under Ask every action asks, under
-/// Auto only the always-ask kinds (docs/27 §6.2, docs/82 0.12). The
-/// person's own tabs ask nothing for being used (owner 2026-11-29).
+/// Auto only the always-ask kinds. The
+/// person's own tabs ask nothing for being used.
 async fn gate(ctx: &Ctx, target: &Target) -> Option<Value> {
     let url = page_url(ctx).await.unwrap_or_default();
     let action = policy::Action::Page(policy::classify(target));
@@ -543,7 +543,7 @@ pub async fn act(ctx: Ctx, params: Value) -> Result<Value, String> {
         agent.log.take_navigated();
         agent.log.mark_action();
     }
-    // Where the agent cursor goes (docs/82 8.6): an action on a ref lands on
+    // Where the agent cursor goes: an action on a ref lands on
     // its box; one on a point lands there. A ref with no box keeps the last.
     let mark = |x: f64, y: f64| ctx.tab.borrow_mut().last_point = Some((x, y));
     match action.as_str() {
@@ -665,7 +665,7 @@ fn named_element(lines: &[String], reference: &str) -> Option<String> {
 
 /// `browser_read`.
 pub async fn read(ctx: Ctx, params: Value) -> Result<Value, String> {
-    // docs/90 2.9 (F-089): by default a summary, capped; the whole text
+    // docs/90 2.9: by default a summary, capped; the whole text
     // only when asked for (`detail`, or a format or length named).
     let detailed = params.get("detail").and_then(Value::as_bool).unwrap_or(false) || params.get("format").is_some() || params.get("max_chars").is_some();
     if !detailed {
@@ -794,7 +794,7 @@ pub async fn screenshot(ctx: Ctx, params: Value) -> Result<Value, String> {
     if captured.is_empty() {
         return Err(String::from("the page returned no image"));
     }
-    // Downscaled to SHOT_LONG_EDGE (docs/85 10.6): a Retina viewport is
+    // Downscaled to SHOT_LONG_EDGE: a Retina viewport is
     // ~2,560 px across and costs the model several times the tokens for
     // detail it does not use.
     let (data, width) = match fit_png(captured, long_edge) {
@@ -851,7 +851,7 @@ pub fn file_url(path: &std::path::Path) -> String {
     url
 }
 
-/// The longest edge an agent screenshot keeps, in pixels (docs/85 10.6).
+/// The longest edge an agent screenshot keeps, in pixels.
 pub const SHOT_LONG_EDGE: u32 = 1400;
 /// The longest edge a whole-page screenshot keeps: 800 px across at
 /// [`FULL_SHOT_RATIO`], which still reads.
@@ -861,8 +861,7 @@ const FULL_SHOT_RATIO: f64 = 2.5;
 
 /// A base64 PNG as an agent gets it, and its width: its longest edge at most
 /// `long_edge`, and white where the page has no background of its own, as a
-/// person sees it (a full page came see-through, and its black text unreadable,
-/// F-398). `None` when it already is both, or does not decode.
+/// person sees it (a full page came see-through, and its black text unreadable). `None` when it already is both, or does not decode.
 pub fn fit_png(data: &str, long_edge: u32) -> Option<(String, u32)> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
@@ -1002,8 +1001,7 @@ pub async fn run(ctx: Ctx, params: Value) -> Result<Value, String> {
     Ok(result)
 }
 
-/// Why a `browser_fetch` of another site failed, for the agent (docs/90
-/// 11.8, F-117): the fetch runs in the page, so a site that does not let
+/// Why a `browser_fetch` of another site failed, for the agent: the fetch runs in the page, so a site that does not let
 /// other pages read it refuses it, and the browser's own words ("Failed to
 /// fetch") say nothing about that. `None` when the page is on `url`'s site.
 pub fn other_site_refusal(page: &str, url: &str) -> Option<String> {
@@ -1176,9 +1174,9 @@ mod tests {
         })
     }
 
-    /// docs/90 11.8 (F-117): a fetch another site refuses says so, and what
+    /// docs/90 11.8: a fetch another site refuses says so, and what
     /// to do instead; on the page's own site the real failure stands.
-    /// F-398: a page with no background of its own is white in its picture.
+    /// a page with no background of its own is white in its picture.
     #[test]
     fn a_see_through_picture_gets_a_white_ground() {
         use base64::Engine as _;
@@ -1229,7 +1227,7 @@ mod tests {
         assert_eq!(pointer[1].1["y"], 20.0);
     }
 
-    /// docs/82 8.6: the agent cursor's point is where the action landed —
+    /// the agent cursor's point is where the action landed —
     /// the element's centre — and an action the person refused moves it
     /// nowhere.
     #[test]
@@ -1317,7 +1315,7 @@ mod tests {
         assert!(!stopped.calls.iter().any(|(method, _)| method == "Input.insertText"));
     }
 
-    /// docs/90 2.5 (F-068, AT I3): filling a five-field form and pressing
+    /// docs/90 2.5 (AT I3): filling a five-field form and pressing
     /// Submit asks the person once — the Submit, as Send — and typing into
     /// the ordinary fields asks nothing.
     #[test]
@@ -1359,7 +1357,7 @@ mod tests {
         assert_eq!(asks.iter().map(|ask| ask.kind.as_str()).collect::<Vec<_>>(), ["Send"], "one card, for the Submit");
     }
 
-    /// docs/90 F-323: a click by its place is judged by the element there,
+    /// docs/90 a click by its place is judged by the element there,
     /// never by the one that has the focus.
     #[test]
     fn a_pay_button_pressed_by_its_place_asks() {
@@ -1379,7 +1377,7 @@ mod tests {
         assert!(!outcome.calls.iter().any(|(method, _)| method == "Input.dispatchMouseEvent"), "not pressed");
     }
 
-    /// docs/90 F-322: a dropdown's own list is a macOS menu that stops the
+    /// docs/90 a dropdown's own list is a macOS menu that stops the
     /// page, so no click or key opens it: a click answers the options, an
     /// arrow moves the choice in the page, Tab stays a key.
     #[test]
@@ -1435,7 +1433,7 @@ mod tests {
         assert!(!outcome.calls.iter().any(|(method, _)| method == "Input.dispatchKeyEvent"));
     }
 
-    /// docs/90 2.9 (F-089): a default `browser_read` of a long page is a
+    /// docs/90 2.9: a default `browser_read` of a long page is a
     /// capped outline — title, headings, links, the start of the text and
     /// how much more there is — whatever the page answers; `detail: true`
     /// gives the text, up to `max_chars`.
@@ -1504,7 +1502,7 @@ mod tests {
         assert!(calls.iter().any(|(method, params)| method == "Page.navigate" && params["url"] == "http://localhost:5173/"));
     }
 
-    /// docs/90 6.6 (F-069): landing on a sign-in page, navigate and
+    /// docs/90 6.6: landing on a sign-in page, navigate and
     /// snapshot say `login_wall` and how to hand over; a normal page says
     /// nothing of it.
     #[test]
@@ -1612,7 +1610,7 @@ mod tests {
         assert_eq!(third.unwrap()["image_base64"], "QUJD");
     }
 
-    /// docs/85 10.6: a Retina-sized viewport shot comes back with its long
+    /// a Retina-sized viewport shot comes back with its long
     /// edge at 1,400 px, and a click at a point read off that picture lands
     /// on the page where the picture showed it: a button drawn at
     /// (700, 400) in a 1,400-px-wide shot of a 1,280-CSS-px page is at

@@ -1,4 +1,4 @@
-//! docs/85 10.5, rule 17: nothing but the note's own two channels writes a
+//! nothing but the note's own two channels writes a
 //! provider's system prompt. Scans every crate's source for the flags and
 //! fields that set one; only `provider-claude-code/src/argv.rs`
 //! (`with_appended_note`) and `provider-codex/src/child.rs` (`with_note`)

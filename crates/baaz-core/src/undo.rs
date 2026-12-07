@@ -1,4 +1,4 @@
-//! Undo (docs/82 6.4): put files back from a session's turn checkpoints
+//! Undo: put files back from a session's turn checkpoints
 //! ([`crate::checkpoints`]), and take that back again.
 //!
 //! Three actions, each checked before it changes anything and each
@@ -317,7 +317,7 @@ pub fn revert_in_turn(dir: &Path, key: &str, pre: &str, post: &str, path: &str) 
 /// Revert one file to `HEAD`: its content and its index entry go back to
 /// `HEAD`'s; a file `HEAD` does not have is removed (and unstaged). A
 /// staged rename's row is its new path: its old path goes back too, so the
-/// rename is undone whole (docs/82 7.2), not left as a deletion.
+/// rename is undone whole, not left as a deletion.
 /// [`Refusal::Nothing`] when the file already matches `HEAD`.
 pub fn revert_to_head(dir: &Path, key: &str, path: &str) -> Result<Applied, Refusal> {
     let top = top(dir)?;

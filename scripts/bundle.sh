@@ -82,7 +82,7 @@ if [ ! -f "$SRC" ]; then
     exit 1
 fi
 
-# The probe (docs/82 4.10): the app a person runs ships without it — no
+# The probe: the app a person runs ships without it — no
 # `--steps`, `--screenshot`, `--replay` or `--bench`, no step verbs, no gpui
 # test-support at all — so the build turns the default features off and names the ones it wants. `--no-default-features` is load-bearing: the `probe` feature
 # is on by default for every dev build, and `crates/baaz/tests/probe_ratchet.rs`
@@ -94,12 +94,12 @@ if [ "${BAAZ_PROBE:-0}" = "1" ]; then
     echo "bundle: with the probe (BAAZ_PROBE=1)"
 fi
 
-# Chromium (docs/25-browser-design.md): embedded from the CEF binary
+# Chromium: embedded from the CEF binary
 # distribution. CEF_PATH names its folder (default ~/.local/share/cef);
 # BAAZ_CEF=0 builds a WebKit-only app.
 CEF_DIR="${CEF_PATH:-$HOME/.local/share/cef}"
 
-# The pinned CEF (docs/82 9.1): the minimal macOS arm64 distribution the `cef`
+# The pinned CEF: the minimal macOS arm64 distribution the `cef`
 # crate in Cargo.lock is built against, fetched from the CEF project's own
 # build server and checked against its SHA-1 before anything is unpacked. A
 # folder that already holds this archive (its archive.json names it) is used
@@ -233,7 +233,7 @@ if [ "$WITH_CEF" = 1 ]; then
 HELPER
     done
 fi
-# The web engine this bundle carries, for About (docs/82 9.4): the app
+# The web engine this bundle carries, for About: the app
 # refuses nothing over its engine's age, but says which one it is.
 if [ "$WITH_CEF" = 1 ]; then
     CHROMIUM_VERSION="$(printf '%s' "$CEF_ARCHIVE" | sed -n 's/.*chromium-\([0-9.]*\)_.*/\1/p')"

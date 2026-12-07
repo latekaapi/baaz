@@ -10,8 +10,7 @@
 //!
 //! The drain reads through [`LineReader`]: invalid UTF-8 or an endless line
 //! never ends it early, so the read end stays open for as long as the child
-//! writes and the child never meets `EPIPE` on its own stderr (docs/81 B
-//! PM-6).
+//! writes and the child never meets `EPIPE` on its own stderr.
 
 use std::collections::VecDeque;
 use std::io::Read;

@@ -171,7 +171,7 @@ impl CapabilityState {
     /// Whether [`crate::Provider::send`] attempts the command, and whether
     /// the app offers the control that sends it: only `Native` and
     /// `Emulated`. `Unverified` is refused like `Unavailable` — a control
-    /// that may fail is not shown (docs/81 F D1; docs/82 rule 13).
+    /// that may fail is not shown.
     pub fn allows_attempt(&self) -> bool {
         matches!(self, CapabilityState::Native | CapabilityState::Emulated { .. })
     }

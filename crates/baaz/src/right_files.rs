@@ -237,7 +237,7 @@ impl RightPane {
 }
 
 /// The Files screen: its sub-header and body. A preview is a pushed view.
-/// The sub-header (docs/83 §6) names the project's folder (`t-caption`,
+/// The sub-header names the project's folder (`t-caption`,
 /// `fg-muted`, as the preview names its path) and holds the filter; while
 /// filtering it is the field. No project: no sub-header.
 #[allow(clippy::too_many_arguments)]
@@ -342,7 +342,7 @@ pub(crate) fn files_screen(
                 cx.stop_propagation();
             }
         }));
-    // One bar (owner 2026-10-21, canvas D6OneBar): while filtering, the
+    // One bar (canvas D6OneBar): while filtering, the
     // sub-header itself is the field — no second row under it.
     if let Some(filter) = &ui.filter {
         // The field's keys (Esc, ↑ ↓, ⏎) reach the tree's handler as they
@@ -365,7 +365,7 @@ pub(crate) fn files_screen(
 
 /// The preview: a view pushed on Files (docs/43 §2.5). Its row is ← (back
 /// to the tree), the file's path (`t-caption`, `fg-muted`) and its actions
-/// (owner 2026-11-27: the way back sits in the title bar beside the file's
+/// (the way back sits in the title bar beside the file's
 /// name, not in a tab); Esc goes back too.
 fn preview_screen(
     cache: &RightCache,
@@ -384,11 +384,11 @@ fn preview_screen(
     let mut row = pushed_row("right-file-row", preview.path.clone()).back_label("Back to files").on_back(cx.listener(move |this: &mut RightPane, _, window, cx| {
         this.close_file_preview_for(&back_root, cx);
         // The tree takes the keyboard back, so ↑ ↓ go on from the row that
-        // was open (live 2026-10-19).
+        // was open.
         window.focus(&this.focus.clone(), cx);
     }));
     if !gone {
-        // docs/82 7.5: the one open button follows Settings › General ›
+        // the one open button follows Settings › General ›
         // "Open files in" ("Open in Zed"), at the first held line (7.1), else
         // a link's banded line, when the editor takes one.
         let held = cache
@@ -450,7 +450,7 @@ fn preview_screen(
         },
         PreviewContent::Text { language, code } => {
             let lines = preview_lines(&cache.files_ui, preview, code);
-            // docs/82 7.1: the lines select, for the quote bar.
+            // the lines select, for the quote bar.
             let target = crate::right_quote::LineTarget::Preview { root: root.to_path_buf(), path: preview.path.clone() };
             let held = cache.line_select.range_for(&target);
             let mut view = code_view("right-file-code", lines)
@@ -486,7 +486,7 @@ fn preview_screen(
                 .into_any_element()
         }
     };
-    // docs/82 7.1: the quote bar over lines selected in the code.
+    // the quote bar over lines selected in the code.
     let target = crate::right_quote::LineTarget::Preview { root: root.to_path_buf(), path: preview.path.clone() };
     let held_here = cache.line_select.range_for(&target).is_some();
     let shown = matches!(&preview.content, PreviewContent::Text { .. }) && !gone && !image;
@@ -577,7 +577,7 @@ fn heading_line(text: &str, anchor: &str) -> Option<u32> {
     None
 }
 
-/// The rendered Markdown preview. Opened at a line (docs/90 8.3, F-082: a
+/// The rendered Markdown preview. Opened at a line (docs/90 8.3, a
 /// `pane_show` of brief.md at line 74 opened at the top), the block that
 /// holds the line ([`crate::right::markdown_block`]) renders on the band's
 /// ground and the view scrolls it to the top, once per open. The text is
@@ -586,7 +586,7 @@ fn heading_line(text: &str, anchor: &str) -> Option<u32> {
 fn markdown_preview(cache: &RightCache, target: &crate::right_quote::LineTarget, text: &str, band: Option<&std::ops::Range<u32>>, cx: &mut Context<RightPane>) -> AnyElement {
     use crate::right_quote::MdRun;
     let ui = &cache.files_ui;
-    // docs/90 10.1 (F-039): every run selects; the held span paints in the
+    // docs/90 10.1: every run selects; the held span paints in the
     // run it was made in.
     let held = cache.line_select.md.held.as_ref().filter(|(t, _, _)| t == target);
     let (crate::right_quote::LineTarget::Preview { root, path } | crate::right_quote::LineTarget::Diff { root, path }) = target;
@@ -674,7 +674,7 @@ impl RightPane {
 mod tests {
     use super::*;
 
-    /// docs/82 7.5: the preview's "Open in …" opens at the first held line
+    /// the preview's "Open in …" opens at the first held line
     /// (0-based held → 1-based line), else a link's band, else the top.
     #[test]
     fn the_preview_opens_at_the_held_line_then_the_band() {
@@ -711,7 +711,7 @@ mod tests {
     }
 }
 
-/// The open Files context menu (owner 2026-10-21): the row it belongs to and
+/// The open Files context menu: the row it belongs to and
 /// where the secondary click landed.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FilesMenu {
@@ -752,7 +752,7 @@ pub(crate) fn files_menu_rows(id: &str, is_dir: bool) -> Vec<(&'static str, File
 
 impl RightPane {
     /// Open a file row (click or ⏎): HTML, SVG and PDF render in the Page;
-    /// everything else previews here (owner 2026-10-21).
+    /// everything else previews here.
     pub(crate) fn open_file_entry(&mut self, root: &Path, id: &str, cx: &mut Context<Self>) {
         if crate::right::opens_in_page(id) {
             self.cache.selected.insert(root.to_path_buf(), id.to_string());

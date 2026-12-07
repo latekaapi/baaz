@@ -55,7 +55,7 @@
 //!   would bypass the person. Every request parked at once gets its own
 //!   card, in arrival order; every other call still drawn running waits
 //!   (Pending) behind the parked ask until a result comes back with
-//!   nothing left waiting (docs/90 2.10, F-094).
+//!   nothing left waiting.
 //! * unknown control subtypes: queued as answerable pending requests and
 //!   rendered as generic cards — surfaced, never dropped, never
 //!   auto-answered, and never left hanging: `DecideApproval` answers one
@@ -276,7 +276,7 @@ fn finish_tool_block(
         // how many tools it loaded when the detail counts them.
         ToolKind::Search => ToolEvent { target: tool_search_target(name, target, result), ..card },
         ToolKind::Web => card,
-        // docs/90 7.9 (F-067): the screenshot the bridge kept, shown in the
+        // docs/90 7.9: the screenshot the bridge kept, shown in the
         // card; the header names its file.
         ToolKind::Browser => {
             let shot = mcp_bridge::browser::screenshot_path(&result.text).map(str::to_owned);
@@ -452,7 +452,7 @@ fn todo_key(turn_id: &str) -> String {
 /// one at a time.
 const THINKING_KEY: &str = "thinking:pending";
 
-/// docs/90 7.2 (F-053 part 3): the least time between two live redraws of
+/// docs/90 7.2 (part 3): the least time between two live redraws of
 /// one running sub-agent's card. Nested messages arrive whole (a few a
 /// second at most, more with parallel agents); the card is rebuilt from
 /// its whole buffer each time, so a burst redraws it once.
@@ -483,7 +483,7 @@ struct AgentCard {
     background: bool,
 }
 
-/// docs/90 7.7 (F-018): a tool call whose input is still streaming: its card
+/// docs/90 7.7: a tool call whose input is still streaming: its card
 /// is up (running) from the block's start, and refined as the input grows.
 #[derive(Clone, Debug)]
 struct StreamingTool {
@@ -530,10 +530,10 @@ pub struct ClaudeFold {
     builder: TranscriptBuilder,
     /// The child process's running `total_cost_usd` at its last `result`:
     /// the CLI reports cost cumulatively per process, so a turn's own cost
-    /// is the difference (docs/81 B D-1). Back to zero when a process
+    /// is the difference. Back to zero when a process
     /// starts ([`Self::note_new_process`]).
     cost_baseline: f64,
-    /// Stop asked the child to interrupt (docs/82 0.8): the error `result`
+    /// Stop asked the child to interrupt: the error `result`
     /// that ends the turn is the person's stop, settled `Interrupted` —
     /// never `Failed`. Cleared by that result.
     stopping: bool,
@@ -545,7 +545,7 @@ pub struct ClaudeFold {
     /// "Stopped" row, so the CLI's interrupt note and the `result` that
     /// follow it (either order) never draw a second. A new ask clears it.
     stop_marked: Option<String>,
-    /// The turn a `/compact` Baaz sent runs as (docs/85 10.4): opened by
+    /// The turn a `/compact` Baaz sent runs as: opened by
     /// [`Self::begin_compaction`], marked by the `compact_boundary`, closed
     /// by the `result` that follows. `None` when no compaction is asked.
     compacting: Option<String>,
@@ -586,7 +586,7 @@ pub struct ClaudeFold {
     ask_tool_uses: HashMap<String, (String, serde_json::Value)>,
     /// Tool-use ids whose questions got live cards.
     carded_asks: HashSet<String>,
-    /// docs/90 7.5 (F-027): `ExitPlanMode` tool uses, drawn as the plan
+    /// docs/90 7.5: `ExitPlanMode` tool uses, drawn as the plan
     /// card rather than a tool row. Tool-use id → (turn id, input), so a
     /// call that never asked live (a stored history) still draws its card
     /// at the result.
@@ -624,7 +624,7 @@ pub struct ClaudeFold {
     /// [`step_line`] compares a new report against, so only a move is
     /// announced, and what a relaunch re-applies.
     permission_mode: Option<PermissionMode>,
-    /// Whether the child last reported its own `plan` mode (docs/82 5.5):
+    /// Whether the child last reported its own `plan` mode:
     /// plan folds to no neutral mode, so it is tracked beside it.
     plan_mode: bool,
     account: AccountSnapshot,
@@ -643,7 +643,7 @@ pub struct ClaudeFold {
     /// `permission_denials` would correct the card, so without this the
     /// card read "Allowed once · exit 1" for the rest of the live turn.
     denied: HashSet<String>,
-    /// docs/90 11.8 (F-125): the person allowed pushes for this session on
+    /// docs/90 11.8: the person allowed pushes for this session on
     /// a push's card, so a later one is answered without asking
     /// ([`Self::take_answers`]).
     pushes_allowed: bool,
@@ -658,7 +658,7 @@ pub struct ClaudeFold {
     /// the card's open approval in the builder: deciding never moves the
     /// card, only resolving does.
     tool_approvals: HashMap<String, String>,
-    /// docs/90 2.10 (F-094): `tool_use` ids drawn waiting (Pending) behind
+    /// docs/90 2.10: `tool_use` ids drawn waiting (Pending) behind
     /// a parked `can_use_tool` request, in arrival order. The CLI asks for
     /// a call that is not safe to run beside another only once the one
     /// before it is answered, so such a call has no request and no card of
@@ -721,8 +721,7 @@ pub struct ClaudeFold {
     submissions: std::collections::VecDeque<Submission>,
     /// The line uuid of the submission (or steer) whose
     /// `--replay-user-messages` echo arrived last: the line the CLI is
-    /// answering now. The CLI echoes the uuid a stdin line carries (probed
-    /// live 2026-10-16, claude 2.1.276: two lines, two echoes with their
+    /// answering now. The CLI echoes the uuid a stdin line carries (probed, claude 2.1.276: two lines, two echoes with their
     /// own uuids, each followed by its own turn and `result`), so pairing
     /// follows the echo and a steer — which the CLI answers with a turn of
     /// its own — can never claim a queued submit's turn or `result`.
@@ -810,7 +809,7 @@ impl ClaudeFold {
         &self.account
     }
 
-    /// A `get_usage` reading the adapter confirmed (docs/85 16.1): kept
+    /// A `get_usage` reading the adapter confirmed: kept
     /// only while no `rate_limit_event` has arrived.
     pub fn observe_polled_usage(&mut self, info: crate::account::RateLimitInfo) {
         self.account.observe_polled(info);
@@ -919,7 +918,7 @@ impl ClaudeFold {
         self.answering = None;
     }
 
-    /// Open the turn a `/compact` runs as (docs/85 10.4): a turn of its
+    /// Open the turn a `/compact` runs as: a turn of its
     /// own, never the person's — `echo_uuid` is the uuid of the `/compact`
     /// line, whose echo must not bubble. Returns the turn's deltas.
     pub fn begin_compaction(&mut self, echo_uuid: &str) -> Vec<Delta> {
@@ -1104,7 +1103,7 @@ impl ClaudeFold {
         self.builder.take()
     }
 
-    /// docs/90 7.2 (F-053 part 3): on a live fold, draw each running
+    /// docs/90 7.2 (part 3): on a live fold, draw each running
     /// sub-agent's card from what it has done so far — its nested tool rows
     /// and words grow in place while it works, never only when it ends. At
     /// most once per [`AGENT_REFRESH`] per card; a buffer the throttle held
@@ -1214,7 +1213,7 @@ impl ClaudeFold {
                 self.note_echo(uuid);
                 self.apply_user_text(uuid, text, images);
             }
-            // docs/90 7.1 (F-012): the CLI's own "[Request interrupted by
+            // docs/90 7.1: the CLI's own "[Request interrupted by
             // user]" line is the Stop's row on the turn it stopped, never a
             // bubble. Live it may come before or after the `result` (which
             // marks the same turn once); in a stored history it follows
@@ -1333,7 +1332,7 @@ impl ClaudeFold {
                                     }
                                 }
                             }
-                            // F-127: a skipped question is said by its own
+                            // A skipped question is said by its own
                                 // card ("Skipped"); the CLI's denial of the
                                 // question tool is not a second row.
                             None if denial.tool_name == ASK_TOOL => {}
@@ -1350,8 +1349,8 @@ impl ClaudeFold {
                 }
                 // A failed turn cards its failure on the turn it failed in
                 // — a rate limit included — so the transcript shows it and
-                // offers Retry (docs/82 5.5). The person's own Stop is not a
-                // failure (docs/82 0.8). With no turn open (an error before
+                // offers Retry. The person's own Stop is not a
+                // failure. With no turn open (an error before
                 // any message) a control turn carries the card, never lost.
                 // docs/90 7.1: the person's Stop ends the turn that had
                 // already said something on its one "Stopped" row; what
@@ -1359,7 +1358,7 @@ impl ClaudeFold {
                 // leaves nothing here (the app retracts that ask).
                 if self.stopping {
                     // A question still waiting can no longer be answered
-                    // (docs/90 11.9, F-146).
+                    //.
                     self.settle_asks(|_| true);
                     if let Some(turn_id) = self.assistant_turn.clone().or_else(|| self.open.last().cloned()) {
                         self.mark_stopped(&turn_id);
@@ -1435,7 +1434,7 @@ impl ClaudeFold {
             // visible when it arrives.
             Frame::ControlUnknown { request_id, subtype, raw } => self.apply_unknown_control(request_id, subtype, raw),
             // The child withdrew an ask: it leaves the answerable queue and
-            // its card settles, so a late decision finds nothing (PM-15).
+            // its card settles, so a late decision finds nothing.
             Frame::ControlCancel { request_id } => self.withdraw_ask(request_id),
             // A child→host `control_response` (e.g. the answer to our
             // `initialize` handshake). Host-initiated, so nothing about it
@@ -1464,15 +1463,6 @@ impl ClaudeFold {
         }
     }
 
-    /// The turn a main-thread `assistant` message belongs to: the open one
-    /// when a turn is running, else a fresh turn keyed by this first
-    /// message's id. The id is content, not timing — the same first message
-    /// opens the same turn on the live fold and on the history replay, so
-    /// the ledger key agrees and a reopen adds no rows.
-    ///
-    /// A message seen before with no turn open is a repeat after its turn
-    /// closed: it addresses its old turn without announcing a second one,
-    /// exactly as the per-message fold did.
     /// Fold one streamed event: a message start opens the turn (so the view
     /// is "working" from the first byte, not the first complete block), and a
     /// text block's deltas grow a streaming block.
@@ -1494,7 +1484,7 @@ impl ClaudeFold {
                 let Some(held) = self.streaming.iter().rev().find(|held| held.index == *index) else { return };
                 self.builder.append(&held.key, transcript_core::builder::Stream::Text, text);
             }
-            // docs/90 7.7 (F-018): a tool call's card is up from its block's
+            // docs/90 7.7: a tool call's card is up from its block's
             // start — before its input has streamed (a long Write streams for
             // 30 s and more) — and grows with it; the complete block then
             // replaces it in place. Calls drawn as something else (the todo
@@ -1552,6 +1542,9 @@ impl ClaudeFold {
         }
     }
 
+    /// Resolve a main-thread assistant message to the open turn, or use
+    /// its message id to key a turn consistently across live and replay.
+    /// A repeat addresses its existing turn without reopening it.
     fn assistant_turn_id(&mut self, message_id: &str) -> String {
         if let Some(open) = self.assistant_turn.clone() {
             return open;
@@ -1701,7 +1694,7 @@ impl ClaudeFold {
         if !self.builder.update(&tool_key(id), card.block.clone()) {
             self.builder.add(turn_id, Some(&tool_key(id)), card.block);
         }
-        // docs/90 7.12 (F-147): the call's own ask came before its complete
+        // docs/90 7.12: the call's own ask came before its complete
         // block (the CLI asks from its streaming executor while the message
         // is still open): it is waiting on the person, never "live".
         let own_ask = self.tool_approvals.get(id).is_some_and(|request| self.pending.iter().any(|queued| &queued.request_id == request));
@@ -1711,7 +1704,7 @@ impl ClaudeFold {
             }
             return;
         }
-        // A call arriving while an ask is parked queues behind it (F-094).
+        // A call arriving while an ask is parked queues behind it.
         if !self.pending.is_empty() && self.reads_running(id) {
             self.hold(id);
         }
@@ -1746,7 +1739,7 @@ impl ClaudeFold {
     pub fn finish_stored_turns(&mut self) -> Vec<Delta> {
         self.flush_agents();
         self.finish_open_turns();
-        // docs/90 7.10 (F-048): a history that ends on an ask nothing
+        // docs/90 7.10: a history that ends on an ask nothing
         // answered was cut off — the CLI writes a reply only once it
         // completes, so a quit mid-stream leaves just the ask. Say so.
         if let Some(Turn::User { id, .. }) = self.builder.session().turns.last() {
@@ -1811,7 +1804,7 @@ impl ClaudeFold {
 
     /// Settle the question cards of every ask `which` names as not answered:
     /// nothing waits on their answer any more. One already answered keeps its
-    /// answer (docs/90 11.9, F-146).
+    /// answer.
     fn settle_asks(&mut self, which: impl Fn(&AskPrompt) -> bool) {
         let (over, waiting): (Vec<AskPrompt>, Vec<AskPrompt>) = std::mem::take(&mut self.asks).into_iter().partition(which);
         self.asks = waiting;
@@ -1847,7 +1840,7 @@ impl ClaudeFold {
         self.pending_unknown.clear();
     }
 
-    /// A relaunch replaced the child (docs/81 B PM-14): the asks the old
+    /// A relaunch replaced the child: the asks the old
     /// one raised can never be answered on the new one, so they leave the
     /// answerable queue and their cards settle "Not run — Claude Code
     /// restarted" (denied when the person denied them). Without this a
@@ -1857,7 +1850,7 @@ impl ClaudeFold {
         self.builder.take()
     }
 
-    /// Stop's fallback (docs/82 0.8): the child is being ended on purpose,
+    /// Stop's fallback: the child is being ended on purpose,
     /// so every open turn closes as the person's own stop — open approval
     /// cards settle "Stopped" (denied only when denied), no error card —
     /// and the ids of the turns it closed come back for their
@@ -1889,7 +1882,7 @@ impl ClaudeFold {
         // The child that would have answered the waiting submissions is
         // gone: none of them will ever open a turn on it.
         self.forget_submissions();
-        // Its background agents went with it (docs/90 F-356).
+        // Its background agents went with it.
         let mut at_work: Vec<String> = self.agents.iter().filter(|(_, card)| card.status == ToolStatus::Running).map(|(id, _)| id.clone()).collect();
         at_work.sort();
         for id in at_work {
@@ -2044,7 +2037,7 @@ impl ClaudeFold {
                 return;
             }
             // No live cards (a stored history): the questions as they were
-            // answered, skipped or stopped (docs/90 F-265).
+            // answered, skipped or stopped.
             let questions = ask_questions(&input);
             if !questions.is_empty() {
                 let answers = stored_answers(&questions, result);
@@ -2076,7 +2069,7 @@ impl ClaudeFold {
         let Some(site) = self.tools.get(&result.tool_use_id).cloned() else { return };
         let status = if result.is_error { ToolStatus::Error } else { ToolStatus::Success };
         if site.kind == ToolKind::SubAgent {
-            // docs/90 F-356: an agent started in the background answers at
+            // docs/90 an agent started in the background answers at
             // once that it runs; it is done when the CLI says it ended. A
             // stored history never says so: its answer ends the card.
             let launched = result.detail.as_ref().and_then(|detail| detail.get("status")).and_then(serde_json::Value::as_str) == Some("async_launched");
@@ -2109,7 +2102,7 @@ impl ClaudeFold {
     }
 
     /// Settle the approval that gated the call `result` answers, if one did:
-    /// the main thread's calls and a sub-agent's alike (F-358).
+    /// the main thread's calls and a sub-agent's alike.
     fn settle_gated(&mut self, kind: &ToolKind, result: &ToolResult) {
         let Some(request_id) = self.tool_approvals.get(&result.tool_use_id).cloned() else { return };
         let exit_code = match kind {
@@ -2132,7 +2125,7 @@ impl ClaudeFold {
 
     /// The person's press reached Claude Code: an allowed card's buttons go
     /// now, not when the command ends, so a second press cannot find the
-    /// request gone and read "withdrew it" (F-358). A refusal reads Denied at
+    /// request gone and read "withdrew it". A refusal reads Denied at
     /// its own result. The deltas to emit.
     pub fn pressed(&mut self, request_id: &str, choice: &str) -> Vec<Delta> {
         // Its result may have beaten this: only a card still waiting moves.
@@ -2314,7 +2307,7 @@ impl ClaudeFold {
         }
     }
 
-    /// docs/90 7.5 (F-027): Claude's native plan mode ends by asking to run
+    /// docs/90 7.5: Claude's native plan mode ends by asking to run
     /// `ExitPlanMode`. That ask is Baaz's plan card — the plan's steps with
     /// Accept / Refine / Reject — not a generic "Use ExitPlanMode?" card:
     /// the card's id is the request's, so the app answers it as this
@@ -2374,7 +2367,7 @@ impl ClaudeFold {
             self.builder.update(&tool_key(&request.tool_use_id), block);
         }
         self.held.retain(|held| held != &request.tool_use_id);
-        // Every other call still drawn running waits behind this ask (F-094).
+        // Every other call still drawn running waits behind this ask.
         let mut open: Vec<String> = self
             .tools
             .keys()
@@ -2606,8 +2599,7 @@ impl ClaudeFold {
     }
 }
 
-/// The key prefix of a turn that is a compaction Baaz asked for (docs/85
-/// 10.4). The app knows a compaction by its content (a lone
+/// The key prefix of a turn that is a compaction Baaz asked for. The app knows a compaction by its content (a lone
 /// `ContextCompacted` marker), not by this key.
 pub const COMPACTION_TURN_PREFIX: &str = "compaction-";
 
@@ -2807,8 +2799,7 @@ pub fn decide_approval(
 }
 
 /// What a denied call is told. The person's words alone read as the tool's
-/// own error ("No force pushes" was reported as the remote refusing the push,
-/// F-167), so they always come after who said them.
+/// own error ("No force pushes" was reported as the remote refusing the push), so they always come after who said them.
 fn denied_by_the_person(feedback: Option<&str>) -> String {
     match feedback.map(str::trim).filter(|words| !words.is_empty()) {
         Some(words) => format!("{} They said: {words}", crate::frame::DENY_WITHOUT_REASON),
@@ -3032,7 +3023,7 @@ fn choices_for(request: &ApprovalRequest) -> Vec<aui_protocol::ApprovalChoice> {
     choices
 }
 
-/// A `can_use_tool` answer in the one vocabulary (docs/82 5.5): Once
+/// A `can_use_tool` answer in the one vocabulary: Once
 /// (`"allow"`) and Deny (`"deny"`, with a note for the model). This
 /// session and Always here are absent: the CLI's `permission_suggestions`
 /// would carry them back as `updatedPermissions`, but no answer of that
@@ -3242,7 +3233,7 @@ fn tool_card(id: &str, name: &str, input: &serde_json::Value) -> ToolCard {
         block: Block::Generic { kind: name.to_owned(), status: "running".into(), text },
     };
     let shell_body = || ToolBody::Shell { output_lines: Vec::new(), exit_code: None, live: true };
-    // docs/90 6.7 (F-136): a call whose input the model wrote as broken
+    // docs/90 6.7: a call whose input the model wrote as broken
     // JSON reaches the stream as `{"__unparsedToolInput": {raw, len}}` and
     // the CLI answers it with an InputValidationError; the agent then tries
     // again. The card says so in words — never the raw key or the broken
@@ -3309,7 +3300,7 @@ fn tool_card(id: &str, name: &str, input: &serde_json::Value) -> ToolCard {
         // B12: a notebook edit is an edit: the header names the file, and
         // the result's detail (when structured) completes the diff.
         "NotebookEdit" => (ToolKind::Edit, Verbs::of(&ToolKind::Edit), field(&["file_path"]), ToolBody::None),
-        // docs/90 7.9 (F-067): Baaz's own screenshot is a Browser card with
+        // docs/90 7.9: Baaz's own screenshot is a Browser card with
         // the picture in it, not an MCP row.
         _ if is_screenshot_tool(name) => {
             let body = ToolBody::Browser { action: String::new(), screenshot: None, caption: None };
@@ -3350,7 +3341,7 @@ pub const UNPARSED_TITLE: &str = "The call's input was not valid JSON \u{2014} r
 
 /// Whether `input` is the CLI's stand-in for a tool input the model wrote
 /// as broken JSON: exactly one key, `__unparsedToolInput`, holding `{raw,
-/// len}` (claude 2.1.276; seen live at Gate 5b on a ~4 KB `delegate` brief).
+/// len}`.
 pub fn unparsed_input(input: &serde_json::Value) -> bool {
     input.as_object().is_some_and(|object| object.len() == 1 && object.get("__unparsedToolInput").is_some_and(serde_json::Value::is_object))
 }
@@ -3403,18 +3394,9 @@ fn mcp_split(name: &str) -> Option<(String, String)> {
     Some((server.to_owned(), tool.to_owned()))
 }
 
-/// Read NDJSON frames from `reader` — the child's stdout in production, a
-/// fixture file in tests — and call `emit` for every [`ProviderEvent`).
-///
-/// This is the ONE stream path: the child lane and the fixture tests both
-/// come through here, so a test that folds a fixture exercises the same
-/// decode-and-fold the live child does. Blank lines are skipped; a line
-/// that is not JSON is skipped rather than killing the pump (a torn final
-/// line from a dying child must not lose the turn before it).
-/// Fold one raw line: skip blanks and torn JSON, decode, fold, emit.
-/// The per-line unit of [`pump_reader`], factored out so the live child —
-/// which shares its fold under a mutex for `ReadAccount` — runs the same
-/// decode-and-fold per line while locking only around that line.
+/// Decode and fold one NDJSON line, then emit its provider events.
+/// Blank lines and invalid JSON are skipped. The live child locks its
+/// shared fold around this step, and [`pump_reader`] calls it per line.
 pub fn step_line(fold: &mut ClaudeFold, line: &str, emit: &mut impl FnMut(ProviderEvent)) {
     provider::step::emit_line(line, crate::frame::decode_line, |frame| line_step(fold, frame), emit);
 }
@@ -3449,7 +3431,7 @@ fn line_step(fold: &mut ClaudeFold, frame: Frame) -> Option<provider::step::Line
             options: provider::ApprovalOption::of_choices(&choices_for(request)),
         }),
         // An unknown subtype waits on a decision too: the row must say so,
-        // not only the card (docs/81 B PM-15).
+        // not only the card.
         Frame::ControlUnknown { request_id, subtype, .. } => Some(ProviderEvent::ApprovalRequested {
             session_id: session_id.clone().unwrap_or_default(),
             approval_id: request_id.clone(),
@@ -3464,7 +3446,7 @@ fn line_step(fold: &mut ClaudeFold, frame: Frame) -> Option<provider::step::Line
     let reported =
         frame.reported_permission_mode().and_then(crate::argv::permission_mode_from_claude);
     // Its own plan mode, entered by the toggle or left by the agent once its
-    // plan is approved: announced only when it moved (docs/82 5.5).
+    // plan is approved: announced only when it moved.
     let plan_moved = frame
         .reported_permission_mode()
         .map(|wire| wire == crate::PLAN_PERMISSION_MODE)
@@ -3510,7 +3492,7 @@ fn line_step(fold: &mut ClaudeFold, frame: Frame) -> Option<provider::step::Line
         step.context = Some(provider::facts::ContextReading::measured(*used, *window));
     }
     // Its own skills, named by `init`: the `/` menu lists these on this
-    // provider, never another provider's (docs/82 5.5).
+    // provider, never another provider's.
     if let (Frame::Init(init), Some(session_id)) = (&frame, session_id.clone()) {
         let skills = init
             .skills
@@ -3548,7 +3530,8 @@ pub fn replay_recording(text: &str) -> Option<provider::Replay> {
     Some(provider::Replay { session_id: fold.session_id().map(str::to_owned), sent: Vec::new(), events })
 }
 
-/// Fold a whole stream: [`step_line`] per line until EOF or a broken pipe.
+/// Read NDJSON frames from `reader` and emit every [`ProviderEvent`].
+/// Each line goes through [`step_line`]. Reading stops at EOF or a read error.
 pub fn pump_reader<R: BufRead>(reader: R, fold: &mut ClaudeFold, mut emit: impl FnMut(ProviderEvent)) {
     for line in reader.lines() {
         let Ok(line) = line else { break };
@@ -3622,7 +3605,7 @@ mod tests {
             .any(|block| matches!(block, Block::Error { .. })));
     }
 
-    /// docs/90 7.1 (F-012, F-127): the person's Stop on Claude Code. After
+    /// docs/90 7.1: the person's Stop on Claude Code. After
     /// the reply began, the `result` ends the turn with what streamed kept
     /// and one "Stopped" row; the CLI's `[Request interrupted by user]`
     /// line — before or after that `result` — is never the person's bubble
@@ -3702,7 +3685,7 @@ mod tests {
         assert!(matches!(first.blocks().last(), Some(Block::Marker { kind: MarkerKind::TurnCancelled, .. })), "the row ends the reply it stopped");
     }
 
-    /// F-127: Skip on a question card is said by the card; the turn's
+    /// Skip on a question card is said by the card; the turn's
     /// `permission_denials` entry for the question tool adds no
     /// "permission-denial" row. Another tool's bare denial still cards.
     #[test]
@@ -4363,7 +4346,7 @@ mod tests {
         assert!(agent_update_at < finish_at, "nested work renders before the finish");
     }
 
-    /// docs/90 5.14 (F-131, F-053): `synthetic-subagents.jsonl`, hand-written
+    /// docs/90 5.14: `synthetic-subagents.jsonl`, hand-written
     /// in the shape of the live session (three foreground `Agent` calls in
     /// parallel), with what the CLI streams inside each sub-agent: its
     /// prompt and a reminder as `user` text lines carrying
@@ -4452,7 +4435,7 @@ mod tests {
         .to_string()
     }
 
-    /// docs/90 7.2 (F-053 part 3): a live sub-agent's card grows as its
+    /// docs/90 7.2 (part 3): a live sub-agent's card grows as its
     /// work arrives — running, with what it has done so far — instead of
     /// staying empty until it ends; redraws are throttled, and the agent's
     /// result still draws everything, done.
@@ -4509,7 +4492,7 @@ mod tests {
         assert!(agent_updates(&replayed).is_empty(), "a stored replay keeps drawing at the result only");
     }
 
-    /// docs/90 F-356: an agent started in the background answers at once
+    /// docs/90 an agent started in the background answers at once
     /// that it was launched. Its card runs on past the turn until the CLI
     /// says how it ended; a child that exits takes it along.
     #[test]
@@ -4553,7 +4536,7 @@ mod tests {
         assert_eq!(status_of(&stored, "toolu_a"), Some(ToolStatus::Success));
     }
 
-    /// docs/90 F-358: a background sub-agent's ask stays answerable past its
+    /// docs/90 a background sub-agent's ask stays answerable past its
     /// launching turn, reads Approving on the press, and its result settles it.
     #[test]
     fn a_background_agents_ask_settles_with_its_own_result() {
@@ -4605,9 +4588,8 @@ mod tests {
         assert!(fold.pressed("req-n", "allow").is_empty(), "a late press moves nothing");
     }
 
-    /// Two (and three) concurrent subagents flush in tool-use id order,
-    /// not hash order: the turn-end pass used to iterate a `HashMap`, so
-    /// the card sequence depended on the hasher. Each id set below runs
+    /// Concurrent subagents flush in tool-use id order.
+    /// Each id set below runs
     /// in one fresh fold and must come out sorted — over many distinct
     /// id sets a hash-ordered flush could not stay sorted every time.
     #[test]
@@ -5035,7 +5017,7 @@ mod tests {
         assert!(outputs[..outputs.len() - 1].iter().all(String::is_empty), "{outputs:?}");
     }
 
-    /// docs/90 7.7 (F-018): a long Write shows as it is written — its card
+    /// docs/90 7.7: a long Write shows as it is written — its card
     /// is up (running) at the block's start, names its file as soon as the
     /// path has streamed and counts the lines written so far — and the
     /// complete block replaces that card in place (one card, never two).
@@ -5092,7 +5074,7 @@ mod tests {
         assert_eq!(partial_input("{\"comm").0.len(), 0);
     }
 
-    /// docs/90 7.9 (F-067): Baaz's own `browser_screenshot` folds into a
+    /// docs/90 7.9: Baaz's own `browser_screenshot` folds into a
     /// Browser card — running "Take a screenshot", then "Took a screenshot"
     /// with the kept picture in it, named by its file — never a collapsed
     /// "baaz · browser_screenshot" row.
@@ -5158,7 +5140,7 @@ mod tests {
         assert_eq!(searches, 1);
     }
 
-    /// docs/90 6.7 (F-136): a `delegate` whose input the model wrote as
+    /// docs/90 6.7: a `delegate` whose input the model wrote as
     /// broken JSON (the CLI's `__unparsedToolInput` stand-in, refused with
     /// an InputValidationError) draws as one plain sentence, never the raw
     /// key or the broken brief.
@@ -5465,7 +5447,7 @@ mod tests {
         assert_eq!(stamped, [None], "replay keeps None: {stamped:?}");
     }
 
-    /// docs/90 2.10 (F-094): Claude asks for two Bash calls at once. Each
+    /// docs/90 2.10: Claude asks for two Bash calls at once. Each
     /// `can_use_tool` request gets its own pending card, in arrival order,
     /// and neither gated row reads Running while it waits.
     #[test]
@@ -5524,7 +5506,7 @@ mod tests {
         }
     }
 
-    /// docs/90 2.10 (F-094 as recorded): Claude asked for two Bash calls at
+    /// docs/90 2.10 (as recorded): Claude asked for two Bash calls at
     /// once and parked only the first — the CLI asks for a call that is not
     /// safe to run alongside another only after the one before it is
     /// answered. The second call waits behind the person's answer, so its
@@ -6278,7 +6260,7 @@ mod tests {
             assert_eq!(meta.tokens_in, total.0, "each turn billed once");
             assert_eq!(meta.tokens_out, total.1);
         }
-        // docs/81 B D-1: `total_cost_usd` is the process's running total.
+        // `total_cost_usd` is the process's running total.
         // Turns 1 and 2 share a process (0.32916, then 0.36583 in all);
         // turn 3 is a resumed process (0.02443). Each turn records its own.
         let costs: Vec<f64> = done.iter().map(|(_, meta)| (meta.cost_usd * 1e5).round() / 1e5).collect();
@@ -6535,7 +6517,7 @@ mod tests {
         assert_eq!(timestamp_ms(&serde_json::json!({"timestamp": "not-a-time"})), None);
     }
 
-    /// docs/85 10.4: a `/compact` Baaz sent folds to one turn holding one
+    /// a `/compact` Baaz sent folds to one turn holding one
     /// row, "Context compacted · 29k → 1.9k", closed by the `result` that
     /// follows — from the frames recorded live on 25 Nov 2026
     /// (`fixtures/claude-code/compact.jsonl`). The summary the CLI hands
@@ -6639,7 +6621,7 @@ mod tests {
     }
 
     /// A steer the CLI answers with a turn and a `result` of its own (the
-    /// shape probed live 2026-10-16) closes the steer: the queued submit
+    /// shape ) closes the steer: the queued submit
     /// behind it still names its own turn, by the uuid its echo repeats.
     #[test]
     fn a_steer_answered_on_its_own_never_claims_a_queued_submit() {
@@ -6687,7 +6669,7 @@ mod tests {
 
     /// `step_line` announces the alias before the deltas that carry the
     /// streamed id, so the app maps the ack's id first.
-    /// docs/90 7.5 (F-027): Claude's native plan mode ends on Baaz's plan
+    /// docs/90 7.5: Claude's native plan mode ends on Baaz's plan
     /// card. The `ExitPlanMode` call draws no tool row; its `can_use_tool`
     /// ask is the plan card (the plan's steps, its id the ask's), waiting
     /// like any ask and named "Plan ready for review" on the row; the
@@ -6785,7 +6767,7 @@ mod tests {
         assert!(replay_recording("{\"jsonrpc\":\"2.0\",\"method\":\"x\"}").is_none(), "another wire's recording is not Claude's");
     }
 
-    /// docs/90 7.12 (F-147): in Claude's own plan mode a gated tool's ask
+    /// docs/90 7.12: in Claude's own plan mode a gated tool's ask
     /// is the ordinary approval card. The session reports `plan`, the Bash
     /// call streams (7.7's block-start card), completes, and its
     /// `can_use_tool` ask arrives: the card is raised, the row is told, the
@@ -6897,7 +6879,7 @@ mod tests {
     }
 
     /// Claude Code hands AskUserQuestion to the host in every permission mode
-    /// (owner 2026-11-07: an Allow/Deny card under Full access). It is a question
+    /// (an Allow/Deny card under Full access). It is a question
     /// card per question, raised as a question, never an approval.
     #[test]
     fn ask_user_question_is_question_cards_not_an_approval() {
@@ -6926,7 +6908,7 @@ mod tests {
         assert_eq!(fold.pending_asks().len(), 2);
     }
 
-    /// docs/90 F-265: a stored history has no control request. The call comes
+    /// docs/90 a stored history has no control request. The call comes
     /// back as the questions and what the person did with them, never a tool
     /// card with nothing on it.
     #[test]
@@ -7054,7 +7036,7 @@ mod tests {
         }).collect()
     }
 
-    /// docs/90 11.9 (F-146): whatever ends the turn — the Stop's result, the
+    /// docs/90 11.9: whatever ends the turn — the Stop's result, the
     /// child's own withdrawal, Stop's fallback, a lost child — a question
     /// still waiting under it settles as not answered, and one already
     /// answered keeps its answer.

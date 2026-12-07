@@ -1,4 +1,4 @@
-//! The `usage_daily` table (docs/85 16.1): the `turn` ledger rolled up by
+//! The `usage_daily` table: the `turn` ledger rolled up by
 //! day, provider, model and project, for the Usage page's 7/30/90-day
 //! tables. The ledger stays the truth; the roll-up is refreshed from it
 //! ([`refresh`]: every day on first fill, then the last two days, which are
@@ -23,7 +23,7 @@ pub const DEFAULT_MODEL_SUFFIX: &str = ":default";
 /// when it is empty, else the last two days. A cost counts as billed only
 /// when the turn's login paid per token; any other reported cost (a
 /// subscription, or a turn from before the billing column) is an
-/// estimate at API prices (docs/90 9.5, F-041).
+/// estimate at API prices.
 pub fn refresh(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     super::check_writer("refresh usage_daily");
     let empty: bool = conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM usage_daily)", [], |row| row.get(0))?;
@@ -31,7 +31,7 @@ pub fn refresh(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM usage_daily WHERE day >= ?1", params![from])?;
     // Cached input is cache_read on Claude Code, cached_tokens on Codex, and
     // the same number in both on Muse: the larger counts, never the sum
-    // (F-383).
+    //.
     conn.execute(
         "INSERT INTO usage_daily(day, provider, model, project, turns, tokens_in, tokens_out, cache_read, cost_usd, estimate_usd)
          SELECT date(t.finished_at / 1000, 'unixepoch', 'localtime') AS day,
@@ -111,7 +111,7 @@ pub fn totals(conn: &Connection, by: By, days: u32, now: i64) -> rusqlite::Resul
     rows.collect()
 }
 
-/// The capture fixture (docs/85 16.1, probe builds only): thirty days of
+/// The capture fixture (probe builds only): thirty days of
 /// turns across three providers, four models and two projects, ending at
 /// `now` (ms), so the Usage page's table reads like a used week.
 #[cfg(feature = "probe")]
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(by_provider[0].cache_pct(), 53);
     }
 
-    /// F-383: Muse's ledger row carries one cached count in both columns;
+    /// Muse's ledger row carries one cached count in both columns;
     /// it counts once.
     #[test]
     fn cached_input_kept_in_both_columns_counts_once() {
@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(totals(&conn, By::Day, 7, now).unwrap()[0].cache_pct(), 75);
     }
 
-    /// docs/90 9.5 (F-041): a cost is billed only when the turn's login
+    /// docs/90 9.5: a cost is billed only when the turn's login
     /// paid per token; a subscription's reported cost is an estimate at API
     /// prices; a turn on its provider's default model with no model named
     /// rolls up as that provider's default, never as an empty key.

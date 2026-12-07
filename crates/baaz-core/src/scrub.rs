@@ -1,5 +1,5 @@
 //! Obvious secrets taken out of text before it leaves the session it came
-//! from (docs/85 12.3 `session_read`, 12.4 digests): API keys and tokens by
+//! from (`session_read`, 12.4 digests): API keys and tokens by
 //! their well-known prefixes, private key blocks, `Authorization: Bearer`
 //! values, and the value after a `password`/`secret`/`token`/`api_key`
 //! style key. Each becomes `[secret removed]`.

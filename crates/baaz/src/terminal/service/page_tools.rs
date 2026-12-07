@@ -52,10 +52,10 @@ struct RunningJob {
     /// What the person is being asked, while they are.
     asking: Option<PersonAsk>,
     /// The named tab's page was asleep: the harness's answer to the wake,
-    /// and when its page came up (F-273).
+    /// and when its page came up.
     waking: Option<(mpsc::Receiver<String>, Option<Instant>)>,
     /// It opens a page: it waits for the session's own, and never runs on
-    /// the lead's one a worker without a page reads (F-392).
+    /// the lead's one a worker without a page reads.
     opens: bool,
 }
 
@@ -100,7 +100,7 @@ pub(crate) fn answer_tabs(call: &TabsCall, outcome: Result<Value, String>) {
 /// What the harness runs for `browser_tabs` (deferred, like [`BrowserOpenHook`]).
 type BrowserTabsHook = Box<dyn Fn(&mut App, TabsCall) + Send + Sync>;
 
-/// docs/90 8.9 (F-057): a page tool's answer carries the downloads that
+/// docs/90 8.9: a page tool's answer carries the downloads that
 /// ended in the session's page since its agent last heard
 /// ([`crate::download_notes`]): where each landed, or why it did not. An
 /// answer that is not an object keeps the notes for the next one.
@@ -137,8 +137,7 @@ pub(crate) struct PageTools {
     held: RefCell<HashSet<String>>,
     /// Explicit tab registrations carry their session, page and last use together.
     tab_pages: RefCell<HashMap<u64, TabPage>>,
-    /// Tabs a session may use although it does not own them (docs/27 §6.2,
-    /// R3): the person's page a browser chat was asked about. By tab id:
+    /// Tabs a session may use although it does not own them: the person's page a browser chat was asked about. By tab id:
     /// `(session, page, read_only)`. A read-only grant reads and never acts.
     tab_grants: RefCell<HashMap<u64, Vec<TabGrant>>>,
     /// What the harness does for `browser_tabs`.
@@ -471,7 +470,7 @@ impl PageTools {
 
     /// The session whose page tool is acting on `view` now (not held by the
     /// person), and where its last action landed on that page, in the
-    /// page's CSS pixels (docs/82 8.6): what the agent cursor draws.
+    /// page's CSS pixels: what the agent cursor draws.
     pub fn driving(&self, view: &Entity<WebviewState>) -> Option<(String, (f64, f64))> {
         let held = self.held.borrow();
         let jobs = self.jobs.borrow();
@@ -582,8 +581,7 @@ impl PageTools {
 
     /// `session`'s turn ended: a page its agent made wider than the place it
     /// is drawn in goes back to that place's own size. The person was left
-    /// with the left half of a 1280 px page and no way back (seen live
-    /// 2026-12-03). A phone-sized page fits, and stays as the agent left it.
+    /// with the left half of a 1280 px page and no way back (seen). A phone-sized page fits, and stays as the agent left it.
     pub fn end_wide_pages_of(&self, session: &str, cx: &mut App) {
         let session = self.aliases.resolve_session(session);
         let pages: Vec<Entity<WebviewState>> = {
@@ -953,12 +951,11 @@ impl PageTools {
                 return;
             }
         } else if !read_only_tool(tool) && self.current_page_read_only(session) {
-            // A browser chat's default page is the person's tab in front
-            // (owner 2026-11-29); Read only holds there too.
+            // A browser chat's default page is the person's tab in front; Read only holds there too.
             send(&reply, job_id, false, json!({"error": "the page in front is the person's and read-only for you (Settings › Browser › Agents): read it, never act on it"}));
             return;
         }
-        // A tab of the session's whose page sleeps (F-273) is woken, and the
+        // A tab of the session's whose page sleeps is woken, and the
         // call waits for it.
         let mut waking = None;
         if let Some(named) = tab.filter(|_| self.page_for(session, tab).is_err()) {

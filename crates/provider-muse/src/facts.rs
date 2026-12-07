@@ -212,8 +212,7 @@ mod tests {
             ProviderEvent::TurnSettled { outcome: TurnOutcome::Failed { signed_out: true, .. }, .. })));
     }
 
-    /// docs/90 3.8: Muse's goal as the probe captured it
-    /// (docs/90-evidence/3.8): after Baaz's pause Muse's goal reads paused
+    /// docs/90 3.8: Muse's goal as the probe captured it: after Baaz's pause Muse's goal reads paused
     /// (its card and the side), and its own `complete` reaches the app;
     /// "active" says nothing new.
     #[test]

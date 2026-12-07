@@ -18,10 +18,9 @@
 //!   the crash — or `tests/fixtures/conformance/msp_replay.py`, which replays
 //!   a recorded `fixtures/msp` capture;
 //! * ACP spawns `crates/provider-acp/tests/fixtures/acp_agent.py`, which
-//!   plays a hand-written `fixtures/acp` recording the same way (docs/82
-//!   5.7: no ACP agent was ever run for these).
+//!   plays a hand-written `fixtures/acp` recording the same way (no ACP agent was ever run for these).
 //!
-//! Four parts (docs/82 5.2):
+//! Four parts:
 //!
 //! * the scenarios below, each of which also ends by checking its whole
 //!   run against the seam invariants;

@@ -43,7 +43,7 @@ pub(super) struct TranscriptList {
     /// The list's viewport height last frame, and whether the list stood at
     /// its end when this frame began: a viewport that shrinks under a list at
     /// its end (the terminal dock opening, the window resizing) keeps it at
-    /// the end instead of leaving "Jump to latest" up (owner 2026-10-15).
+    /// the end instead of leaving "Jump to latest" up.
     list_height: Option<f32>,
     pub(super) at_end_before: bool,
     /// Set when the width changed: the next sync re-hints the rows.
@@ -91,11 +91,8 @@ pub(super) struct TranscriptList {
     pub(super) cached_turns: Rc<Vec<Rc<Turn>>>,
     /// The truncated-output map for the cached turns (same refresh rule).
     pub(super) cached_full_output: Rc<HashMap<String, FullOutput>>,
-    /// The newest approval still awaiting a decision, and its choices, found
-    /// while the refresh above already walks every block (finding
-    /// `performance-2`). Render used to reverse-scan the whole transcript and
-    /// clone the choices on every frame; now the scan runs once per fold
-    /// change and every reader borrows this.
+    /// The newest undecided approval and its choices, collected when the
+    /// refresh walks the folded transcript.
     pub(super) cached_pending_approval: Option<(String, Vec<aui_protocol::ApprovalChoice>)>,
     /// B8c: the Changes pane's "This session" edit list, cached on the list:
     /// [`session_edited_paths`](crate::transcript::session_edited_paths) walks
@@ -112,7 +109,7 @@ pub(super) struct TranscriptList {
     /// The floating composer band's height, reported by the window each
     /// frame it paints: the band sits over the list's bottom, so the list
     /// ends this far up (plus [`Self::stack_h`]) for its last line to
-    /// scroll clear (owner 2026-10-15: the composer floats over the
+    /// scroll clear (the composer floats over the
     /// transcript).
     pub(super) bottom_inset: f32,
     /// The bottom stack's measured height (status, banners, queue) — it
@@ -284,7 +281,7 @@ impl TranscriptList {
             let mut from: usize = counts.iter().take(same).map(|(_, n)| n).sum();
             // A turn that only gained rows keeps the ones it had: replacing
             // the row a reader stands in throws them to the turn's top
-            // (F-256). Visible rows are laid out afresh every frame anyway.
+            //. Visible rows are laid out afresh every frame anyway.
             if let (Some((id, rows)), Some((old_id, old_rows))) = (counts.get(same), self.synced_counts.get(same)) {
                 if id == old_id && rows > old_rows {
                     from += old_rows;
@@ -328,7 +325,7 @@ impl TranscriptList {
         // A swallowed `follow` is re-raised by the next fold change.
         // Where the list stood before this sync (`transcript_list` reads it
         // first): a splice above leaves rows of unknown height, and asking
-        // after it reads every reader as at the end (F-256).
+        // after it reads every reader as at the end.
         if std::mem::take(&mut self.follow) && !gesture && self.at_end_before {
             self.list_state.scroll_to_end();
         }
@@ -470,7 +467,7 @@ impl TranscriptList {
     /// for the same deferred draw: it runs in a render, and a cached column
     /// is rendered only when something asks.
     ///
-    /// docs/90 F-320: a row at the end can grow in a layout no sync asked
+    /// docs/90 a row at the end can grow in a layout no sync asked
     /// for (an approval card opening to its full height, a fold's own
     /// animation). While a turn runs, a list that stood at its end before
     /// that layout is pinned back; a person's own scroll or fold is not.
@@ -818,7 +815,7 @@ impl TranscriptList {
         // a field whose approval settled (or whose question was answered)
         // is never drawn, yet it kept the composer's ⏎ bound to
         // `ConfirmField` — every later Enter re-sent a decided approval
-        // (live 2026-10-17). The same walk finds whether each still waits.
+        //. The same walk finds whether each still waits.
         let mut feedback_live = false;
         let mut clarify_live = false;
         let mut live_questions = HashSet::new();
@@ -902,7 +899,7 @@ impl TranscriptList {
     /// the last fill have none until they are on screen, so a long running
     /// turn often has some above the reader; its "unknown" was read as "at
     /// the end", and a reader who scrolled up while a reply streamed was
-    /// snapped back by the next chunk (docs/90 F-256). What is on screen
+    /// snapped back by the next chunk. What is on screen
     /// settles it then: the last row's foot is in the viewport, or not.
     pub(super) fn at_transcript_end(&self) -> bool {
         if let Some(at_end) = self.list_state.is_scrolled_to_end() {

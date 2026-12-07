@@ -101,11 +101,11 @@ pub(crate) enum OverlayKind {
     /// the agent pill while the agent acts, the notes panel while
     /// annotating. Never takes the keyboard, like the corner.
     PageFloat,
-    /// R3 (docs/27 §4.5): the agent card floating over the page, or the
+    /// R3: the agent card floating over the page, or the
     /// same card docked as a column beside it. Takes the keyboard (its
     /// steering input); hides with Baaz like the page float.
     AgentCard,
-    /// docs/82 8.6: the agent cursor over a native page — a clear window the
+    /// the agent cursor over a native page — a clear window the
     /// size of the page that ignores the pointer, so every click reaches
     /// the page under it. Never takes the keyboard.
     AgentCursor,
@@ -158,8 +158,7 @@ const FRAME_LOSS: f32 = 6.0;
 const LINE_SLACK: f32 = 0.0;
 
 /// The tallest the Field's window gets: the input row, the 512 px body and
-/// the footer. Its width and top are the palette's (docs/83 §7:
-/// `aui::overlay::palette_width`, `palette_top`).
+/// the footer. Its width and top are the palette's (`aui::overlay::palette_width`, `palette_top`).
 const FIELD_MAX_H: f32 = 46.0 + 512.0 + 32.0 + 2.0;
 
 /// The maximum height reserved for the downloads panel.
@@ -265,7 +264,7 @@ fn drop_native_chrome(handle: AnyWindowHandle, kind: OverlayKind, cx: &mut gpui:
             // above it (a child window at the main window's normal level)
             // but under the page's own menus: gpui's pop-up level (101) is
             // the level of Chromium's right-click and <select> menus, so
-            // the card drew over them (owner 2026-11-29). Floating is 3.
+            // the card drew over them. Floating is 3.
             const FLOATING_WINDOW_LEVEL: isize = 3;
             let _: () = msg_send![ns_window, setLevel: FLOATING_WINDOW_LEVEL];
         }
@@ -283,7 +282,7 @@ fn drop_native_chrome(handle: AnyWindowHandle, kind: OverlayKind, cx: &mut gpui:
             // Changing the style mask leaves the panel itself first responder,
             // so keystrokes stopped at the window and never reached gpui's view:
             // nothing typed in the Field landed and its arrows did nothing
-            // (owner 2026-11-06). The modal keeps its mask and was never hit.
+            //. The modal keeps its mask and was never hit.
             let _: Bool = msg_send![ns_window, makeFirstResponder: view];
         }
     }
@@ -568,7 +567,7 @@ impl Harness {
         }
         if self.field_overlay_wanted(cx) {
             // One fixed transparent rect, centred on the window with its top
-            // at 18 % of the height, like the palette (docs/83 §7): the panel
+            // at 18 % of the height, like the palette: the panel
             // draws at its top and grows inside it, so typing never resizes
             // the window; a click on the clear part is outside.
             let pad = gpui::px(SHADOW_PAD);
@@ -857,7 +856,7 @@ impl Harness {
 
     /// A session's title as the person named it (or as the list shows it),
     /// held to a line's length: how the driving bar and the agent cursor
-    /// name who acts on the page — never the provider (rule 14).
+    /// name who acts on the page — never the provider.
     pub(crate) fn session_title(&self, session: &str, cx: &App) -> String {
         let list = self.session_list.read(cx);
         let title = list
@@ -876,7 +875,7 @@ impl Harness {
         }
     }
 
-    /// Where the agent cursor sits over the Browse page (docs/82 8.6): the
+    /// Where the agent cursor sits over the Browse page: the
     /// point a session's page tool last acted on, on the page shown, while
     /// that tool runs and the person has not taken the wheel — in the
     /// page's own coordinates (its zoom applied) — and its accessible name.
@@ -921,7 +920,7 @@ impl Harness {
     pub(crate) fn line_view(&self, cx: &App) -> Option<(aui::browse::agent_window::LineState, String)> {
         let session = self.line_session(cx)?;
         let activity = self.terminal_service.page_tools.agent_activity(&session)?;
-        // The session by its title, never its provider (rule 14).
+        // The session by its title, never its provider.
         let name = self.session_title(&session, cx);
         let host = self.terminal_service.page_tools.page_host(&session, cx).unwrap_or_default();
         let note = activity.asking.as_ref().and_then(|ask| self.sign_in_note(ask, &session, cx));
@@ -1072,7 +1071,7 @@ impl Harness {
             let clear = act(aui::workbench::AnnotatorAction::Clear);
             let send = act(aui::workbench::AnnotatorAction::Send);
             // A tray row selects its pin, scrolls the page to it and opens
-            // its note (docs/90 8.6, F-049: the row did nothing).
+            // its note (docs/90 8.6, the row did nothing).
             let pick: aui::workbench::NotePick = {
                 let state = state.clone();
                 std::rc::Rc::new(move |position, _, cx: &mut App| {
@@ -1293,7 +1292,7 @@ impl Harness {
         }
     }
 
-    /// The Field (docs/27 §4.4): the library's `browse/field` component the
+    /// The Field: the library's `browse/field` component the
     /// owner approved on 5 Nov, centred near the window's top (owner 8 Nov:
     /// "centred, as prototype"). Baaz keeps its own ranking and activation;
     /// the rows only borrow the component's kinds for their glyph and group.
@@ -1411,7 +1410,7 @@ impl Harness {
 
     /// The Field in the main window, for Browse with the sidebar hidden
     /// (no overlay window then): the same panel, 640 wide, centred on the
-    /// window with its top at 18 % of the height (docs/83 §7), lifted above
+    /// window with its top at 18 % of the height, lifted above
     /// the page's stand-in. `None` while it has no rows, as the covering
     /// rule (`omnibox_open`) only covers the page then.
     pub(crate) fn render_field_in_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
@@ -1432,7 +1431,7 @@ impl Harness {
         )
     }
 
-    /// The site-information panel (owner 2026-10-11: "certificate details
+    /// The site-information panel ("certificate details
     /// like Chrome"): the host, whether the connection is secure, and the
     /// certificate — issued to, issued by, validity, protocol, SHA-256 — on
     /// FF's dropdown chrome (container radius, p-1, caption group labels,
@@ -1532,7 +1531,7 @@ impl Harness {
                 );
             }
         }
-        // docs/82 8.6: what the site may do, kept from the person's answers,
+        // what the site may do, kept from the person's answers,
         // and its zoom — its own Settings page, on the main window.
         if baaz_browser_core::sites::origin_of(&url).is_some() {
             let open = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {

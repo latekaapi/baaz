@@ -1,5 +1,5 @@
 //! Tool cards: the verb table and its tense, the baaz terminal tools, and
-//! wall-clock durations (docs/81 B F-1, F-2).
+//! wall-clock durations.
 
 use std::borrow::Cow;
 use std::time::Instant;
@@ -20,13 +20,13 @@ pub const DENIED_VERB: &str = "Denied";
 
 /// How Baaz's own tools tell an agent that the person pressed Deny on
 /// Baaz's card. Every provider reports it as a failed call; its card reads
-/// [`DENIED_VERB`], as a card the provider itself asked with does (F-197).
+/// [`DENIED_VERB`], as a card the provider itself asked with does.
 pub const PERSON_SAID_NO: &str = "the person said no to this: ";
 
 /// What Baaz has a provider tell its agent when the person pressed Deny on
 /// the provider's own card; their words, when they gave any, follow after
 /// "They said: ". The provider keeps it as the call's failed result, so a
-/// session read back from its history finds it there (F-206).
+/// session read back from its history finds it there.
 pub const PERSON_DENIED: &str = "The user denied this tool call.";
 
 /// A denial in a failed result, with the person's words when available.
@@ -283,7 +283,7 @@ impl TerminalAnswer {
 /// A terminal tool's verbs and what it was done to, before its answer: the
 /// command a run ran, the text or keys typed, nothing for the rest. Answering
 /// `npm init`'s prompts read "Ran in terminal terminal_send" thirty times
-/// and counted as thirty commands (docs/90 F-309).
+/// and counted as thirty commands.
 pub fn terminal_call(tool: &str, args: &Value) -> (Verbs, String) {
     let said = |name: &str| args.get(name).and_then(Value::as_str).map(str::trim).filter(|said| !said.is_empty()).map(str::to_owned);
     let Some(verbs) = Verbs::terminal_other(tool) else {
@@ -371,7 +371,7 @@ mod tests {
         }
     }
 
-    /// F-197: the person's no to Baaz's own card reads as any other denial;
+    /// The person's no to Baaz's own card reads as any other denial;
     /// another failure keeps its words.
     #[test]
     fn a_call_the_person_said_no_to_reads_denied() {
@@ -383,7 +383,7 @@ mod tests {
             Block::ToolCall { verb, status, body, .. } => assert_eq!((verb.as_str(), status, body), ("Denied", ToolStatus::Cancelled, ToolBody::None)),
             other => panic!("{other:?}"),
         }
-        // F-206: a denial read back from a provider's history, with the
+        // A denial read back from a provider's history, with the
         // person's words and without.
         match card(&format!("{PERSON_DENIED} They said: No force pushes")) {
             Block::ToolCall { verb, status, body: ToolBody::Shell { output_lines, .. }, .. } => {

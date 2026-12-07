@@ -62,8 +62,7 @@ pub(crate) enum Pushed {
     Markdown { title: String, text: Arc<str> },
 }
 
-/// The views pushed on the pane's screens, per session (docs/90 8.2,
-/// F-034/F-082): a view is pushed for the session open at the time and only
+/// The views pushed on the pane's screens, per session: a view is pushed for the session open at the time and only
 /// that session's draw — another session's image or text copy never covers
 /// this one's screen. Keyed by (session, screen); the session that draws is
 /// set from the pane's facts on every root call and render
@@ -202,7 +201,7 @@ impl Harness {
     }
 
     /// A small text file from outside any project — a memory note, a found
-    /// session's read-only copy (docs/85 12.3) — read-only with Copy: a
+    /// session's read-only copy — read-only with Copy: a
     /// Markdown file rendered under its title (docs/90 8.5: its first `# `
     /// heading, else its file name), any other as a text view titled by its
     /// file name. `false` when it is not one: missing, not UTF-8, or over
@@ -233,10 +232,10 @@ impl Harness {
 
     /// An image file or attachment in the image view.
     ///
-    /// docs/90 7.9 (F-067): never under the Page. The image view is pushed
+    /// docs/90 7.9: never under the Page. The image view is pushed
     /// on the screen the pane shows; on the Page screen the native page
     /// draws above it (likely why an agent's screenshot clicked while the
-    /// pane showed the session's Page "did nothing", the F-082 pattern), so
+    /// pane showed the session's Page "did nothing", the pattern), so
     /// the pane moves to Files first and the picture shows on its own.
     pub(crate) fn show_image(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let layout = crate::layout::Layout::get(cx);

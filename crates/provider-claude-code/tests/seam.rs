@@ -242,7 +242,7 @@ fn read_account_reports_the_live_meter_label() {
 /// can never succeed: `--resume` dies on it. It is refused typed
 /// (`HistoryMissing`) before any child spawns, so the host lands its
 /// failure view instead of a lost-child banner promising to pick up where
-/// it left off over an empty transcript (QA 2026-10-30).
+/// it left off over an empty transcript.
 #[test]
 fn a_resume_with_no_transcript_is_refused_typed_before_any_spawn() {
     let root = std::env::temp_dir().join(format!("cc-seam-test-no-transcript-{}", std::process::id()));

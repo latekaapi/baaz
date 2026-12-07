@@ -21,8 +21,7 @@ fn source_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
-/// The app's sources and the two window-free crates it is built on
-/// (docs/82 4.11), with the prefix a hit's path carries: the seam binds the
+/// The app's sources and the two window-free crates it is built on, with the prefix a hit's path carries: the seam binds the
 /// code that moved out of the app as much as what stayed.
 fn source_roots() -> [(PathBuf, &'static str); 3] {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -63,7 +62,7 @@ fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 /// The wire's transport, under either name: the old crate, or the
-/// `provider-muse` module it became (docs/85 10.9).
+/// `provider-muse` module it became.
 fn files_mentioning_muse_client() -> Vec<String> {
     matching_files(|text| text.contains("muse_client") || text.contains("provider_muse::client"))
 }
@@ -150,7 +149,7 @@ const OPEN_ROW_PATHS: [&str; 14] = [
     "app/sessions/events.rs",
     "app/sessions/handoff.rs",
     "app/sessions/steps.rs",
-    // The open/switch state machine, in the core crate since docs/82 4.11.
+    // The open/switch state machine, in the core crate since.
     "../../baaz-core/src/lifecycle.rs",
     "app.rs",
     "app/titles.rs",
@@ -414,7 +413,7 @@ fn whole_count(code: &str, needle: &str) -> usize {
         .count()
 }
 
-/// docs/82 5.4: the app names no provider by its variant outside tests.
+/// the app names no provider by its variant outside tests.
 /// What a provider is (label, binaries, commands, modes) is its adapter's
 /// declaration and what it does differently is a declared trait, read
 /// through the registry (`crate::providers`); constructing a row for "the
@@ -433,7 +432,7 @@ fn the_app_names_muse_only_in_its_tests() {
     );
 }
 
-/// docs/85 11.5: the window-free core names the variant nowhere either.
+/// the window-free core names the variant nowhere either.
 /// The registry itself (`providers.rs`) is where the variant is defined and
 /// registered, so it is not counted; everything else reaches "the provider
 /// with a shared child" or "the provider that lists its own sessions"
@@ -451,7 +450,7 @@ fn the_core_names_muse_only_in_the_registry() {
 }
 
 /// The adapter crates, one per wire: Muse's (`provider-muse` over
-/// `muse-client`), Claude Code's, Codex's and ACP's (docs/82 5.7: no file
+/// `muse-client`), Claude Code's, Codex's and ACP's (no file
 /// but the registry names it).
 const ADAPTER_CRATES: [&str; 4] = ["provider_muse", "provider_codex", "provider_claude_code", "provider_acp"];
 
@@ -489,7 +488,7 @@ fn files_reaching_an_adapter() -> Vec<String> {
     hits
 }
 
-/// docs/82 5.4, 5.7: the seam ratchet covers every wire. No app code
+/// the seam ratchet covers every wire. No app code
 /// reaches into an adapter crate — Muse's, Claude Code's, Codex's or
 /// ACP's —
 /// except through the registry, or where [`WIRE_EXCEPTIONS`] says why.

@@ -1,4 +1,4 @@
-//! Session digests (docs/85 12.4): when a session goes idle, its own
+//! Session digests: when a session goes idle, its own
 //! provider writes two lines about it plus its rules and decisions, on the
 //! cheapest model, for search (12.3's `session_search` returns them and
 //! matches them).
@@ -9,7 +9,7 @@
 //! * **What it reads.** The handoff pack ([`crate::handoff::pack_text`]),
 //!   capped at [`INPUT_TOKENS`] — never the transcript itself — scrubbed of
 //!   obvious secrets before and after ([`crate::scrub`]).
-//! * **Who pays.** Rule 27: only an account billed by subscription; the
+//! * **Who pays.** only an account billed by subscription; the
 //!   call goes through the utility-completion seam, so a test never reaches
 //!   a CLI.
 //! * **Where.** The transcript store's `digest` table, beside the turns
@@ -151,7 +151,7 @@ mod tests {
         assert!(clean("We fixed it. password: hunter2hunter2").unwrap().contains("[secret removed]"));
     }
 
-    /// The store gains the table in place (rule 22: an existing file keeps
+    /// The store gains the table in place (an existing file keeps
     /// its turns), digests save, load, replace and match.
     #[test]
     fn an_existing_store_gains_digests_and_keeps_its_turns() {

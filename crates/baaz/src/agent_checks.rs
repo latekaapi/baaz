@@ -8,7 +8,7 @@
 //!   setup, asked about in Auto — a push by a push's card — and let through
 //!   in the modes that settled it already. The task is made only after that,
 //!   and its check never changes, so it runs again without asking.
-//! * **One `.baaz/project.toml` declares** (F-163's rule,
+//! * **One `.baaz/project.toml` declares** ('s rule,
 //!   [`Declared::Check`]) is found where the work is, and an agent can write
 //!   that file: the person sees it once per project, and again when it
 //!   changes ([`Harness::project_check`]).

@@ -91,13 +91,9 @@ impl MuseError {
             _ => false,
         }
     }
-    /// Whether this is muse 1.4.25's `-32030` refusing a resume whose
-    /// session MCP config differs from the one the session was loaded with
-    /// ("session MCP configuration conflicts with the loaded session
-    /// runtime", `data.reason` `session_configuration_conflict`): seen on a
-    /// fork resumed with the bridge (F-061; probed 2 Dec 2026,
-    /// docs/90-evidence/10.5). The session is loaded and usable; a bare
-    /// resume attaches to it.
+    /// Whether Muse refused a resume because its MCP config differs from
+    /// the loaded session's config. A resume without a replacement config
+    /// can still attach to the loaded session.
     pub fn is_session_config_conflict(&self) -> bool {
         match self {
             MuseError::Rpc(err) => err.code == -32030 && err.message.contains("conflicts with the loaded session runtime"),

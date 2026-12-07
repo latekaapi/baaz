@@ -1,6 +1,4 @@
-//! Approvals: the decision a server-minted choice makes, the full
-//! output a settled shell card can then fetch, and the retry a failed turn
-//! offers.
+//! Session banners, provider approvals, output fetches and turn retries.
 //!
 //! Part of [`SessionRuntime`] (the model half: what it does to the
 //! session) and [`SessionView`] (the drawing half: fields, menus, focus);
@@ -21,8 +19,7 @@ impl SessionView {
             // newest card sits at the transcript's end, under the floating
             // band: anchor the list at its end, whose tail clears the band
             // and the stack, so the grown card shows whole above them
-            // rather than its buttons sliding under the composer (live
-            // 2026-10-17).
+            // rather than its buttons sliding under the composer.
             if self.newest_pending_approval().is_some_and(|(newest, _)| newest == open) {
                 self.list.jump(super::ListJump::Tail);
             }
@@ -232,7 +229,7 @@ impl SessionRuntime {
         self.set_banner(None, cx);
     }
 
-    /// The shared-folder warning (docs/82 6.2), once per session: `false`
+    /// The shared-folder warning, once per session: `false`
     /// when this session already showed it. `worktree` offers "Run in a
     /// worktree". It is a fact, not an error: a banner already up (an
     /// error the person has not read) is left alone.
@@ -254,14 +251,14 @@ impl SessionRuntime {
         }
     }
 
-    /// docs/90 5.8 (F-059): the session's worktree was removed after
+    /// docs/90 5.8: the session's worktree was removed after
     /// landing; it now belongs to the project folder. Said once, quietly.
     pub(crate) fn show_landed(&mut self, cx: &mut Context<Self>) {
         self.folder_seen.landed = true;
         self.set_banner(Some(Banner::new(crate::session::LANDED_TEXT, Some(BannerAction::Landed))), cx);
     }
 
-    /// docs/90 5.10 (F-126): the session's folder, there at an earlier
+    /// docs/90 5.10: the session's folder, there at an earlier
     /// look, is gone and Baaz has not said so yet (no Locate banner, not
     /// re-homed after a landing). A stat, cheap enough for a send.
     pub(super) fn folder_newly_gone(&mut self) -> bool {
@@ -277,12 +274,12 @@ impl SessionRuntime {
 
     /// The window looked and the folder is there (at each open and after each
     /// turn): its going is told at the very next send, also when nothing was
-    /// sent since the session opened (F-371).
+    /// sent since the session opened.
     pub(crate) fn note_folder_present(&mut self) {
         self.folder_seen.present = true;
     }
 
-    /// docs/90 5.10 (F-126): the folder was found gone at a send or at a
+    /// docs/90 5.10: the folder was found gone at a send or at a
     /// failed turn: the missing-folder banner goes up at once (replacing a
     /// crash banner: nothing crashed, and Retry cannot work), and the
     /// window is asked to look ([`SessionEvent::FolderGone`]), which marks
@@ -314,7 +311,7 @@ impl SessionRuntime {
     /// gone (checked here before each send, 5.10). The words go back to the
     /// composer and the banner stays.
     pub(super) fn folder_hold(&mut self, text: String, cx: &mut Context<Self>) -> Option<String> {
-        // docs/90 5.10 (F-126): looked at before each send, so the first
+        // docs/90 5.10: looked at before each send, so the first
         // send after a deletion is held too.
         if self.folder_newly_gone() {
             self.note_folder_gone(cx);
@@ -327,9 +324,9 @@ impl SessionRuntime {
         None
     }
 
-    /// docs/85 12.5: the suggestion's yes — the note, under its title, at
+    /// the suggestion's yes — the note, under its title, at
     /// the end of the repo's `AGENTS.md` (made when missing). A normal
-    /// visible edit; Baaz never commits it (rule 21).
+    /// visible edit; Baaz never commits it.
     fn add_note_to_agents_md(note: &std::path::Path, repo: &std::path::Path) -> std::io::Result<()> {
         use std::io::Write as _;
         let file = note.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -344,9 +341,9 @@ impl SessionRuntime {
             .write_all(section.as_bytes())
     }
 
-    /// docs/85 12.5: ask once, in one line, to add a well-used note to
+    /// ask once, in one line, to add a well-used note to
     /// `AGENTS.md`.
-    /// docs/90 8.9 (F-057): a download in this session's Page ended — the
+    /// docs/90 8.9: a download in this session's Page ended — the
     /// row over the composer says where it landed (Show in Finder) or why
     /// nothing did. A banner that holds the session (a lost child, a
     /// missing folder) stays: the agent still hears of it
@@ -380,7 +377,7 @@ impl SessionRuntime {
 
     /// A send answers the banner, except a mode notice that still holds: why
     /// a model left Auto stays until the person dismisses it or picks again
-    /// (F-026: it went with the next message, seconds after the pick), and
+    /// (it went with the next message, seconds after the pick), and
     /// "from the next turn" while the turn it speaks of runs on.
     pub(super) fn clear_banner_on_send(&mut self, cx: &mut Context<Self>) {
         let holds = match self.mode_notice() {
@@ -508,13 +505,13 @@ impl SessionRuntime {
     /// leaves, and a card still pending says the provider withdrew it. A
     /// later plain wait then reads Working, not "Waiting for approval…", and
     /// no longer counts as Needs you. What a background sub-agent asked
-    /// stays: it still waits for the answer (F-358).
+    /// stays: it still waits for the answer.
     pub(crate) fn withdraw_turn_taps(&mut self, cx: &mut Context<Self>) {
         for id in self.external_approvals.ids_of_turn() {
             crate::baaz_log!("provider approval {id}: its turn ended unanswered; withdrawing it");
             self.withdraw_approval(&id, cx);
         }
-        // docs/90 6.9 (F-140): a question tap is the turn's too. Kept past
+        // docs/90 6.9: a question tap is the turn's too. Kept past
         // its turn, it stood the row on "Needs you" after the answer, for
         // good.
         if self.external_questions.clear() {
@@ -522,7 +519,7 @@ impl SessionRuntime {
         }
     }
 
-    /// docs/90 5.5 (P2-11, F-086 residue): this worker's task was stopped
+    /// docs/90 5.5 (P2-11, residue): this worker's task was stopped
     /// (the person's Stop or `task_stop`), so nothing it parked waits for
     /// the person any more: every tap leaves at once — not when the
     /// provider's turn end arrives, which a released worker never hears —

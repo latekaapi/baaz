@@ -104,7 +104,7 @@ impl Harness {
     }
 
     /// The page an agent's `browser_navigate` acts on, built (or reused) and
-    /// registered under `session` whether or not the pane shows it (F-028):
+    /// registered under `session` whether or not the pane shows it:
     /// the pane builds a page only for the session on screen, standing open
     /// on the Page in Sessions, so an agent in a background session — or one
     /// working while the window is in Browse or the pane shows another
@@ -115,7 +115,7 @@ impl Harness {
         let _ = self.browser_for(session, false, window, cx);
     }
 
-    /// Close the page the right pane shows (owner 2026-11-28, the Recent
+    /// Close the page the right pane shows (the Recent
     /// pages menu's "Close page"): the shown owner's active tab closes
     /// through [`Self::close_tab`], like a Browse ✕. A session with more
     /// pages shows the next; with none left the pane opens a fresh blank
@@ -318,7 +318,7 @@ impl Harness {
         state
     }
 
-    /// A page screenshot's `bytes`, toward a composer (docs/82 8.2): the
+    /// A page screenshot's `bytes`, toward a composer: the
     /// active session's when it is on screen, else the "Add to which
     /// session?" picker — never a composer the person cannot see. The
     /// chip keeps a durable copy under temp/attachments.
@@ -339,7 +339,7 @@ impl Harness {
         match intent {
             // The page's own address field took the keyboard as it opened;
             // moving it to the pane here left a typed address going nowhere
-            // (F-219).
+            //.
             WebviewIntent::FocusUrl => {}
             WebviewIntent::Screenshot => {
                 let key = self.browser_key(cx);
@@ -353,7 +353,7 @@ impl Harness {
                 }
             }
             WebviewIntent::Annotate(_) => {}
-            // docs/82 8.3, the Page's nav row: its tab — the centre's in
+            // the Page's nav row: its tab — the centre's in
             // Browse, else the Page pane's.
             WebviewIntent::SendPage | WebviewIntent::KeepTab => {
                 let tab = if crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse {

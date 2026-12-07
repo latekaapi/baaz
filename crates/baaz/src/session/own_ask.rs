@@ -1,6 +1,6 @@
 //! Baaz's own approval for what an agent sends through Baaz's terminal
-//! tools (docs/90 11.8, F-125; 12.1, A-01), and to other sessions (12.3,
-//! A-03: [`SessionRuntime::ask_message`]), and for the commands Baaz runs to
+//! tools, and to other sessions (12.3,
+//! [`SessionRuntime::ask_message`]), and for the commands Baaz runs to
 //! check work (12.9: [`crate::agent_checks`]).
 //!
 //! The dock's shell is the person's own: no provider's sandbox, judge or
@@ -11,7 +11,7 @@
 //! remote ([`provider::shell_guard::push_in`]), which has a card and a "This
 //! session" of its own; one that replaces or deletes there asks every time
 //! (12.2). In Ask the provider asks for the tool call itself;
-//! a push no such card was answered for has Baaz's (F-235). Full access asks
+//! a push no such card was answered for has Baaz's. Full access asks
 //! nothing, and Read-only refuses the tool.
 
 use std::collections::{HashMap, HashSet};
@@ -101,7 +101,7 @@ impl Question {
 }
 
 /// A session's own cards waiting on the person, and what the person allowed
-/// for the rest of it. Rule 10: per session, held by its runtime only, under
+/// for the rest of it. per session, held by its runtime only, under
 /// the lane's current id; gone with the runtime, never copied to a fork or a
 /// hand-off, so a reopened session asks again. A worker's ask reads its
 /// lead's [`SessionRuntime::allows_terminal`]; nothing is copied to it. An
@@ -143,7 +143,7 @@ impl SessionRuntime {
 
     /// The person answered the provider's own card `approval_id`. A yes to a
     /// `terminal_run` is a yes to that command, so Baaz does not put the same
-    /// question after it (F-177); "This session" there says what it says here.
+    /// question after it; "This session" there says what it says here.
     pub(super) fn note_terminal_answer(&mut self, approval_id: &str, choice_id: &str) {
         let Some(session) = self.store.session() else { return };
         let mut blocks = session.turns.iter().rev().flat_map(|turn| turn.blocks());
@@ -173,7 +173,7 @@ impl SessionRuntime {
         let has_modes = crate::providers::capability_state(self.provider_kind(), provider::Capability::SessionConfig).allows_attempt();
         // In Ask the provider has asked for the call itself, unless a yes the
         // person gave it earlier stands for the whole tool: a command goes
-        // through on that, a push never does (F-235).
+        // through on that, a push never does.
         let asks = match self.mode() {
             PermissionMode::OnRequest => kind != AskKind::Command || !lead_allows,
             PermissionMode::PromptUnmatched => kind != AskKind::Command,
@@ -190,13 +190,13 @@ impl SessionRuntime {
     }
 
     /// docs/90 12.9: the check `.baaz/project.toml` declares, new or changed
-    /// since the person agreed to one, whatever the session's mode (F-163).
+    /// since the person agreed to one, whatever the session's mode.
     pub(crate) fn ask_declared_check(&mut self, command: &str, reply: AskReply, cx: &mut Context<Self>) {
         let reason = format!("This is the check {} asks for. Baaz asks once, and again if it changes.", baaz_core::worktrees::PROJECT_FILE);
         self.ask_person(Question::check(command, &reason, "Run this project's check?", Some(Allowed::ProjectCheck(command.to_owned())), "the check was not run"), reply, cx);
     }
 
-    /// F-199: work that came back without passing its check, to be landed all
+    /// Work that came back without passing its check, to be landed all
     /// the same; asked every time.
     pub(crate) fn ask_unproven(&mut self, title: &str, why: String, reply: AskReply, cx: &mut Context<Self>) {
         let question = Question {
@@ -325,8 +325,7 @@ impl SessionRuntime {
     }
 
     /// Take an answered card down. It is a turn of its own, after the one
-    /// that asked, so what it settled to stood under that turn's final answer
-    /// (F-168); the agent's own tool row says what ran, or that it was refused.
+    /// that asked, so what it settled to stood under that turn's final answer; the agent's own tool row says what ran, or that it was refused.
     fn remove_own_card(&mut self, id: &str, cx: &mut Context<Self>) {
         let landed = self.store.apply_deltas(vec![Delta::TurnRemoved { turn_id: id.to_owned() }]);
         self.announce_landed(&landed, cx);

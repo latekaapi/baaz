@@ -1,4 +1,4 @@
-//! Find in the open transcript (docs/82 7.5): ⌘F with a session open.
+//! Find in the open transcript: ⌘F with a session open.
 //!
 //! **What is searched** is what the transcript draws as text: the person's
 //! bubbles and the assistant's prose, through the library's
@@ -24,7 +24,7 @@
 //! **State** is its own entity, [`TranscriptFind`], held by
 //! [`Overlays`](crate::overlays::Overlays)' `transcript_find` — one bar per
 //! window, naming the session it belongs to — never a field of
-//! [`SessionView`] (standing rule 9). Every change is one write to that
+//! [`SessionView`]. Every change is one write to that
 //! owner (`Entity::as_mut`, which notifies once); the transcript reads the
 //! owner while it renders, so only a changed search or step redraws it. The
 //! bar is composed live by the application root above the cached column
@@ -113,7 +113,7 @@ pub(crate) struct TranscriptFind {
     /// Frames left to look again at where the current match landed. A row
     /// not on screen has no height yet, so the first scroll can only bring
     /// its top: in a long answer the match itself was still below the fold
-    /// (docs/90 F-262). Once the row is drawn the match is brought in.
+    /// (docs/90). Once the row is drawn the match is brought in.
     landing: u8,
 }
 
@@ -345,7 +345,7 @@ impl SessionView {
         self.run_find(typed, true, cx);
     }
 
-    /// A search pick landed on this session (docs/90 8.5, F-045): open the
+    /// A search pick landed on this session: open the
     /// bar with `query`, on the first match from the transcript's top. A
     /// history still loading is searched again as it lands
     /// ([`Self::render_find_bar`]) until a match shows.
@@ -818,7 +818,7 @@ mod tests {
         });
     }
 
-    /// docs/90 8.5 (F-045): a search pick seeds the bar on a session whose
+    /// docs/90 8.5: a search pick seeds the bar on a session whose
     /// history has not landed yet. The bar waits with its query; when the
     /// turns land it searches again on its own and lands on the first match
     /// from the top (not the reader's place at the tail); typing over it

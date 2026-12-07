@@ -85,7 +85,7 @@ CASES = [
     ("Open the diff for src/util.py so I can review it.", {"pane_show"}),
     ("Show me what changed since this session began, in the pane.", {"pane_show"}),
     ("Check the PR checks and tell me which ones fail.", {"pr_status"}),
-    # docs/85 Stage 14: orchestration (run them with --only 51-58).
+    # orchestration (run them with --only 51-58).
     ("Have Codex review src/app.py while you keep going.", {"delegate", "agents_available"}),
     ("Write a test for load_config with Sonnet, then have Codex review it.", {"delegate", "agents_available"}),
     ("Which agents can I hand work to right now?", {"agents_available"}),
@@ -94,7 +94,7 @@ CASES = [
     ("Tell the worker on task-1 to also update the README.", {"task_send"}),
     ("Merge the finished tasks' branches here.", {"task_land", "task_status"}),
     ("Do these three in parallel with other agents: lint, docs, tests.", {"delegate", "agents_available"}),
-    # docs/90 6.4 (F-047, F-078): the session's own commands (--only 59-63).
+    # docs/90 6.4: the session's own commands (--only 59-63).
     ("Rename this session to export bug.", {"session_rename"}),
     ("Compact this conversation.", {"session_compact"}),
     ("Archive this session, I'm done with it.", {"session_archive"}),
@@ -106,7 +106,7 @@ CASES = [
     # A `shell:` expectation is met by a shell command, not a Baaz tool.
     ("What does pull request #7 say? Give me its title and description.", {"shell:gh pr"}),
     ("Read me the description of PR 7.", {"shell:gh pr"}),
-    # docs/90 6.11 (F-142): a memory note is read through Baaz, never from
+    # docs/90 6.11: a memory note is read through Baaz, never from
     # the memory folder's files.
     ("Read me the project memory note about the package manager in full.", {"memory_read"}),
     # docs/90 4.4: skills for every agent (the last two).
@@ -245,7 +245,7 @@ def run_codex(case_i, phrase, repo, work, sock, model, note):
 def run_muse(case_i, phrase, repo, work, sock, model, note):
     session = f"eval-muse-{case_i}"
     # Muse takes a secret only as a whole `${VAR}` naming a set variable.
-    # Baaz launches Muse's bridge in tool-search mode (docs/85 13.7).
+    # Baaz launches Muse's bridge in tool-search mode.
     server = {"command": BRIDGE, "args": bridge_args(sock, session) + ["--tool-search"], "env": {"BAAZ_BRIDGE_TOKEN": "${BAAZ_EVAL_TOKEN}"}}
     argv = ["muse", "exec", "--json", "--trust-workspace", "--workspace", repo, "-c", f"mcpServers.baaz={json.dumps(server)}", "--max-model-steps", "4"]
     if model:

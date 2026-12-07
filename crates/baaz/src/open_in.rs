@@ -1,4 +1,4 @@
-//! "Open in editor" (docs/82 7.5) as the window uses it: the chosen editor
+//! "Open in editor" as the window uses it: the chosen editor
 //! from Settings › General › "Open files in" ([`crate::layout`]'s `openIn`),
 //! the words a control wears for it, and the one call every control makes
 //! ([`open_path`]). The model — detection and the argv — is
@@ -38,7 +38,7 @@ pub(crate) fn open_label(cx: &gpui::App) -> String {
 
 /// The ⋯ menu's row, only when an editor is chosen: "Open project in Zed".
 /// With the default app a folder would only open in Finder, which is not an
-/// editor (rule 13: a control is shown only if it does what it says).
+/// editor (a control is shown only if it does what it says).
 pub(crate) fn project_label(cx: &gpui::App) -> Option<String> {
     chosen(cx).map(|found| format!("Open project in {}", found.editor.name))
 }
@@ -73,7 +73,7 @@ thread_local! {
     pub(crate) static OPENED: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Select `folder` in Finder (a session row's Reveal folder, docs/82 8.5),
+/// Select `folder` in Finder (a session row's Reveal folder),
 /// off the UI thread: the existence check and `open -R` run on a thread of
 /// their own. A missing folder does nothing. Tests record the path
 /// instead of opening Finder.

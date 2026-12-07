@@ -95,7 +95,7 @@ fn without_a_relay_there_is_no_config_but_still_strict() {
             "no relay means no config flag: {argv:?}"
         );
         // Z5: strict rides every launch, bridge or not — bare strict loads
-        // zero servers (probed live 2026-09-28 via `mcp_status`: `[]` with
+        // zero servers (probed via `mcp_status`: `[]` with
         // it, the owner's claude.ai connectors without it).
         assert!(
             argv.iter().any(|arg| arg == "--strict-mcp-config"),

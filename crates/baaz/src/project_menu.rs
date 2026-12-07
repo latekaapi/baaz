@@ -50,7 +50,7 @@ enum ProjectMenuAction {
     /// Reveal the menu project's root in Finder.
     Reveal,
     /// Flip whether new sessions in the menu's project start in their own
-    /// worktree (`ProjectDefaults::worktree`, docs/82 6.1). Offered only on
+    /// worktree (`ProjectDefaults::worktree`). Offered only on
     /// a project in a git repository.
     WorktreeDefault,
     /// Ask before removing the menu's project from the sidebar.
@@ -67,7 +67,7 @@ impl Harness {
     /// tells a header open apart from a group tray open.
     /// Clicking the same affordance again closes it, like every other menu.
     /// The project menu's "New sessions in their own worktree" row: its
-    /// checked state, or `None` when it is not offered — rule 13, only on a
+    /// checked state, or `None` when it is not offered —, only on a
     /// project in a git repository, where a worktree can be made.
     pub(crate) fn worktree_default_offered(&self, project: &str, cx: &gpui::App) -> Option<bool> {
         self.session_list
@@ -110,7 +110,7 @@ impl Harness {
     /// card filters them) and missing paths are skipped, so a sloppy drop
     /// adopts what it can. One folder opens a new session in it: that is
     /// what it was added for, and its name alone stood at the foot of the
-    /// sidebar (F-301); the session that was open keeps its own folder.
+    /// sidebar; the session that was open keeps its own folder.
     pub(crate) fn adopt_dropped(&mut self, paths: Vec<std::path::PathBuf>, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let dirs: Vec<std::path::PathBuf> = paths.into_iter().filter(|p| p.is_dir()).collect();
         if dirs.is_empty() {
@@ -143,7 +143,7 @@ impl Harness {
 
     /// An open session holds the current project: its panes, its search and
     /// its window title read that folder, so a folder added beside it does
-    /// not take its place (F-213).
+    /// not take its place.
     fn session_holds_project(&self, cx: &gpui::App) -> bool {
         self.active.is_some()
             && self.current_project.as_deref().is_some_and(|id| self.session_list.read(cx).projects.find_available(id).is_some())
@@ -152,7 +152,7 @@ impl Harness {
     /// Adopt `root` into the sidebar, and make it current when no session is
     /// open, without starting a session there: adopting is not opening. Its group stands open, and
     /// the Projects palette it was added from closes: what it asked for is
-    /// done (docs/90 11.6, F-038). Returns the project id.
+    /// done. Returns the project id.
     pub(crate) fn adopt_root(&mut self, root: &std::path::Path, cx: &mut Context<Self>) -> String {
         let id = self.session_list.update(cx, |list, _| list.projects.add(root).id.clone());
         self.session_list.update(cx, |list, _| list.projects.touch(&id));

@@ -54,7 +54,7 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::Changed);
     }
 
-    /// docs/90 10.4 (F-040): `!command` where the provider has no session
+    /// docs/90 10.4: `!command` where the provider has no session
     /// shell of its own (Claude Code, Codex). Baaz runs the line in the
     /// session's folder through the person's login shell
     /// ([`baaz_core::shell_line::run`], the `posix_spawn` helper, never
@@ -139,7 +139,7 @@ impl SessionRuntime {
         }
         let through_turn =
             last_turn_id.or_else(|| self.newest_completed_turn());
-        // docs/90 10.5 (F-061): the row menu's Fork and `/fork` take the
+        // docs/90 10.5: the row menu's Fork and `/fork` take the
         // same road as "Branch from here" — its own worktree in a git
         // folder, recorded and nested under this session — when the turn
         // answers a message the person sent.
@@ -186,7 +186,7 @@ impl SessionRuntime {
         });
     }
 
-    /// The newest user message's turn id (captures, docs/85 16.3).
+    /// The newest user message's turn id (captures).
     #[cfg(feature = "probe")]
     pub(crate) fn last_user_turn_id(&self) -> Option<String> {
         self.session()?.turns.iter().rev().find_map(|t| match t {
@@ -195,7 +195,7 @@ impl SessionRuntime {
         })
     }
 
-    /// docs/85 16.3, "Branch from here" on the user message `message`: a
+    /// "Branch from here" on the user message `message`: a
     /// fork through that message's answer (the assistant turn after it),
     /// opened as its own session beside this one; the app records the
     /// branch and nests it under this session. A message with no finished
@@ -207,7 +207,7 @@ impl SessionRuntime {
     /// ([`SessionEvent::BranchIntoWorktree`]) and the branch runs there;
     /// elsewhere it shares this session's folder ([`Self::send_branch`]).
     pub(crate) fn branch_from(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
-        // Rule 13: a fork that copies the whole session is not a branch.
+        // A fork that copies the whole session is not a branch.
         if !self.provider_kind().has(provider::ProviderTrait::ForkAtTurn) {
             self.set_banner(Some(Banner::plain(format!("{} cannot branch from a message yet.", self.provider_kind().label()))), cx);
             return false;
@@ -252,7 +252,7 @@ impl SessionRuntime {
 
     /// Fork through `through` for the branch at `message`, in `workspace`
     /// (its own worktree) or, with `None`, in this session's folder; the
-    /// branch is recorded and opened as its own session (docs/85 16.3).
+    /// branch is recorded and opened as its own session.
     pub(crate) fn send_branch(&mut self, message: String, through: String, workspace: Option<String>, cx: &mut Context<Self>) {
         let request_id = provider::new_request_id();
         let mut origin = self.fork_origin(&request_id, Some(message.clone()), Some(&through));
@@ -291,7 +291,7 @@ impl SessionRuntime {
     pub fn fork_turns(&self) -> Vec<(String, String, String)> {
         let Some(session) = self.session() else { return Vec::new() };
         let running = self.running.as_ref().map(|r| r.turn_id.as_str());
-        // docs/90 10.5 (F-061): a provider that resumes nothing before the
+        // docs/90 10.5: a provider that resumes nothing before the
         // session's last compaction cannot branch from a turn before it; the
         // row says so, and the adapter refuses the pick with the reason.
         let compacted_after = |at: usize| {
@@ -302,7 +302,7 @@ impl SessionRuntime {
         let after_compaction_only = self.provider_kind().has(provider::ProviderTrait::ForkAfterLastCompaction);
         let mut prompt = String::new();
         let mut rows: Vec<(String, String, String)> = Vec::new();
-        // docs/90 10.5 (F-061, P2-10): one row per message the person sent —
+        // docs/90 10.5 (P2-10): one row per message the person sent —
         // the last finished turn answering it — so a message answered in two
         // turns (Muse's reminder tail) is listed once.
         let mut answered = false;
@@ -363,7 +363,7 @@ impl SessionRuntime {
         crate::session::ForkOrigin { prepared: None, source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label, model, effort: self.picks.effort }
     }
 
-    /// docs/90 10.8 (F-156): a branch that just opened stands on its
+    /// docs/90 10.8: a branch that just opened stands on its
     /// source's model and effort, whatever its CLI resumed the fork on. The
     /// effort holds against the adapter's report of the fork's own level
     /// until the branch's first turn ([`Self::hold_effort`]).
@@ -385,10 +385,10 @@ impl SessionRuntime {
     /// divider a hand-off uses (the `ForkedFrom` marker; the transcript
     /// joins in the source's title). A hand-off's divider is left alone.
     ///
-    /// The bubbles of the history it was cut from come along too (F-184):
+    /// The bubbles of the history it was cut from come along too:
     /// without them a message read as the agent got it, files and Baaz's
     /// notices included; and what each was sent with, so a comment keeps
-    /// the lines it was about (F-224).
+    /// the lines it was about.
     pub(crate) fn show_branch_origin(&mut self, origin: &crate::session::ForkOrigin, cx: &mut Context<Self>) {
         let (provider, source, branch) = (self.provider_id.clone(), origin.source.clone(), self.session_id.clone());
         crate::db::run(crate::db::path(), move |db| {

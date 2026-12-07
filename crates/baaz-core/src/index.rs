@@ -316,7 +316,7 @@ fn has_column(connection: &Connection, column: &str) -> bool {
 }
 
 /// Keep `index` in baaz.db when it differs from what this process last
-/// kept (docs/85 10.7: the old file was rewritten on every refresh).
+/// kept (the old file was rewritten on every refresh).
 /// Returns whether it wrote.
 pub fn save_saved(index: &HashMap<String, IndexEntry>) -> bool {
     static LAST: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);

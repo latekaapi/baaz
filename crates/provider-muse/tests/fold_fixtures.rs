@@ -230,7 +230,7 @@ fn a_retraction_removes_the_turn_and_hands_the_prompt_back() {
 /// that same turn's text block, in place, not get dropped (leaving a stale
 /// duplicate on the next push) or land on the wrong turn. Before the
 /// `reindex` fix this failed: the cached slot's `turn` stayed at its
-/// pre-removal raw index. Since docs/82 5.3 the transcript builder finds
+/// pre-removal raw index. Since the transcript builder finds
 /// every block by its key, so there is no index left to remap.
 #[test]
 fn a_retraction_of_a_middle_turn_remaps_the_last_turns_cached_slot() {
@@ -1040,7 +1040,7 @@ fn every_turn_the_dirty_set_leaves_out_is_unchanged() {
     assert!(checked > 1_000, "the check compared too few turns to mean anything ({checked})");
 }
 
-/// docs/82 5.5: Muse's server-supplied choices restate in the one approval
+/// Muse's server-supplied choices restate in the one approval
 /// vocabulary. The captured approve stage offers Once, Always here (the
 /// server's local-persistent rule, its preview kept) and Deny (its only
 /// refusal, "Reject"); This session is absent because the server offered
@@ -1068,7 +1068,7 @@ fn muse_approval_choices_read_in_the_one_vocabulary() {
     }
 }
 
-/// docs/90 7.1 (F-014): Stop on a Muse turn that has said nothing yet is
+/// docs/90 7.1: Stop on a Muse turn that has said nothing yet is
 /// retracted — the turn leaves and the prompt comes back. Stop after the
 /// reply began streaming keeps what streamed (even when Muse answers with a
 /// retract, since a still-streaming message has not committed) and ends the

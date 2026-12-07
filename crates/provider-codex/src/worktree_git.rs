@@ -1,4 +1,4 @@
-//! docs/90 5.15 (F-133): what a Codex session in a linked git worktree
+//! docs/90 5.15: what a Codex session in a linked git worktree
 //! needs writable, beyond its folder, to commit on its own branch.
 //!
 //! A linked worktree's git metadata lives in the main repository's `.git`
@@ -64,7 +64,7 @@ fn linked_git_dir(workspace: &Path) -> Option<PathBuf> {
 }
 
 /// `-c sandbox_workspace_write.writable_roots=[…]` for the app-server
-/// argv (rule 26: never the home's `config.toml`): a thread opened or
+/// argv (never the home's `config.toml`): a thread opened or
 /// resumed in `workspace-write` takes its roots from there. `None` when
 /// there are none.
 pub fn writable_roots_override(roots: &[String]) -> Option<[String; 2]> {

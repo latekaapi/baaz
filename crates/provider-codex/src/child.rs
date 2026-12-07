@@ -52,7 +52,7 @@ pub enum ApprovalKind {
     /// `mcpServer/elicitation/request` for an MCP tool call: Codex gates
     /// the model's MCP tool calls through the MCP elicitation shape, with
     /// `_meta.codex_approval_kind: "mcp_tool_call"` and the call's server,
-    /// tool and params beside the form. Captured live 2026-09-27 in
+    /// tool and params beside the form. Captured in
     /// `fixtures/codex/mcp-terminal.jsonl`; answered with
     /// [`elicitation_action_result`], never refused blind.
     McpElicitation,
@@ -63,7 +63,7 @@ pub enum ApprovalKind {
 
 impl ApprovalKind {
     /// The answers this lane's card offers, in the one vocabulary, with
-    /// the choice ids the adapter answers (docs/82 5.5): the card and the
+    /// the choice ids the adapter answers: the card and the
     /// tap read the same declaration.
     pub fn options(self, params: &Value) -> Vec<provider::ApprovalOption> {
         let choices = match self {
@@ -109,7 +109,7 @@ pub fn elicitation_is_tool_approval(params: &Value) -> bool {
 /// a consent tool is accepted outside Read-only, because Baaz's own card
 /// asks the person. Read tools never reach here: they carry `readOnlyHint`,
 /// and codex-cli 0.172.0 runs an annotated tool with no elicitation in
-/// every mode (probed, `docs/90-evidence/2.2/probe.md`). Under `never`
+/// every mode. Under `never`
 /// (Full access, Read-only) it sends none for any tool — Read-only refuses
 /// an unannotated one itself ("requires approval, but approval policy is
 /// never") — so the decline below is for a turn still running in another
@@ -226,7 +226,7 @@ impl ApprovalKind {
     }
 
     /// The human question a pending approval asks with, in the words every
-    /// approval card asks with ("Run this command?", docs/82 5.5)
+    /// approval card asks with ("Run this command?")
     /// — never the wire method, which is what the tap carried before
     /// when the request named no `reason`. The model's reason stays on
     /// the transcript card. An MCP elicitation carries its own sentence
@@ -478,7 +478,7 @@ fn with_thread_mode(params: &mut serde_json::Map<String, Value>, mode: Option<Pe
 /// thread under that approval policy and sandbox (see
 /// [`codex_thread_mode`]); `None` omits both keys.
 ///
-/// `note` is Baaz's appended note (`provider::note`, docs/85 10.5), sent as
+/// `note` is Baaz's appended note (`provider::note`), sent as
 /// `developerInstructions`: added beside Codex's own prompt, never in place
 /// of it. A compaction keeps it (probed live 25 Nov 2026).
 pub fn thread_start_request(id: u64, cwd: &str, model: &str, mode: Option<PermissionMode>, note: Option<&str>) -> Value {
@@ -520,11 +520,11 @@ pub fn turn_start_request(
 }
 
 /// `thread/settings/update` (codex-cli 0.172.0, experimental API, probed
-/// live in `docs/90-evidence/2.11/`): the thread's approval policy and
+/// live in): the thread's approval policy and
 /// sandbox for its next turns, set now rather than on the next
 /// `turn/start`. Sent before `thread/goal/set`, because an active goal
 /// makes Codex start a turn by itself under the thread's held settings,
-/// with no `turn/start` to carry a pending pick (F-109).
+/// with no `turn/start` to carry a pending pick.
 pub fn thread_settings_update_request(id: u64, thread_id: &str, mode: PermissionMode) -> Value {
     let (approval, _) = codex_thread_mode(mode);
     json!({
@@ -565,10 +565,10 @@ pub fn turn_effort(picked: Option<&str>, sticky: Option<&str>, model_default: Op
 /// `ThreadResumeParams` only `threadId` is required; the response carries
 /// the thread (with its `turns[]` history, per the `Thread.turns`
 /// description) plus the effective `model` (see [`resume_ids`]).
-/// Captured live 2026-09-26 in `fixtures/codex/resume.jsonl`. `mode`
+/// Captured in `fixtures/codex/resume.jsonl`. `mode`
 /// rejoins under that approval policy and sandbox, as on `thread/start`.
 ///
-/// `note`: the bytes the thread was opened with (docs/85 10.5), so the
+/// `note`: the bytes the thread was opened with, so the
 /// prompt prefix stays what it was.
 pub fn thread_resume_request(id: u64, thread_id: &str, mode: Option<PermissionMode>, note: Option<&str>) -> Value {
     let mut params = serde_json::Map::with_capacity(4);
@@ -586,7 +586,7 @@ fn with_note(params: &mut serde_json::Map<String, Value>, note: Option<&str>) {
 }
 
 /// Add a message's images to a `turn/start` or `turn/steer` frame's input, by
-/// value as data URLs (F-200; schema `UserInput`, codex-cli 0.172.0). A
+/// value as data URLs (schema `UserInput`, codex-cli 0.172.0). A
 /// message of images alone carries no empty text part.
 pub fn with_images(frame: &mut Value, images: &[String]) {
     if images.is_empty() {
@@ -613,7 +613,7 @@ pub fn turn_steer_request(id: u64, thread_id: &str, expected_turn_id: &str, text
 
 /// `thread/compact/start`: compact the thread now. Answers `{}` at once;
 /// the work runs as a turn of its own holding one `contextCompaction` item
-/// (probed live 24 and 25 Nov 2026, docs/85-evidence/10.4).
+///.
 pub fn thread_compact_request(id: u64, thread_id: &str) -> Value {
     json!({
         "id": id,
@@ -622,7 +622,7 @@ pub fn thread_compact_request(id: u64, thread_id: &str) -> Value {
     })
 }
 
-/// `thread/fork` (docs/85 16.3, probed live 25 Nov 2026, codex 0.144.6):
+/// `thread/fork` (probed live 25 Nov 2026, codex 0.144.6):
 /// a new thread holding the source's turns through `last_turn` (all of
 /// them when `None`), the source untouched.
 pub fn thread_fork_request(id: u64, thread_id: &str, last_turn: Option<&str>, cwd: Option<&str>) -> Value {
@@ -638,11 +638,11 @@ pub fn thread_fork_request(id: u64, thread_id: &str, last_turn: Option<&str>, cw
     json!({"id": id, "method": "thread/fork", "params": params})
 }
 
-/// docs/90 10.5 (F-061): `thread/fork` sent by the branch's OWN app-server
+/// docs/90 10.5: `thread/fork` sent by the branch's OWN app-server
 /// as its first act, with the mode and Baaz's note a resume would carry. Its
 /// answer has `thread/resume`'s shape (`thread` with `id`, `sessionId`,
 /// `turns`, `cwd`; `model`, `approvalPolicy`, `sandbox`), so it lands the
-/// same way. Probed live 2 Dec 2026 (docs/90-evidence/10.5): a fresh
+/// same way. Probed live 2 Dec 2026: a fresh
 /// app-server forks a thread another app-server holds, keeps the fork as
 /// its own writer, and the fork answers with the history through the cut.
 pub fn thread_fork_as_resume_request(
@@ -666,7 +666,7 @@ pub fn fork_thread_id(result: &Value) -> Option<String> {
     result.get("thread")?.get("id")?.as_str().map(str::to_owned)
 }
 
-/// `thread/goal/set` (docs/85 15.1, probed live): the thread's goal,
+/// `thread/goal/set`: the thread's goal,
 /// active or paused.
 pub fn thread_goal_set_request(id: u64, thread_id: &str, objective: &str, paused: bool) -> Value {
     json!({
@@ -681,11 +681,9 @@ pub fn thread_goal_clear_request(id: u64, thread_id: &str) -> Value {
     json!({"id": id, "method": "thread/goal/clear", "params": {"threadId": thread_id}})
 }
 
-/// The `thread/inject_items` call giving a stopped reply back to the thread
-/// as the assistant message it was (docs/90 F-257; probed live,
-/// `docs/90-evidence/p6/probes/codex_inject_partial.py`: with it "continue
-/// from where you stopped" goes on at the next word, without it Codex starts
-/// over; `thread/resume` lists no item for it). Nobody waits for the answer.
+/// Inject a stopped reply as an assistant message so the agent can
+/// continue from it. The injected item is absent from `thread/resume`,
+/// and the caller does not wait for an acknowledgement.
 fn cut_off_request(thread_id: &str, words: &str) -> Value {
     json!({
         "id": format!("baaz-cut-off-{}", provider::new_request_id()),
@@ -719,7 +717,7 @@ pub struct ModelInfo {
     /// The server's one-line description, when it sends one.
     pub description: Option<String>,
     /// A hidden row: the menu lists it only when it is the active one
-    /// (probed live 2026-09-28: `includeHidden: true` returns `gpt-reserve`
+    /// (`includeHidden: true` returns `gpt-reserve`
     /// with `"hidden": true` first).
     pub hidden: bool,
     /// The row flagged `isDefault`: what an absent model request resolves
@@ -738,7 +736,7 @@ pub struct ModelInfo {
 /// The `model/list` call: always with `includeHidden: true` (a hidden row
 /// that is the session's model must still be nameable), plus `cursor` when
 /// following a page. The response carries `data[]` and `nextCursor`; a null
-/// cursor ends the walk (probed live 2026-09-28: six rows, `nextCursor`
+/// cursor ends the walk (six rows, `nextCursor`
 /// null; a bogus cursor is refused with `invalid cursor`, proving the
 /// server reads `cursor`).
 pub fn model_list_request(id: u64, cursor: Option<&str>) -> Value {
@@ -1440,7 +1438,7 @@ impl RunningChild {
         let end_shared = shared.clone();
         let end = move |end: PumpEnd, state: &provider::runtime::ChildState| {
             // A step that panicked ends the session like a lost child, with
-            // the poison it left cleared (docs/81 B PM-3).
+            // the poison it left cleared.
             let failed = match end {
                 PumpEnd::Panicked(message) => {
                     fold.clear_poison();
@@ -1531,7 +1529,7 @@ impl RunningChild {
             // An approval this client cannot read cannot be said yes to,
             // and parked it would hang the turn forever (the server has no
             // timeout): declined at once with an error, so the turn goes
-            // on (docs/81 B PM-4). The fold's card says what happened.
+            // on. The fold's card says what happened.
             write(json!({
                 "id": id,
                 "error": {"code": -32601, "message": format!("Baaz cannot answer {method}; declined")},
@@ -1539,7 +1537,7 @@ impl RunningChild {
         } else if let Some(kind) = ApprovalKind::from_method(method) {
             // Keyed by the item it approves; a request naming no item is
             // keyed by its own JSON-RPC id, so two such requests never
-            // overwrite each other (docs/81 B PM-4).
+            // overwrite each other.
             let item_id = params
                 .get("itemId")
                 .and_then(Value::as_str)
@@ -2521,7 +2519,7 @@ mod tests {
         (written, seen, shared)
     }
 
-    /// docs/81 B PM-4: an approval on a `*requestApproval` method this
+    /// an approval on a `*requestApproval` method this
     /// client does not know is declined at once with an error — the turn
     /// goes on — and is never parked or raised as answerable.
     #[test]
@@ -2657,9 +2655,8 @@ mod tests {
         assert!(shared.questions.is_empty(), "no dead question row beside it");
     }
 
-    /// A Baaz tool-call elicitation as codex-cli 0.172.0 sends it (probed,
-    /// `docs/90-evidence/2.2/`): `serverName`, `_meta.tool_name`, the gate
-    /// message.
+    /// A tool-call elicitation from codex-cli 0.172.0, including the server
+    /// name, tool name and gate message.
     fn baaz_gate(tool: &str) -> Value {
         json!({
             "threadId": "t",
@@ -2704,7 +2701,7 @@ mod tests {
         assert_eq!(mcp_tool_answer(&json!(7), method, &baaz_gate("terminal_run"), None), None, "no mode, no answer");
     }
 
-    /// docs/90 2.5 (F-068): a browser form in Auto costs no Codex card —
+    /// docs/90 2.5: a browser form in Auto costs no Codex card —
     /// every field's `browser_act` type or fill and the Submit click are
     /// accepted at the elicitation, so the one ask left is Baaz's own guard
     /// on the Submit (`baaz-browser-core`'s
@@ -2892,8 +2889,7 @@ mod tests {
     #[test]
     fn model_list_always_carries_include_hidden_and_follows_the_cursor() {
         // The request the adapter sends, first page and later ones: a call
-        // without `includeHidden` misses hidden rows (probed live
-        // 2026-09-28: `gpt-reserve` answers only with it), and a call
+        // without `includeHidden` misses hidden rows (`gpt-reserve` answers only with it), and a call
         // without `cursor` re-reads page one forever. A builder that emits
         // bare `{}` must fail this test, not slide through.
         let first = model_list_request(2, None);
@@ -3060,7 +3056,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// THE KILLED CHILD (docs/82 5.1). A request is in flight when the
+    /// THE KILLED CHILD. A request is in flight when the
     /// child is SIGKILLed: it fails at once naming the exit (not after its
     /// two minutes), the loss is reported, a later request fails at once,
     /// and the hang-up returns promptly.
@@ -3093,7 +3089,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// THE FULL PIPE (docs/82 5.1). A child that never reads its stdin and
+    /// THE FULL PIPE. A child that never reads its stdin and
     /// a request too big for the pipe: the request gives up at its own
     /// deadline, the shared state stays free for the pump and the UI, a
     /// notification queues at once, and the hang-up returns promptly.
@@ -3195,7 +3191,7 @@ mod tests {
         );
     }
 
-    /// docs/85 16.3: the fork names the turn it cuts at, or none.
+    /// the fork names the turn it cuts at, or none.
     #[test]
     fn fork_request_names_the_last_turn() {
         let r = thread_fork_request(7, "t-1", Some("turn-1"), None);

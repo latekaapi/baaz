@@ -1,14 +1,10 @@
-//! The bridge's per-session token (docs/85 10.0, rule 20).
+//! The bridge's per-session token.
 //!
-//! Every agent reaches Baaz's socket through `mcp-bridge`, whose argv names
-//! the session it speaks for. A session id on an argv is not a secret — any
-//! process that can reach the socket and read `ps` could claim it — so each
-//! session also gets a random token, minted in this process, handed to the
-//! bridge **by environment** ([`ENV`], through each provider's MCP server
-//! `env`), sent with every call, and checked by the socket service before the
-//! call runs. A call with a wrong or missing token is refused.
+//! `mcp-bridge` identifies its session by argv and reads the session token
+//! from [`ENV`]. The socket service checks both before accepting a call.
+//! A process that can read the relay's environment can obtain the token.
 //!
-//! Tokens live only in this process's memory: a relaunch mints new ones, and
+//! Baaz keeps its token registry in memory. A relaunch mints new tokens, and
 //! every agent child is relaunched with them. Delete revokes the token.
 //! Archive suspends trust. A child shared across sessions retains its
 //! token for reopen; a replacement child gets a fresh one.

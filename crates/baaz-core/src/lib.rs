@@ -1,6 +1,6 @@
 //! # baaz-core
 //!
-//! The part of Baaz that has no window (docs/81 D Q4, docs/82 4.11): plain
+//! The part of Baaz that has no window: plain
 //! data, stores and functions the gpui app in `crates/baaz` reads and
 //! drives. Nothing here names gpui or the aui component library, directly
 //! or through a dependency; `crates/baaz/tests/core_ratchet.rs` fails if

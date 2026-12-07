@@ -1,4 +1,4 @@
-//! One Baaz per state directory (docs/81 B D-4).
+//! One Baaz per state directory.
 //!
 //! Every store is a whole-file JSON map written by whichever process saved
 //! last, so two windows on one state directory overwrite each other's names,

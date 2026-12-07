@@ -16,9 +16,9 @@
 //! "Skills" ([`Command::Skills`](crate::overlays::Command)), and `/skills`
 //! typed as a whole draft in the composer — intercepted, never sent. Esc or
 //! selecting a session returns. All three show while any provider is set up
-//! ([`skills_offered`], rule 13). The managed provider's list, and the Add
+//! ([`skills_offered`]). The managed provider's list, and the Add
 //! rows that run its CLI, are left out where that provider is not
-//! ([`managed_missing`], F-226).
+//! ([`managed_missing`]).
 //!
 //! The list, sections, meter, rows and detail pane are the K1 library
 //! components (`aui::skills`): this file owns state and intents only.
@@ -197,7 +197,7 @@ pub struct ImportCounts {
     pub codex: (usize, usize),
 }
 
-/// An import row's trail (docs/90 4.5, F-044): "N new · M already here",
+/// An import row's trail: "N new · M already here",
 /// either half left out at zero, "none found" with neither — so four
 /// skills Muse already has never read as "none".
 pub fn import_trail((new, here): (usize, usize)) -> String {
@@ -411,7 +411,7 @@ pub(crate) enum SkillsPageEvent {
     AskMuseToWrite,
 }
 
-/// Whether the Skills page works here (docs/07 §1a, Skill; rule 13): any
+/// Whether the Skills page works here (docs/07 §1a, Skill): any
 /// provider is installed and switched on, since a skill folder reaches every
 /// agent. Not yet probed: no Skills row, no ⌘K "Skills", no `/skills`.
 pub(crate) fn skills_set_up(statuses: &[crate::provider_status::ProviderStatus]) -> bool {
@@ -592,7 +592,7 @@ impl SkillsPage {
             facts: SkillsFacts { root, project_name: "Unfiled".to_owned() },
             tasks: Vec::new(),
         };
-        // F-195: Enter in a sheet's field is the sheet's own button.
+        // Enter in a sheet's field is the sheet's own button.
         for field in [&page.link, &page.new_name, &page.new_desc] {
             cx.subscribe_in(field, window, |this, field, event: &gpui_kit::base::input::InputEvent, window, cx| {
                 if !matches!(event, gpui_kit::base::input::InputEvent::PressEnter { shift: false, .. }) {
@@ -1055,7 +1055,7 @@ impl SkillsPage {
     }
 
     /// The list's plain keys are its own only while no sheet is up: in a
-    /// sheet they are typing, and go on to its field (F-218).
+    /// sheet they are typing, and go on to its field.
     fn keys_are_the_lists(&self, cx: &mut Context<Self>) -> bool {
         let free = matches!(self.dialog, SkillsDialog::Closed);
         if !free {
@@ -1597,7 +1597,7 @@ impl SkillsPage {
         }, cx);
     }
 
-    /// Remove… on a skill for every agent (F-211): its folder goes to the
+    /// Remove… on a skill for every agent: its folder goes to the
     /// Trash, for every agent at once.
     fn open_remove_folder(&mut self, skill: &baaz_core::skill_catalog::CatalogSkill, folder: std::path::PathBuf, cx: &mut Context<Self>) {
         let headline = format!("Remove {} for every agent?", skill.name);
@@ -1950,7 +1950,7 @@ impl SkillsPage {
                     live.clone()
                 };
                 // Rows on the Settings pattern: a 1 px `line` between
-                // them, none above the first (docs/83 §7).
+                // them, none above the first.
                 let mut first = true;
                 for index in shown {
                     if !std::mem::take(&mut first) {
@@ -2032,7 +2032,7 @@ impl SkillsPage {
         column = column.child(body);
         // The page's column: Settings' measure, centred, so at a wide
         // window the names and the toggles stay within one reach instead
-        // of the window's two edges (owner 2026-10-31). The header, the
+        // of the window's two edges. The header, the
         // meter, the filter row and the list all ride in it.
         let column = h_flex().id("skills-centre").size_full().justify_center().child(
             column
@@ -2081,7 +2081,7 @@ impl SkillsPage {
             .into_any_element()
     }
 
-    /// F-196: the row of the CLI's own list that is this very folder skill:
+    /// The row of the CLI's own list that is this very folder skill:
     /// that CLI loads the person's folders itself (Muse 1.4.25), so its cell
     /// is its own switch, the same one its list below draws.
     fn own_switch(&self, skill: &baaz_core::skill_catalog::CatalogSkill) -> Option<&skills::Skill> {
@@ -2090,7 +2090,7 @@ impl SkillsPage {
         self.catalog.rows.iter().find(|row| row.name == skill.name && row.path.as_deref().is_some_and(|path| listed_path(path, &home, &root) == skill.path))
     }
 
-    /// docs/90 4.5 (docs/85 16.2): the page's main list, skills ×
+    /// docs/90 4.5: the page's main list, skills ×
     /// providers — one row per skill in the person's and the project's
     /// skill folders and Codex's built-ins, every provider on every row
     /// ([`crate::skill_folders::reach`]): its own switch, "pasted", "built
@@ -2242,13 +2242,12 @@ impl SkillsPage {
         });
         // "Ask Muse to write one" is Muse's own row: it always opens a Muse
         // session (`/create-skill` is Muse's), so it names its provider
-        // (docs/83 rule 14) and shows only while Muse is connected (rule
-        // 13) — the Import rows name the CLI whose folder they read.
+        //  and shows only while Muse is connected — the Import rows name the CLI whose folder they read.
         let muse_connected = crate::connect::connected_choices(&crate::provider_status::live_statuses())
             .iter()
             .any(|id| id.has(provider::ProviderTrait::ManagedSkills));
         // New, Install and Import run the managed provider's CLI too; the
-        // link sheet is Baaz's own and takes a folder as well (F-226).
+        // link sheet is Baaz's own and takes a folder as well.
         let managed = !managed_missing(cx);
         let card = v_flex()
                     .id("skills-add-menu")
@@ -2322,7 +2321,7 @@ impl SkillsPage {
                             .on_activate(move |key, window, cx| ask(key, window, cx)),
                         )
                     });
-        // The one floating panel (docs/83 §7).
+        // The one floating panel.
         let card = menu_panel(card, cx).flex_none().w(px(ADD_MENU_W));
         // The popover layer, never the column: the menu floats right-
         // aligned under the header and the page's layout does not move.
@@ -3091,7 +3090,7 @@ fn skill_scope_chip(skill: &Skill) -> String {
 #[cfg(test)]
 mod tests {
 
-    /// F-196: the CLI's own row and the folder's row are one skill when they
+    /// The CLI's own row and the folder's row are one skill when they
     /// are one file.
     #[test]
     fn the_clis_listed_paths_are_the_folders() {
@@ -3101,7 +3100,7 @@ mod tests {
         assert_eq!(super::listed_path("/x/SKILL.md", "/h", "/r"), Path::new("/x/SKILL.md"));
     }
 
-    /// docs/82 8.9, rule 13, F-226.
+    /// ,.
     #[test]
     fn skills_are_offered_with_any_provider_and_the_managed_part_with_its_own() {
         use crate::provider_status::{Installed, ProviderStatus};
@@ -3117,7 +3116,7 @@ mod tests {
         assert!(!super::skills_set_up(&[with(ProviderId::Muse, yes(), false)]), "switched off");
         assert!(!super::skills_set_up(&[with(ProviderId::Muse, Installed::No, true)]), "not installed");
         assert!(!super::skills_set_up(&[with(ProviderId::Muse, Installed::Unknown, true)]), "not probed yet");
-        // F-226: skill folders reach every agent, so any provider offers the
+        // Skill folders reach every agent, so any provider offers the
         // page; the managed provider's part stands only where it is.
         let without = [with(ProviderId::Codex, yes(), true), with(ProviderId::Muse, Installed::No, true)];
         assert!(super::skills_set_up(&without) && super::managed_is_missing(&without));
@@ -3292,7 +3291,7 @@ mod tests {
         assert!(empty.section_rows(ScopeSection::Project).is_empty());
     }
 
-    /// docs/90 4.5 (F-044): skills already here are counted, not hidden
+    /// docs/90 4.5: skills already here are counted, not hidden
     /// behind "none".
     #[test]
     fn the_import_trail_says_what_is_new_and_what_is_already_here() {

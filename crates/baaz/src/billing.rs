@@ -3,7 +3,7 @@
 //! [`crate::tier`] owns the oracle — what the `muse` TUI's `/upgrade` card
 //! says, and the cache beside it. This module owns the application's half of
 //! it: when a probe runs, where its answer is kept, and how the answer
-//! reaches the billing rule every provider uses. [`ProviderStatusModel`]
+//! reaches [`baaz_core::billing::report`], the shared billing rule. [`ProviderStatusModel`]
 //! keeps the verdict and the state of the probe and its retry.
 //!
 //! The rule the whole file exists for (`docs/06-billing.md`): **a probe that
@@ -12,11 +12,8 @@
 //! ([`tier::settle_probe`]); both get
 //! another probe by themselves, bounded ([`tier::ProbeRetry`]).
 //!
-//! Why the bound and the keeping (2026-11-04): one failed boot probe set
-//! [`Tier::Unavailable`] and nothing ever looked again. The menu's re-read is
-//! wire-only, reads nothing on a cold host, and a numeric-id reading cannot
-//! settle an unknown; only pay-as-you-go re-verified. The owner's subscribed
-//! window carried the banner for days, on every Muse session.
+//! The menu reads from the wire. The background probe can retry even
+//! when the wire has no account reading.
 
 use gpui::{Context, WeakEntity};
 
@@ -187,7 +184,7 @@ impl ProviderStatusModel {
         }
     }
 
-    /// Hand the tier's billing mode to the one rule (docs/85 11.6): the
+    /// Hand the tier's billing mode to the one rule: the
     /// header chip and the next send's check read it from there.
     fn push_tier(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = crate::providers::ProviderId::with(provider::ProviderTrait::BillingTier) {
@@ -341,7 +338,7 @@ impl Harness {
     }
 
     /// `billing-last:<provider>:<mode>`: the capture's last send on that
-    /// provider's account was in `mode` (docs/85 11.6).
+    /// provider's account was in `mode`.
     #[cfg(feature = "probe")]
     pub(crate) fn step_billing_last(&mut self, rest: &str) -> crate::steps::StepResult {
         let (provider, mode) = rest.split_once(':').ok_or_else(|| format!("billing-last: want <provider>:<mode>, got {rest:?}"))?;

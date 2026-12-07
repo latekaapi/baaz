@@ -114,7 +114,7 @@ impl SessionRuntime {
     /// The cursor updates when the write lands; a prompt sent before that
     /// still reached the wire first — history is a convenience, not a record.
     pub(super) fn append_history(&mut self, text: String, cx: &mut Context<Self>) {
-        // A comment steered without words (F-193) is no prompt to bring back.
+        // A comment steered without words is no prompt to bring back.
         if text.trim().is_empty() {
             return;
         }
@@ -131,7 +131,7 @@ impl SessionRuntime {
     /// text is parked here and the next frame picks it up — the same trick the
     /// gallery's mock uses for deferred focus.
     pub(super) fn restore_prompt(&mut self, text: String, cx: &mut Context<Self>) {
-        // docs/90 7.1 (F-116): only the person's own words come back. A
+        // docs/90 7.1: only the person's own words come back. A
         // message Baaz, a lead or another session sent (a wake, a nudge, a
         // brief) is ended by a retract, never put in the composer as if the
         // person had typed it.
@@ -245,7 +245,7 @@ impl SessionRuntime {
 /// ratchet, `tests/seam_ratchet.rs`).
 /// Capture loaders for the render-cache bench (`render.rs`): a capture's
 /// raw lines, and one turn of it renamed, folded through the same
-/// translation a Muse lane uses.
+/// translation Muse uses.
 #[cfg(feature = "probe")]
 #[cfg(test)]
 pub(crate) mod bench_support {
@@ -298,7 +298,7 @@ pub(crate) mod bench_support {
 #[cfg(test)]
 mod tests {
     //! The queue strip's reclaims, steering and the billing guard, driven on
-    //! a Muse lane over a stub `muse serve` that logs every request: the
+    //! a Muse session over a stub `muse serve` that logs every request: the
     //! view's commands reach the real hub and client, and what the hub would
     //! report back (a queued row, a reclaimed prompt) is folded in as the
     //! neutral events it sends. No network, no sign-in, no model.
@@ -617,7 +617,7 @@ for line in sys.stdin:
 
     /// "Send anyway" is the send: the words the billing hold kept back
     /// leave on the press, not on a second Enter (2026-10-17). The hold is
-    /// docs/85 11.6's: the mode changed since the last send.
+    /// 's: the mode changed since the last send.
     #[gpui::test]
     fn send_anyway_sends_the_held_back_message(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
@@ -675,7 +675,7 @@ for line in sys.stdin:
         }
         std::thread::sleep(Duration::from_millis(200));
         vc.run_until_parked();
-        // Read-only is Ask's wire mode in the read-only profile (F-305).
+        // Read-only is Ask's wire mode in the read-only profile.
         assert_eq!(stub.modes(), ["allowAll", "promptUnmatched"], "the superseded Ask pick never went out");
         let profiles: Vec<String> = stub
             .requests()

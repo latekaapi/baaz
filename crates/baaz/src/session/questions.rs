@@ -15,7 +15,7 @@ impl SessionView {
     /// questions, one at a time) a single choice advances on its own; a
     /// pick-all waits for Next (docs/41 §2.6).
     ///
-    /// docs/90 7.6 (F-081): single or pick-all is read the way Continue
+    /// docs/90 7.6: single or pick-all is read the way Continue
     /// reads the question ([`SessionRuntime::provider_question`]: a Muse
     /// prompt, else the folded card). A Claude or Codex card is no Muse
     /// prompt, so the Muse-only lookup read every pick-all as single and
@@ -66,7 +66,7 @@ impl SessionRuntime {
             }
         }
         // A provider that asks in cards alone (Claude Code) reports no
-        // prompt beside the transcript: its cards are the prompt (F-264).
+        // prompt beside the transcript: its cards are the prompt.
         let cards = self.carded_questions();
         let total = cards.len();
         if total > 1 {
@@ -107,7 +107,7 @@ impl SessionRuntime {
     }
 
     /// The question showing, when only words answer it: its card carries the
-    /// text field from the start (docs/90 F-274).
+    /// text field from the start.
     fn typed_question(&self) -> Option<String> {
         let cards = self.carded_questions();
         let (current, _) = cards.iter().find(|(id, _)| !self.answers.values().any(|gathered| gathered.contains_key(*id)))?;
@@ -239,7 +239,7 @@ impl SessionView {
     }
 
     /// "Continue" on a provider-lane question: one `AnswerQuestion` per
-    /// answered card, keyed on the options' labels like the muse lane.
+    /// answered card, keyed on the options' labels.
     /// The card settles only when the provider's delta answers it back —
     /// never on this press.
     fn answer_provider_question(&mut self, block_id: String, cx: &mut Context<Self>) {
@@ -296,7 +296,7 @@ impl SessionRuntime {
 }
 
 impl SessionRuntime {
-    /// docs/85 14.2: put an escalation card up — the worker's question to
+    /// put an escalation card up — the worker's question to
     /// the person, as a question card of Baaz's own (its answer goes to the
     /// task, never to this session's provider).
     pub(crate) fn post_escalation(&mut self, card_id: &str, task_id: &str, header: &str, question: &str, options: Vec<String>, cx: &mut Context<Self>) {
@@ -346,7 +346,7 @@ impl SessionRuntime {
         cx.emit(SessionEvent::EscalationAnswered { task_id, card_id: card_id.to_owned(), answer: words });
     }
 
-    /// docs/90 5.5 (F-086 residue): the task `task_id` stopped, so its
+    /// docs/90 5.5 (residue): the task `task_id` stopped, so its
     /// escalation cards here wait for nothing: each settles as not needed.
     /// How many there were.
     pub(crate) fn withdraw_escalations_of(&mut self, task_id: &str, cx: &mut Context<Self>) -> usize {
@@ -416,7 +416,7 @@ impl SessionView {
     }
 
     pub(super) fn send_clarification(&mut self, block_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // An escalation's typed answer is the answer (docs/85 14.2).
+        // An escalation's typed answer is the answer.
         if self.runtime.read(cx).escalation_of(block_id).is_some() {
             let content = self.clarify.read(cx).value().trim().to_string();
             if content.is_empty() {
@@ -486,7 +486,7 @@ impl SessionRuntime {
 }
 
 impl SessionRuntime {
-    /// docs/85 14.9: the Workers block's rows and the delegated work's
+    /// the Workers block's rows and the delegated work's
     /// summary, from orchestration. A changed list redraws the band.
     pub(crate) fn set_workers(&mut self, rows: Vec<aui::transcript::WorkerRow>, delegated: Vec<aui::transcript::CriteriaTask>, cx: &mut Context<Self>) {
         if self.workers == rows && self.delegated == delegated {
@@ -502,7 +502,7 @@ impl SessionRuntime {
     }
 
     /// The person has moved on from work that settled: the summary folds
-    /// into the block's one line, which opens both again (F-308: it took a
+    /// into the block's one line, which opens both again (it took a
     /// fifth of the chat for the rest of the session).
     pub(super) fn fold_settled_workers(&mut self, cx: &mut Context<Self>) {
         if !self.workers.is_empty() && self.workers_open.is_none() && self.workers.iter().all(|w| w.state.settled()) {
@@ -517,13 +517,13 @@ impl SessionRuntime {
 const WORKERS_MAX_SHARE: f32 = 0.4;
 
 impl SessionView {
-    /// docs/85 14.9: the Workers block pinned at the foot of the transcript
+    /// the Workers block pinned at the foot of the transcript
     /// (on the composer band), with the per-criterion summary above it once
     /// every worker has settled (the rows fold then; the summary stays until
     /// the next message).
     /// `None` with nothing delegated. It takes at most
     /// [`WORKERS_MAX_SHARE`] of the window's height and scrolls past that
-    /// (docs/90 11.9, F-138).
+    ///.
     pub(crate) fn render_workers_block(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rt = self.runtime.read(cx);
         if rt.workers.is_empty() {

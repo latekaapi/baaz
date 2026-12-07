@@ -1,4 +1,4 @@
-//! Which agent actions always ask the person (docs/27 §6.2): Send, Pay, Delete,
+//! Which agent actions always ask the person: Send, Pay, Delete,
 //! Upload, sign-in. Detected structurally, with no model in the loop, so the same
 //! page always gets the same answer.
 
@@ -36,7 +36,7 @@ impl Reason {
     }
 }
 
-/// Button words, in the seven languages of docs/27 §6.2: English, Spanish, French,
+/// Button words, in the seven languages of English, Spanish, French,
 /// German, Portuguese, Italian, Hindi. Lower case; matched on whole words.
 const SEND: &[&str] = &["send", "submit", "post", "publish", "reply", "enviar", "publicar", "responder", "envoyer", "publier", "répondre", "senden", "absenden", "veröffentlichen", "antworten", "invia", "inviare", "pubblica", "rispondi", "भेजें", "प्रकाशित"];
 const PAY: &[&str] = &["pay", "buy", "purchase", "checkout", "order", "subscribe", "pagar", "comprar", "pedir", "suscribirse", "payer", "acheter", "commander", "zahlen", "bezahlen", "kaufen", "bestellen", "paga", "acquista", "ordina", "भुगतान", "खरीदें"];
@@ -45,11 +45,11 @@ const UPLOAD: &[&str] = &["upload", "subir", "téléverser", "hochladen", "carre
 const SIGN_IN: &[&str] = &["login", "signin", "acceder", "connexion", "anmelden", "entrar", "accedi", "लॉगिन"];
 const SIGN_IN_PHRASES: &[&str] = &["sign in", "log in", "iniciar sesión", "se connecter", "einloggen", "fazer login", "साइन इन"];
 
-/// docs/90 6.6 (F-069): what `browser_navigate` and `browser_snapshot` add
+/// docs/90 6.6: what `browser_navigate` and `browser_snapshot` add
 /// when the page is a login wall, so the hand-over is the obvious path.
 pub const LOGIN_WALL_NEXT: &str = "call browser_ask kind=login; the person signs in here";
 
-/// docs/90 6.6 (F-069): whether a landed page is a login wall — it has a
+/// docs/90 6.6: whether a landed page is a login wall — it has a
 /// password field, or sign-in words in its URL or title ("Sign in to
 /// GitHub", `/login`, `accounts.example/signin`). The same words the
 /// action gate's [`classify`] stops on.
@@ -203,14 +203,14 @@ pub enum Decision {
     Ask(Reason),
 }
 
-/// The one gate every agent action passes (docs/82 0.12), with no model in
+/// The one gate every agent action passes, with no model in
 /// the loop:
 ///
 /// 1. A site's Never refuses and its Always goes on.
 /// 2. The always-ask kinds (Send, Pay, Delete, Upload, Sign in) ask.
 /// 3. Under **Ask** every page action asks, and opening another page asks.
 ///
-/// The person's own tabs ask nothing for being used (owner 2026-11-29: a
+/// The person's own tabs ask nothing for being used (a
 /// browser chat works in the tab you are on; Read only is refused before
 /// any job starts). Opening this machine's own pages (`localhost`,
 /// `file:`) skips 2–3.
@@ -258,7 +258,7 @@ pub fn stopped_answer(reason: Reason, target: &Target) -> Value {
 mod tests {
     use super::*;
 
-    /// docs/90 6.6 (F-069): fixture pages — GitHub's sign-in and its
+    /// docs/90 6.6: fixture pages — GitHub's sign-in and its
     /// look-alikes are walls; a pull request, a page whose query names a
     /// login return, and a page that merely links "Sign in" in its body are
     /// not (the title and address are what is read).

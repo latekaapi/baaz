@@ -274,7 +274,7 @@ pub enum Tier {
 }
 
 impl Tier {
-    /// The billing mode the tier probe reports (docs/85 11.6): a plan is a
+    /// The billing mode the tier probe reports: a plan is a
     /// subscription, pay-as-you-go bills per token, and a plan nobody named
     /// is unknown.
     pub fn billing_mode(&self) -> provider::BillingMode {
@@ -1318,7 +1318,7 @@ pub fn report_names_plan(report: &UsageReport) -> bool {
 /// The `/upgrade` card is the oracle for subscription versus
 /// pay-as-you-go. Since muse 1.4.0 the wire's `tier` is an opaque numeric
 /// id, and a pay-as-you-go login receives `usage/changed` frames all the
-/// same (live 2026-10-17, muse 1.4.10: the card read "No active
+/// same (muse 1.4.10: the card read "No active
 /// subscription — you're on pay-as-you-go" while the first turn's frame,
 /// 0 % / 0 % under a numeric id, flipped the footer to "Subscription"). So
 /// a numeric-id observation only refreshes the numbers of a subscription
@@ -3566,7 +3566,7 @@ mod usage_fraction_tests {
 }
 
     /// A numeric-id wire reading (muse 1.4.x) is numbers, not a plan kind:
-    /// a pay-as-you-go login gets them too (live 2026-10-17, muse 1.4.10 —
+    /// a pay-as-you-go login gets them too (muse 1.4.10 —
     /// the card said pay-as-you-go, the first turn's frame flipped the
     /// footer to "Subscription"). It refreshes a known subscription and
     /// never decides the kind; a reading naming its plan still does.

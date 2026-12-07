@@ -1,4 +1,4 @@
-//! Automatic compaction (docs/85 12.1): one pure function decides.
+//! Automatic compaction: one pure function decides.
 //!
 //! A long session is compacted by Baaz, without the person asking, when
 //! all of these hold:
@@ -174,7 +174,7 @@ pub fn topic_switch(context_tokens: Option<u64>, check: impl FnOnce() -> TopicCh
 }
 
 /// The topic check's prompt: the last finished task and the new message,
-/// each capped (rule 27: a capped input).
+/// each capped (a capped input).
 pub fn topic_prompt(finished_task: &str, message: &str) -> String {
     let cap = |text: &str| text.chars().take(600).collect::<String>();
     format!(

@@ -1,5 +1,5 @@
 //! The MCP servers a person added in Baaz, as one launch carries them
-//! (docs/90 4.6, plan rule 32).
+//!.
 //!
 //! Baaz owns the list (`<state>/mcp-servers.json`, the values in the
 //! Keychain); each adapter hands it to its CLI the CLI's own way, per
@@ -8,8 +8,7 @@
 //! CLI only as an environment variable of the provider child that the
 //! server entry names ([`AddedValue::var`], `BAAZ_MCP_<server>_<E|H><n>`),
 //! or over the CLI's own pipe where it takes no such reference — never on
-//! an argv and never in a file Baaz writes. Probed per CLI in
-//! `docs/90-evidence/4.6/probe.md`: Claude Code expands `${VAR}` in a
+//! an argv and never in a file Baaz writes. Probed per CLI in: Claude Code expands `${VAR}` in a
 //! `--mcp-config` file's `env` and `headers`; Codex forwards a named
 //! variable (`env_vars`, `env_http_headers`); Muse takes literal values in
 //! `session/start` and does not write them to its journal.

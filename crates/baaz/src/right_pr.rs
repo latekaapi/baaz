@@ -1,4 +1,4 @@
-//! The pull request in the session (docs/82 7.3): what the Changes pane's
+//! The pull request in the session: what the Changes pane's
 //! `gh` read says about the branch's PR, past the card.
 //!
 //! - **The card** ([`pr_card_element`]) stays the Changes foot. Its
@@ -10,7 +10,7 @@
 //!   comment, the first lines of the body), the card still at the foot.
 //!   A pushed view, not a disclosure on the card: the card sits in the
 //!   pinned foot, and a list that grows there would cover the changes it
-//!   sits under (docs/83 §1: one surface, no stacked panels).
+//!   sits under (one surface, no stacked panels).
 //! - **Send to agent** on a failing check or a comment puts a quote into
 //!   the open session's composer through the pane's one quote event
 //!   ([`RightPaneEvent::Quote`]); it sends nothing by itself.
@@ -152,7 +152,7 @@ fn said(comment: &PrComment) -> String {
 }
 
 /// A comment as a quote: the author and the body; a line comment carries
-/// its file and line as the quote's location (docs/82 7.1's
+/// its file and line as the quote's location ('s
 /// [`QuoteLocation`]).
 pub(crate) fn comment_quote(comment: &PrComment) -> PrQuote {
     let location = match &comment.kind {
@@ -217,7 +217,7 @@ fn view_action(id: impl Into<SharedString>, url: String, label: &str, cx: &mut C
 }
 
 /// The card at the Changes foot (and under Details): Details and View, or,
-/// once merged, Archive this session (with a session open: rule 13) and
+/// once merged, Archive this session (with a session open:) and
 /// View. Under Details (`in_details`) the Details action is not repeated.
 pub(crate) fn pr_card_element(pr: &PullRequest, root: &Path, in_details: bool, can_act: bool, cx: &mut Context<RightPane>) -> AnyElement {
     let mut actions = h_flex().items_center();

@@ -37,7 +37,7 @@ pub enum ProviderEvent {
         headline: String,
         /// The answers it offers, in the one vocabulary, each with the
         /// adapter's own choice id: what the app decides with, never the
-        /// approval id's shape (docs/82 5.5, docs/81 B S-7). A scope the
+        /// approval id's shape. A scope the
         /// provider cannot do is absent.
         options: Vec<crate::ApprovalOption>,
     },
@@ -71,7 +71,7 @@ pub enum ProviderEvent {
         /// The mode in effect.
         mode: PermissionMode,
     },
-    /// The provider's own plan mode as it now stands (docs/82 5.5): sent by
+    /// The provider's own plan mode as it now stands: sent by
     /// an adapter whose plan mode is native when the backend reports it
     /// entered or left it — the person's toggle, or the agent leaving it
     /// once its plan is approved — so the Plan toggle never claims a mode
@@ -82,8 +82,7 @@ pub enum ProviderEvent {
         /// Whether plan mode is on.
         on: bool,
     },
-    /// The skills the session's own provider offers as `/name` commands
-    /// (docs/82 5.5): what the `/` menu lists for a provider whose skills
+    /// The skills the session's own provider offers as `/name` commands: what the `/` menu lists for a provider whose skills
     /// the app does not manage itself. Sent when the session starts (Claude
     /// Code's `init` names them); a provider that never sends it has none
     /// in the menu.
@@ -123,7 +122,7 @@ pub enum ProviderEvent {
     },
     /// The backend's own word on the session's goal, other than "working
     /// on it" (docs/87 18.10): Codex's `thread/goal/updated` status
-    /// (`blocked`, `complete`, …; captured live in docs/85 15.1). The app
+    /// (`blocked`, `complete`, …). The app
     /// still judges a goal by its own check; a running goal the agent
     /// calls `blocked` waits for the person at once.
     GoalStatus {
@@ -146,8 +145,7 @@ pub enum ProviderEvent {
     /// again with [`crate::Command::ListModels`]. Claude Code acks the
     /// open before the child's `initialize` answer (which carries the
     /// catalog, effort levels included) lands, so a list asked for at
-    /// attach can find nothing but the offline fallback (owner 2026-10-21:
-    /// the effort menu offered only Default).
+    /// attach can find nothing but the offline fallback (the effort menu offered only Default).
     ModelCatalogChanged {
         /// The owning session.
         session_id: String,

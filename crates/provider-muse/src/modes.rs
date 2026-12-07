@@ -17,7 +17,7 @@ use provider::{ProviderError, Refusal, RefusalHint, Severity};
 /// edit and runs a command with no writes and no network, and what asks is
 /// answered by Baaz ([`crate::baaz_tools::host_decision`]). Muse's own
 /// `denyUnmatched` refused Baaz's tools whole, reads too, so a reviewer
-/// could neither open the app it reviewed nor report (docs/90 F-305).
+/// could neither open the app it reviewed nor report.
 pub fn wire_mode(mode: PermissionMode) -> ApprovalMode {
     match mode {
         PermissionMode::AllowAll => ApprovalMode::AllowAll,
@@ -137,7 +137,7 @@ pub fn pick(
 /// (fail toward less access: the chip must never read less than the session
 /// has). `Err` carries the banner words. Blocking.
 pub fn reconcile(client: &MuseClient, session: &Session) -> Result<(), String> {
-    // A Read-only session from before F-305 comes back under the mode that
+    // A Read-only session from before comes back under the mode that
     // lets Baaz's read tools through. Refused, it stays as it was.
     let upgraded = || {
         if session.approval_mode.as_ref().is_some_and(|mode| mode.mode == ApprovalMode::DenyUnmatched) {
@@ -178,7 +178,7 @@ pub fn reconcile(client: &MuseClient, session: &Session) -> Result<(), String> {
 mod reviewer_tests {
     use super::*;
 
-    /// docs/85 14.3, docs/90 F-305: a reviewer's Read-only is Muse's
+    /// docs/90 a reviewer's Read-only is Muse's
     /// `:read-only` sandbox profile, on the open and on a re-selection, with
     /// what asks answered by Baaz; and it reads back as Read-only.
     #[test]

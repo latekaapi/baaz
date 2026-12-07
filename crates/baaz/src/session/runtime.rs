@@ -1,4 +1,4 @@
-//! The session apart from its view (docs/82 4.8, audit B S-9, D Q5 #2).
+//! The session apart from its view (D Q5 #2).
 //!
 //! A [`SessionRuntime`] is one session's model: the provider lane (the
 //! `Provider` handle and the task draining its events), the
@@ -18,8 +18,7 @@
 //! - [`RuntimeEvent`]: what the view must redraw, named: the transcript's
 //!   list operations (Zed's `AcpThreadEvent` shape) and the facets beside
 //!   it (the turn, the banner, the composer, the menus, the clocks). The
-//!   view redraws on every one; the runtime's own methods do not `notify`
-//!   (docs/82 4.9c), so a watcher of its state subscribes as well as
+//!   view redraws on every one; the runtime's own methods do not `notify`, so a watcher of its state subscribes as well as
 //!   observes (an `Entity::as_mut` write from outside still notifies).
 //!
 //! Dropping the runtime hangs up its provider child ([`Drop`]); dropping a
@@ -81,18 +80,17 @@ pub struct SessionRuntime {
     pub(super) replay: bool,
     /// `meta`, or `echo` under `BAAZ_PROVIDER=echo`.
     pub(super) provider_id: String,
-    /// Which lane owns this view for its whole life: the muse pump or a
-    /// provider task. Set at construction and never reassigned — there is no
-    /// setter, so no code path can attach a second writer.
+    /// The provider event lane owned by this runtime. A new session may
+    /// start in [`lane::Lane::Opening`] before its provider attaches.
     pub(super) lane: lane::Lane,
     pub(super) lane_reaper: crate::wire::LaneReaper,
     /// Provider approval taps and their in-flight choices for this session.
     pub(super) external_approvals: ExternalApprovalStore,
-    /// Questions a new provider raised, waiting on the person. The full
+    /// Questions the provider raised, waiting on the person. The full
     /// prompt arrived as a delta; this is the tap on the shoulder, kept so
     /// the question surface can answer it.
     pub(super) external_questions: lane::ExternalQuestions,
-    /// docs/90 6.11 (F-142): the project's memory folder as the last tool
+    /// docs/90 6.11: the project's memory folder as the last tool
     /// call left it, so a change there by any tool is a memory event.
     pub(super) memory_watch: lane::MemoryWatch,
     /// The workspace the session runs in, for the header and the empty
@@ -107,7 +105,7 @@ pub struct SessionRuntime {
     /// Turn ids this view already saw complete. A `turn/started` for one of
     /// them is the re-attach replay, not new work, and never marks running.
     pub(super) completed_turns: RecentTurns<()>,
-    /// docs/90 1.4 (F-073, F-019): a provider turn a mid-turn steer split,
+    /// docs/90 1.4: a provider turn a mid-turn steer split,
     /// by the provider's turn id: each later part's block offset in that
     /// turn and the id it draws under. See `lane::split_steers`.
     pub(super) steer_splits: HashMap<String, Vec<(usize, String)>>,
@@ -127,16 +125,16 @@ pub struct SessionRuntime {
     pub(super) pending_optimistic: Vec<PendingOptimistic>,
     /// docs/90 7.3: what the person sent while a turn ran where steering is
     /// Emulated, oldest first: drawn in the queued strip (Edit, Remove),
-    /// sent one turn at a time as each turn ends. Rule 10: per session,
+    /// sent one turn at a time as each turn ends. per session,
     /// held by this runtime only — dropped with it (delete, archive), never
     /// copied to a fork, emptied when the session is handed off.
     pub(super) held: Vec<super::HeldSend>,
-    /// docs/90 F-266: messages steered into the running turn the provider has
+    /// docs/90 messages steered into the running turn the provider has
     /// not read yet. It echoes one only when it next pauses, so until then the
-    /// strip above the composer is the only sign of it. Rule 10: per session,
+    /// strip above the composer is the only sign of it. per session,
     /// held by this runtime only; a turn that ends takes its own with it.
     pub(super) unread_steers: Vec<UnreadSteer>,
-    /// docs/90 F-267: the stopped replies Baaz kept, for a reopened history
+    /// docs/90 the stopped replies Baaz kept, for a reopened history
     /// that comes back without their words
     /// ([`SessionRuntime::restore_stopped_turns`]). Emptied as they are used.
     pub(crate) stopped_turns: Vec<aui_protocol::Turn>,
@@ -164,19 +162,19 @@ pub struct SessionRuntime {
     /// every refused send so a dismissal cannot strand a silent refusal.
     pub(super) lease_notice: Option<String>,
     pub(super) banner_slot: super::banner::BannerSlot,
-    /// docs/90 5.10 (F-126): what this session saw of its folder, for the
+    /// docs/90 5.10: what this session saw of its folder, for the
     /// look before each send ([`Self::folder_newly_gone`]): whether it was
     /// ever there (a folder never seen is not "gone"), and whether Baaz
     /// re-homed the session after its worktree landed ([`Self::show_landed`]),
     /// so its own folder being gone is known and holds nothing.
     pub(super) folder_seen: FolderSeen,
-    /// The turn checkpoints of this session's folder (docs/82 6.3): which
+    /// The turn checkpoints of this session's folder: which
     /// turns started and ended, the last snapshot, one job at a time.
     pub(super) checkpoints: crate::checkpoints::Recorder,
-    /// Undo's state for this session (docs/82 6.4): what can be undone,
+    /// Undo's state for this session: what can be undone,
     /// the confirm waiting, what was done, the notes, the provider's preface.
     pub(super) undo: super::undo::UndoBook,
-    /// The shared-folder warning (docs/82 6.2) was shown on this session:
+    /// The shared-folder warning was shown on this session:
     /// it shows once, never again however often the session lands.
     pub(super) shared_folder_warned: bool,
     /// When the lane's child last died with no turn finished since: a
@@ -191,13 +189,13 @@ pub struct SessionRuntime {
     pub(super) answers: HashMap<String, HashMap<String, provider::QuestionAnswer>>,
     /// Unfinished card answers while the session has no view under the cap.
     pub(super) parked_card_drafts: Option<Box<ParkedCardDrafts>>,
-    /// docs/85 14.2: escalation cards Baaz put up (card id → task id and
+    /// escalation cards Baaz put up (card id → task id and
     /// the offered options): answered here, never sent to the provider.
     pub(super) escalations: HashMap<String, (String, Vec<String>)>,
-    /// docs/85 14.7: when the provider last said anything (ms, Baaz's
+    /// when the provider last said anything (ms, Baaz's
     /// clock): what the stall rules measure quiet from.
     pub(crate) last_event_ms: i64,
-    /// docs/85 14.9: this session's delegated tasks as its Workers block
+    /// this session's delegated tasks as its Workers block
     /// shows them, and (once they settle) their per-criterion summary.
     /// Pushed by orchestration; empty for a session that delegated nothing.
     pub(crate) workers: Vec<aui::transcript::WorkerRow>,
@@ -205,11 +203,11 @@ pub struct SessionRuntime {
     /// The person folded or unfolded the block (`None`: it folds itself
     /// once every worker has settled).
     pub(crate) workers_open: Option<bool>,
-    /// docs/85 15.1: the session's goal, when it has one (the pill), and a
+    /// the session's goal, when it has one (the pill), and a
     /// possible one offered as a chip under the composer.
     pub(crate) goal: Option<baaz_core::goals::Goal>,
     pub(crate) goal_offer: Option<String>,
-    /// docs/85 16.3: how many branches start at each of this session's
+    /// how many branches start at each of this session's
     /// messages, by the user turn's id (loaded with the session, counted
     /// up as branches land).
     pub(crate) branch_counts: HashMap<String, u32>,
@@ -250,7 +248,7 @@ pub struct SessionRuntime {
     /// keeps the result, so the card renders fetched lines without the fold
     /// ever changing.
     pub(super) full_outputs: HashMap<String, full_output::Fetch>,
-    /// Automatic compaction's state and its one timer (docs/85 12.1).
+    /// Automatic compaction's state and its one timer.
     pub(super) auto_compact: super::auto_compact::AutoCompact,
     /// Held only while a turn runs, so the elapsed time advances.
     pub(super) ticker: Option<Task<()>>,
@@ -269,7 +267,7 @@ pub struct SessionRuntime {
     /// made meanwhile wait for the start instead of reaching a session the
     /// server does not know yet.
     pub(super) start: StartState,
-    /// The new-session row's facts (docs/82 6.6): set by the window when
+    /// The new-session row's facts: set by the window when
     /// this session activates as an unsent draft, `None` otherwise. The
     /// row hides on its own once a turn starts.
     pub(super) new_row: Option<crate::session::pickers::NewRow>,
@@ -457,7 +455,7 @@ impl SessionRuntime {
             workers: Vec::new(),
             delegated: Vec::new(),
             workers_open: None,
-            // docs/90 3.7 (F-065): the session's goal comes back with it
+            // docs/90 3.7: the session's goal comes back with it
             // (open, reopen, a cached view landing), unless stopped or met:
             // it lands with the rest of the stored state ([`Self::load_stored`]).
             goal: None,

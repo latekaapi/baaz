@@ -4,12 +4,12 @@
 //! The list and its values live in [`baaz_core::mcp_servers`]
 //! (`<state>/mcp-servers.json`, the values in the Keychain); every session
 //! opened after a change gets the list, on each provider that takes it
-//! (`ProviderTrait::AddedMcp`, rule 13). The page reads the list when it
+//! (`ProviderTrait::AddedMcp`). The page reads the list when it
 //! opens and after each change, never per frame. The sheet is the
 //! library's modal panel over the settings surface (the gallery's
 //! `overlay/mcp-add`), like the Skills page's own dialogs.
 //!
-//! Owner of the state (rule 9): [`McpAdded`], one field on
+//! Owner of the state: [`McpAdded`], one field on
 //! [`SettingsPage`].
 
 use aui::data::{button, segmented, settings_row, ButtonSize};
@@ -137,7 +137,7 @@ pub(crate) fn draft_from(kind: ServerKind, name: &str, command: &str, env: &str,
 }
 
 /// Whether every provider offered now takes added servers; the ones that
-/// do not are named on their own section (rule 14).
+/// do not are named on their own section.
 pub(crate) fn takes_added(id: crate::providers::ProviderId) -> bool {
     id.has(provider::ProviderTrait::AddedMcp)
 }

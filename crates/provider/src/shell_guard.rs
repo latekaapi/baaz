@@ -44,7 +44,7 @@ pub const OWNER_CONFIG_REFUSAL: &str = "Baaz does not let an agent install CLI p
 
 /// The one list of commands Baaz refuses an agent (docs/90 1.0, 4.3, 4.10):
 /// the CLI commands that install a plugin or add an MCP server into a CLI's
-/// own config (F-052, F-088, F-120), as token prefixes. Each entry is one
+/// own config, as token prefixes. Each entry is one
 /// command; an inner list is a set of alternatives for that token
 /// (`claude mcp add-json` is an add too). Only an entry's last token has
 /// alternatives, so each entry is also one glob (`claude mcp add*`).
@@ -62,7 +62,7 @@ pub const OWNER_CONFIG_PREFIXES: &[&[&[&str]]] = &[
 ];
 
 /// Whether a command line an agent would type into a shell runs one of
-/// [`OWNER_CONFIG_PREFIXES`] (docs/90 4.10, F-120), with the CLI's own
+/// [`OWNER_CONFIG_PREFIXES`], with the CLI's own
 /// options before the subcommand (`codex -c a=b mcp add`), or hands Claude
 /// Code the slash command that does the same (`claude -p '/plugin …'`).
 pub fn refuses_owner_config(script: &str) -> bool {
@@ -96,7 +96,7 @@ fn installs(command: &Command) -> bool {
     listed || other || (program == "claude" && args.iter().map(String::as_str).chain(command.stdin.as_deref()).any(slash))
 }
 
-/// Why a push asks, on the card and to the agent (docs/90 11.8, F-125).
+/// Why a push asks, on the card and to the agent.
 pub const PUSH_ASK: &str = "This sends work to a remote, where others can see it.";
 
 /// Why a push that rewrites or deletes asks, on the card and to the agent
@@ -123,8 +123,7 @@ impl Push {
     }
 }
 
-/// Whether a command line sends work to a remote (docs/90 11.8, F-125;
-/// 12.2), the strongest of what it runs: what asks the person in Auto, and
+/// Whether a command line sends work to a remote, the strongest of what it runs: what asks the person in Auto, and
 /// only Full access runs unasked. `git push` and its kin, the GitHub and
 /// GitLab CLIs' commands that write, a package or an image published. A
 /// `--dry-run` push sends nothing. `alias` says what a git alias stands for
@@ -1138,7 +1137,7 @@ mod tests {
         push_in(script, &no_alias)
     }
 
-    /// docs/90 4.10 (F-120), 12.2 (A-02): the one refusal list, matched the
+    /// docs/90 4.10, 12.2: the one refusal list, matched the
     /// way an agent types a command — inside chains, by path, behind
     /// wrappers with their own options, after the CLI's own options, as a
     /// package runner's program — while reads and prose pass.
@@ -1168,7 +1167,6 @@ mod tests {
             "zsh -lc 'codex mcp add a -- b'",
             "if true; then claude plugin install x; fi",
             "echo ok\ncodex plugin add x",
-            // A-02.
             "eval \"claude plugin install x\"",
             "bash -e -c 'claude plugin install x'",
             "bash --login -c 'codex plugin add x'",
@@ -1219,7 +1217,7 @@ mod tests {
         }
     }
 
-    /// docs/90 11.8 (F-125), 12.2 (A-02): what sends work to a remote, in
+    /// docs/90 11.8, 12.2: what sends work to a remote, in
     /// the spellings agents use and every one of the audit's that the module
     /// doc does not name as unseen.
     #[test]
@@ -1244,7 +1242,7 @@ mod tests {
             "{ git push; }",
             "git subtree push --prefix=dist origin gh-pages",
             "jj git push",
-            // A-02: the shell's ways of running it.
+            // The shell's ways of running it.
             "eval \"git push\"",
             "eval git push",
             "bash -e -c 'git push'",
@@ -1327,7 +1325,7 @@ mod tests {
             "echo main | xargs -n 1 sh -c 'git push origin $0'",
             "kubectl exec p -- git push",
             "busybox sh -c 'git push'",
-            // A-02: what else leaves the Mac.
+            // What else leaves the Mac.
             "git send-pack origin main",
             "/usr/libexec/git-core/git-push origin",
             "git lfs push origin main",

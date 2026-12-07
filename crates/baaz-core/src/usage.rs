@@ -60,7 +60,7 @@ pub struct UsageRow {
     /// Which lane served the turn: `"muse"`, `"claude-code"` or `"codex"`.
     /// Empty when the caller did not supply a provider.
     pub provider: String,
-    /// A compaction, not a person's turn (docs/85 10.4): written with
+    /// A compaction, not a person's turn: written with
     /// `role = 'compaction'`, so the ledger counts its cost and every
     /// per-turn reader (`role = 'assistant'`) leaves it out.
     pub compaction: bool,
@@ -121,7 +121,7 @@ impl UsageRow {
         self
     }
 
-    /// Mark the row a compaction (docs/85 10.4).
+    /// Mark the row a compaction.
     pub fn as_compaction(mut self) -> Self {
         self.compaction = true;
         self

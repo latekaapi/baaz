@@ -38,8 +38,7 @@ pub fn capabilities() -> CapabilitySet {
         // resuming f3815266-… with --fork-session minted c4b6fee5-…).
         (Capability::ForkSession, CapabilityState::Native),
         // Native: `/compact` sent as a user message compacts and answers
-        // with `compact_boundary` (probed live 24 + 25 Nov 2026, docs/85
-        // 10.4; the frames are docs/85-evidence/10.4).
+        // with `compact_boundary`.
         (Capability::CompactSession, CapabilityState::Native),
         (Capability::SessionConfig, CapabilityState::Native),
         // The adapter refuses `RunShell`: the Bash tool runs inside turns.
@@ -53,7 +52,7 @@ pub fn capabilities() -> CapabilitySet {
         ),
         (Capability::SubmitTurn, CapabilityState::Native),
         // A mid-turn stdin line is answered with a turn and a `result` of
-        // its own (probed live 2026-10-16): the words arrive, as the next
+        // its own: the words arrive, as the next
         // turn rather than inside the running one.
         (
             Capability::SteerTurn,
@@ -63,7 +62,7 @@ pub fn capabilities() -> CapabilitySet {
                     .into(),
             },
         ),
-        // Emulated (docs/82 0.8): Stop sends the protocol's `interrupt`
+        // Emulated: Stop sends the protocol's `interrupt`
         // control request and, if the turn is still open after
         // INTERRUPT_GRACE, ends the child and marks the turn interrupted;
         // the session resumes on the next send. Becomes Native once the
@@ -79,14 +78,14 @@ pub fn capabilities() -> CapabilitySet {
         ),
         // Native: the adapter sends `initialize` after every spawn and
         // answers `ListModels` from the answer's `models[]` (fixture
-        // `permission.jsonl`; probed live 2026-09-28). Baaz's supplied
+        // `permission.jsonl`). Baaz's supplied
         // alias list stays as the offline/failure fallback, never the
         // served catalog.
         (Capability::ModelCatalog, CapabilityState::Native),
         (Capability::Approvals, CapabilityState::Native),
         // `AskUserQuestion` reaches the host as a `can_use_tool` request in every
         // permission mode; its answers go back as the tool's input. Native:
-        // executed live 2026-11-07 on 2.1.276 (fixture `ask-user-question.jsonl`
+        // executed on 2.1.276 (fixture `ask-user-question.jsonl`
         // — the CLI read the pick back and the model answered with it).
         (Capability::Questions, CapabilityState::Native),
         (Capability::Transcript, CapabilityState::Native),

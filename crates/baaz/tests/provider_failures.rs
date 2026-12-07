@@ -1,4 +1,4 @@
-//! docs/82 5.5 (docs/81 F D5): a Claude Code or Codex turn that fails —
+//! a Claude Code or Codex turn that fails —
 //! a rate limit included — leaves an error card in its transcript that
 //! offers Retry, as a Muse one always has, not only a "Failed" row.
 //!
@@ -101,7 +101,7 @@ fn a_rate_limited_codex_turn_says_so() {
     assert!(cards[0].3);
 }
 
-/// The person's own Stop is not a failure (docs/82 0.8): the interrupted
+/// The person's own Stop is not a failure: the interrupted
 /// turns card nothing. Claude Code's interrupted turn ends in an error
 /// `result` with no words, so what tells it apart is the Stop the adapter
 /// noted before sending the interrupt — noted here as the adapter does.

@@ -101,7 +101,7 @@ pub struct SkillDiagnostic {
 }
 
 /// One row of `muse skills list --json` — or, built with its defaults, one
-/// skill another provider listed for its `/` menu (docs/82 5.5).
+/// skill another provider listed for its `/` menu.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Skill {
     /// `bundled:plan`, `user:my-thing`, bare for user and project rows.
@@ -202,7 +202,7 @@ impl Skill {
         if self.is_virtual() {
             return None;
         }
-        // Muse writes the home folder as `$HOME` (F-211).
+        // Muse writes the home folder as `$HOME`.
         if let Some(rest) = path.strip_prefix("$HOME/") {
             return std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(rest));
         }
@@ -460,7 +460,7 @@ const POLL: std::time::Duration = std::time::Duration::from_millis(50);
 /// inherited desktop-agent env is scrubbed per-`Command` (see
 /// [`provider::child_env`]), and `program` is found on the login `PATH`
 /// ([`provider::env_path::tool`]: opened from the Dock, Baaz's own has no
-/// `muse`, F-362); nothing else is redirected.
+/// `muse`); nothing else is redirected.
 fn cli_command(program: &str, args: &[&str], dir: Option<&std::path::Path>) -> Command {
     let mut command = provider::env_path::tool(program);
     command.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(
@@ -479,7 +479,7 @@ fn cli_command(program: &str, args: &[&str], dir: Option<&std::path::Path>) -> C
 /// Never reaches a real CLI under test: an app test's Skills page is built
 /// with the launch program (`muse`, resolved through `PATH`), and the full
 /// workspace run was seen starting the installed `muse skills list` from
-/// those tests (docs/82 5.2). Under test only a stand-in under the temp dir
+/// those tests. Under test only a stand-in under the temp dir
 /// runs; anything else answers as a CLI that is not there.
 fn run_cli(program: &str, args: &[&str], dir: Option<&std::path::Path>) -> Option<Vec<u8>> {
     #[cfg(any(test, feature = "test-support"))]
@@ -664,7 +664,7 @@ impl ImportSource {
     }
 
     /// The menu and dialog label: the provider's own, from its
-    /// descriptor (docs/82 5.6, rule 14).
+    /// descriptor.
     pub fn label(&self) -> &'static str {
         match self {
             ImportSource::ClaudeCode => crate::providers::ProviderId::ClaudeCode.label(),
@@ -1081,7 +1081,7 @@ mod tests {
         let program = script.to_string_lossy().into_owned();
         assert!(is_stand_in(&program));
         assert_eq!(run_cli(&program, &[], None).as_deref(), Some(&b"{}\n"[..]));
-        // F-362: more than a pipe holds (64 KB) still ends.
+        // More than a pipe holds (64 KB) still ends.
         std::fs::write(&script, "#!/bin/sh\nhead -c 300000 /dev/zero\n").expect("stand-in");
         assert_eq!(run_cli(&program, &[], None).map(|out| out.len()), Some(300_000));
         let _ = std::fs::remove_dir_all(dir);

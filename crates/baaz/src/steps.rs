@@ -17,7 +17,7 @@
 //! says, `Err(reason)` when it did not. The first failed or unknown step ends
 //! the script with a `steps: … failed: <reason>` log line, and a capture then
 //! exits 1 — as it does when the list never became ready to run at all. A
-//! step that silently does nothing is a bug in its handler (docs/82 1.4).
+//! step that silently does nothing is a bug in its handler.
 //!
 //! # Cost
 //!
@@ -36,19 +36,19 @@
 //! | step | what it does |
 //! |---|---|
 //! | `draft:<text>` | put text in the composer |
-//! | `send:<text>` | send a turn as the composer's Enter does (a goal in the words is set, docs/85 15.1) — **costs a turn** |
+//! | `send:<text>` | send a turn as the composer's Enter does (a goal in the words is set) — **costs a turn** |
 //! | `steer:<text>` | steer the running turn — **costs a turn** |
-//! | `agents-md-suggest` | the one-line suggestion to add a well-used memory note to AGENTS.md (docs/85 12.5) |
+//! | `agents-md-suggest` | the one-line suggestion to add a well-used memory note to AGENTS.md |
 //! | `steer-mid-turn` | a running turn the person steers: work, the steer, more work and a permission card below it (docs/90 1.4); no turn sent, free |
-//! | `memory-rows` | a settled turn with the session/memory tools' three outcome rows (docs/85 12.3) |
-//! | `send-held:<text>` | a send the billing rule must hold (docs/85 11.6); fails when it left |
+//! | `memory-rows` | a settled turn with the session/memory tools' three outcome rows |
+//! | `send-held:<text>` | a send the billing rule must hold; fails when it left |
 //! | `send-anyway` | the billing hold's "Send anyway": sends what the hold kept back — **costs a turn** |
 //! | `billing-last:<provider>:<mode>` | the last send on that provider's account was in `mode` (`subscription`, `perToken`) |
 //! | `model` | open the model picker |
 //! | `effort` | open the reasoning-effort picker |
 //! | `provider` | open the provider picker |
 //! | `mode` | open the approval-mode picker |
-//! | `folder` | open the new-session row's folder picker (docs/82 6.6); fails when the session shows no row (it has turns), the draft is moving, or the picker is already open |
+//! | `folder` | open the new-session row's folder picker; fails when the session shows no row (it has turns), the draft is moving, or the picker is already open |
 //! | `confirm` | activate the open menu's selected row |
 //! | `name:<name>` | `/name`, the session rename command |
 //! | `archive` | `/archive` the open session (archived at once, with the Undo toast) |
@@ -59,8 +59,8 @@
 //! | `fixture-models-unlisted` | on a Codex session: fold a two-row catalog that omits the session's model (`gpt-6.2-sol`) through the real catalog path, so the model menu shows its note; fails off Codex, free |
 //! | `seteffort:<level>` | the effort menu's row as a verb (`default` clears); an unknown spelling fails, free |
 //! | `compact` | `session/compact` |
-//! | `digest-now` | this session went idle: the application writes its digest when one is due (docs/85 12.4) |
-//! | `auto-compact:<seconds>` | the automatic-compaction decision as if `<seconds>` passed since the last turn, acted on (docs/85 12.1) |
+//! | `digest-now` | this session went idle: the application writes its digest when one is due |
+//! | `auto-compact:<seconds>` | the automatic-compaction decision as if `<seconds>` passed since the last turn, acted on |
 //! | `meter` | pin the context meter's breakdown open |
 //! | `context:<used>/<window>/<level>` | a synthetic `session/contextUsage` |
 //! | `plan` | turn plan mode on |
@@ -85,7 +85,7 @@
 //! | `quote` | quote the held selection into the composer (the selection bar's Quote, D6 §0) |
 //! | `copy:<turn>` | capture aid: press the turn's copy button (0-based, like `select-span`), so the success check holds for the screenshot, free |
 //! | `top` | jump to the head of the transcript |
-//! | `transcript-find:<query>` | ⌘F's bar on the open transcript with `<query>` typed: every match tinted, the first from the reader's place current and scrolled to (docs/82 7.5); fails on an empty query or no match |
+//! | `transcript-find:<query>` | ⌘F's bar on the open transcript with `<query>` typed: every match tinted, the first from the reader's place current and scrolled to; fails on an empty query or no match |
 //! | `transcript-find-next` | ⌘G / ⏎ in the bar: the next match, wrapping; fails with no bar or no match |
 //! | `transcript-find-prev` | ⇧⌘G / ⇧⏎: the previous match, wrapping; fails with no bar or no match |
 //! | `mid` | jump to the middle of the transcript |
@@ -93,7 +93,7 @@
 //! | `expand-groups` | open every folded tool group |
 //! | `bench:<n>` | drive N back-to-back frames for `BAAZ_FRAME_STATS` |
 //! | `fork` | `session/fork` at the newest completed turn |
-//! | `reply-has:<words>` | fails unless the open session's newest answer quotes `<words>` (docs/90 10.5, rule 37): after a branch, ask it to repeat the fork-point turn, and a fork whose history is drawn but was never loaded fails, free |
+//! | `reply-has:<words>` | fails unless the open session's newest answer quotes `<words>`: after a branch, ask it to repeat the fork-point turn, and a fork whose history is drawn but was never loaded fails, free |
 //! | `retry` | retry the newest failed turn |
 //! | `search:<query>` | open the search palette, optionally on a query |
 //! | `open:<session_id>` | open a session as an outside activation does (palette, boot; scripting only) — arms the one-shot reveal |
@@ -107,8 +107,8 @@
 //! | `sidebar-peek` | hold the sidebar peek open (or release it) while the sidebar is closed — a capture aid, no hover |
 //! | `sidebar-width:<px>` | settle the sidebar divider at a width |
 //! | `right:<browser\|changes\|files\|terminal\|tasks\|off>` | open the right pane on that kind, idempotently (`off` closes it, empty toggles; `terminal` moves the terminal into the pane); unknown fails the step, free |
-//! | `right-lower:<changes\|files\|terminal\|tasks\|off>` | stack that view below the pane's top one (docs/82 8.1), opening the pane, idempotently (`off` closes the lower pane); the Page, the kind on top, Browse, the Settings page or an unknown kind fails the step, free |
-//! | `terminal-place:<bottom\|pane>` | move the terminal there, as its header's place control does (docs/82 8.1), idempotently: the dock opens, or the pane shows it (below an open Page, else on top); the same tabs and ptys either way. Unknown, or the Settings page open, fails the step, free |
+//! | `right-lower:<changes\|files\|terminal\|tasks\|off>` | stack that view below the pane's top one, opening the pane, idempotently (`off` closes the lower pane); the Page, the kind on top, Browse, the Settings page or an unknown kind fails the step, free |
+//! | `terminal-place:<bottom\|pane>` | move the terminal there, as its header's place control does, idempotently: the dock opens, or the pane shows it (below an open Page, else on top); the same tabs and ptys either way. Unknown, or the Settings page open, fails the step, free |
 //! | `browse:<url>` | navigate the active session's browser (the home one with no session open), idempotently; empty fails the step, free |
 //! | `tab-new:<url>` | open a tab on `url` (a person tab in Browse mode, otherwise for the shown owner: a session tab in the active session, a person tab with no session open) and select it; empty fails the step, free |
 //! | `open-url:<url>` | the scripted form of a real open-URL event: the same classify/queue/open path `App::on_open_urls` drains into (a person tab in the current project, Browse mode, window to the front; queued before sign-in); empty fails the step, free |
@@ -128,12 +128,12 @@
 //! | `download:<name>` | script an active download (`done:<name>` lands it) on the shown tab and open the popover; empty fails the step, free; a real engine (a live run) fails the step, since only a capture's scripted page plays it |
 //! | `crashed:<reason>` | script a renderer crash on the shown tab, so the Baaz error page shows (empty is "the page crashed (-1)"), free; a real engine (a live run) fails the step, since only a capture's scripted page plays it |
 //! | `page-actions` (or `page-actions:<x>,<y>`) | open the page controls' ⋯ on the shown tab (the library's page menu with its offers), seated under the button centred at `x`,`y` as a click seats it (with no point, at the pointer); it draws in the overlay window, which a capture lays over its shot; no page or an unparsed point fails the step, free |
-//! | `site-set:<origin>\|<key>=<value>,…` | keep site settings for `origin` (capture-only store): `camera=allow`, `microphone=block`, `zoom=125`… (docs/82 8.6); a bad origin, key or value fails the step, free |
+//! | `site-set:<origin>\|<key>=<value>,…` | keep site settings for `origin` (capture-only store): `camera=allow`, `microphone=block`, `zoom=125`…; a bad origin, key or value fails the step, free |
 //! | `zoom:<in\|out\|reset>` | step the shown Browse page's zoom, kept for its site, as ⌘= ⌘- ⌘0 do; no page, an engine that cannot zoom, or a level that did not move fails the step, free |
-//! | `agent-drive:<x>,<y>\|<label>` | the session whose tab Browse shows runs a page tool on it that never ends, having last acted at `x`,`y` (the page's CSS pixels) as `label` (`clicking “Next”`): the agent cursor and the driving bar on the real activity path (docs/82 8.6); it sends nothing anywhere. No shown page, a tab that is no session's, or a bad point fails the step, free |
-//! | `library:<bookmarks\|history>` | open the Bookmarks or History page over the Browse centre (docs/82 8.6), idempotently; unknown fails the step, free |
-//! | `browse-ask:<text>` | Browse: the Field's Ask with `text` — the agent card opens on the shown page and asks there (docs/82 8.2); scripted lanes only (the browser chat's lane sends nothing anywhere), so it reaches no model; empty text, no page, live lanes or no card fail the step |
-//! | `keep-tab:<id\|shown>` | Keep this tab on tab `id` or the one shown (Browse's, else the Page's): the session's tab becomes the person's, loaded again with Browse's sign-ins (docs/82 8.3, docs/90 12.7); a tab that is no session's fails the step, free |
+//! | `agent-drive:<x>,<y>\|<label>` | the session whose tab Browse shows runs a page tool on it that never ends, having last acted at `x`,`y` (the page's CSS pixels) as `label` (`clicking “Next”`): the agent cursor and the driving bar on the real activity path; it sends nothing anywhere. No shown page, a tab that is no session's, or a bad point fails the step, free |
+//! | `library:<bookmarks\|history>` | open the Bookmarks or History page over the Browse centre, idempotently; unknown fails the step, free |
+//! | `browse-ask:<text>` | Browse: the Field's Ask with `text` — the agent card opens on the shown page and asks there; scripted lanes only (the browser chat's lane sends nothing anywhere), so it reaches no model; empty text, no page, live lanes or no card fail the step |
+//! | `keep-tab:<id\|shown>` | Keep this tab on tab `id` or the one shown (Browse's, else the Page's): the session's tab becomes the person's, loaded again with Browse's sign-ins; a tab that is no session's fails the step, free |
 //! | `page-expand` | the Page's tab full width in Browse, as its row in Browse's list shows it: still the session's, the same page; no session tab on the Page fails the step, free |
 //! | `page-collapse` | "Back to the session's Page" from Browse showing a session's tab: Sessions, that session, its Page on the tab; no session tab shown fails the step, free |
 //! | `send-page:<what>` | Send page to session… (`what` empty) or Send selection (`selection`) for the page shown, through the composer router (the composer on screen, else the picker); drafts only; no page or no selection fails the step, free |
@@ -145,40 +145,40 @@
 //! | `mode:<sessions\|browse>` | set the window's mode idempotently (`browse` shows the person's tabs, `sessions` the sessions; never toggles); unknown fails the step, free |
 //! | `files-select:<path>` | preview the project-relative file in the Files pane through the click's own path (a directory toggles instead); empty or project-less fails, free |
 //! | `changes-open:<path>` | open that changed file's diff in the Changes pane (idempotent; the path is project-relative, as git reports it); unknown fails the step, free |
-//! | `select-lines:<path>:<a>-<b>` | hold a line selection (docs/82 7.1) over the shown view of `path`: on Files its open preview (file lines `a..=b`), on Changes its open diff (the rows numbered `a..=b` on the new side; `<path>:old:<a>-<b>` for removed rows on the old side); fails, holding nothing, when that view is not open or loaded or no line matches, free |
+//! | `select-lines:<path>:<a>-<b>` | hold a line selection over the shown view of `path`: on Files its open preview (file lines `a..=b`), on Changes its open diff (the rows numbered `a..=b` on the new side; `<path>:old:<a>-<b>` for removed rows on the old side); fails, holding nothing, when that view is not open or loaded or no line matches, free |
 //! | `quote-lines` | the pane's selection bar's Quote: the held lines go to the open session's composer as a quote with their path and range; fails when no lines are held, their view closed, or no session is open, free |
 //! | `select-md:<path>:<words>` | hold a selection (docs/90 10.1) over the first place `<words>` are drawn in one block of the open rendered Markdown preview of `path`, as a drag would; fails, holding nothing, on empty words, no rendered preview of `path`, or words not drawn in one block, free |
 //! | `md-comment:<note>` | the selection bar's Comment, saved with `<note>`: the selected words, their file and source lines and the note go to the open session's composer as one chip; fails on an empty note, no held selection, its preview closed, or no session open, free |
-//! | `undo-turn:last` | the confirm for the open session's newest undoable turn (docs/82 6.4), through the session menu's path; a capture (which takes no checkpoints and runs in the owner's repository) puts up the confirm from fixture data — the newest agent turn that edited files — and its button cannot apply; no session, another payload or nothing to undo fails the step, free |
-//! | `revert-file:<path>` | the confirm for that changed file in All changes, back to `HEAD` (docs/82 6.4), through the row's path; a capture puts it up from fixture data and its button cannot apply; no session or project, or no such changed row, fails the step, free |
-//! | `tick:<path>` | tick that changed file for the commit in All changes (docs/82 7.2; a setter, never a toggle); no tree read or no such changed row fails the step, free |
+//! | `undo-turn:last` | the confirm for the open session's newest undoable turn, through the session menu's path; a capture (which takes no checkpoints and runs in the owner's repository) puts up the confirm from fixture data — the newest agent turn that edited files — and its button cannot apply; no session, another payload or nothing to undo fails the step, free |
+//! | `revert-file:<path>` | the confirm for that changed file in All changes, back to `HEAD`, through the row's path; a capture puts it up from fixture data and its button cannot apply; no session or project, or no such changed row, fails the step, free |
+//! | `tick:<path>` | tick that changed file for the commit in All changes (a setter, never a toggle); no tree read or no such changed row fails the step, free |
 //! | `untick:<path>` | untick it (the same setter, off); the same failures, free |
 //! | `changes-norepo` | capture aid: the Changes screen reads the capture's project as a plain folder, so it shows "Not a git repository" and its Track changes offer (docs/90 8.7); outside a capture fails the step, free |
-//! | `changes-nogit` | capture aid: `changes-norepo` on a Mac without git, so the screen offers "Install git…" (F-378); outside a capture the step fails |
+//! | `changes-nogit` | capture aid: `changes-norepo` on a Mac without git, so the screen offers "Install git…"; outside a capture the step fails |
 //! | `track-changes` | "Track changes" pressed: its sheet opens on what the first commit would take (a capture shows a fixture plan); a project that is a git repository fails the step, free |
 //! | `changes-branch:<name>` | capture aid: the capture's fixture tree on that branch, tracking `origin/<name>` and level with it (so `main` is the default branch); outside a capture, or empty, fails the step, free |
-//! | `pr-fixture:<name>` | capture aid (docs/82 7.3): a recorded `gh` answer (`passing`, `failing`, `merged`, `closed`, `draft`; fixtures/gh) as the PR of the pane's root — the fixture tree clean on the PR's branch, the card at the Changes foot, and the rows' book on that root and branch. Never runs `gh`; outside a capture, with no root, or an unknown name fails the step, free |
+//! | `pr-fixture:<name>` | capture aid: a recorded `gh` answer (`passing`, `failing`, `merged`, `closed`, `draft`; fixtures/gh) as the PR of the pane's root — the fixture tree clean on the PR's branch, the card at the Changes foot, and the rows' book on that root and branch. Never runs `gh`; outside a capture, with no root, or an unknown name fails the step, free |
 //! | `pr-details:<name>` | capture aid: `pr-fixture:<name>` with Details open over Changes (the checks and review comments), free |
-//! | `new-branch` | open New branch…'s name field on the Changes foot (docs/82 7.2; idempotent); not on the default branch, or a foot without the branch line, fails the step, free |
-//! | `amend:<on\|off>` | set "Amend last commit" in the commit box (docs/82 7.2; a setter); no changes, or Amend not offered (HEAD on a remote), fails the step, free |
+//! | `new-branch` | open New branch…'s name field on the Changes foot (idempotent); not on the default branch, or a foot without the branch line, fails the step, free |
+//! | `amend:<on\|off>` | set "Amend last commit" in the commit box (a setter); no changes, or Amend not offered (HEAD on a remote), fails the step, free |
 //! | `commit:<message>` | commit the ticked files with `<message>` through the Commit button's own path — for real, so **never in a capture** (fails the step); no message, no ticked file or a git operation already running fails the step; the commit lands off the UI thread, so a script `wait:`s and checks git (Gate 7's scripted live run) |
 //! | `branch:<name>` | New branch… with `<name>` typed and ⏎ (`git switch -c`, the working tree carried) — for real, **never in a capture** (fails the step); off the default branch, an empty name or a git operation already running fails the step; git's refusal is the toast, so a script checks git after |
-//! | `changes-scope:<all\|session\|last>` | the Changes pane on that scope (docs/82 6.3): a capture loads the fixture checkpoint index (two finished turns over the fixture tree) — no refs are read or written; no open session or an unknown word fails the step, free |
-//! | `pane-show:view=<v>[,path=<p>][,line=<n>][,scope=<s>]` | the open session's `pane_show` (docs/85 13.1) through the bridge call's own handler: `files`, `file`, `changes`, `diff`, `browser`, `terminal`, `tasks`, `pr`; a capture loads the fixture checkpoint index for a scoped view; a refusal (no session, no such file, a scope with no checkpoints) fails the step, free |
-//! | `pane-comment:path=<p>,line=<n>,text=<words>` | the open session's `changes_comment` (docs/85 13.3) through the tool's own handler: the comment kept for Changes and, the session being on screen, Changes open on that file; no session, no line or no text fails the step, free |
-//! | `pane-push-ask:<branch>` | the approval an agent's `changes_commit {push: true}` raises (docs/85 13.4, rule 29), with no ask behind it: its Push pushes nothing; no session or no branch fails the step, free |
-//! | `workers-fixture:<running\|settled>` | the open session as the lead of three fixture workers (docs/85 14.9): their rows nested under it in the sidebar (local rows, nothing runs), its Workers block open, and settled the per-criterion summary; no task row is written; no open session fails the step, free |
+//! | `changes-scope:<all\|session\|last>` | the Changes pane on that scope: a capture loads the fixture checkpoint index (two finished turns over the fixture tree) — no refs are read or written; no open session or an unknown word fails the step, free |
+//! | `pane-show:view=<v>[,path=<p>][,line=<n>][,scope=<s>]` | the open session's `pane_show` through the bridge call's own handler: `files`, `file`, `changes`, `diff`, `browser`, `terminal`, `tasks`, `pr`; a capture loads the fixture checkpoint index for a scoped view; a refusal (no session, no such file, a scope with no checkpoints) fails the step, free |
+//! | `pane-comment:path=<p>,line=<n>,text=<words>` | the open session's `changes_comment` through the tool's own handler: the comment kept for Changes and, the session being on screen, Changes open on that file; no session, no line or no text fails the step, free |
+//! | `pane-push-ask:<branch>` | the approval an agent's `changes_commit {push: true}` raises, with no ask behind it: its Push pushes nothing; no session or no branch fails the step, free |
+//! | `workers-fixture:<running\|settled>` | the open session as the lead of three fixture workers: their rows nested under it in the sidebar (local rows, nothing runs), its Workers block open, and settled the per-criterion summary; no task row is written; no open session fails the step, free |
 //! | `workers-pane` | a stand-in worker (the window's scripted lane, Read-only) opened beside the open session as the block's ↗ opens one — captures only (fails the step otherwise), free |
-//! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches" (docs/85 16.3): no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
-//! | `skills-folders-fixture` | the shared skill folders read three fixture skills (docs/85 16.2) for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
+//! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches": no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
+//! | `skills-folders-fixture` | the shared skill folders read three fixture skills for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
 //! | `notify-auth:<off\|denied\|allowed>` | stub macOS's answer about Baaz's notifications (docs/90 9.6): `off` is the never-answered alert; Settings › Notifications reads it; free |
-//! | `usage-fixture` | thirty days of fixture turns (three providers, four models, two projects) in the capture's own baaz.db for Settings › Usage (docs/85 16.1); captures only (fails the step otherwise), free |
-//! | `goal-fixture:<running\|met\|paused\|offer>` | the open session's goal pill in that state (docs/85 15.2), or the offer chip (15.1): a fixture goal (14 minutes, 6 turns, 212k tokens, `cargo test`), no turn sent, no row written; keep-awake follows as it would (15.5; held only outside a capture); no open session or an unknown word fails the step, free |
-//! | `run` | press Run on the open session (docs/82 7.4): the folder's `.baaz/project.toml` `run` starts in a terminal tab of the session's own, listed in Tasks; a Run that still runs is shown, not started again; no session or no `run` declared fails the step — **starts a real process** (captures: a static server in a fixture folder only) |
+//! | `usage-fixture` | thirty days of fixture turns (three providers, four models, two projects) in the capture's own baaz.db for Settings › Usage; captures only (fails the step otherwise), free |
+//! | `goal-fixture:<running\|met\|paused\|offer>` | the open session's goal pill in that state, or the offer chip (15.1): a fixture goal (14 minutes, 6 turns, 212k tokens, `cargo test`), no turn sent, no row written; keep-awake follows as it would (15.5; held only outside a capture); no open session or an unknown word fails the step, free |
+//! | `run` | press Run on the open session: the folder's `.baaz/project.toml` `run` starts in a terminal tab of the session's own, listed in Tasks; a Run that still runs is shown, not started again; no session or no `run` declared fails the step — **starts a real process** (captures: a static server in a fixture folder only) |
 //! | `run-wait-preview` (or `run-wait-preview:<s>`) | the runner waits up to that many seconds (30) while the Run's preview port has not answered, then the step checks the session's Page opened on it; gave up, run ended, moved on or no Run fails the step |
-//! | `tasks-fixture` (or `tasks-fixture:<session_id>`) | the Tasks view's capture fixture (docs/82 6.5): four tasks on that session, else the open one — running on :5173, exited 0, exited 1, stopped — with fixed durations and no process behind any; no session, or one that already has tasks, fails the step, free |
-//! | `pages-fixture` (or `pages-fixture:<session_id>[,<n>]`, `pages-fixture:,<n>`) | capture aid (docs/82 8.4): `n` pages (2 by default, 1–9) owned by that sidebar row (the open session with no id), as tabs of its own on fixed `example.com` paths, no page loaded; no such row or no session open, a bad count, or a session that already owns pages fails the step, free |
-//! | `browse-footer:<needs-you\|last>` | the Browse footer's row click (docs/82 8.4): "Needs you" (Sessions, its filter on, the first waiting session open) or the last session (Sessions on it); outside Browse, or a row the footer does not show, fails the step, free |
+//! | `tasks-fixture` (or `tasks-fixture:<session_id>`) | the Tasks view's capture fixture: four tasks on that session, else the open one — running on :5173, exited 0, exited 1, stopped — with fixed durations and no process behind any; no session, or one that already has tasks, fails the step, free |
+//! | `pages-fixture` (or `pages-fixture:<session_id>[,<n>]`, `pages-fixture:,<n>`) | capture aid: `n` pages (2 by default, 1–9) owned by that sidebar row (the open session with no id), as tabs of its own on fixed `example.com` paths, no page loaded; no such row or no session open, a bad count, or a session that already owns pages fails the step, free |
+//! | `browse-footer:<needs-you\|last>` | the Browse footer's row click: "Needs you" (Sessions, its filter on, the first waiting session open) or the last session (Sessions on it); outside Browse, or a row the footer does not show, fails the step, free |
 //! | `tasks-row:<session_id>` | the sidebar row's "N running" click: that session opens with the right pane on Tasks; a session with nothing running fails the step, free |
 //! | `files-reveal:<path>` | reveal the project-relative file or folder in the Files pane through the link's own path (a folder selects with every ancestor expanded and no preview, a file previews banded on the payload's `#L…`/`:line` suffix); empty or project-less fails, free |
 //! | `row-detail:<session_id>` | capture aid: pin the hover card open for one row, seated at the selected row's bounds (pair with `click:` on the same id; empty clears), free |
@@ -191,7 +191,7 @@
 //! | `site-info` | open the site-information panel (the address row's shield) for the centre page; no page fails the step |
 //! | `pointer:<x>,<y>` | dispatch one mouse move to that window point: the pointer resting on a row, so a following `sidebar-scroll-sweep:` shows hover under a scroll |
 //! | `transcript-scroll-sweep:<dy,finger_ticks,tail_ticks>` | the transcript's twin of `sidebar-scroll-sweep:`, pushing the active session's own wheel accumulator |
-//! | `overflow` | open the header's ⋯: the session's one menu plus the rows only the open session has (docs/82 8.9); fails with no session open (the header then shows no ⋯) |
+//! | `overflow` | open the header's ⋯: the session's one menu plus the rows only the open session has; fails with no session open (the header then shows no ⋯) |
 //! | `view-menu` | open the Sessions caption's view menu |
 //! | `account` | open the account menu |
 //! | `settings:<section>` | open the Settings page, optionally at that section (`settings` alone reopens the last-visited section, General on first open; `settings:providers/codex` opens a provider sub-page). Idempotent: open, never toggle |
@@ -201,13 +201,13 @@
 //! | `mcp:<added\|add\|edit>` | on an open Settings › MCP (docs/90 4.6): `added` keeps two sample servers in the capture's own state (values in memory, never the Keychain); `add` opens the Add sheet filled as a person would; `edit` opens it on the first added server; fails when the page is not on MCP or nothing is added, free |
 //! | `sidebar-hover:<session_id>` | capture aid: stand the sidebar's pointer state on that session's row (its trailing slot shows the age and the `⋯`), as the row's own hover report would; an id with no row fails the step, free |
 //! | `row-menu:<session_id>` | open that session row's menu under its `⋯` (idempotent: open, never toggle); an id with no row fails the step, free |
-//! | `row-action:[<session_id>,]<action>` | a row menu row as its click does (docs/82 8.5), on that row or the open session's: `fork` (opens the session, then its fork picker), `continue-in` (opens it, then its provider menu, "Continue in…"), `archive` (the confirm, or Unarchive on an archived row), `delete` (the confirm), `move:<project name\|unfiled>`; a row the menu does not offer fails the step, and so does `reveal` (it opens Finder: never scripted), free |
+//! | `row-action:[<session_id>,]<action>` | a row menu row as its click does, on that row or the open session's: `fork` (opens the session, then its fork picker), `continue-in` (opens it, then its provider menu, "Continue in…"), `archive` (the confirm, or Unarchive on an archived row), `delete` (the confirm), `move:<project name\|unfiled>`; a row the menu does not offer fails the step, and so does `reveal` (it opens Finder: never scripted), free |
 //! | `fixture-record:<session_id>` | capture aid: the in-memory local record a real row of a provider with no list of its own carries (the sidebar fixture's rows have none), so its menu offers Delete…; nothing is written; no row, a row of the provider that lists its own sessions, or one already recorded fails the step, free |
 //! | `pin` | pin or unpin the open session |
 //! | `archive` | raise the archive confirmation |
 //! | `archive-confirm` | confirm it |
 //! | `error-dialog:<offline\|blocked\|sorry>` | capture aid: raise a critical error dialog of that family through the real dialog path (empty means `sorry`; an unknown family fails the step), free |
-//! | `crash-fixture` / `crash-fixture:notice` | capture aid: write a fixed, dated crash report into this run's state dir; `notice` also raises the one-time notice (docs/82 9.5), free |
+//! | `crash-fixture` / `crash-fixture:notice` | capture aid: write a fixed, dated crash report into this run's state dir; `notice` also raises the one-time notice, free |
 //! | `toast:<title>\|<body>` | capture aid: raise a toast through the production toast path (empty title fails the step), free |
 //! | `projects` | open the Projects palette |
 //! | `project:<path>` | adopt `path` as a project and make it current (no panel, no session) |
@@ -230,10 +230,10 @@
 //! | `new` | the same as ⌘N |
 //! | `new:<project>` | the group row's `+` for the project named; the session opens on the `session/start` round-trip, so following session verbs (`name:`, `draft:`, `send:`) wait for the switch (bounded, 10 s) instead of acting on the session that is still open |
 //! | `new-in:<path>` | `session/start` in `path` without adopting it — the folder panel's headless twin for "New session" with no current project; same round-trip wait as `new:<project>` — **costs a turn** |
-//! | `worktree:on\|off` | move the open unsent draft into a new worktree of its project, or back to the project root, through the replace a provider switch uses (docs/82 6.1); fails when it already runs there, when it is no unsent draft or still opening, and always in a capture (the person's repository is off limits) |
+//! | `worktree:on\|off` | move the open unsent draft into a new worktree of its project, or back to the project root, through the replace a provider switch uses; fails when it already runs there, when it is no unsent draft or still opening, and always in a capture (the person's repository is off limits) |
 //! | `worktree-default:on\|off` | the current project's worktree default for new sessions, stored with its other defaults; fails when it already says so |
-//! | `unarchive:<id>` | put an archived session back (the Archive tray action); a worktree session's worktree is restored first (docs/82 6.2). Fails when the id names no archived row |
-//! | `move-back` | "Move back to project folder" on the open session: its worktree's changes land in the project root, uncommitted, and it reopens there (docs/82 6.2). Fails where the header's ⋯ would not offer it |
+//! | `unarchive:<id>` | put an archived session back (the Archive tray action); a worktree session's worktree is restored first. Fails when the id names no archived row |
+//! | `move-back` | "Move back to project folder" on the open session: its worktree's changes land in the project root, uncommitted, and it reopens there. Fails where the header's ⋯ would not offer it |
 //! | `folder-gone:<landed\|missing>` | the open session's folder as if found landed (its worktree removed after landing: re-homed to the current project's root, the one-line banner) or missing (the quiet banner with Locate…, sends held), docs/90 5.8; no folder is touched. No open session, no current project (landed) or another word fails the step, free |
 //! | `wheel:<dy>` | dispatch one synthetic wheel event at the window centre and log `baaz: wheel dy=<dy> list_px=<before>-><after>` (the palette-scroll instrument) |
 //! | `sidebar-wheel:<dy>[,n]` | dispatch n synthetic wheel events at a sidebar point and log `baaz: sbwheel dy=<dy> n=<n> sidebar_ix=<before_ix>+<before_off>-><after_ix>+<after_off> rows=<entries> pane=<pane> root=<root> centre=<centre> drains=<drains>` (the sidebar-scroll instrument: the virtual list's `ListOffset`, item index plus the pixel offset into that row, in place of the old div's pixel offset; pair with `wait:<ms>` and a trailing `sidebar-wheel:0,0` to read the burst's renders; `centre` is the cached transcript column's rebuilds) |
@@ -246,10 +246,10 @@
 //! | `handoff-picker` | open the agent card's handoff picker (R3 board 3a), free |
 //! | `setup:<provider>:<install\|signin\|update>` | open the D5 setup sheet as its button would (`claude-code`, `codex`); deterministic runs show a scripted terminal with the typed command, never a shell; a kind the provider has no command for fails the step, free |
 //! | `connect-menu` | open the "New sessions start in" menu: the connect screen's footer, else Settings › Providers' (fails when neither is up), free |
-//! | `connect-continue` | the connect screen's Continue as its button does: on a first run, on to "Where will you work?" (docs/82 8.7); the screen down, already on that step, or no provider Connected fails the step, free |
+//! | `connect-continue` | the connect screen's Continue as its button does: on a first run, on to "Where will you work?"; the screen down, already on that step, or no provider Connected fails the step, free |
 //! | `first-run-folder:<path>` | drop the folder `path` on the first run's folder step: it becomes the current project and a new session opens in it on the default provider (no turn); the step not showing or a path that is no folder fails the step, free |
 //! | `first-run-skip` | the folder step's "Not now": a new session opens where an unfoldered one starts (the current project, else `~/baaz-sessions`); the step not showing fails the step, free |
-//! | `default-browser-offer` | raise the one-time "Make Baaz your default browser?" row above the Browse page, as the person's first page in Browse does (a capture never raises it by itself; docs/82 8.7); it never changes the system default. Browse showing no page, or the offer already raised or answered, fails the step, free |
+//! | `default-browser-offer` | raise the one-time "Make Baaz your default browser?" row above the Browse page, as the person's first page in Browse does (a capture never raises it by itself); it never changes the system default. Browse showing no page, or the offer already raised or answered, fails the step, free |
 //! | `codex-login:<waiting\|device\|failed>` | put Codex's sign-in in that state with sample values (example.invalid link, a sample code) — no app-server, no browser; captures only, free |
 //! | `muse-sheet` | raise Muse's sign-in sheet over the screen, free |
 //! | `launch-failed:<provider>[:<crashed\|not-installed\|signed-out\|too-old>[:<session>]]` | land the typed "Couldn't start" view (docs/71 §3) for that provider ("Couldn't reopen" with a session) with sample words and a sample stderr well, as a failed open would; no child, no turn; unknown parts fail the step, free |
@@ -264,7 +264,7 @@
 //! | `terminal-dock:<title>` | capture aid: show the terminal where it sits (the dock, or the pane per `terminal-place:`) over a FakePty-backed tab titled `<title>` (empty is "terminal") and drain its script at once, so two runs render the same bytes, free |
 //! | `space-new:<name>` | add a browser space named `<name>` and make it current, free |
 //! | `wait:<ms>` | let the wire catch up before the next step |
-//! | `wait-idle:<ms>` | wait until a new agent answer has landed in the open session and nothing is sending, at most `<ms>` (docs/85 17.1, the bench); no finished answer by the bound fails the step, free |
+//! | `wait-idle:<ms>` | wait until a new agent answer has landed in the open session and nothing is sending, at most `<ms>` (the bench); no finished answer by the bound fails the step, free |
 
 use gpui::{Context, Window};
 
@@ -341,7 +341,7 @@ fn is_known_step(step: &str) -> bool {
 /// What every `--steps` verb reports: `Ok` when it did what the step says,
 /// `Err(reason)` when it did not — an unparseable payload, a target that
 /// is not there, a refusal. A verb that does nothing must say so: a script
-/// that silently does nothing used to report success (docs/82 1.4).
+/// that silently does nothing used to report success.
 pub(crate) type StepResult = Result<(), String>;
 
 /// Count one failed step and name it for the summary. The runner calls
@@ -528,7 +528,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "archive", run: |this, _, _, cx| this.step_archive(cx) },
     WindowVerb { verb: "error-dialog", run: |this, rest, _, cx| this.step_error_dialog(rest, cx) },
     WindowVerb { verb: "crash-fixture", run: |this, rest, _, cx| this.step_crash_fixture(rest, cx) },
-    // docs/85 11.6: the last send's billing mode on a provider
+    // the last send's billing mode on a provider
     // (`billing-last:<provider>:<subscription|perToken>`), so a capture
     // can show the one hold.
     WindowVerb { verb: "billing-last", run: |this, rest, _, _| this.step_billing_last(rest) },
@@ -607,7 +607,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     // and the connect screen's footer menu. Both run on the connect screen too.
     WindowVerb { verb: "setup", run: |this, rest, window, cx| this.step_setup(rest, window, cx) },
     WindowVerb { verb: "connect-menu", run: |this, _, _, cx| this.step_connect_menu(cx) },
-    // docs/82 8.7: the first run's Continue, then its folder step.
+    // the first run's Continue, then its folder step.
     WindowVerb { verb: "connect-continue", run: |this, _, _, cx| this.step_connect_continue(cx) },
     WindowVerb { verb: "first-run-folder", run: |this, rest, window, cx| this.step_first_run_folder(Some(rest), window, cx) },
     WindowVerb { verb: "first-run-skip", run: |this, _, window, cx| this.step_first_run_folder(None, window, cx) },
@@ -1092,7 +1092,7 @@ fn post_key_event(code: u16, _flags: u64) {
 /// The open session's `--steps` verbs.
 pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     SessionVerb { verb: "draft", run: |v, rest, window, cx| { v.set_draft(rest.to_owned(), window, cx); Ok(()) } },
-    // ⌘F's bar on the transcript (docs/82 7.5): `transcript-find:<query>`
+    // ⌘F's bar on the transcript: `transcript-find:<query>`
     // types the query (opening the bar); fails on an empty query or when
     // nothing matched. Next / previous fail with no bar or no match; close
     // fails with no bar.
@@ -1120,7 +1120,7 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     SessionVerb { verb: "fixture-models-unlisted", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_fixture_models_unlisted(cx)) },
     SessionVerb { verb: "provider", run: |v, _, _, cx| { v.toggle_picker(MenuKind::Provider, cx); Ok(()) } },
     SessionVerb { verb: "mode", run: |v, _, _, cx| { v.toggle_picker(MenuKind::Mode, cx); Ok(()) } },
-    // The new-session row's folder picker (docs/82 6.6), opened as its
+    // The new-session row's folder picker, opened as its
     // control does; fails on a session that shows no row.
     SessionVerb { verb: "folder", run: |v, _, _, cx| v.step_folder(cx) },
     SessionVerb { verb: "confirm", run: |v, _, window, cx| v.step_confirm(window, cx) },
@@ -1140,15 +1140,14 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     // pick) record a step failure and change nothing.
     SessionVerb { verb: "handoff", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_handoff(rest, cx)) },
     SessionVerb { verb: "seteffort", run: |v, rest, _, cx| v.step_seteffort(rest, cx) },
-    // docs/85 12.1: run the automatic-compaction decision as if
+    // run the automatic-compaction decision as if
     // `<seconds>` had passed since the last turn, and act on it.
     SessionVerb { verb: "digest-now", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_digest_now(cx)) },
     SessionVerb { verb: "auto-compact", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_auto_compact(rest, cx)) },
     SessionVerb { verb: "compact", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_compact(cx)) },
     SessionVerb { verb: "meter", run: |v, _, _, cx| v.step_meter(cx) },
     SessionVerb { verb: "context", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_context(rest, cx)) },
-    // The Plan toggle, on: a provider with no plan mode has no toggle
-    // (docs/82 5.5), so the step fails rather than doing nothing.
+    // The Plan toggle, on: a provider with no plan mode has no toggle, so the step fails rather than doing nothing.
     SessionVerb { verb: "plan", run: |v, _, _, cx| {
         if v.rt(cx).plan_support() == provider::PlanMode::None {
             return Err("this session's provider has no plan mode".into());
@@ -1377,7 +1376,7 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                     );
                 }
             }
-            // `wait-idle:<ms>` (docs/85 17.1): a new agent answer lands in
+            // `wait-idle:<ms>`: a new agent answer lands in
             // the open session and nothing is sending, within `<ms>`. Not
             // "sending went false": between a send's admission and its
             // turn starting nothing reads as sending (found live, 26 Nov).
@@ -1412,7 +1411,7 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                 }
                 continue;
             }
-            // `run-wait-preview[:<s>]` (docs/82 7.4): the step checks the
+            // `run-wait-preview[:<s>]`: the step checks the
             // Page opened; the wait for the port to answer is the runner's,
             // like `wait:`, bounded (30 s unless named).
             if split(&step).0 == "run-wait-preview" {

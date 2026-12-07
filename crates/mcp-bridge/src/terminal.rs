@@ -21,9 +21,7 @@ use crate::{ToolOutcome, ToolRegistry};
 /// What every tool reports when the socket is gone.
 pub const UNAVAILABLE: &str = "Baaz isn't running; the terminal is unavailable";
 
-/// What a `browser_*` tool reports when the socket is gone: the same answer,
-/// naming the browser — seen live, a browser tool told the model "the
-/// terminal is unavailable" and it apologised for the wrong thing.
+/// What a `browser_*` tool reports when the socket is gone.
 pub const BROWSER_UNAVAILABLE: &str = "Baaz isn't running; the browser is unavailable";
 
 /// What a session or memory tool reports when the socket is gone.
@@ -63,7 +61,7 @@ pub struct TerminalTarget {
     pub session: String,
     /// The session's token, from the environment ([`TOKEN_ENV`]): sent with
     /// every call; the service refuses a call without the right one
-    /// (docs/85 10.0).
+    ///.
     pub token: Option<String>,
 }
 

@@ -50,7 +50,7 @@ static CATALOG_DEFAULTS: Mutex<Option<HashMap<std::path::PathBuf, CatalogDefault
 
 /// Every model id a `model/list` read in this process named, across Codex
 /// homes, sorted: what the host tells an agent Codex offers when no open
-/// session holds the catalog (owner 2026-11-28: an agent shelled out to
+/// session holds the catalog (an agent shelled out to
 /// `codex --help` to find a model id). Empty until a Codex session read one.
 pub fn cached_model_ids() -> Vec<String> {
     let mut ids: Vec<String> = CATALOG_DEFAULTS
@@ -93,7 +93,7 @@ pub struct CodexAdapter {
     /// subsequent turns", per `TurnStartParams.json`). Taken by that turn;
     /// put back when the turn fails to start.
     pending_turn_mode: Mutex<Option<PermissionMode>>,
-    /// docs/90 F-321: the folder the next `turn/start` moves the thread to:
+    /// docs/90 the folder the next `turn/start` moves the thread to:
     /// the one its resume named, when the one the thread recorded is gone.
     pending_turn_cwd: Mutex<Option<String>>,
     /// The approval mode the thread runs under as far as this adapter
@@ -158,7 +158,7 @@ pub struct CodexAdapter {
     /// A revive took the dead child out and has not yet put a live one
     /// back (its spawn or handshake failed): the session is still lost.
     revive_owed: std::sync::atomic::AtomicBool,
-    /// docs/90 5.15 (F-133): the extra sandbox roots a session in a linked
+    /// docs/90 5.15: the extra sandbox roots a session in a linked
     /// git worktree needs to commit on its own branch
     /// ([`worktree_git::linked_worktree_git_roots`]), from the folder its
     /// `OpenSession` / `ResumeSession` named; empty elsewhere. Every spawn
@@ -179,18 +179,17 @@ pub struct TerminalRelay {
     pub socket: std::path::PathBuf,
 }
 
-/// The token budget Codex keeps of each tool's output in the thread
-/// (docs/85 10.6): about the size of Claude's 12,000-character Bash cap.
+/// The token budget Codex keeps of each tool's output in the thread: about the size of Claude's 12,000-character Bash cap.
 pub const TOOL_OUTPUT_TOKEN_LIMIT: u32 = 3000;
 
 /// `-c tool_output_token_limit=3000` (accepted by `app-server`, probed
-/// live 25 Nov 2026, docs/85-evidence/10.6). On the argv (rule 26).
+/// live 25 Nov 2026). On the argv.
 pub fn tool_output_limit() -> [String; 2] {
     ["-c".to_owned(), format!("tool_output_token_limit={TOOL_OUTPUT_TOKEN_LIMIT}")]
 }
 
 /// `-c project_doc_fallback_filenames=["CLAUDE.md"]`: Codex reads a repo's
-/// CLAUDE.md when it has no AGENTS.md (docs/85 10.2). Never creates a file.
+/// CLAUDE.md when it has no AGENTS.md. Never creates a file.
 pub fn claude_md_fallback() -> [String; 2] {
     ["-c".to_owned(), r#"project_doc_fallback_filenames=["CLAUDE.md"]"#.to_owned()]
 }
@@ -278,7 +277,7 @@ impl CodexAdapter {
         self.state_override.lock().expect("state mutex").clone().unwrap_or_else(provider::child_env::state_dir)
     }
 
-    /// Baaz's appended note as this build composes it (docs/85 10.5): the
+    /// Baaz's appended note as this build composes it: the
     /// bridge's tools are named only when the bridge rides the session.
     fn compose_note(&self) -> String {
         let bridge = self.terminal.lock().expect("terminal mutex").is_some();
@@ -399,12 +398,12 @@ impl CodexAdapter {
             None => Vec::new(),
         };
         // A repo with only CLAUDE.md: Codex reads it when no AGENTS.md is
-        // there (probed live 25 Nov 2026, docs/85-evidence/10.2). On the
-        // argv, never in the home's config.toml (rule 26; a copy since docs/90 1.0).
+        // there. On the
+        // argv, never in the home's config.toml (a copy since docs/90 1.0).
         args.extend(claude_md_fallback());
         args.extend(tool_output_limit());
-        // docs/85 16.2: the skills the person switched off on the Skills
-        // page, on the argv (rule 26; probed: `skills.config` turns a
+        // the skills the person switched off on the Skills
+        // page, on the argv (`skills.config` turns a
         // skill off in `skills/list`).
         let off = provider::skill_switches::load(&provider::child_env::state_dir()).off_for("codex");
         if let Some(config) = provider::skill_switches::codex_config_arg(&off) {
@@ -591,12 +590,8 @@ impl CodexAdapter {
     /// leaves the snapshot to the `account/rateLimits/updated` pushes —
     /// a session must never fail to open for want of a meter.
     fn refresh_rate_limits(&self, running: &RunningChild) {
-        // Detached: the read is a network round trip to the account
-        // service (2.3–6.3 s measured 2026-10-18, against 166 ms for the
-        // whole `thread/resume`), and the open/resume ack used to wait for
-        // it, so a reopened Codex session painted nothing for seconds. The
-        // snapshot is pulled on demand (`ReadAccount`), like the live
-        // `account/rateLimits/updated` pushes, so landing late is fine.
+        // The network request runs off the session open path. ReadAccount
+        // and account/rateLimits/updated expose its eventual snapshot.
         let Ok(answer) = running.request_detached("account/rateLimits/read", serde_json::json!({})) else {
             return;
         };
@@ -762,10 +757,9 @@ impl CodexAdapter {
     /// replayed history and the next live turn share the fold, so the new
     /// turn appends after history with no echo suppression needed: the
     /// resumed child never re-emits a completed turn's items.
-    /// `metadata_only`: the host shows the transcript from its own store
-    /// (docs/85 11.1), so only the completed turn IDs needed for forks are kept.
+    /// `metadata_only`: the host shows the transcript from its own store, so only the completed turn IDs needed for forks are kept.
     /// `workspace`: the folder the host keeps the session in; a thread whose
-    /// own folder is gone moves there with its next turn (docs/90 F-321).
+    /// own folder is gone moves there with its next turn.
     fn resume_session(
         &self,
         session_id: &str,
@@ -1070,8 +1064,7 @@ impl CodexAdapter {
         };
         let wire_effort = child::turn_effort(picked, sticky.as_deref(), model_default.as_deref());
         let mode = self.pending_turn_mode.lock().expect("mode mutex").take();
-        // The bubble's words are recorded before the request leaves (docs/81
-        // B PM-10): the server may echo the user message before this thread
+        // The bubble's words are recorded before the request leaves: the server may echo the user message before this thread
         // reads its answer, and the echo folds with what is recorded then.
         // Keyed by the full text here; by the turn once the answer names it.
         if let Some(display) = display_text {
@@ -1344,13 +1337,9 @@ impl ProviderAdapter for CodexAdapter {
                 self.set_workspace(workspace.as_deref());
                 self.resume_session(&session_id, fork, mode, metadata_only, workspace.as_deref())
             }
-            // `thread/fork {threadId, lastTurnId}` (docs/85 16.3, probed
-            // live: the fork holds the turns through `lastTurnId`, the
-            // source keeps all of its). The fork opens as its own session.
-            // docs/90 10.5 (F-061): the fork is made by the branch's own
-            // app-server, not this one (whose fork stayed its writer, so the
-            // branch's lane could never resume it): the source is checked
-            // and its fork parameters returned to the host. The branch's
+            // A fork copies the source through `lastTurnId`. Return the
+            // source's checked fork parameters to the host. The branch's
+            // own app-server creates and owns the new thread. The branch's
             // adapter forks on the `ResumeSession` the host sends for that
             // id ([`Self::resume_session`]), answering the fork's real id.
             Command::ForkSession { request_id, session_id, through_turn, workspace, .. } => {
@@ -1371,8 +1360,7 @@ impl ProviderAdapter for CodexAdapter {
             Command::ReadSession { .. } => Err(ProviderError::Rejected {
                 reason: "thread/read was never captured against a live server; not parsed blind".into(),
             }),
-            // Compact now: `thread/compact/start` (probed live, docs/85
-            // 10.4). Its turn holds one `contextCompaction` row; the app
+            // Compact now: `thread/compact/start`. Its turn holds one `contextCompaction` row; the app
             // knows the turn by that row (no title, byline, count or
             // unread). A running turn is refused: compact when it settles.
             Command::CompactSession { session_id, .. } => {
@@ -1386,7 +1374,7 @@ impl ProviderAdapter for CodexAdapter {
                 running.send_frame(frame).map_err(Self::unavailable)?;
                 Ok(Ack::Accepted)
             }
-            // The thread's goal (docs/85 15.1): set, paused or cleared; the
+            // The thread's goal: set, paused or cleared; the
             // server streams `thread/goal/updated` as it works, read in the
             // fold as `ProviderEvent::GoalStatus` (docs/87 18.10).
             Command::SetGoal { session_id, objective, paused, .. } => {
@@ -1394,7 +1382,7 @@ impl ProviderAdapter for CodexAdapter {
                 let (thread_id, _) = self.thread_and_model()?;
                 // An active goal makes Codex start a turn by itself, under
                 // the thread's held settings — no `turn/start` carries the
-                // pick still waiting (docs/90 2.11, F-109: a lane opened
+                // pick still waiting (docs/90 2.11, a lane opened
                 // under the draft's Ask ran its first turn in Ask with the
                 // chip on Auto). So a pending pick is put on the thread
                 // first, and stays pending for the `turn/start` that
@@ -1548,8 +1536,7 @@ impl ProviderAdapter for CodexAdapter {
                 if !answered? {
                     return Err(ProviderError::unknown_approval(&approval, "it may have resolved"));
                 }
-                // The answer is written: the card leaves its buttons now
-                // (docs/90 2.11, F-110), not when the item ends.
+                // The answer is written: the card leaves its buttons now, not when the item ends.
                 let deltas = self.fold.lock().expect("fold mutex").decided(&approval, &choice);
                 if !deltas.is_empty() {
                     let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id), deltas });
@@ -1663,7 +1650,7 @@ impl ProviderAdapter for CodexAdapter {
     fn shutdown(&self) {
         self.owner.shutdown();
         // Poison-tolerant: the child is hung up even when a panic left the
-        // lock poisoned (docs/81 B PM-3).
+        // lock poisoned.
         let mut child = self.child.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(running) = child.as_mut() {
             running.shutdown();
@@ -1689,7 +1676,7 @@ mod tests {
     /// the argv. The stdio server's shell line hands the fixture server
     /// (no network) its value under its own name: run here exactly as Codex
     /// would run it, from the table's own command and args.
-    /// F-162: an attached file and the typed words are two paragraphs.
+    /// an attached file and the typed words are two paragraphs.
     #[test]
     fn an_attached_files_text_never_runs_into_the_typed_words() {
         let text = |t: &str| SubmissionPart::Text(t.into());
@@ -1806,7 +1793,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// docs/90 11.8 (F-123): every child whose argv names the bridge has its
+    /// docs/90 11.8: every child whose argv names the bridge has its
     /// session's token in its environment — an open's, a resume's, an imported
     /// resume's — and on no argv; without the relay there is none.
     #[test]
@@ -1823,8 +1810,8 @@ mod tests {
         assert!(args.contains(&"mcp_servers.baaz.env_vars=[\"BAAZ_BRIDGE_TOKEN\"]".to_owned()), "{args:?}");
     }
 
-    /// docs/85 10.2: every Codex child gets the CLAUDE.md fallback exactly
-    /// once, on the argv (rule 26), bridge or not.
+    /// every Codex child gets the CLAUDE.md fallback exactly
+    /// once, on the argv, bridge or not.
     #[test]
     fn every_child_reads_claude_md_when_a_repo_has_no_agents_md() {
         let adapter = CodexAdapter::new("codex-must-never-spawn");
@@ -1864,7 +1851,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// docs/85 10.5: Baaz's note rides `thread/start` and every
+    /// Baaz's note rides `thread/start` and every
     /// `thread/resume` as the same bytes — the stored ones, even after this
     /// build's wording changed — and a compaction sends nothing (Codex keeps
     /// developer instructions through one: probed live 25 Nov 2026).
@@ -1992,7 +1979,7 @@ with open(log, "w") as handle:
     /// Its own app-server never forks (a fork made there stays its writer,
     /// and the branch's lane could never resume it) — and the branch's
     /// adapter forks on its own app-server as the first thing it does,
-    /// answering the fork's real session. Scripted server only (rule 4).
+    /// answering the fork's real session. Scripted server only.
     #[test]
     fn a_branch_is_forked_by_its_own_app_server() {
         let _guard = FAKE_SERVER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2163,7 +2150,7 @@ for line in sys.stdin:
     /// A resume whose rollout is gone ("no rollout found for thread id …",
     /// the real app-server's words) is refused typed `HistoryMissing`, so
     /// the host says the history is not on this Mac any more instead of
-    /// "Codex stopped before it could answer" (QA 2026-10-30).
+    /// "Codex stopped before it could answer".
     #[test]
     fn a_resume_with_no_rollout_is_refused_as_missing_history() {
         let _guard = FAKE_SERVER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2196,7 +2183,7 @@ for line in sys.stdin:
         adapter.shutdown();
     }
 
-    /// docs/90 F-257: a Stop mid-reply hands the words it cut off back to the
+    /// docs/90 a Stop mid-reply hands the words it cut off back to the
     /// thread as the assistant's, so "continue from where you stopped" can.
     #[test]
     fn a_stopped_reply_is_given_back_to_the_thread() {
@@ -2249,10 +2236,9 @@ for line in sys.stdin:
         adapter.shutdown();
     }
 
-    /// docs/90 2.11 (F-109): a Codex lane opened under the draft's Ask, then
+    /// docs/90 2.11: a Codex lane opened under the draft's Ask, then
     /// Auto picked, then a message that sets a goal. `thread/goal/set` makes
-    /// Codex start a turn by itself under the thread's held settings (probed,
-    /// `docs/90-evidence/2.11/`), so the pick must reach the thread before
+    /// Codex start a turn under the thread's held settings, so the pick must reach the thread before
     /// the goal — and the `turn/start` still carries it.
     #[test]
     fn a_goal_set_after_a_mode_pick_starts_its_turn_in_the_picked_mode() {
@@ -2321,7 +2307,7 @@ for line in sys.stdin:
         assert_eq!(turn["params"]["approvalPolicy"], "on-request", "the first turn/start carries the chip's mode");
     }
 
-    /// docs/90 2.11 (F-110): a pressed "This session" that reached Codex
+    /// docs/90 2.11: a pressed "This session" that reached Codex
     /// takes the card's buttons at once — the adapter emits the Approving
     /// face as it answers — though the command's item has not ended.
     #[test]
@@ -2447,7 +2433,7 @@ for line in sys.stdin:
         drop(adapter);
     }
 
-    /// docs/90 F-321: a thread whose own folder is gone (its worktree landed
+    /// docs/90 a thread whose own folder is gone (its worktree landed
     /// and was removed) moves to the folder the host keeps the session in
     /// with its next turn, once; one whose folder is there never moves.
     #[test]
@@ -2718,9 +2704,7 @@ for line in sys.stdin:
         std::env::remove_var("FAKE_CODEX_RATE_DELAY");
         assert!(matches!(ack, Ok(Ack::Session { .. })), "resumed: {ack:?}");
         assert!(took < Duration::from_millis(2_000), "the ack waited {took:?} for a 3 s account read");
-        // The read goes out after the ack, off the dispatch path: wait for
-        // its frame in the fake's log rather than racing it (under a loaded
-        // workspace run the assert used to land first).
+        // Wait for the detached read to appear in the fake server log.
         let reads = || {
             let frames: Vec<serde_json::Value> = std::fs::read_to_string(&log)
                 .unwrap_or_default()
@@ -2879,7 +2863,7 @@ for line in sys.stdin:
                 model: Some("gpt-test".into()),
                 model_provider: None,
                 mode: None,
-                // docs/82 6.1: a worktree session's variables.
+                // a worktree session's variables.
                 env: vec![
                     ("BAAZ_WORKTREE_PATH".to_owned(), "/w/s-1".to_owned()),
                     ("BAAZ_PROJECT_ROOT".to_owned(), "/p".to_owned()),
@@ -2983,7 +2967,7 @@ for line in sys.stdin:
             metadata_only: false,
             mode: None,
             workspace: None,
-            // docs/82 6.2: a worktree session's variables survive a restart.
+            // a worktree session's variables survive a restart.
             env: vec![("BAAZ_PORT".to_owned(), "41030".to_owned())],
         });
         crate::home::set_import_home(&id, None);

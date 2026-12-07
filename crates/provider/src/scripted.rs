@@ -8,8 +8,7 @@
 //! approval mode, plan mode) as asked — the settings because the app's
 //! offline lanes run on this double under every provider's descriptor, and
 //! a control the descriptor offers must not come back refused there (the
-//! `composer-plan` capture banners "Not available" on Claude Code's Plan,
-//! docs/82 5.9). [`ScriptedProvider::refusing`] takes a capability away
+//! `composer-plan` capture banners "Not available" on Claude Code's Plan). [`ScriptedProvider::refusing`] takes a capability away
 //! again, for the tests of a refusal. If writing it ever needs
 //! something from a wire crate, the trait is wrong — it does not, and this
 //! module proves it by using nothing but `provider` and `aui-protocol`.
@@ -253,7 +252,7 @@ impl ProviderAdapter for ScriptedProvider {
             Command::SelectModel { .. } => Ok(Ack::Accepted),
             // A goal is recorded with the commands, like every send.
             Command::SetGoal { .. } => Ok(Ack::Accepted),
-            // A fork is a new session id (docs/85 16.3's branches); nothing
+            // A fork is a new session id ('s branches); nothing
             // is copied — the stand-in keeps no history.
             Command::ForkSession { session_id, .. } => {
                 let mut state = self.inner.state.lock().expect("scripted mutex");

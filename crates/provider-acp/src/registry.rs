@@ -6,7 +6,7 @@ use provider::{ModeDescriptor, Provider, ProviderDescriptor, ProviderError, Prov
 use crate::AcpAdapter;
 
 /// ACP's declaration. Its label is the one place an "ACP" word lives
-/// (rule 14: a provider's own row reads it from here).
+/// (a provider's own row reads it from here).
 pub static DESCRIPTOR: ProviderDescriptor = ProviderDescriptor {
     key: "acp",
     label: "ACP agent",

@@ -1,4 +1,4 @@
-//! One picker (plan 4.6, audit A R5): a query, a filtered and ranked list,
+//! One picker (plan 4.6, R5): a query, a filtered and ranked list,
 //! keyboard selection, confirm and dismiss — the same gesture wherever a
 //! list is picked from: the ⌘K palette and its lists, the Projects palette,
 //! the composer's model picker, the `@` file mention and the agent card's

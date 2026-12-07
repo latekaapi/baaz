@@ -1,4 +1,4 @@
-//! docs/90 2.1 (rule 33): every tool the bridge registers has a class in
+//! docs/90 2.1: every tool the bridge registers has a class in
 //! the one table, and `tools/list` advertises the annotations derived from
 //! it — pinned here as a snapshot, so a class change shows in review.
 

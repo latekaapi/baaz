@@ -33,7 +33,7 @@ impl Harness {
     /// Screenshot the shown tab (the ⋯ menu, the Field's command): the
     /// same capture-or-pend path the library intent takes, read off the
     /// centre page instead of the pane's. Browse shows no composer, so the
-    /// picture goes through "Add to which session?" (docs/82 8.2). The
+    /// picture goes through "Add to which session?". The
     /// popover closes first, so the page it covered is visible in the
     /// capture; the pending capture keys to the shown tab, never the
     /// session key, so a switch can never misattribute it.
@@ -221,7 +221,7 @@ impl Harness {
     }
 }
 
-/// Page zoom (docs/82 8.6): the page menu's Zoom row and ⌘= ⌘- ⌘0 set
+/// Page zoom: the page menu's Zoom row and ⌘= ⌘- ⌘0 set
 /// the shown page's zoom and keep it for its site, beside the site's
 /// permission answers in `browser.db`; a page reaching a site takes the
 /// site's kept zoom (or 100 %) on arrival.
@@ -249,7 +249,7 @@ impl Harness {
 
 impl BrowserView {
     /// Step the shown page's zoom: `direction` +1 in, −1 out, 0 back to
-    /// 100 %. Nothing on a page whose engine cannot zoom (rule 13: the
+    /// 100 %. Nothing on a page whose engine cannot zoom (the
     /// row and keys only work where the engine does).
     pub(crate) fn zoom_shown_page(&mut self, direction: i8, cx: &mut Context<Self>) {
         let Some(state) = self.browse_centre_state(cx) else {
@@ -322,7 +322,7 @@ impl BrowserView {
     }
 }
 
-/// The Bookmarks and History page (docs/82 8.6, [`super::library`]).
+/// The Bookmarks and History page ([`super::library`]).
 impl Harness {
     /// Open the page on `shelf` over the Browse centre (entering Browse).
     pub(crate) fn open_library(&mut self, shelf: super::library::Shelf, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,4 +1,4 @@
-//! Checkpoints: a hidden ref per turn (docs/82 6.3).
+//! Checkpoints: a hidden ref per turn.
 //!
 //! When a turn starts and when it ends, the session's folder is written to a
 //! commit — its full working state, tracked and untracked (ignored files
@@ -10,7 +10,7 @@
 //!   failed, as long as it ran).
 //!
 //! A turn's own diff is `pre/<turn>..<turn>`, so what the person edited
-//! between two turns is never put on the agent, and Undo (docs/82 6.4) can
+//! between two turns is never put on the agent, and Undo can
 //! put a folder back to its `pre` without wiping those edits. A snapshot
 //! whose tree is the last one's reuses that commit ([`snapshot`]): a turn
 //! that changed nothing writes no object. Nothing here touches the person's
@@ -48,7 +48,7 @@ pub const PREFIX: &str = "refs/baaz/";
 /// The folder under a session's refs that holds the pre-turn checkpoints.
 pub const PRE: &str = "pre";
 /// The folder under a session's refs that holds Undo's safety snapshots
-/// ([`crate::undo`], docs/82 6.4).
+/// ([`crate::undo`]).
 pub const UNDO: &str = "undo";
 /// How long a snapshot's git command may take (an `add -A` over a big
 /// untracked tree is the slow one).
@@ -201,7 +201,7 @@ pub fn set_ref(dir: &Path, name: &str, commit: &str) -> Result<(), String> {
 
 /// Point `name` at `commit` unless it points somewhere already: a turn's
 /// checkpoint is taken once, and one seen again later (a reopened session's
-/// turns) must not become what the folder is now (F-247). Whether it was new.
+/// turns) must not become what the folder is now. Whether it was new.
 fn set_new_ref(dir: &Path, name: &str, commit: &str) -> Result<bool, String> {
     if git_ok(dir, &["rev-parse", "--verify", "--quiet", name]).is_ok() {
         return Ok(false);
@@ -220,7 +220,7 @@ pub struct TurnRefs {
     pub wrote: Wrote,
 }
 
-/// What an agent could have changed in one turn (F-237).
+/// What an agent could have changed in one turn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Wrote {
     /// It ran something (a command, another server's tool, an agent of its
@@ -471,7 +471,7 @@ pub fn authors(dir: &Path, spans: &[Span], now: &str, cache: &SpanCache) -> Opti
     }
     // What already differed from its commit when the session's first turn
     // began, and was not committed since: the person's, in a file the agent
-    // went on to change (F-170).
+    // went on to change.
     let mut earlier = HashSet::new();
     if let Some(first) = first {
         let base = bases.get(first).filter(|base| !base.is_empty()).map_or(EMPTY_TREE, String::as_str);
@@ -747,7 +747,7 @@ mod author_tests {
         let turns = [turn(&pre, &post)];
         assert_eq!(whose(&turns, false), ("both gone run shared".into(), "both mine shared".into(), "".into()), "shared was the person's before the session (F-170)");
 
-        // F-237: a turn whose calls name what they touch claims no more than
+        // A turn whose calls name what they touch claims no more than
         // that; what else changed while it ran is the person's. One that
         // named a file that is gone moved it, so it claims all.
         let only = |names: &[&str]| vec![TurnRefs { wrote: Wrote::Only(names.iter().map(|name| (*name).to_owned()).collect()), ..turns[0].clone() }];

@@ -215,7 +215,7 @@ pub(crate) fn request_failed(id: &Value, code: i64, reason: &str) -> Value {
 }
 
 /// What the agent's `initialize` answer says about it: the facts this
-/// adapter's capabilities come from (docs/81 B S-4).
+/// adapter's capabilities come from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentHandshake {
     /// The protocol version it chose.

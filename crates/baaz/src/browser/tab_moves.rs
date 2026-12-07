@@ -1,4 +1,4 @@
-//! Pages and sessions, both ways (docs/82 8.3).
+//! Pages and sessions, both ways.
 //!
 //! - **Send page / selection to session…** from a tab's menu, the page's ⋯,
 //!   the Field and the Page's nav row: the page's title and address, with
@@ -96,7 +96,7 @@ impl Harness {
         }
     }
 
-    /// The rows a menu on `tab` offers (rule 13: only what works): Send page
+    /// The rows a menu on `tab` offers (only what works): Send page
     /// for a tab on a page, Send selection while its page has text selected,
     /// Keep this tab for a session's tab.
     pub(crate) fn tab_offers(&self, tab: TabId, cx: &gpui::App) -> MenuOffers {

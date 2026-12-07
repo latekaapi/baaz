@@ -1,5 +1,4 @@
-//! The ratchet behind "tests never reach a real CLI" (CLAUDE.md standing
-//! rule 4; docs/82 5.2, docs/81 B "tests" item 3): no test that `cargo test`
+//! The ratchet behind "tests never reach a real CLI" (CLAUDE.md, B "tests" item 3): no test that `cargo test`
 //! runs may name a real `codex`, `claude` or `muse` as the program it
 //! starts, or resolve the installed one.
 //!

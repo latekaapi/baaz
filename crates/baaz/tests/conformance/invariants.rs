@@ -1,6 +1,6 @@
 //! The seam's invariants, written once, as a checker over what an adapter
 //! said: the ordered [`ProviderEvent`] stream, interleaved with the commands
-//! the driver sent and the acks they returned (docs/82 5.2; docs/81 B
+//! the driver sent and the acks they returned (B
 //! "tests" item 2). Every adapter's every fixture runs through
 //! [`check`]; the seeded-fault tests (`faults.rs`) prove each invariant
 //! fails on its violation with a message that names it.
@@ -83,7 +83,7 @@ pub enum Sent {
     Answer(String),
     Interrupt,
     ListPending,
-    /// A compact-now (docs/85 10.4): acked `Accepted`, its turn the
+    /// A compact-now: acked `Accepted`, its turn the
     /// provider's own — no submission admits it.
     Compact,
     /// Input into the running turn (docs/90 1.4): acked `Accepted`,
@@ -192,7 +192,7 @@ struct TurnLife {
 struct ApprovalLife {
     card_at: Option<usize>,
     /// The card's choices as last carried: what the tap's typed options
-    /// must name (docs/82 5.5).
+    /// must name.
     choices: Vec<aui_protocol::ApprovalChoice>,
     pending: bool,
     settled_at: Option<usize>,
@@ -506,7 +506,7 @@ impl<'a> Checker<'a> {
                 let taps = life.taps.clone();
                 let choices = life.choices.clone();
                 // The tap's typed answers are the card's own buttons, in the
-                // one vocabulary, each answer once (docs/82 5.5): the app
+                // one vocabulary, each answer once: the app
                 // decides by them, never by the id's shape.
                 if card.is_some() {
                     let mut seen = HashSet::new();
@@ -854,8 +854,7 @@ pub fn check(trace: &Trace, expect: &Expect) -> Vec<Violation> {
         match entry {
             Entry::Sent(sent) => {
                 checker.last_sent = Some(at);
-                // A compaction is live work on the child too (docs/85
-                // 10.4): its turn's usage is in the wire's total.
+                // A compaction is live work on the child too: its turn's usage is in the wire's total.
                 if matches!(sent, Sent::Submit | Sent::Compact) {
                     checker.first_submit.get_or_insert(at);
                 }

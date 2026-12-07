@@ -1,4 +1,4 @@
-//! Golden transcripts for the Claude Code fold (docs/82 5.3): every fixture
+//! Golden transcripts for the Claude Code fold: every fixture
 //! under `fixtures/claude-code/`, folded the way the adapter folds it, must
 //! produce the session recorded in `tests/golden/` (replay timing) and
 //! `tests/golden-live/` (live timing) byte for byte. See

@@ -6,8 +6,7 @@ use provider::registry::{EffortFallback, ModelMenu};
 pub(super) struct Picks {
     /// The skills the session's own provider offers as `/name`
     /// ([`provider::ProviderEvent::SkillsListed`]): the `/` menu's Skills
-    /// section on a provider whose skills the app does not manage (docs/82
-    /// 5.5).
+    /// section on a provider whose skills the app does not manage.
     pub(super) provider_skills: Vec<crate::skills::Skill>,
     /// A live draft on a shared-child provider (`ProviderTrait::SharedChild`,
     /// today Muse) opened while that child is still starting (it starts on
@@ -23,17 +22,15 @@ pub(super) struct Picks {
     /// succeeded (or none ran yet).
     pub(super) models_error: Option<String>,
     /// The model the person picked on the provider lane (Claude Code /
-    /// Codex): what the chip reads until the server echoes. The muse lane
+    /// Codex): what the chip reads until the server echoes. Muse
     /// never sets this — its chip moves only on `session/modelChanged` —
     /// and no lane ever changes provider, which has no setter by design.
     pub(super) pending_model: Option<String>,
-    /// A muse mode pick's two wire steps (approval mode and permission
-    /// profile) are on the wire. Picks never interleave: one runs at a
-    /// time, and the latest pick made meanwhile waits in
-    /// [`Self::mode_pick_queued`].
+    /// A provider mode pick is in flight. Picks run one at a time,
+    /// including providers that apply a pick in multiple steps.
     pub(super) mode_pick_in_flight: bool,
-    /// The newest muse mode pick made while another was on the wire —
-    /// latest wins, an earlier waiting pick is dropped.
+    /// The newest pick made while another is in flight.
+    /// A superseded pick never goes out.
     pub(super) mode_pick_queued: Option<PermissionMode>,
     /// The model the provider's own settings name before a pick, cached
     /// so the composer can read it without revisiting those files.
@@ -42,7 +39,7 @@ pub(super) struct Picks {
     /// arrival order: replayed history's footers land here first, so a
     /// reopened session's chip names the session's model instead of the
     /// provider. A later pick (see [`Self::pending_model`]) or a
-    /// live catalog row still wins; the muse lane never sets this.
+    /// live catalog row still wins; Muse never sets this.
     pub(super) history_model: Option<String>,
     /// The provider's advertised reasoning levels, keyed by catalog model
     /// id. Empty rows distinguish a catalog model from an off-catalog pick.
@@ -54,7 +51,7 @@ pub(super) struct Picks {
     /// model, so a refused switch is explained before it is tried.
     pub(super) mode_limits: HashMap<String, Vec<PermissionMode>>,
     /// The session's reasoning effort. `None` is "Default", which omits the
-    /// field; client-side, because nothing on the wire reflects it back.
+    /// field; updated when the provider reports the effort in force.
     pub(super) effort: Option<ReasoningEffort>,
     /// The switch's pick, for the composer chip while this view is still
     /// drawn: the lane itself never changes, only the displayed mark.
@@ -291,7 +288,7 @@ impl Picks {
             .map(|row| (row.id.clone(), row.unavailable_modes.clone()))
             .collect();
         let shared_catalog = provider.has(provider::ProviderTrait::CatalogFlagsSessionModel);
-        // docs/90 9.7 (F-101): a model the account was refused stays out.
+        // docs/90 9.7: a model the account was refused stays out.
         let refused = super::refused_models(provider);
         self.models = rows
             .into_iter()

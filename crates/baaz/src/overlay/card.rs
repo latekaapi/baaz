@@ -1,4 +1,4 @@
-//! The agent card's float window (R3, docs/27 §4.5): the library's
+//! The agent card's float window: the library's
 //! `agent_card` floating bottom-right over the Browse page, or
 //! `agent_column` docked beside it, showing the browser chat. The handoff
 //! picker (R3 board 3a) opens over the card, inside the same window.
@@ -36,7 +36,7 @@ impl Harness {
                 // The column takes the strip the page gave up beside it
                 // (`browse_centre_page_rect` shrinks the page by it).
                 // The strip right of the page, the page's height (the page
-                // rect is the centre column, docs/83 §3).
+                // rect is the centre column).
                 let left = page.right() + gpui::px(6.0);
                 Some(Bounds::new(origin + gpui::point(left, page.top()), gpui::size(gpui::px(COLUMN_W), page.size.height)))
             }
@@ -63,7 +63,7 @@ impl Harness {
         if self.browser.read(cx).agent_window.agent_card_input.is_none() {
             self.browser.update(cx, |browser, cx| browser.agent_window.agent_card_input = Some(cx.new(|cx| aui::composer::composer_state_rows(CARD_IDLE, 1, 4, window, cx))));
         }
-        // The box says what Enter does now (F-203: a finished chat's still
+        // The box says what Enter does now (a finished chat's still
         // read "Steer").
         let busy = self.registry.browser_chat().is_some_and(|view| view.read(cx).rt(cx).busy());
         if self.browser.read(cx).agent_window.card_says_steer.replace(busy) != busy {
@@ -140,7 +140,7 @@ impl Harness {
         let _ = model;
         let mut transcript = transcript;
         // The provider's own approval (a tool, a file write) waits in the
-        // input's place, as the card's questions do (docs/27 §4.5).
+        // input's place, as the card's questions do.
         let asking = self.registry.browser_chat().and_then(|view| {
             let view = view.read(cx);
             // Its own browser tools are accepted for it (`auto_accept_browser_tools`).

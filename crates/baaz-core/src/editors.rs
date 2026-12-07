@@ -1,4 +1,4 @@
-//! "Open in editor" (docs/82 7.5): which editors this Mac has, and the one
+//! "Open in editor": which editors this Mac has, and the one
 //! command that opens a path — optionally at a line — in the chosen one.
 //!
 //! Detection never runs an editor: it looks for the app bundle in
@@ -13,7 +13,7 @@
 //!
 //! Nothing here spawns: [`open_command`] returns the argv and
 //! [`spawn_detached`] runs it (`Command::spawn`, `posix_spawn` underneath —
-//! never `pre_exec`, docs/82 rule 5), off the caller's thread.
+//! never `pre_exec`), off the caller's thread.
 
 use std::path::{Path, PathBuf};
 

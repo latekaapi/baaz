@@ -1,5 +1,5 @@
 //! `provider-acp` — any Agent Client Protocol agent behind the provider
-//! seam (docs/82 5.7; docs/81 B §c.1).
+//! seam.
 //!
 //! ACP is JSON-RPC over the agent's stdio: the client shakes hands
 //! (`initialize`), opens or re-opens a session (`session/new`,

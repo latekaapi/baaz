@@ -14,7 +14,7 @@
 //! a hard timeout. On failure or timeout it falls back to
 //! `/usr/libexec/path_helper -s`, then the current `PATH`, with the
 //! version-manager dirs (nvm) put first so a slow rc never flips the
-//! person's terminal order to Homebrew's `node` (docs/90 4.9, F-064). The
+//! person's terminal order to Homebrew's `node`. The
 //! known fallback install dirs are always appended, de-duplicated, order
 //! preserved.
 //!
@@ -79,7 +79,7 @@ impl CliSearch {
 pub fn cli_search() -> &'static CliSearch { LOGIN_PATH.get_or_init(cli_search_uncached) }
 
 /// A command Baaz runs itself — `git`, `gh`, a project's check through the
-/// shell — with the tools the person's own terminal finds (F-348). Opened
+/// shell — with the tools the person's own terminal finds. Opened
 /// from the Dock, Baaz inherits only the system's four folders, so `gh`,
 /// `npm` and what a git hook calls were not there. The program is named by
 /// its whole path: a bare name beside a changed `PATH` makes `Command` fork
@@ -90,7 +90,7 @@ pub fn cli_search() -> &'static CliSearch { LOGIN_PATH.get_or_init(cli_search_un
 ///
 /// Where git is not installed the command says so and fails: running Apple's
 /// stand-in would put its "install the command line tools" window up on
-/// every read (F-378, [`git_missing`]).
+/// every read ([`git_missing`]).
 pub fn tool(name: &str) -> std::process::Command {
     if name == "git" {
         let mut command = git_for_user_action();
@@ -624,9 +624,9 @@ mod tests {
     /// started running. The fake shell backgrounds a long `sleep`, records
     /// its pid and never prints the markers; after the timeout the sleep
     /// must be gone too.
-    /// F-348: what Baaz runs itself carries the login `PATH`, and is named by
+    /// what Baaz runs itself carries the login `PATH`, and is named by
     /// its whole path once that is known.
-    /// F-378: `/usr/bin/git` is there on every Mac, and is only a stand-in
+    /// `/usr/bin/git` is there on every Mac, and is only a stand-in
     /// until Apple's tools are.
     #[test]
     fn apples_stand_in_is_not_git_until_the_tools_are_there() {
@@ -833,7 +833,7 @@ print(f"__BAAZ_PATH__/{os.getpid()}:/{os.getpgrp()}:/{tty}__BAAZ_PATH__")
         assert_eq!(dirs[..login.len()], login[..]);
     }
 
-    /// docs/90 4.9 (F-064's second route): when the login shell does not
+    /// docs/90 4.9 ('s second route): when the login shell does not
     /// answer, nvm's node comes before Homebrew's.
     #[test]
     fn a_failed_shell_keeps_nvm_before_homebrew() {

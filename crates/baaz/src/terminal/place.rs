@@ -1,4 +1,4 @@
-//! Where the terminal sits, and the right pane's lower pane (docs/82 8.1):
+//! Where the terminal sits, and the right pane's lower pane:
 //! the root's side of both.
 //!
 //! The terminal is one [`TerminalDock`](super::TerminalDock) drawn in one of
@@ -74,7 +74,7 @@ impl Harness {
 
     /// An agent's `pane_show view=terminal`: the terminal in the right pane,
     /// wherever it sat — the dock's own "Move terminal to the right pane"
-    /// (owner 2026-11-28: asked to "open the terminal in the right pane",
+    /// (asked to "open the terminal in the right pane",
     /// the tool opened the dock under the chat, since it showed the terminal
     /// where it sat). Below an open Page, else the pane's top view; the dock
     /// closes ([`crate::layout::Layout::seat_terminal_in_pane`]).
@@ -91,7 +91,7 @@ impl Harness {
     /// bottom the dock opens; in the pane it opens below what the person is
     /// looking at ([`crate::layout::Layout::reveal_terminal_in_pane`]).
     ///
-    /// Only for the chat in front (F-339): a worker's run opened the dock
+    /// Only for the chat in front: a worker's run opened the dock
     /// under its lead's chat, which has no tab of the worker's to show.
     pub(crate) fn reveal_terminal_for_agent(&mut self, session: Option<&str>, cx: &mut Context<Self>) {
         let front = self.active.as_ref().map(|view| view.read(cx).rt(cx).session_id.clone());

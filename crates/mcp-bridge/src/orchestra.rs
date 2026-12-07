@@ -1,4 +1,4 @@
-//! The orchestration relay (docs/85 Stage 14, D-Q6): a lead session hands
+//! The orchestration relay: a lead session hands
 //! work to worker sessions on any provider, and workers report back, as MCP
 //! tools forwarded to the app's socket — same routing, same token, same
 //! absence rule. Who calls is the bridge's session, never the agent's word.
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(defs[1].2["properties"]["criteria"]["maxItems"], 5);
     }
 
-    /// docs/90 6.7 (F-136): a long brief travels as a file on delegate and
+    /// docs/90 6.7: a long brief travels as a file on delegate and
     /// task_send, and the text says when to use one.
     #[test]
     fn a_long_brief_goes_as_a_file() {
@@ -176,7 +176,7 @@ mod tests {
         assert!(delegate.contains("over ~1 KB") && delegate.contains("brief_file"), "{delegate}");
     }
 
-    /// docs/90 6.3 (F-091): session_watch takes notify, and the text says
+    /// docs/90 6.3: session_watch takes notify, and the text says
     /// to watch rather than poll.
     #[test]
     fn session_watch_notifies_instead_of_polling() {
@@ -187,7 +187,7 @@ mod tests {
         assert!(INSTRUCTIONS.contains("session_watch with") && INSTRUCTIONS.contains("never poll"), "{INSTRUCTIONS}");
     }
 
-    /// docs/90 5.12 (F-129): the lead lands only with task_land, never by
+    /// docs/90 5.12: the lead lands only with task_land, never by
     /// hand, and can land without the person's files when they choose so.
     #[test]
     fn task_land_is_the_only_way_and_can_skip_the_persons_files() {
@@ -197,7 +197,7 @@ mod tests {
         assert!(description.contains("never copy, apply or merge it by hand"), "{description}");
         assert!(description.contains("skip_paths"));
         assert!(INSTRUCTIONS.contains("only through task_land: never copy, apply or merge it by hand"), "{INSTRUCTIONS}");
-        // docs/90 5.12 (F-137): the lead's own edits stay out of the person's uncommitted files.
+        // docs/90 5.12: the lead's own edits stay out of the person's uncommitted files.
         assert!(INSTRUCTIONS.contains("Never edit a file the person has uncommitted changes in"), "{INSTRUCTIONS}");
         assert!(INSTRUCTIONS.contains("go back to the writer with task_send"));
     }

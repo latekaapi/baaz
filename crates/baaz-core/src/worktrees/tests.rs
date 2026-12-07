@@ -194,7 +194,7 @@ fn setup_runs_once_in_the_worktree_with_its_env() {
     let worktree = create(&spec(&state, &root, None)).expect("created");
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let declared = read_project_config(&worktree.path, &root).setup.expect("declared");
-    // F-163: only the command the person agreed to runs, and asking is not
+    // Only the command the person agreed to runs, and asking is not
     // running: the stamp stays unset.
     for agreed in [None, Some("echo something else")] {
         assert_eq!(run_setup_once(&state, &worktree, agreed, &env, SETUP_TIMEOUT), SetupOutcome::NotAgreed(declared.clone()));
@@ -349,7 +349,7 @@ fn the_branch_prefix_and_the_project_default_read_back() {
     assert!(serde_json::to_value(&off).expect("writes").get("worktree").is_none(), "off is not written");
 }
 
-// ------------------------------------------------- lifecycle (docs/82 6.2)
+// ------------------------------------------------- lifecycle
 
 /// A project with files to delete and rename, an ignored `.env` that
 /// `.worktreeinclude` names, and a worktree of it.
@@ -587,7 +587,7 @@ fn remember_all_caches_live_rows_only() {
     let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", "--force"]).arg(&live.path).output();
 }
 
-/// The new-session row's check (docs/82 6.6): a repository, a folder inside
+/// The new-session row's check: a repository, a folder inside
 /// one and a worktree (whose `.git` is a file) are in one; a plain folder
 /// is not.
 #[test]
@@ -606,7 +606,7 @@ fn in_git_repository_sees_repos_subfolders_and_worktrees() {
     assert!(in_git_repository(&worktree.path), "a worktree");
 }
 
-/// docs/82 7.4: a plain session's Run block comes from the top of the
+/// a plain session's Run block comes from the top of the
 /// range down, past blocks other Runs hold and blocks something listens
 /// on, and its env carries the port.
 #[test]
@@ -638,7 +638,7 @@ fn a_held_port_is_not_free() {
     drop(listener);
 }
 
-/// docs/90 5.1 (F-071, F-113): a writer's worktree starts from the lead's
+/// docs/90 5.1: a writer's worktree starts from the lead's
 /// own state — its tracked edit, its untracked file and its unpushed commit,
 /// never the remote's newer commit — and an ignored or oversize file is not
 /// carried but listed. The snapshot is the worktree's base; the lead's
@@ -684,7 +684,7 @@ fn a_writer_starts_from_the_dirty_lead_not_the_remote() {
     assert_eq!((clean.commit.as_str(), clean.carried.len()), (clean.head.as_str(), 0));
 }
 
-/// docs/90 F-327 (found live 4 Dec): a session branch's first commit was
+/// docs/90 (found live 4 Dec): a session branch's first commit was
 /// Baaz's own checkpoint, which landing it would have put on `main`. It is
 /// cut from the person's commit, with the checkpoint's work uncommitted.
 #[test]
@@ -715,7 +715,7 @@ fn listed_worktrees(root: &Path) -> (usize, bool) {
     (list.lines().filter(|l| l.starts_with("worktree ")).count(), list.lines().any(|l| l.starts_with("locked")))
 }
 
-/// docs/90 5.6 (F-086): an ended task's worktree with no commit beyond its
+/// docs/90 5.6: an ended task's worktree with no commit beyond its
 /// base goes at once, unlocked (clean: branch and row too; with uncommitted
 /// work: saved to a ref, branch kept); one with commits is kept, locked,
 /// until its lead is archived, which removes it and keeps its branch.
@@ -752,7 +752,7 @@ fn an_ended_tasks_worktree_goes_unless_it_holds_commits() {
     assert_eq!(listed_worktrees(&root), (1, false), "only main afterwards");
 }
 
-/// docs/90 5.8 (F-113): when the local default branch is ahead of the
+/// docs/90 5.8: when the local default branch is ahead of the
 /// fetched remote one, a new worktree is cut from the local branch, and it
 /// says so; when the remote is ahead, from the remote.
 #[test]
@@ -775,7 +775,7 @@ fn a_local_default_branch_ahead_of_origin_is_the_base() {
     assert_eq!(base, Base { commit: moved, label: "origin/main".into() });
 }
 
-/// docs/90 5.8 (F-059, F-093): a worktree removed after its branch merged
+/// docs/90 5.8: a worktree removed after its branch merged
 /// (or was deleted) reads Landed, and its row goes; one removed with its
 /// branch unmerged, or any other folder gone, reads Missing; a folder that
 /// is there reads Present.
@@ -817,7 +817,7 @@ fn a_removed_folder_reads_landed_or_missing() {
     assert_eq!(folder_state(&state, &plain), FolderState::Missing);
 }
 
-/// docs/90 5.10 (F-124), 5.11 (F-128): a task's worktree gets the lead's
+/// docs/90 5.10, 5.11: a task's worktree gets the lead's
 /// git-ignored dependency folders (at any depth), never its build output,
 /// as clones of its own: real folders, not links, so a write in one (vite's
 /// `node_modules/.vite-temp`) stays in the worktree and the lead's folder

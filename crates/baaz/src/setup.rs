@@ -4,8 +4,7 @@
 //!
 //! The sheet holds a real terminal: Baaz's own `aui-terminal` session (a
 //! login shell in the home directory), with the vendor command **typed, not
-//! run** — the person reads it and presses Enter (docs/23 §5, owner
-//! 2026-10-23). The status line at the top follows the status service, not
+//! run** — the person reads it and presses Enter (docs/23 §5). The status line at the top follows the status service, not
 //! the terminal's text: opening the sheet starts [`watch_setup`], which
 //! re-probes the provider every 3 s, and the window redraws when a probe
 //! changes what it shows. Close, ✕ and Escape hide the sheet and nothing
@@ -310,8 +309,7 @@ impl SetupHost {
     }
 
     /// After a status change: an Install sheet whose CLI has landed but is
-    /// signed out moves on to signing in, in the same sheet (owner
-    /// 2026-10-25: one trip, not two). Claude Code's terminal gets `claude
+    /// signed out moves on to signing in, in the same sheet (one trip, not two). Claude Code's terminal gets `claude
     /// auth login` typed once the installer has finished; Codex, which signs
     /// in through its app-server, shows its next step instead (see
     /// the sheet's render).
@@ -351,7 +349,7 @@ impl SetupHost {
             for (key, value) in crate::terminal::host::pty_extra_env() {
                 config = config.with_env(key, value);
             }
-            // A clean shell (owner 2026-10-25): none of the person's rc files,
+            // A clean shell: none of the person's rc files,
             // so no prompt theme or rc errors (a missing `starship` printed
             // on every open) — just the board's `~ %` prompt. Its PATH is the
             // login-shell PATH Baaz computed: launched from the Dock, Baaz's

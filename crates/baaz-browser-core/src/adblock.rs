@@ -1,4 +1,4 @@
-//! R4 ad and tracker blocking (docs/27 §8, owner 11 Nov: bundle EasyList +
+//! R4 ad and tracker blocking (owner 11 Nov: bundle EasyList +
 //! EasyPrivacy and refresh them weekly).
 //!
 //! The lists ship inside the app (gzip, `resources/adblock/`); a fresher copy

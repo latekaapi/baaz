@@ -107,8 +107,7 @@ impl QuoteFlow {
     pub(super) fn note_quote_release(&mut self, at: gpui::Point<Pixels>, list: &gpui::ListState) -> bool {
         let press = self.quote_press.take().unwrap_or(at);
         // A click — press and release in one place — is "a click elsewhere"
-        // (docs/43 §0): the held selection and its bar go (live 2026-10-19:
-        // the bar moved to the click instead).
+        // (docs/43 §0): the held selection and its bar go (the bar moved to the click instead).
         let moved = (f32::from(at.x) - f32::from(press.x)).abs() + (f32::from(at.y) - f32::from(press.y)).abs();
         if moved < 3.0 && self.quote_dismiss {
             // Dismissed in the bubble phase (`dismiss_quote_on_click`),
@@ -256,15 +255,14 @@ impl SessionView {
         let last_bottom = f32::from(anchor.end.y - bounds.origin.y + dy) + 13.0;
         let top = aui::transcript::quote_bar_top(first_top, last_bottom);
         // Hidden while its anchor is above the list's top (the list starts
-        // under the centre header, docs/83 §3) or under the composer.
+        // under the centre header) or under the composer.
         if first_top < 0.0 || top > f32::from(bounds.size.height) - 150.0 {
             return None;
         }
         let measure_left = (f32::from(bounds.size.width) - TRANSCRIPT_MEASURE).max(0.0) / 2.0;
         let left = f32::from(anchor.start.x - bounds.origin.x).clamp(measure_left, measure_left + TRANSCRIPT_MEASURE - 96.0);
         // `bounds` is the list's; the bar hangs in the list's padded
-        // container, whose absolute origin is before that padding (live
-        // 2026-10-19: the bar sat 24 px left of the selection).
+        // container, whose absolute origin is before that padding (the bar sat 24 px left of the selection).
         Some(div().absolute().top(px(top)).left(px(left + TRANSCRIPT_PAD_X)).child(bar).into_any_element())
     }
 }
@@ -273,8 +271,7 @@ impl SessionView {
 /// the source turn in `quote_of`, and a code quote's language — then, for
 /// lines from the right pane, their location after a newline — in `meta`
 /// (`code` / `code:<lang>[\n<location>]`, read by
-/// `aui::transcript::quote_code` / `quote_location`; docs/43 §0, docs/82
-/// 7.1).
+/// `aui::transcript::quote_code` / `quote_location`; docs/43 §0).
 pub(crate) fn quote_attachment(quote: super::QuoteDraft) -> aui_protocol::Attachment {
     use aui_protocol::{Attachment, AttachmentKind, UploadState};
     let location = quote.location.as_ref().map(|at| at.label());

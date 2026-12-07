@@ -1,4 +1,4 @@
-//! One billing rule for every provider (docs/85 11.6, W3).
+//! One billing rule for every provider.
 //!
 //! Each provider reports how its login pays ([`BillingMode`]): Claude Code
 //! and Codex through the sign-in their status probe read

@@ -7,7 +7,7 @@
 //! below keep SQLite out of every other file:
 //!
 //! - inside `src/browser/` (and `crates/baaz-browser-core`, where its
-//!   window-free files moved in docs/82 4.11), only the worker side names
+//!   window-free files moved in), only the worker side names
 //!   SQLite: `data.rs`,
 //!   `history.rs` (`BrowserDb`), `bookmarks.rs` (its tables) and
 //!   `chrome_import.rs` (a read-only copy of Chrome's own History, and the
@@ -43,7 +43,7 @@ fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
 
 /// Every code line (comments dropped) of every file under `src/`, as
 /// `(path relative to src, line number, text)`. The browser's window-free
-/// half (`crates/baaz-browser-core`, docs/82 4.11) reads as the
+/// half (`crates/baaz-browser-core`) reads as the
 /// `browser/` files it was, and the core crate's files as `baaz-core/…`,
 /// so the rules below bind the moved code as before.
 fn code_lines() -> Vec<(String, usize, String)> {

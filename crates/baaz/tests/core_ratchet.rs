@@ -1,4 +1,4 @@
-//! The core crates stay windowless (docs/81 D Q4, docs/82 4.11): the
+//! The core crates stay windowless: the
 //! ratchet.
 //!
 //! `crates/baaz-core` (the stores, the session list's model, providers,

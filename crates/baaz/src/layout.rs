@@ -364,7 +364,7 @@ mod tests {
         // made under it lands on the new one-line default too.
         let retired: Layout = serde_json::from_str("{\"compactRows\":false}").unwrap();
         assert!(!retired.summary_line);
-        // The retired `groupChevron` key (docs/83 §9, 16 Nov) reads as
+        // The retired `groupChevron` key (16 Nov) reads as
         // nothing: the group label draws its chevron on hover or when
         // closed, with no switch.
         let retired: Layout = serde_json::from_str("{\"groupChevron\":true}").unwrap();

@@ -1,5 +1,5 @@
 //! The registry: what each adapter declares about itself, and the factory
-//! that opens its sessions (docs/81 B §c.1 items 1–2, docs/82 5.4).
+//! that opens its sessions (items 1–2).
 //!
 //! Before this module the app knew its providers by name: a label, an
 //! install command, a binary, a version floor and fourteen behaviour
@@ -71,7 +71,7 @@ pub struct ProviderDescriptor {
     pub own_mcp_note: Option<&'static str>,
     /// The MCP servers and plugins the person configured for this
     /// provider, read from its own config files — never by running its CLI
-    /// — for Settings › MCP (docs/82 8.8), read-only. `scripted` reads the
+    /// — for Settings › MCP, read-only. `scripted` reads the
     /// adapter's recorded fixture instead of the person's files (a capture,
     /// whose state is isolated). `None` when the provider keeps no such
     /// file Baaz can read.
@@ -84,7 +84,7 @@ pub struct ProviderDescriptor {
     /// How the composer presents model and effort choices.
     pub model_menu: ModelMenu,
     /// Its plan mode, if it has one: what the one Plan toggle turns on
-    /// (docs/82 5.5). [`PlanMode::None`] leaves the toggle absent.
+    ///. [`PlanMode::None`] leaves the toggle absent.
     pub plan: PlanMode,
     /// The model-vendor routes its open can carry besides its key
     /// (`--provider echo`): a flag naming one of these opens this provider.
@@ -95,11 +95,11 @@ pub struct ProviderDescriptor {
     /// version is not known): the adapter's own evidence, never a copy.
     pub capabilities: fn(Option<&str>) -> CapabilitySet,
     /// Where its command comes from when the person configures it rather
-    /// than Baaz finding a known CLI (docs/82 5.7: an ACP agent is whatever
+    /// than Baaz finding a known CLI (an ACP agent is whatever
     /// the person installed): the environment variable holding the command
     /// line — the program, then its arguments, split on whitespace. A
     /// provider that declares one is offered only while the variable names
-    /// a command ([`Self::offered`]; rule 13: an agent nobody configured has
+    /// a command ([`Self::offered`]; an agent nobody configured has
     /// nothing to run). `None` for a provider Baaz finds by
     /// [`Self::binaries`].
     pub command_env: Option<&'static str>,
@@ -171,7 +171,7 @@ pub fn command_words(line: &str) -> Option<Vec<String>> {
 /// One adapter crate's entry in the app's registry table: its declaration
 /// and how to make its factory. Each adapter exports one; the app lists
 /// them, one line per provider, and names an adapter nowhere else
-/// (docs/82 5.4, 5.7).
+///.
 pub struct Registration {
     /// The provider's declaration.
     pub descriptor: &'static ProviderDescriptor,
@@ -181,7 +181,7 @@ pub struct Registration {
 
 /// A recording of one session, folded the way its live lane folds the
 /// wire but with no child and no credential: what `--replay` opens
-/// (docs/82 5.7). Each provider reads its own recordings
+///. Each provider reads its own recordings
 /// ([`ProviderFactory::replay`]).
 #[derive(Clone, Debug, Default)]
 pub struct Replay {
@@ -347,10 +347,10 @@ pub struct ModeDescriptor {
 }
 
 /// How a provider plans before it acts: the one Plan toggle turns on each
-/// provider's own (docs/82 5.5).
+/// provider's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanMode {
-    /// It has none the seam can reach: the toggle is absent (rule 13).
+    /// It has none the seam can reach: the toggle is absent.
     None,
     /// Its own plan permission mode, switched live with
     /// [`crate::Command::SetPlanMode`]; it reports entering and leaving it
@@ -401,8 +401,7 @@ pub const fn protocol_modes(deny_unmatched: &'static str, read_only_sandbox: Opt
     ]
 }
 
-/// What a provider offers beyond the seam's common ground: the questions
-/// the app used to ask as "is this provider X?", named.
+/// Provider features beyond the shared command and event vocabulary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ProviderTrait {
     /// It keeps its own session list, which the app reads and merges; the
@@ -410,7 +409,7 @@ pub enum ProviderTrait {
     NativeSessionList,
     /// The login's plan decides what a turn costs, and the provider's own
     /// tier probe (not its sign-in) reports its billing mode to the one
-    /// billing rule (docs/85 11.6).
+    /// billing rule.
     BillingTier,
     /// It reports the context window as it moves; the others' meters read
     /// the settled turns' totals.
@@ -451,46 +450,45 @@ pub enum ProviderTrait {
     DeviceCodeSignIn,
     /// A stored session resumes in the folder the app names
     /// (`ResumeSession.workspace`) rather than one its own store keeps, so
-    /// the app can move a session to another folder (docs/82 6.2, "Move
+    /// the app can move a session to another folder ("Move
     /// back to the project folder"). Muse's session keeps its own folder;
-    /// Claude Code and Codex go where the app names too (docs/90 F-321,
-    /// F-325), but come back to the project by landing, not by this row.
+    /// Claude Code and Codex go where the app names too, but come back to the project by landing, not by this row.
     ResumesInNamedFolder,
     /// It holds a goal natively and takes it as a command
     /// ([`crate::Command::SetGoal`]): it keeps working toward it and
-    /// reports its own progress (docs/85 15.1).
+    /// reports its own progress.
     GoalCommand,
     /// With [`Self::GoalCommand`]: setting its goal wakes a goal turn of its
     /// own, a message sent while that turn runs waits in its queue rather
     /// than joining it, and pausing the goal ends the running goal turn by
-    /// itself (Muse, probed in docs/90-evidence/3.8). So a goal set by the
+    /// itself (Muse). A goal set by the
     /// person's message is set once that message's turn has finished, and
-    /// a Pause sends the pause alone (docs/90 3.9, F-118).
+    /// a Pause sends the pause alone.
     GoalQueuesMessages,
     /// It takes a goal as its own `/goal <condition>` message and keeps
     /// working until it judges it met; nothing on its stream says so, so
-    /// the app checks after each turn (docs/85 15.1).
+    /// the app checks after each turn.
     GoalSlashCommand,
     /// Its fork cuts at a named turn ([`crate::Command::ForkSession`]'s
     /// `through_turn`), so "Branch from here" holds exactly the
-    /// conversation through that turn (docs/85 16.3). A fork without it
+    /// conversation through that turn. A fork without it
     /// copies the whole session, and Branch is not offered.
     ForkAtTurn,
     /// A fork can only cut at a turn after the session's last compaction:
     /// the CLI resumes nothing before it (Claude Code, probed live 2 Dec
-    /// 2026, docs/90-evidence/10.5). The picker marks earlier turns as
+    /// 2026). The picker marks earlier turns as
     /// out of reach, and the adapter refuses them (docs/90 10.5).
     ForkAfterLastCompaction,
     /// Its fork can run in another folder ([`crate::Command::ForkSession`]'s
     /// `workspace`): "Branch from here" opens the branch in its own worktree
     /// cut at the turn's checkpoint (docs/87 18.9; probed live on Claude
-    /// Code 2.1.276 and Codex 0.153.2, docs/85-evidence/18.9; on Muse by
+    /// Code 2.1.276 and Codex 0.153.2; on Muse by
     /// its published schema, `turn/start.workspaceRoots`, docs/90 10.8).
     ForkIntoFolder,
     /// Its thread takes its model at its start: a turn on another model
     /// is a mid-thread switch, which the backend pays for in every later
     /// request (Codex pastes the new model's instructions into the
-    /// history, about 4.4k tokens; docs/85-evidence/s17). So a fresh
+    /// history, about 4.4k tokens). So a fresh
     /// session opens on the model it will use, and a pick before its first
     /// turn restarts the still-empty session on the pick rather than
     /// switching it.
@@ -498,7 +496,7 @@ pub enum ProviderTrait {
     /// Its sessions take the MCP servers the person added in Baaz
     /// ([`SessionSpawn::added_mcp`], docs/90 4.6), each launch, the CLI's
     /// own way. A provider without it gets none, and Settings › MCP says
-    /// so (rule 13).
+    /// so.
     AddedMcp,
 }
 
@@ -562,10 +560,8 @@ impl std::fmt::Debug for ConfiguredAgent {
     }
 }
 
-/// What an open needs beyond the provider: everything construction used to
-/// set through per-adapter setters. The session itself (workspace, mode,
-/// model) opens afterwards with `Command::OpenSession` or
-/// `Command::ResumeSession`, which carry those.
+/// Inputs for starting a provider. The later `Command::OpenSession` or
+/// `Command::ResumeSession` supplies workspace, mode and model.
 #[derive(Clone, Debug)]
 pub struct SessionSpawn {
     /// Who this client is, for the lane's handshake.
@@ -587,8 +583,7 @@ pub struct SessionSpawn {
     /// values, for a provider that declares [`ProviderTrait::AddedMcp`];
     /// empty otherwise.
     pub added_mcp: crate::added_mcp::AddedMcp,
-    /// The account bills by API key, as the last sign-in probe read it
-    /// (docs/85 10.6): such an account's prompt cache defaults to five
+    /// The account bills by API key, as the last sign-in probe read it: such an account's prompt cache defaults to five
     /// minutes, so an adapter may ask for longer. `false` when unknown.
     pub bills_by_key: bool,
 }
