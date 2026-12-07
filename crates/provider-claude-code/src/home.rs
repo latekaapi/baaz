@@ -35,6 +35,7 @@
 //! instead, so a scratch run never touches the owner's files (rule 25).
 
 use std::path::{Path, PathBuf};
+use crate::ClaudeCodeAdapter;
 
 /// The Baaz-owned Claude home's name under the state dir.
 pub const HOME_DIR_NAME: &str = "claude-home";
@@ -399,6 +400,122 @@ pub(crate) fn imported(session_id: &str) -> bool {
 pub(crate) fn import_override(session_id: &str) -> Option<PathBuf> {
     let home = IMPORT_HOMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(session_id)?.clone();
     (std::env::var_os("HOME").as_deref() != Some(home.as_os_str())).then_some(home)
+}
+
+impl ClaudeCodeAdapter {
+    /// Override `$HOME` for stored-history lookup (tests).
+    pub fn with_home(mut self, home: PathBuf) -> Self {
+        self.home_override = Some(home);
+        self
+    }
+
+    /// Pin the Claude config dir for history lookup and child env
+    /// (tests, and the host after ensuring the Baaz home). Wins over
+    /// `$CLAUDE_CONFIG_DIR`, which wins over the defaults below.
+    pub fn with_config_dir(self, dir: PathBuf) -> Self {
+        self.set_config_dir(dir);
+        self
+    }
+
+    /// Pin the Claude config dir after construction: the host ensures
+    /// the Baaz-owned home and pins it here, so history and children
+    /// resolve through it even when this process's own env names
+    /// another config dir.
+    pub fn set_config_dir(&self, dir: PathBuf) {
+        *self.config_override.lock().expect("config mutex") = Some(dir);
+    }
+
+    /// Override the session workspace cwd for stored-history lookup
+    /// (tests). Production sets this from `OpenSession.workspace` in
+    /// [`Self::spawn_launch`]; it is what [`crate::history::stored_transcript_path`]
+    /// resolves and slugs.
+    pub fn with_workspace(self, workspace: PathBuf) -> Self {
+        *self.workspace.lock().expect("workspace mutex") = Some(workspace);
+        self
+    }
+
+    /// The Claude config dir this adapter reads history through and
+    /// spawns children with: the pinned dir first, then
+    /// `$CLAUDE_CONFIG_DIR` when set non-empty, then the test stand-in's
+    /// `.claude`, then the Baaz-owned home under this run's state dir
+    /// (which honours `BAAZ_STATE_DIR`). Infallible: every branch names
+    /// a dir, even when `HOME` is unset.
+    pub(super) fn resolved_config_dir(&self) -> PathBuf {
+        if let Some(dir) = self.config_override.lock().expect("config mutex").clone() {
+            return dir;
+        }
+        if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+            return PathBuf::from(dir);
+        }
+        match &self.home_override {
+            Some(home) => home.join(".claude"),
+            None => crate::home::default_home(),
+        }
+    }
+
+    /// The owner's real Claude root for a imported resume:
+    /// the test stand-in's `.claude`, else `~/.claude` under the real
+    /// `HOME`, else the Baaz-owned home (no owner home is knowable).
+    pub(super) fn owner_config_dir(&self) -> PathBuf {
+        match &self.home_override {
+            Some(owner) => crate::home::owner_config_dir(owner),
+            None => std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|owner| crate::home::owner_config_dir(&owner))
+                .unwrap_or_else(crate::home::default_home),
+        }
+    }
+
+    /// Best-effort home upkeep before a spawn: re-run the absent-only
+    /// owner links over the resolved Baaz home, so entries the owner
+    /// created after adapter setup (`skills/`, `agents/`, …) are linked
+    /// on the next spawn instead of waiting for a restart, re-make the
+    /// copied `settings.json` from the owner's current file and keep the
+    /// home's own `plugins/` ([`crate::home::ensure_entries`]); errors are ignored — the spawn
+    /// below reports an unusable home honestly.
+    /// Skipped for an imported resume: that child reads the owner's home
+    /// itself, and linking the owner onto itself would plant Baaz-home
+    /// symlinks inside it.
+    pub(super) fn prepare_home(&self, imported: bool) {
+        if imported {
+            return;
+        }
+        let home = self.resolved_config_dir();
+        let owner_root = self.owner_config_dir();
+        let _ = crate::home::ensure_entries(&home, &owner_root);
+        // docs/85 16.2: `skills/` is one link per skill, the owner's own and
+        // the shared `~/.agents/skills`, re-made on every spawn.
+        if let Some(owner_home) = owner_root.parent() {
+            let _ = crate::home::ensure_skills_dir(&home, &crate::home::skill_sources(owner_home));
+        }
+    }
+
+    /// Select the transcript directory for a local or explicitly imported session.
+    pub(super) fn config_dir_for(&self, session_id: &str) -> PathBuf {
+        if crate::home::imported(session_id) {
+            match crate::home::import_override(session_id) {
+                Some(owner) => crate::home::owner_config_dir(&owner),
+                None => self.owner_config_dir(),
+            }
+        } else {
+            self.resolved_config_dir()
+        }
+    }
+
+    /// Home override for the next child spawn.
+    #[cfg(test)]
+    pub(super) fn home_env_for(&self, session_id: &str) -> Option<Vec<(String, String)>> {
+        self.spawn_config_for(session_id).map(|config| crate::home::child_env(&config))
+    }
+
+    /// Use the import source for imported sessions, or the Baaz home for local ones.
+    pub(super) fn spawn_config_for(&self, session_id: &str) -> Option<PathBuf> {
+        if crate::home::imported(session_id) {
+            crate::home::import_override(session_id).map(|owner| crate::home::owner_config_dir(&owner))
+        } else {
+            Some(self.resolved_config_dir())
+        }
+    }
 }
 
 #[cfg(test)]

@@ -33,7 +33,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use aui_protocol::{Delta, PermissionMode};
+use aui_protocol::PermissionMode;
+#[cfg(test)]
+use aui_protocol::Delta;
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use provider::{
     ControlNoticeKind,
@@ -50,7 +52,10 @@ use fold::{ClaudeFold, UnknownControlRequest};
 use frame::ApprovalRequest;
 
 pub use controls::{
-    CONTROL_CONFIRM_TIMEOUT, MCP_LAYER_HOLD, MCP_WILDCARD_DENY,
+    CONTROL_CONFIRM_TIMEOUT, MCP_LAYER_HOLD, MCP_WILDCARD_DENY, PLAN_PERMISSION_MODE,
+    apply_effort_control_request, apply_mode_control_request, initialize_control_request,
+    interrupt_control_request, reset_effort_control_request, set_model_control_request,
+    set_permission_mode_control_request, set_plan_mode_control_request,
 };
 
 /// One claimed answer: the request is already out of its queue, so this
@@ -194,120 +199,6 @@ pub struct ClaudeCodeAdapter {
 /// interrupted and leaves the session to resume on the next send: Stop
 /// always stops, whether or not this CLI honours the request (docs/82 0.8).
 pub use provider::runtime::deadlines::TURN_SETTLE as INTERRUPT_GRACE;
-
-/// `interrupt`, the host→child control request that stops the running
-/// turn (the CLI's documented stream-json control protocol; the child
-/// answers `control_response` success and ends the turn with a `result`).
-/// Written from the protocol, not yet confirmed live on this machine.
-pub fn interrupt_control_request(request_id: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "interrupt"},
-    })
-    .to_string()
-}
-
-/// The host→child control lines the adapter addresses, each answering
-/// `{"subtype":"success"}` with its `request_id` (every shape probed live
-/// 2026-09-28 against the installed CLI).
-///
-/// `initialize` restates the model catalog (`response.response.models[]`,
-/// recorded in `fixtures/claude-code/permission.jsonl`); the fold keeps it
-/// for `ListModels`.
-pub fn initialize_control_request(request_id: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "initialize"},
-    })
-    .to_string()
-}
-
-/// `set_model` switches the live child's model from the next turn, with no
-/// relaunch: spawned on `haiku`, switched to `sonnet`, the next turn's
-/// assistant message reported `claude-sonnet-5`.
-pub fn set_model_control_request(request_id: &str, model: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "set_model", "model": model},
-    })
-    .to_string()
-}
-
-/// `apply_flag_settings{effortLevel}` raises the live child's effort from
-/// the next turn, with no relaunch: set to `high` on `sonnet`, the next
-/// turn's session jsonl carried `"effort":"high"`. The reset is
-/// [`reset_effort_control_request`].
-pub fn apply_effort_control_request(request_id: &str, level: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "apply_flag_settings", "settings": {"effortLevel": level}},
-    })
-    .to_string()
-}
-
-/// `apply_flag_settings{effortLevel: null}`: back to Default on the live
-/// child. Probed live 25 Nov 2026 (claude 2.1.276, docs/85-evidence/10.3):
-/// after it `get_settings` no longer names `effortLevel`, the pid is the
-/// same, and the next turn runs.
-pub fn reset_effort_control_request(request_id: &str) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "apply_flag_settings", "settings": {"effortLevel": null}},
-    })
-    .to_string()
-}
-
-/// `set_permission_mode` into the CLI's own `plan` mode, or — `on` false —
-/// back to `back` (docs/82 5.5). `plan` is one of the modes `claude --help`
-/// (2.1.276) lists for `--permission-mode`; the live switch into it is the
-/// same request the other modes take.
-pub fn set_plan_mode_control_request(request_id: &str, on: bool, back: PermissionMode) -> String {
-    let mode = if on { PLAN_PERMISSION_MODE } else { argv::claude_permission_mode(back) };
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "set_permission_mode", "mode": mode},
-    })
-    .to_string()
-}
-
-/// The CLI's spelling of its plan permission mode.
-pub const PLAN_PERMISSION_MODE: &str = "plan";
-
-/// `set_permission_mode` switches the live child's approval mode with no
-/// relaunch: answered `{"mode": …}` and followed by a `system/status`
-/// frame carrying `permissionMode` (probed live 2026-10-16, every mode but
-/// `bypassPermissions` from a child not launched in it).
-pub fn set_permission_mode_control_request(request_id: &str, mode: PermissionMode) -> String {
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "set_permission_mode", "mode": argv::claude_permission_mode(mode)},
-    })
-    .to_string()
-}
-
-/// `apply_flag_settings` carrying `wanted`'s live layer onto the child
-/// ([`argv::mode_settings`], docs/90 2.3): Read-only's deny layer with its
-/// allows, or another mode's Baaz-tool allows, replacing what the last
-/// apply set (probed 2026-10-16: the rules show in `list_permission_rules`
-/// from the answer on, and are gone after the next apply, while the
-/// owner's own rules stand throughout). `mcp_denies` ride a Read-only
-/// layer ([`argv::read_only_settings_with`]).
-pub fn apply_mode_control_request(request_id: &str, wanted: PermissionMode, mcp_denies: &[String]) -> String {
-    let settings = argv::mode_settings(wanted, mcp_denies);
-    serde_json::json!({
-        "type": "control_request",
-        "request_id": request_id,
-        "request": {"subtype": "apply_flag_settings", "settings": settings},
-    })
-    .to_string()
-}
 
 /// The running child's mode layer: where its Read-only deny layer came
 /// from, and which mode's Baaz-tool allows were applied live (docs/90 2.3).
@@ -625,93 +516,6 @@ impl ClaudeCodeAdapter {
             launch = self.with_own_mcp(launch);
         }
         Ok(launch)
-    }
-
-    /// Override `$HOME` for stored-history lookup (tests).
-    pub fn with_home(mut self, home: PathBuf) -> Self {
-        self.home_override = Some(home);
-        self
-    }
-
-    /// Pin the Claude config dir for history lookup and child env
-    /// (tests, and the host after ensuring the Baaz home). Wins over
-    /// `$CLAUDE_CONFIG_DIR`, which wins over the defaults below.
-    pub fn with_config_dir(self, dir: PathBuf) -> Self {
-        self.set_config_dir(dir);
-        self
-    }
-
-    /// Pin the Claude config dir after construction: the host ensures
-    /// the Baaz-owned home and pins it here, so history and children
-    /// resolve through it even when this process's own env names
-    /// another config dir.
-    pub fn set_config_dir(&self, dir: PathBuf) {
-        *self.config_override.lock().expect("config mutex") = Some(dir);
-    }
-
-    /// Override the session workspace cwd for stored-history lookup
-    /// (tests). Production sets this from `OpenSession.workspace` in
-    /// [`Self::spawn_launch`]; it is what [`history::stored_transcript_path`]
-    /// resolves and slugs.
-    pub fn with_workspace(self, workspace: PathBuf) -> Self {
-        *self.workspace.lock().expect("workspace mutex") = Some(workspace);
-        self
-    }
-
-    /// The Claude config dir this adapter reads history through and
-    /// spawns children with: the pinned dir first, then
-    /// `$CLAUDE_CONFIG_DIR` when set non-empty, then the test stand-in's
-    /// `.claude`, then the Baaz-owned home under this run's state dir
-    /// (which honours `BAAZ_STATE_DIR`). Infallible: every branch names
-    /// a dir, even when `HOME` is unset.
-    fn resolved_config_dir(&self) -> PathBuf {
-        if let Some(dir) = self.config_override.lock().expect("config mutex").clone() {
-            return dir;
-        }
-        if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
-            return PathBuf::from(dir);
-        }
-        match &self.home_override {
-            Some(home) => home.join(".claude"),
-            None => crate::home::default_home(),
-        }
-    }
-
-    /// The owner's real Claude root for a imported resume:
-    /// the test stand-in's `.claude`, else `~/.claude` under the real
-    /// `HOME`, else the Baaz-owned home (no owner home is knowable).
-    fn owner_config_dir(&self) -> PathBuf {
-        match &self.home_override {
-            Some(owner) => crate::home::owner_config_dir(owner),
-            None => std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .map(|owner| crate::home::owner_config_dir(&owner))
-                .unwrap_or_else(crate::home::default_home),
-        }
-    }
-
-    /// Best-effort home upkeep before a spawn: re-run the absent-only
-    /// owner links over the resolved Baaz home, so entries the owner
-    /// created after adapter setup (`skills/`, `agents/`, …) are linked
-    /// on the next spawn instead of waiting for a restart, re-make the
-    /// copied `settings.json` from the owner's current file and keep the
-    /// home's own `plugins/` ([`crate::home::ensure_entries`]); errors are ignored — the spawn
-    /// below reports an unusable home honestly.
-    /// Skipped for an imported resume: that child reads the owner's home
-    /// itself, and linking the owner onto itself would plant Baaz-home
-    /// symlinks inside it.
-    fn prepare_home(&self, imported: bool) {
-        if imported {
-            return;
-        }
-        let home = self.resolved_config_dir();
-        let owner_root = self.owner_config_dir();
-        let _ = crate::home::ensure_entries(&home, &owner_root);
-        // docs/85 16.2: `skills/` is one link per skill, the owner's own and
-        // the shared `~/.agents/skills`, re-made on every spawn.
-        if let Some(owner_home) = owner_root.parent() {
-            let _ = crate::home::ensure_skills_dir(&home, &crate::home::skill_sources(owner_home));
-        }
     }
 
     /// Mint a host→child control `request_id`. One sequence for every
@@ -1145,33 +949,6 @@ impl ClaudeCodeAdapter {
     #[cfg(test)]
     fn sent_control_lines(&self) -> Vec<String> {
         self.sent_control.lock().expect("sent control mutex").clone()
-    }
-
-    /// Select the transcript directory for a local or explicitly imported session.
-    fn config_dir_for(&self, session_id: &str) -> PathBuf {
-        if crate::home::imported(session_id) {
-            match crate::home::import_override(session_id) {
-                Some(owner) => crate::home::owner_config_dir(&owner),
-                None => self.owner_config_dir(),
-            }
-        } else {
-            self.resolved_config_dir()
-        }
-    }
-
-    /// Home override for the next child spawn.
-    #[cfg(test)]
-    fn home_env_for(&self, session_id: &str) -> Option<Vec<(String, String)>> {
-        self.spawn_config_for(session_id).map(|config| crate::home::child_env(&config))
-    }
-
-    /// Use the import source for imported sessions, or the Baaz home for local ones.
-    fn spawn_config_for(&self, session_id: &str) -> Option<PathBuf> {
-        if crate::home::imported(session_id) {
-            crate::home::import_override(session_id).map(|owner| crate::home::owner_config_dir(&owner))
-        } else {
-            Some(self.resolved_config_dir())
-        }
     }
 
     /// Spawn `launch` under its session's home ([`Self::spawn_config_for`]):
@@ -1929,139 +1706,6 @@ impl ClaudeCodeAdapter {
         Ok(Ack::TurnAccepted { turn_id, queued: false })
     }
 
-    fn find_stored(&self, session_id: &str) -> Option<PathBuf> {
-        // The session's own folder's slug directory first, then the exact
-        // `<id>.jsonl` under any other: a fork's file is written beside its
-        // source's and a landed session's stays where it began, while the
-        // app holds each in another folder (docs/90 F-326). The id is a
-        // UUID, and none or several matches still refuse, so this never
-        // serves a neighbor's.
-        let config = self.config_dir_for(session_id);
-        let workspace = self.workspace.lock().expect("workspace mutex").clone();
-        workspace
-            .and_then(|workspace| history::transcript_path_for_config(&workspace, session_id, &config))
-            .filter(|candidate| candidate.is_file())
-            .or_else(|| Self::scan_stored(&config, session_id))
-    }
-
-    /// Whether any `<id>.jsonl` exists for `session_id` under the session's
-    /// config dir: the session's own slug directory, or any other (two
-    /// matches still count — the CLI may resolve them; only none at all
-    /// means the history is gone).
-    fn transcript_exists_anywhere(&self, session_id: &str) -> bool {
-        self.stored_anywhere(session_id).is_some()
-    }
-
-    /// The session's own stored transcript ([`Self::find_stored`]), else
-    /// the first `<id>.jsonl` under any slug directory of its config dir.
-    fn stored_anywhere(&self, session_id: &str) -> Option<PathBuf> {
-        if let Some(found) = self.find_stored(session_id) {
-            return Some(found);
-        }
-        if session_id.is_empty() || session_id.contains('/') {
-            return None;
-        }
-        let projects = self.config_dir_for(session_id).join("projects");
-        let entries = std::fs::read_dir(&projects).ok()?;
-        let file_name = format!("{session_id}.jsonl");
-        entries.filter_map(|entry| entry.ok()).map(|entry| entry.path().join(&file_name)).find(|path| path.is_file())
-    }
-
-    /// The stored transcript for `session_id` by exact filename, over
-    /// every slug directory under `<config>/projects`. `Some` only on
-    /// exactly one match: none — or two files claiming one id — refuses.
-    fn scan_stored(config: &std::path::Path, session_id: &str) -> Option<PathBuf> {
-        if session_id.is_empty() || session_id.contains('/') {
-            return None;
-        }
-        let projects = config.join("projects");
-        let entries = std::fs::read_dir(&projects).ok()?;
-        let file_name = format!("{session_id}.jsonl");
-        let mut hits = Vec::new();
-        for entry in entries.filter_map(|entry| entry.ok()) {
-            let candidate = entry.path().join(&file_name);
-            if candidate.is_file() {
-                hits.push(candidate);
-            }
-        }
-        match hits.len() {
-            1 => hits.pop(),
-            _ => None,
-        }
-    }
-
-    /// Best-effort resume seeding: mark every user echo uuid the stored
-    /// transcript already carries, so the resumed child's stream cannot
-    /// re-bubble history the adapter already showed. Returns the marked
-    /// count. Zero when no file is found, the file is unreadable, or the
-    /// scan is ambiguous — the same honest-unavailable cases as
-    /// [`Self::find_stored`] — in which case no disk history exists to
-    /// collide with, and the fold still dedupes within the stream itself.
-    /// A fresh adapter resuming without a workspace locates the file by
-    /// exact `<id>.jsonl` match (see [`Self::scan_stored`]), never by
-    /// guessing a neighbor's.
-    fn seed_history_echoes(&self, session_id: &str) -> usize {
-        let Some(path) = self.find_stored(session_id) else { return 0 };
-        let Ok(text) = std::fs::read_to_string(&path) else { return 0 };
-        let mut fold = self.fold.lock().expect("fold mutex");
-        let mut marked = 0;
-        for line in text.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let Ok(frame) = frame::decode_line(line) else { continue };
-            if let frame::Frame::UserText { uuid, .. } = frame {
-                if !uuid.is_empty() {
-                    fold.mark_user_echo_seen(&uuid);
-                    marked += 1;
-                }
-            }
-        }
-        marked
-    }
-
-    /// The stored transcript folded to deltas plus the session's model:
-    /// what a reopen shows before any live delta. Still-open turns close
-    /// with their stored footers (the file carries no `result` frame), so
-    /// a reopened view settles instead of hanging on "working".
-    fn stored_history(
-        &self,
-        session_id: &str,
-    ) -> Result<(Vec<Delta>, Option<String>), ProviderError> {
-        let Some(path) = self.find_stored(session_id) else {
-            return Err(ProviderError::Unavailable {
-                reason: format!(
-                    "no stored transcript for session {session_id}: a resumed child does not \
-                     replay history, and no file names it — refusing to guess a different file"
-                ),
-            });
-        };
-        let text = std::fs::read_to_string(&path).map_err(|error| ProviderError::Unavailable {
-            reason: format!("stored transcript is unreadable: {error}"),
-        })?;
-        Ok(self.fold_stored_text(&text))
-    }
-
-    /// Fold stored transcript `text` the way a resume shows it: the
-    /// history's deltas and the model it last ran on.
-    fn fold_stored_text(&self, text: &str) -> (Vec<Delta>, Option<String>) {
-        let mut fold = ClaudeFold::new();
-        // The live fold holds this session's submit display map; the
-        // replay fold is fresh, so it inherits the map before the stored
-        // lines fold — a reopened handoff pack still bubbles its summary.
-        let seeded = self.fold.lock().expect("fold mutex").display_overrides();
-        fold.set_display_overrides(seeded);
-        let mut deltas = Vec::new();
-        for line in text.lines() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let Ok(frame) = frame::decode_line(line) else { continue };
-            deltas.extend(fold.apply(&frame));
-        }
-        deltas.extend(fold.finish_stored_turns());
-        (deltas, fold.stored_model().map(str::to_owned))
-    }
 }
 
 /// The notice that `model` left Auto for Ask: its catalog name when a row

@@ -26,9 +26,123 @@ use aui_protocol::PermissionMode;
 use crossbeam_channel::Sender;
 use provider::{ControlNoticeKind, ProviderEvent};
 
-use crate::argv::{argv_for_resume, SessionLaunch};
+use crate::argv::{self, argv_for_resume, SessionLaunch};
 use provider::runtime::StdinWriter;
 use crate::fold::{step_line, ClaudeFold};
+
+/// `interrupt`, the host→child control request that stops the running
+/// turn (the CLI's documented stream-json control protocol; the child
+/// answers `control_response` success and ends the turn with a `result`).
+/// Written from the protocol, not yet confirmed live on this machine.
+pub fn interrupt_control_request(request_id: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "interrupt"},
+    })
+    .to_string()
+}
+
+/// The host→child control lines the adapter addresses, each answering
+/// `{"subtype":"success"}` with its `request_id` (every shape probed live
+/// 2026-09-28 against the installed CLI).
+///
+/// `initialize` restates the model catalog (`response.response.models[]`,
+/// recorded in `fixtures/claude-code/permission.jsonl`); the fold keeps it
+/// for `ListModels`.
+pub fn initialize_control_request(request_id: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "initialize"},
+    })
+    .to_string()
+}
+
+/// `set_model` switches the live child's model from the next turn, with no
+/// relaunch: spawned on `haiku`, switched to `sonnet`, the next turn's
+/// assistant message reported `claude-sonnet-5`.
+pub fn set_model_control_request(request_id: &str, model: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "set_model", "model": model},
+    })
+    .to_string()
+}
+
+/// `apply_flag_settings{effortLevel}` raises the live child's effort from
+/// the next turn, with no relaunch: set to `high` on `sonnet`, the next
+/// turn's session jsonl carried `"effort":"high"`. The reset is
+/// [`reset_effort_control_request`].
+pub fn apply_effort_control_request(request_id: &str, level: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "apply_flag_settings", "settings": {"effortLevel": level}},
+    })
+    .to_string()
+}
+
+/// `apply_flag_settings{effortLevel: null}`: back to Default on the live
+/// child. Probed live 25 Nov 2026 (claude 2.1.276, docs/85-evidence/10.3):
+/// after it `get_settings` no longer names `effortLevel`, the pid is the
+/// same, and the next turn runs.
+pub fn reset_effort_control_request(request_id: &str) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "apply_flag_settings", "settings": {"effortLevel": null}},
+    })
+    .to_string()
+}
+
+/// `set_permission_mode` into the CLI's own `plan` mode, or — `on` false —
+/// back to `back` (docs/82 5.5). `plan` is one of the modes `claude --help`
+/// (2.1.276) lists for `--permission-mode`; the live switch into it is the
+/// same request the other modes take.
+pub fn set_plan_mode_control_request(request_id: &str, on: bool, back: PermissionMode) -> String {
+    let mode = if on { PLAN_PERMISSION_MODE } else { argv::claude_permission_mode(back) };
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "set_permission_mode", "mode": mode},
+    })
+    .to_string()
+}
+
+/// The CLI's spelling of its plan permission mode.
+pub const PLAN_PERMISSION_MODE: &str = "plan";
+
+/// `set_permission_mode` switches the live child's approval mode with no
+/// relaunch: answered `{"mode": …}` and followed by a `system/status`
+/// frame carrying `permissionMode` (probed live 2026-10-16, every mode but
+/// `bypassPermissions` from a child not launched in it).
+pub fn set_permission_mode_control_request(request_id: &str, mode: PermissionMode) -> String {
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "set_permission_mode", "mode": argv::claude_permission_mode(mode)},
+    })
+    .to_string()
+}
+
+/// `apply_flag_settings` carrying `wanted`'s live layer onto the child
+/// ([`argv::mode_settings`], docs/90 2.3): Read-only's deny layer with its
+/// allows, or another mode's Baaz-tool allows, replacing what the last
+/// apply set (probed 2026-10-16: the rules show in `list_permission_rules`
+/// from the answer on, and are gone after the next apply, while the
+/// owner's own rules stand throughout). `mcp_denies` ride a Read-only
+/// layer ([`argv::read_only_settings_with`]).
+pub fn apply_mode_control_request(request_id: &str, wanted: PermissionMode, mcp_denies: &[String]) -> String {
+    let settings = argv::mode_settings(wanted, mcp_denies);
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": {"subtype": "apply_flag_settings", "settings": settings},
+    })
+    .to_string()
+}
 
 /// Tests: the line [`ControlHub::ingest_line`] panics on.
 #[cfg(test)]

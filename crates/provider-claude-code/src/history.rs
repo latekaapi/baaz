@@ -18,6 +18,9 @@
 //! empty/unavailable answer, never a guess at a different file.
 
 use std::path::{Path, PathBuf};
+use aui_protocol::Delta;
+use provider::ProviderError;
+use crate::{frame, ClaudeCodeAdapter, ClaudeFold};
 
 /// The Claude config dir history resolves through: `$CLAUDE_CONFIG_DIR`
 /// when set non-empty (what every claude child spawns with — the
@@ -256,6 +259,142 @@ pub fn goal_verdict_in_file(path: &Path, condition: &str) -> Option<GoalVerdict>
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).ok()?;
     goal_verdict(&String::from_utf8_lossy(&bytes), condition)
+}
+
+impl ClaudeCodeAdapter {
+    pub(super) fn find_stored(&self, session_id: &str) -> Option<PathBuf> {
+        // The session's own folder's slug directory first, then the exact
+        // `<id>.jsonl` under any other: a fork's file is written beside its
+        // source's and a landed session's stays where it began, while the
+        // app holds each in another folder (docs/90 F-326). The id is a
+        // UUID, and none or several matches still refuse, so this never
+        // serves a neighbor's.
+        let config = self.config_dir_for(session_id);
+        let workspace = self.workspace.lock().expect("workspace mutex").clone();
+        workspace
+            .and_then(|workspace| transcript_path_for_config(&workspace, session_id, &config))
+            .filter(|candidate| candidate.is_file())
+            .or_else(|| Self::scan_stored(&config, session_id))
+    }
+
+    /// Whether any `<id>.jsonl` exists for `session_id` under the session's
+    /// config dir: the session's own slug directory, or any other (two
+    /// matches still count — the CLI may resolve them; only none at all
+    /// means the history is gone).
+    pub(super) fn transcript_exists_anywhere(&self, session_id: &str) -> bool {
+        self.stored_anywhere(session_id).is_some()
+    }
+
+    /// The session's own stored transcript ([`Self::find_stored`]), else
+    /// the first `<id>.jsonl` under any slug directory of its config dir.
+    pub(super) fn stored_anywhere(&self, session_id: &str) -> Option<PathBuf> {
+        if let Some(found) = self.find_stored(session_id) {
+            return Some(found);
+        }
+        if session_id.is_empty() || session_id.contains('/') {
+            return None;
+        }
+        let projects = self.config_dir_for(session_id).join("projects");
+        let entries = std::fs::read_dir(&projects).ok()?;
+        let file_name = format!("{session_id}.jsonl");
+        entries.filter_map(|entry| entry.ok()).map(|entry| entry.path().join(&file_name)).find(|path| path.is_file())
+    }
+
+    /// The stored transcript for `session_id` by exact filename, over
+    /// every slug directory under `<config>/projects`. `Some` only on
+    /// exactly one match: none — or two files claiming one id — refuses.
+    fn scan_stored(config: &std::path::Path, session_id: &str) -> Option<PathBuf> {
+        if session_id.is_empty() || session_id.contains('/') {
+            return None;
+        }
+        let projects = config.join("projects");
+        let entries = std::fs::read_dir(&projects).ok()?;
+        let file_name = format!("{session_id}.jsonl");
+        let mut hits = Vec::new();
+        for entry in entries.filter_map(|entry| entry.ok()) {
+            let candidate = entry.path().join(&file_name);
+            if candidate.is_file() {
+                hits.push(candidate);
+            }
+        }
+        match hits.len() {
+            1 => hits.pop(),
+            _ => None,
+        }
+    }
+
+    /// Best-effort resume seeding: mark every user echo uuid the stored
+    /// transcript already carries, so the resumed child's stream cannot
+    /// re-bubble history the adapter already showed. Returns the marked
+    /// count. Zero when no file is found, the file is unreadable, or the
+    /// scan is ambiguous — the same honest-unavailable cases as
+    /// [`Self::find_stored`] — in which case no disk history exists to
+    /// collide with, and the fold still dedupes within the stream itself.
+    /// A fresh adapter resuming without a workspace locates the file by
+    /// exact `<id>.jsonl` match (see [`Self::scan_stored`]), never by
+    /// guessing a neighbor's.
+    pub(super) fn seed_history_echoes(&self, session_id: &str) -> usize {
+        let Some(path) = self.find_stored(session_id) else { return 0 };
+        let Ok(text) = std::fs::read_to_string(&path) else { return 0 };
+        let mut fold = self.fold.lock().expect("fold mutex");
+        let mut marked = 0;
+        for line in text.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(frame) = frame::decode_line(line) else { continue };
+            if let frame::Frame::UserText { uuid, .. } = frame {
+                if !uuid.is_empty() {
+                    fold.mark_user_echo_seen(&uuid);
+                    marked += 1;
+                }
+            }
+        }
+        marked
+    }
+
+    /// The stored transcript folded to deltas plus the session's model:
+    /// what a reopen shows before any live delta. Still-open turns close
+    /// with their stored footers (the file carries no `result` frame), so
+    /// a reopened view settles instead of hanging on "working".
+    pub(super) fn stored_history(
+        &self,
+        session_id: &str,
+    ) -> Result<(Vec<Delta>, Option<String>), ProviderError> {
+        let Some(path) = self.find_stored(session_id) else {
+            return Err(ProviderError::Unavailable {
+                reason: format!(
+                    "no stored transcript for session {session_id}: a resumed child does not \
+                     replay history, and no file names it — refusing to guess a different file"
+                ),
+            });
+        };
+        let text = std::fs::read_to_string(&path).map_err(|error| ProviderError::Unavailable {
+            reason: format!("stored transcript is unreadable: {error}"),
+        })?;
+        Ok(self.fold_stored_text(&text))
+    }
+
+    /// Fold stored transcript `text` the way a resume shows it: the
+    /// history's deltas and the model it last ran on.
+    pub(super) fn fold_stored_text(&self, text: &str) -> (Vec<Delta>, Option<String>) {
+        let mut fold = ClaudeFold::new();
+        // The live fold holds this session's submit display map; the
+        // replay fold is fresh, so it inherits the map before the stored
+        // lines fold — a reopened handoff pack still bubbles its summary.
+        let seeded = self.fold.lock().expect("fold mutex").display_overrides();
+        fold.set_display_overrides(seeded);
+        let mut deltas = Vec::new();
+        for line in text.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(frame) = frame::decode_line(line) else { continue };
+            deltas.extend(fold.apply(&frame));
+        }
+        deltas.extend(fold.finish_stored_turns());
+        (deltas, fold.stored_model().map(str::to_owned))
+    }
 }
 
 #[cfg(test)]
