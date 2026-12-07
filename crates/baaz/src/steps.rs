@@ -42,6 +42,7 @@
 //! | `steer-mid-turn` | a running turn the person steers: work, the steer, more work and a permission card below it (docs/90 1.4); no turn sent, free |
 //! | `memory-rows` | a settled turn with the session/memory tools' three outcome rows |
 //! | `send-held:<text>` | a send the billing rule must hold; fails when it left |
+//! | `submit` | the composer's Enter: what it holds goes, with its pictures, files and quotes (`send` sends only words) — **costs a turn** on a live lane; fails when the composer is empty or the send was held back (the banner's reason is the failure) |
 //! | `send-anyway` | the billing hold's "Send anyway": sends what the hold kept back — **costs a turn** |
 //! | `billing-last:<provider>:<mode>` | the last send on that provider's account was in `mode` (`subscription`, `perToken`) |
 //! | `model` | open the model picker |
@@ -198,6 +199,11 @@
 //! | `stall:<ms>[,busy]` | block the UI thread for `ms` (at most 10 s; `,busy` spins on CPU instead of sleeping): the stall watchdog's live check — it should write a `stall:` line, a `logs/stall-*.txt` sample past 2 s and `stall ended:` to `<state dir>/logs/baaz.log`; a bad number fails the step, free |
 //! | `settings-set:<key>=<value>` | the scripted twin of the Settings → Browser rows (`search-engine=<google\|duckduckgo\|bing\|kagi>`) and of Settings → Appearance (`summary-line=<on\|off>`, `theme=<system\|light\|dark>`, `density=<comfortable\|compact>`, `text-size=<default\|large>`); unknown keys or values fail the step, free |
 //! | `agent-add` | open the Add agent sheet on Settings › Providers |
+//! | `field:<label>=<text>` | type `<text>` into the open sheet's field with that label (Add agent: Name, Command, Environment; Add server: Name, Command or URL, Environment or Headers), replacing what it held; `\n` is a new line. Fails with no sheet open, an unknown label, no `=`, or a field that does not then hold the text |
+//! | `agent-save` | the agent sheet's primary button (Add agent or Save agent); fails with no sheet open, a save already running, or a save the sheet refuses (its refusal is the failure) |
+//! | `agent-remove:<name or id>` | the agent card's Remove, pressed once: the first press arms it, a second removes; fails off Settings › Providers, for an agent that is not configured, while another agent action runs, or when the press neither armed nor removed |
+//! | `delete-confirm` | the Delete session confirm's Delete button; fails with no Delete confirm open or a record still listed after it |
+//! | `refuse-send:<on\|off>` | every scripted lane refuses the sends it is handed (no payload is `on`; `off` lifts it); fails on a run whose lanes are not scripted |
 //! | `mcp:<added\|add\|edit>` | on an open Settings › MCP (docs/90 4.6): `added` keeps two sample servers in the capture's own state (values in memory, never the Keychain); `add` opens the Add sheet filled as a person would; `edit` opens it on the first added server; fails when the page is not on MCP or nothing is added, free |
 //! | `sidebar-hover:<session_id>` | capture aid: stand the sidebar's pointer state on that session's row (its trailing slot shows the age and the `⋯`), as the row's own hover report would; an id with no row fails the step, free |
 //! | `row-menu:<session_id>` | open that session row's menu under its `⋯` (idempotent: open, never toggle); an id with no row fails the step, free |

@@ -363,6 +363,7 @@ impl crate::app::Harness {
     /// the text is a new line (one environment variable per line). Fails
     /// with no sheet open, a label the sheet does not draw, a payload with
     /// no `=`, or a field that does not then hold the text.
+    #[cfg(feature = "probe")]
     pub(crate) fn step_field(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let (label, text) = rest.split_once('=').ok_or_else(|| format!("`field:{rest}` needs <label>=<text>"))?;
         let text = text.replace("\\n", "\n");
@@ -386,6 +387,7 @@ impl crate::app::Harness {
     /// `agent-save`: the agent sheet's primary button (Add agent or Save
     /// agent). Fails with no sheet open, a save already running, or a
     /// sheet the save refuses (the refusal it shows is the failure).
+    #[cfg(feature = "probe")]
     pub(crate) fn step_agent_save(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let page = self.settings_page.clone();
         if page.read(cx).agents.sheet.is_none() {
@@ -413,6 +415,7 @@ impl crate::app::Harness {
     /// and a second press removes the agent. Fails off Settings › Providers,
     /// for an agent that is not configured, while another agent action
     /// runs, or when the press neither armed nor started a removal.
+    #[cfg(feature = "probe")]
     pub(crate) fn step_agent_remove(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
         let page = self.settings_page.clone();
         if !page.read(cx).state.open || page.read(cx).state.section != "providers" {
