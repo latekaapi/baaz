@@ -124,22 +124,13 @@ impl CatalogSkill {
     }
 }
 
-/// A SKILL.md's `name` and `description` from its frontmatter.
+/// A SKILL.md's `name` and `description` from its frontmatter, read by the
+/// same parser as the skills page (a folded `>` or literal `|` description
+/// is its indented lines); an empty value is none.
 pub fn frontmatter(text: &str) -> (Option<String>, Option<String>) {
-    let mut lines = text.lines();
-    if lines.next().map(str::trim) != Some("---") {
-        return (None, None);
-    }
-    let (mut name, mut description) = (None, None);
-    for line in lines {
-        if line.trim() == "---" {
-            break;
-        }
-        let value = |key: &str| line.strip_prefix(key).map(|v| v.trim().trim_matches('"').trim_matches('\'').to_owned()).filter(|v| !v.is_empty());
-        name = name.or_else(|| value("name:"));
-        description = description.or_else(|| value("description:"));
-    }
-    (name, description)
+    let (name, description) = crate::skills::frontmatter_meta(text);
+    let some = |v: Option<String>| v.filter(|v| !v.is_empty());
+    (some(name), some(description))
 }
 
 fn scan_dir(dir: &Path, source: Source, out: &mut Vec<CatalogSkill>) {
@@ -203,6 +194,19 @@ mod tests {
     fn skill(dir: &Path, folder: &str, text: &str) {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
         std::fs::write(dir.join(folder).join("SKILL.md"), text).unwrap();
+    }
+
+    #[test]
+    fn a_folded_description_is_read_whole_not_as_its_marker() {
+        // A SKILL.md whose description is a YAML block (`description: >`
+        // then indented lines) showed `>` in the / menu (regression run
+        // 2026-12-08, R-002).
+        let text = "---\nname: glasser\ndescription: >\n  Use this whenever a task\n  needs external data.\n---\nbody\n";
+        assert_eq!(frontmatter(text), (Some("glasser".into()), Some("Use this whenever a task needs external data.".into())));
+        let literal = "---\nname: x\ndescription: |\n  One line.\n---\n";
+        assert_eq!(frontmatter(literal).1.as_deref(), Some("One line."));
+        // An empty value is no value, as before.
+        assert_eq!(frontmatter("---\nname: x\ndescription:\n---\n").1, None);
     }
 
     #[test]
