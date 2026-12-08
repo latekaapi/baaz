@@ -869,3 +869,31 @@ fn claims_snapshot_matches_structurally_not_as_strings() {
     assert!(super::claims_keystroke("cmd-alt-b"), "⌥⌘B switches modes");
     assert!(!super::claims_keystroke("not-a-keystroke-["), "garbage claims nothing");
 }
+
+/// Regression run 8 Dec: text dragged out in the transcript and ⌘C put
+/// nothing on the clipboard. Pressing in the transcript leaves the
+/// keyboard with the window root (the transcript holds no focus of its
+/// own), so a binding that needs `BaazTranscript` on the focused path
+/// never matched. ⌘C copies the held span from the root, and still
+/// leaves the composer and the rename field their own copy.
+#[test]
+fn transcript_copy_fires_with_the_root_holding_the_keyboard() {
+    let bindings = build_bindings();
+    let copy = bindings
+        .iter()
+        .find(|binding| action_name(binding) == "CopySelection")
+        .expect("CopySelection builds a binding");
+    assert_eq!(key_id(copy), "cmd-c");
+    let predicate = copy.predicate().expect("CopySelection has a context");
+    let stack = |contexts: &[&str]| {
+        contexts
+            .iter()
+            .map(|c| gpui::KeyContext::parse(c).expect("context parses"))
+            .collect::<Vec<_>>()
+    };
+    assert!(predicate.eval(&stack(&[aui::keys::ROOT_CONTEXT])), "the root holds the keyboard after a press in the transcript");
+    assert!(predicate.eval(&stack(&[crate::app::BROWSE_ROOT_CONTEXT])), "Browse's chat column copies too");
+    assert!(!predicate.eval(&stack(&[aui::keys::ROOT_CONTEXT, "BaazComposer"])), "the composer keeps its own copy");
+    assert!(!predicate.eval(&stack(&[aui::keys::ROOT_CONTEXT, "BaazComposer field"])), "a card field keeps its own copy");
+    assert!(!predicate.eval(&stack(&[aui::keys::ROOT_CONTEXT, "BaazRename"])), "the rename field keeps its own copy");
+}

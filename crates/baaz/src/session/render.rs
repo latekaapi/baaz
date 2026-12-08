@@ -794,7 +794,6 @@ impl SessionView {
             .px(px(TRANSCRIPT_PAD_X))
             // No bottom padding: the list runs to the column's edge, under
             // the floating composer; its tail row carries the inset.
-            .key_context(TRANSCRIPT_CONTEXT)
             // The quote flow (docs/43 §0): the press and the release in the
             // transcript place the selection bar.
             .capture_any_mouse_down(cx.listener(|this: &mut Self, e: &gpui::MouseDownEvent, _, _| {
@@ -1211,16 +1210,16 @@ impl SessionView {
         }
     }
 
-    /// ⌘C in the transcript context (C8b): copy the held span, if any,
-    /// sliced out of its own turn's markdown source — document order, a
-    /// blank line between blocks, list markers kept, code byte-exact. With
-    /// no span held this does nothing, exactly as before: the binding's own
-    /// predicate already excludes the composer and card fields, so this
-    /// never steals copy from an editor.
-    pub fn copy_selected(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = self.quote.selected_text() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
+    /// ⌘C at the root (C8b): copy the held span, if any, sliced out of its
+    /// own turn's markdown source — document order, a blank line between
+    /// blocks, list markers kept, code byte-exact. Returns whether a span
+    /// was held, so the caller passes ⌘C on when there is none: the
+    /// binding's own predicate already excludes the composer and card
+    /// fields, so this never steals copy from an editor.
+    pub fn copy_selected(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(text) = self.quote.selected_text() else { return false };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        true
     }
 
     /// Clear the transcript spans (C8b). Returns whether one was held, so

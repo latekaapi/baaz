@@ -3846,3 +3846,38 @@ fn list_reply_after_a_live_turn_keeps_the_row_working(cx: &mut gpui::TestAppCont
     restore_state(state);
 }
 
+
+/// Regression run 8 Dec: text dragged out in the transcript and ⌘C put
+/// nothing on the clipboard. A press in the transcript leaves the
+/// keyboard with the window root, and from there neither the binding
+/// (it needed `BaazTranscript` on the focused path) nor the handler (it
+/// sat on the composer column) was reachable. With the root holding the
+/// keyboard and a session on screen, ⌘C is bound and handled.
+#[gpui::test]
+fn transcript_copy_is_reachable_with_the_root_holding_the_keyboard(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("transcript-copy");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    cx.update(crate::app::bind_keys);
+    let args = crate::Args::test(&state.2);
+    let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
+    vc.run_until_parked();
+    open_test_session(vc, &baaz, &state.2);
+    vc.update(|window, cx| {
+        let root = baaz.read(cx).window_sync.focus_root.clone();
+        window.focus(&root, cx);
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    vc.update(|window, cx| {
+        assert!(baaz.read(cx).window_sync.focus_root.is_focused(window), "the root holds the keyboard");
+        assert!(
+            !window.bindings_for_action(&crate::app::CopySelection).is_empty(),
+            "⌘C binds with the root holding the keyboard"
+        );
+        assert!(
+            window.is_action_available(&crate::app::CopySelection, cx),
+            "a handler for the copy sits on the focused path"
+        );
+    });
+    restore_state(state);
+}

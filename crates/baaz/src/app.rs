@@ -2139,9 +2139,6 @@ impl Harness {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|this, _: &CopySelection, window, cx| {
-                this.with_session(cx, |view, cx| view.copy_selected(window, cx));
-            }))
             .on_action(cx.listener(|this, _: &JumpNextWaiting, window, cx| {
                 this.jump_to_next_waiting(window, cx);
             }))
@@ -2995,6 +2992,16 @@ impl Render for Harness {
                 .on_file_drop_exit(cx.listener(|this, _: &gpui::FileDropEvent, _, cx| this.end_file_drag(cx)))
                 .on_drop(cx.listener(|this, _: &ExternalPaths, _, cx| this.end_file_drag(cx)))
                 .on_action(cx.listener(|this, _: &OpenModelMenu, _, cx| this.open_picker(MenuKind::Model, cx)))
+                // ⌘C over a transcript selection: the press leaves the keyboard
+                // with this root, so the handler sits here, on the focused
+                // path (on the composer column it was never reached).
+                .on_action(cx.listener(|this, _: &CopySelection, window, cx| {
+                    let copied = this.pending_switch_dest(cx).is_none()
+                        && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.copy_selected(window, cx)));
+                    if !copied {
+                        cx.propagate();
+                    }
+                }))
                 .on_action(cx.listener(|this, _: &OpenEffortMenu, _, cx| this.open_picker(MenuKind::Effort, cx)))
                 .on_action(cx.listener(|this, _: &ToggleAgentLine, window, cx| this.toggle_agent_card(window, cx)))
                 .on_action(cx.listener(|this, _: &ToggleAgentCard, window, cx| this.toggle_agent_card(window, cx)))

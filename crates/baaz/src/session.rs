@@ -166,13 +166,12 @@ const TURN_GAP: f32 = 28.0;
 /// 20 (Claude's shape: the box, its quiet row under it,
 /// then air).
 const COMPOSER_BOTTOM: f32 = 20.0;
-/// The key context the transcript list wears, so ⌘C reaches the selection
-/// copy without ever matching inside the composer or a card field.
-pub const TRANSCRIPT_CONTEXT: &str = "BaazTranscript";
-/// The ⌘C predicate for that copy: the transcript holds focus context, but
-/// never the composer, a card field or the rename field.
+/// The ⌘C predicate for the transcript's selection copy. A press in the
+/// transcript leaves the keyboard with the window root (the list holds no
+/// focus of its own), so the copy binds at the root — never in the
+/// composer, a card field or the rename field, which copy for themselves.
 pub const TRANSCRIPT_COPY_KEYS: &str =
-    "BaazTranscript && !BaazComposer && !field && !BaazRename";
+    "AuiRoot && !BaazComposer && !field && !BaazRename";
 /// The height hint an unmeasured transcript **row** carries: a typical block
 /// (a tool card, a short paragraph). The list is one item per block, not per
 /// turn, so the hint is a block's, and the error on any one row is small
