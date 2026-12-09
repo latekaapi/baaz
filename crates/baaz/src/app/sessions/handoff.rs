@@ -44,10 +44,15 @@ impl Harness {
                 (view.rt(cx).provider_kind(), view.rt(cx).model_id(), view.rt(cx).handoff_blockers(), pack.tokens, carried)
             })
         };
-        let Some((from, from_model, blockers, pack_tokens, carried)) = preview else {
+        let Some((from, from_model, blockers, pack_tokens, mut carried)) = preview else {
             crate::baaz_log!("handoff refused {source}: nothing to hand off yet");
             return;
         };
+        // A-067: the session's pages go across with it (on landing).
+        let pages = self.session_pages_of(&source, cx);
+        if pages > 0 {
+            carried.push(aui_protocol::HandoffItem { label: "Pages".to_owned(), detail: Some(format!("{pages} open")) });
+        }
         if let Some(refusal) = blockers {
             let epoch = self.handoff_state.next_epoch();
             let run = crate::handoff::HandoffRun::refused(
@@ -300,6 +305,15 @@ impl Harness {
         self.restore_right_for_session(dest, cx);
     }
 
+    /// How many pages (non-blank tabs) `session` owns.
+    fn session_pages_of(&self, session: &str, cx: &gpui::App) -> usize {
+        let browser = self.browser.read(cx);
+        if !browser.tabs_loaded {
+            return 0;
+        }
+        browser.tabs.tabs_of(&crate::browser::Owner::Session(session.to_owned())).iter().filter(|tab| !crate::browser::tabs::is_blank_url(&tab.url)).count()
+    }
+
     /// The fresh session landed: when it is a handoff's destination under
     /// the current epoch, mark Prepared, show the source prefix above the
     /// divider before the first render, link the chain, and submit the
@@ -354,6 +368,13 @@ impl Harness {
             if existing.is_none() {
                 self.carry_right_state_for_handoff(&dest, state, cx);
             }
+        }
+        // A-067: the source's pages are the destination's now, unless it
+        // already has its own: its tabs, active page and agent tab follow.
+        self.ensure_tabs_loaded(cx);
+        if self.session_pages_of(&pending.source_session, cx) > 0 && self.session_pages_of(&dest, cx) == 0 {
+            let source = pending.source_session.clone();
+            self.browser.update(cx, |browser, cx| browser.rekey_session(&source, &dest, cx));
         }
         let Some(pack) = pack else {
             self.fail_handoff(dest, "the context pack was never built".to_owned(), cx);

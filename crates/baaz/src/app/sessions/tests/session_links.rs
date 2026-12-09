@@ -63,3 +63,29 @@ fn continue_in_opens_the_destination_in_the_sources_mode(cx: &mut gpui::TestAppC
     assert_eq!(mode, aui_protocol::PermissionMode::AllowAll, "the hand-off keeps the source's mode");
     cleanup(&root, state);
 }
+
+/// A-067: "Continue in…" dropped the session's pages — the destination's
+/// Page read "No page yet". The source's pages go across with it.
+#[gpui::test]
+fn continue_in_carries_the_sessions_pages(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("handoff-pages");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, source) = session_with(cx, &root, factory);
+    turn(&baaz, vc, &source, "h-1", || {});
+    let tab = vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.ensure_tabs_loaded(cx);
+        let space = h.browser.read(cx).browse_space();
+        let tab = h.browser.update(cx, |b, _| b.tabs.open(space, crate::browser::Owner::Session(source.clone()), "https://example.com/rates", None));
+        h.browser.update(cx, |b, cx| b.tabs_changed(cx));
+        tab
+    }));
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.start_handoff(source.clone(), ProviderId::ClaudeCode, window, cx)));
+    vc.run_until_parked();
+    let dest = vc.update(|_, cx| baaz.read(cx).active_id(cx)).expect("the destination opened");
+    assert_ne!(dest, source);
+    let owner = vc.update(|_, cx| baaz.read(cx).browser.read(cx).tabs.get(tab).map(|t| t.owner.clone()));
+    assert_eq!(owner, Some(crate::browser::Owner::Session(dest.clone())), "the page went across");
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).active_page_count(cx)), 1, "the destination shows \"1 page\"");
+    cleanup(&root, state);
+}
