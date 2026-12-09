@@ -1519,24 +1519,18 @@ impl Harness {
     /// the folder whose tabs it shows, the active session, and the durable
     /// provider records for the origins of those tabs.
     ///
-    /// The folder is the active session's terminal root when that is one of
-    /// Baaz's worktrees — where its agent's
-    /// tabs open ([`crate::terminal::TerminalService::session_root`]) — and
-    /// the current project's root otherwise.
-    /// A session in its own worktree has its agent's tabs
-    /// under the worktree, so a dock keyed by the project root drew "No
-    /// terminal yet" beside "Ran in terminal" and a row reading "2 running".
+    /// The folder is the open session's folder, read by the one resolver
+    /// the right pane's Files and Changes read ([`Self::right_project`]):
+    /// its worktree for a session in one of Baaz's worktrees (where its
+    /// agent's tabs open), its project's root for an adopted project's
+    /// session, and an Unfiled session's own folder; the current project
+    /// only with no session open. Keyed by the current project, an Unfiled
+    /// session's terminal drew nothing or opened where Baaz was launched
+    /// (A-015), and a worktree session's drew "No terminal yet" beside
+    /// "Ran in terminal".
     pub(crate) fn dock_facts(&self, cx: &App) -> terminal::DockFacts {
         let origin = self.active.as_ref().map(|view| view.read(cx).rt(cx).session_id.clone());
-        let project = origin
-            .as_deref()
-            .and_then(|id| self.terminal_service.session_root(id))
-            // Only a session in one of Baaz's worktrees has a folder of its
-            // own; every other session's dock is its project's (a browse
-            // chat's root is a temp folder, an unfiled one's is not where
-            // the person's tabs are).
-            .filter(|root| Self::in_worktree(&root.to_string_lossy()))
-            .or_else(|| self.current_project(cx).map(|project| project.root.clone()));
+        let project = self.right_project(cx).map(|(root, _)| root);
         let mut records = HashMap::new();
         if let Some(root) = &project {
             for tab in self.terminal_dock.read(cx).host().read(cx).tabs_for(root) {

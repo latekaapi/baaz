@@ -342,3 +342,35 @@ fn a_fresh_blank_page_is_no_page_yet() {
     assert!(!page_opening(true, true, false), "a fresh blank page starting up");
     assert!(!page_opening(false, true, true), "a page with an address shows itself");
 }
+
+/// A-015: an Unfiled session's terminal drew nothing (or opened where Baaz
+/// was launched): the dock read the current project, not the session's
+/// folder. The dock, like Files and Changes, reads the session's folder.
+#[gpui::test]
+fn the_dock_reads_the_open_sessions_folder(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("dock-session-folder");
+    let own = folder(&state.2, true);
+    let (baaz, vc, _) = session_with(cx, &own, scripted_factory());
+    let other = own.with_file_name(format!("{}-other", own.file_name().expect("named").to_string_lossy()));
+    let _ = std::fs::remove_dir_all(&other);
+    std::fs::create_dir_all(&other).expect("the other project");
+    let other = other.canonicalize().expect("canonical");
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            let id = h.session_list.update(cx, |list, _| list.projects.add(&other).id.clone());
+            h.session_list.update(cx, |list, _| list.projects.current = Some(id.clone()));
+            h.current_project = Some(id);
+        })
+    });
+    let dock = vc.update(|_, cx| baaz.read(cx).dock_facts(cx).project);
+    assert_eq!(dock.as_deref(), Some(own.as_path()), "the dock reads the session's folder");
+    // With no project current at all (a launch from elsewhere), still the session's.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.session_list.update(cx, |list, _| list.projects.current = None);
+        h.current_project = None;
+    }));
+    let dock = vc.update(|_, cx| baaz.read(cx).dock_facts(cx).project);
+    assert_eq!(dock.as_deref(), Some(own.as_path()), "no project current: still the session's folder");
+    let _ = std::fs::remove_dir_all(&other);
+    cleanup(&own, state);
+}
