@@ -511,7 +511,18 @@ impl TerminalDock {
             .items_center()
             .gap(px(scale::SP_3))
             .child(div().flex_1().min_w(px(0.0)).h_full().flex().items_center().child(tabs))
-            .child(div().flex_none().text_role(TextRole::Caption, cx).text_color(p.fg_muted).whitespace_nowrap().child(Self::hint_name(hint_provider)))
+            .child({
+                let hint = Self::hint_name(hint_provider);
+                div()
+                    .id("terminal-agent-hint")
+                    .flex_none()
+                    .text_role(TextRole::Caption, cx)
+                    .text_color(p.fg_muted)
+                    .whitespace_nowrap()
+                    .role(gpui::Role::Label)
+                    .aria_label(SharedString::from(hint.clone()))
+                    .child(hint)
+            })
             .child(mover)
             .into_any_element();
         let grid = active_tab.map(|(tab_id, session)| {
