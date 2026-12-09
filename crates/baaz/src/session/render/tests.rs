@@ -1,5 +1,14 @@
 use super::*;
 
+/// A-027: with its layer closed the meter is left to the pointer — a
+/// hover opens the breakdown with no probe step — and only an open
+/// layer pins it.
+#[test]
+fn the_meter_follows_the_pointer_unless_its_layer_is_open() {
+    assert_eq!(meter_pin(false), None, "a pinned `false` turns off the library's hover");
+    assert_eq!(meter_pin(true), Some(true));
+}
+
 /// The pill clears whatever stands on the composer. Seated on the
 /// composer alone it covered the plan banner's words;
 /// with nothing there it stays where docs/41 §2.9 has it.

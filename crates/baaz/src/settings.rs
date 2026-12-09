@@ -2800,7 +2800,7 @@ fn context_label(context: &str) -> Option<&'static str> {
 /// A keystroke as macOS writes it on a keycap: `cmd-shift-o` → `⌘⇧O`,
 /// chords separated by a space. What is stored and matched stays gpui's
 /// spelling; this is display only.
-fn keystroke_glyphs(keystroke: &str) -> String {
+pub(crate) fn keystroke_glyphs(keystroke: &str) -> String {
     keystroke
         .split_whitespace()
         .map(|stroke| {

@@ -181,8 +181,6 @@ pub struct Menu {
     /// group row, so the menu anchors under the crumb instead of the
     /// sidebar's content edge.
     pub project_header: bool,
-    /// The menu's submenu is open: the project menu's Colour submenu.
-    pub sub_open: bool,
     /// For [`MenuKind::SessionRow`]: whose row menu it is. Meaningless for
     /// every other kind.
     pub session: Option<String>,
@@ -218,17 +216,17 @@ impl Menu {
 
     /// A chip picker with the selection on `selected`.
     pub fn picker(kind: MenuKind, selected: usize) -> Self {
-        Self { kind, selected, filter: String::new(), at: 0, project: None, project_header: false, sub_open: false, session: None, point: None, composer: None }
+        Self { kind, selected, filter: String::new(), at: 0, project: None, project_header: false, session: None, point: None, composer: None }
     }
 
     /// A caret popover that started at byte `at` in the draft.
     pub fn caret(kind: MenuKind, at: usize) -> Self {
-        Self { kind, selected: 0, filter: String::new(), at, project: None, project_header: false, sub_open: false, session: None, point: None, composer: None }
+        Self { kind, selected: 0, filter: String::new(), at, project: None, project_header: false, session: None, point: None, composer: None }
     }
 
     /// A project menu for `project` (`None` is Unfiled).
     pub fn project(project: Option<String>, from_header: bool) -> Self {
-        Self { kind: MenuKind::Project, selected: 0, filter: String::new(), at: 0, project, project_header: from_header, sub_open: false, session: None, point: None, composer: None }
+        Self { kind: MenuKind::Project, selected: 0, filter: String::new(), at: 0, project, project_header: from_header, session: None, point: None, composer: None }
     }
 
     /// A sidebar session row's `⋯` menu for `session`.
@@ -325,9 +323,6 @@ pub struct Overlays {
 pub(crate) enum Anchor {
     /// The header overflow `…` button: the overflow menu's trigger.
     Overflow,
-    /// The open project menu's own rect: the Colour submenu's anchor is
-    /// computed off its right edge at the Colour row's height.
-    ProjectMenu,
 }
 
 impl Overlays {

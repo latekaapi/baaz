@@ -12,6 +12,14 @@ use aui_tokens::{ActiveAui, AuiStyled as _};
 use crate::layout::LayoutGlobal as _;
 use crate::providers::ProviderMark as _;
 
+/// What the composer is told about the context meter's breakdown, given
+/// whether its layer is open: pinned open while it is, else nothing — a
+/// pinned value (even `false`) turns off the library's hover, which is how
+/// the breakdown never opened for a person (A-027).
+fn meter_pin(layer_open: bool) -> Option<bool> {
+    layer_open.then_some(true)
+}
+
 /// How far above the measured band's top edge the jump pill's bottom sits: 8
 /// clear of `stack_h`, the measured height of what stands on it (status,
 /// approvals, banners, the queue). With nothing there, 8 above the band.
@@ -191,14 +199,19 @@ impl SessionView {
         // box occludes: from the card's top edge down the ground is solid,
         // and the wheel and clicks here are the draft's, never the hidden
         // rows' (A-001, A-008).
-        div().w_full().occlude().px(px(TRANSCRIPT_PAD_X)).pb(px(COMPOSER_BOTTOM)).child(
-            div()
-                .w_full()
-                .max_w(px(TRANSCRIPT_MEASURE))
-                .mx_auto()
-                .relative()
-                .child(composer),
-        ).into_any_element()
+        let card = div().w_full().max_w(px(TRANSCRIPT_MEASURE)).mx_auto().relative();
+        // A capture's `meter-hover` points at the meter from where the
+        // composer last painted.
+        #[cfg(feature = "probe")]
+        let card = {
+            let id = cx.entity_id();
+            card.on_children_prepainted(move |bounds, _, _| {
+                if let Some(bounds) = bounds.first() {
+                    super::scripting::note_composer_bounds(id, *bounds);
+                }
+            })
+        };
+        div().w_full().occlude().px(px(TRANSCRIPT_PAD_X)).pb(px(COMPOSER_BOTTOM)).child(card.child(composer)).into_any_element()
     }
 
     /// Jump to latest (docs/41 §2.9): Floating, centred over the measure,
@@ -2294,7 +2307,6 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             .docked(true)
             .raised(true)
             .mode(agent_mode.unwrap_or_else(|| rt.mode_label().into()))
-            .context_open(self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter))
             .plan(!acp && rt.plan)
             // docs/90 10.4: a leading `!` makes the draft a shell line.
             .shell(crate::session::is_shell_line(&self.composer.read(cx).value()))
@@ -2365,6 +2377,11 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // The meter only where the provider reported real context: absent, never a running token sum.
         if let Some(meter) = self.runtime.read(cx).context() {
             element = element.context(meter);
+        }
+        // Pinned only while its layer is open (the keyboard's opener, a
+        // capture's `meter`); otherwise the pointer opens it (A-027).
+        if let Some(open) = meter_pin(self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter)) {
+            element = element.context_open(open);
         }
         for (anchor, menu) in self.render_pickers(cx) {
             element = element.chip_menu(anchor, menu);

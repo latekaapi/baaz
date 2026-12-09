@@ -132,10 +132,8 @@ pub(crate) enum Layer {
     SkillsAddMenu,
     /// The Skills page detail's ⋯ menu.
     SkillsOverflow,
-    // Opened only by a probe step.
-    #[cfg_attr(not(feature = "probe"), allow(dead_code))]
-    /// The context meter's breakdown, pinned open (a scripted capture's
-    /// `meter` verb).
+    /// The context meter's breakdown, pinned open (its keyboard opener,
+    /// or a scripted capture's `meter` verb).
     Meter,
     /// The right pane's Create PR form: its base-branch menu.
     PrBaseMenu,

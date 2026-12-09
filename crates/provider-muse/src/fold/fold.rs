@@ -60,6 +60,11 @@ struct Folded {
     /// ("when the turn started"). Live and backfill therefore converge no
     /// matter what order items arrive in (finding F3).
     turn_stamps: HashMap<String, HashMap<String, u64>>,
+    /// Turn handle → the earliest wire clock any of its items was ever
+    /// sighted at (an item's first revision, which `turn_stamps` replaces
+    /// with its latest). With the latest stamp, it times a turn whose
+    /// terminal carries no `durationMs` (A-050).
+    turn_first: HashMap<String, u64>,
     /// B12: `itemId` → first sighting of a reasoning item, for its
     /// thinking elapsed: the wire's `recordedAt` when it carried one,
     /// else the arrival clock — the same two clocks Claude/Codex resolve
@@ -575,6 +580,7 @@ impl Folded {
             side: SideState::default(),
             revisions: HashMap::new(),
             turn_stamps: HashMap::new(),
+            turn_first: HashMap::new(),
             reasoning_first: HashMap::new(),
             user_text: HashMap::new(),
             command_order: Vec::new(),
@@ -603,6 +609,7 @@ impl Folded {
     /// A turn left the transcript: forget what was kept about it.
     fn forget_turn(&mut self, turn_id: &str) {
         self.turn_stamps.remove(turn_id);
+        self.turn_first.remove(turn_id);
         self.open_groups.remove(turn_id);
     }
 
@@ -965,7 +972,7 @@ impl Folded {
         let usage = self.usage.get(&turn_id).copied().unwrap_or_default();
         let meta = TurnMeta {
             model: self.ran_model(),
-            duration_ms: params.get("durationMs").and_then(Value::as_u64).unwrap_or(0),
+            duration_ms: params.get("durationMs").and_then(Value::as_u64).unwrap_or_else(|| self.item_span_ms(&turn_id)),
             tokens_in: usage.prompt,
             tokens_out: usage.output,
             reasoning_tokens: usage.reasoning,
@@ -1959,6 +1966,19 @@ impl Folded {
         }
     }
 
+    /// How long a turn ran by its items' wire clock: the first sighting of
+    /// any item to the latest revision of any (A-050: the terminal carries
+    /// no `durationMs`, and the fold row read a bare "Worked"). Zero for a
+    /// turn whose items carried no clock.
+    fn item_span_ms(&self, turn_id: &str) -> u64 {
+        let first = self.turn_first.get(turn_id).copied();
+        let last = self.turn_stamps.get(turn_id).and_then(|stamps| stamps.values().copied().max());
+        match (first, last) {
+            (Some(first), Some(last)) => last.saturating_sub(first),
+            _ => 0,
+        }
+    }
+
     /// Record an item's wire clock (`recorded_at`, RFC3339) on its turn. The
     /// latest revision of each item wins — revisions arrive in increasing
     /// order per item on both paths, so the last sighting is the durable
@@ -1967,6 +1987,8 @@ impl Folded {
     /// hand (a marker, a todo card) has no items and keeps `None`.
     fn stamp_item(&mut self, turn_id: &str, item: &msp::Item) {
         let Some(ms) = recorded_at_ms(item).filter(|_| self.builder.has_turn(turn_id)) else { return };
+        let first = self.turn_first.entry(turn_id.to_owned()).or_insert(ms);
+        *first = (*first).min(ms);
         let stamps = self.turn_stamps.entry(turn_id.to_owned()).or_default();
         stamps.insert(item.item_id.clone(), ms);
         if let Some(earliest) = stamps.values().copied().min() {

@@ -22,7 +22,7 @@ export BAAZ_DETERMINISTIC=1 BAAZ_SHOT_NATIVE=1
 
 # One window over three adopted projects, replaying a real session.
 BASE="--workspace fixtures/ws/acme-web --replay fixtures/msp/transcript-real.jsonl --sidebar-fixture fixtures/sidebar/projects.json --screenshot-delay 9000"
-ADOPT='project:fixtures/ws/acme-web;project:fixtures/ws/acme-internal;project:fixtures/ws/notes;project-colour:2'
+ADOPT='project:fixtures/ws/acme-web;project:fixtures/ws/acme-internal;project:fixtures/ws/notes'
 
 shot() { # <name> <theme> <steps>
   name="$1"; theme="$2"; steps="$3"

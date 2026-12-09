@@ -195,23 +195,64 @@ pub struct AccountSnapshot {
     /// fold observes the event, so the store persists the reading with its
     /// true age instead of the next turn's time.
     pub observed_at: Option<i64>,
+    /// A `rate_limit_event` arrived during the turn still running.
+    event_this_turn: bool,
+    /// A turn ended without an event: the adapter owes a `get_usage`.
+    usage_due: bool,
+    /// A `rate_limit_event` arrived after the last `get_usage` was sent,
+    /// so that reply is older than the reading it would replace.
+    event_since_ask: bool,
 }
 
 impl AccountSnapshot {
-    /// Record a reading, stamping when it arrived on the wire.
+    /// Record a `rate_limit_event` reading, stamping when it arrived on
+    /// the wire.
     pub fn observe(&mut self, info: RateLimitInfo) {
+        self.event_this_turn = true;
+        self.event_since_ask = true;
+        self.keep(info);
+    }
+
+    fn keep(&mut self, info: RateLimitInfo) {
         self.latest = Some(info);
         self.observed_at = Some(now_secs());
     }
 
-    /// Record a `get_usage` reading only while no `rate_limit_event` has
-    /// arrived: the event comes with every turn and carries the overage
-    /// flag, so it always wins; the polled reply fills the meter before
-    /// the first turn.
-    pub fn observe_polled(&mut self, info: RateLimitInfo) {
-        if self.latest.as_ref().is_none_or(|latest| latest.rate_limit_type.is_empty()) {
-            self.observe(info);
+    /// Record a `get_usage` reading unless a `rate_limit_event` arrived
+    /// after it was asked: the event carries the overage flag and is the
+    /// documented source, so a reply asked before it never replaces it.
+    /// The polled reply fills the meter before the first turn, and after
+    /// each turn that brought no event (A-057: the card otherwise read
+    /// "as of 51m ago" after several turns). Replacing an event's reading
+    /// keeps its overage flag — the reply carries none.
+    pub fn observe_polled(&mut self, mut info: RateLimitInfo) {
+        if let Some(latest) = &self.latest {
+            if self.event_since_ask && !latest.rate_limit_type.is_empty() {
+                return;
+            }
+            info.is_using_overage |= latest.is_using_overage;
         }
+        self.keep(info);
+    }
+
+    /// The turn ended: when it brought no event, a `get_usage` is due
+    /// ([`Self::take_usage_due`]).
+    pub fn turn_ended(&mut self) {
+        if !self.event_this_turn {
+            self.usage_due = true;
+        }
+        self.event_this_turn = false;
+    }
+
+    /// Take a due `get_usage`. The take is the claim.
+    pub fn take_usage_due(&mut self) -> bool {
+        std::mem::take(&mut self.usage_due)
+    }
+
+    /// A `get_usage` was sent: an event from here on is newer than its
+    /// reply.
+    pub fn note_poll_asked(&mut self) {
+        self.event_since_ask = false;
     }
 
     /// Pin the wire-arrival stamp (tests drive the clock through this).

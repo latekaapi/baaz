@@ -2921,6 +2921,7 @@ fn right_render_performs_no_io(cx: &mut gpui::TestAppContext) {
                         400.0,
                         "Muse",
                         &pane.focus,
+                        &pane.screen_focus[crate::right::screen_index(kind)],
                         false,
                         false,
                         None,
@@ -3578,7 +3579,7 @@ fn shortcuts_edit_keeps_the_malformed_file_and_names_it_in_a_toast(cx: &mut gpui
             assert_eq!(std::fs::read(&path).ok().as_deref(), Some(bytes.as_slice()), "focus reload leaves the editor's file in place");
             page.reinstall_keymap(cx);
             assert_eq!(std::fs::read(&path).ok().as_deref(), Some(bytes.as_slice()));
-            page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-y".into()), cx);
+            page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("ctrl-alt-y".into()), cx);
         });
     }));
     let aside = std::fs::read_dir(&state.2).unwrap().flatten()
@@ -3588,7 +3589,7 @@ fn shortcuts_edit_keeps_the_malformed_file_and_names_it_in_a_toast(cx: &mut gpui
     let name = aside.file_name().into_string().unwrap();
     assert!(vc.update(|_, cx| baaz.read(cx).overlays.read(cx).toasts.iter()
         .any(|toast| toast.body.contains(&name))), "the toast names the saved file");
-    assert!(std::fs::read_to_string(path).unwrap().contains("cmd-y"));
+    assert!(std::fs::read_to_string(path).unwrap().contains("ctrl-alt-y"));
     restore_shortcut_state(state);
 }
 
@@ -3601,7 +3602,7 @@ fn shortcuts_edit_in_a_read_only_directory_shows_the_save_error(cx: &mut gpui::T
     let before = std::fs::metadata(&state.2).unwrap().permissions();
     std::fs::set_permissions(&state.2, std::fs::Permissions::from_mode(0o555)).unwrap();
     let error = vc.update(|_, cx| baaz.read(cx).settings_page.clone().update(cx, |page, cx| {
-        page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-y".into()), cx);
+        page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("ctrl-alt-y".into()), cx);
         page.shortcut_errors.get(id.as_ref()).cloned()
     }));
     std::fs::set_permissions(&state.2, before).unwrap();
@@ -3620,22 +3621,22 @@ fn settings_shortcut_set_rebinds_through_the_file_and_reloads(cx: &mut gpui::Tes
     let id = gpui::SharedString::from(crate::settings::shortcut_row_id("NewSession", Some("AuiRoot")));
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
-            harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-t".into()), cx));
+            harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("ctrl-alt-t".into()), cx));
         });
     });
     let file = std::fs::read_to_string(state.2.join("keymap.json")).expect("the handler writes the file");
     assert!(
-        file.contains("cmd-t") && file.contains("NewSession"),
+        file.contains("ctrl-alt-t") && file.contains("NewSession"),
         "the file holds the rebind: {file}"
     );
     let current = crate::keymap::effective_binding("NewSession", Some("AuiRoot")).expect("rebound");
-    assert_eq!(current.keystroke, "cmd-t", "the effective binding moved");
+    assert_eq!(current.keystroke, "ctrl-alt-t", "the effective binding moved");
     assert!(
         vc.update(|_, cx| baaz.read(cx).settings_page.read(cx).shortcut_errors.is_empty()),
         "a good write hangs no error on the row"
     );
     assert_eq!(
-        cx.update(|cx| live_action_for(cx, "cmd-t", "AuiRoot")),
+        cx.update(|cx| live_action_for(cx, "ctrl-alt-t", "AuiRoot")),
         Some("NewSession".to_string()),
         "the reloaded bindings fire the new key at once"
     );
@@ -3696,18 +3697,18 @@ fn settings_shortcut_clear_restores_the_default(cx: &mut gpui::TestAppContext) {
     );
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
-            harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-t".into()), cx));
+            harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("ctrl-alt-t".into()), cx));
         });
     });
     let rebound = crate::keymap::effective_binding("NewSession", Some("AuiRoot")).expect("rebound");
-    assert_eq!(rebound.keystroke, "cmd-t");
+    assert_eq!(rebound.keystroke, "ctrl-alt-t");
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Clear, cx));
         });
     });
     let file = std::fs::read_to_string(state.2.join("keymap.json")).unwrap_or_default();
-    assert!(!file.contains("cmd-t"), "Clear drops the rebind from the file: {file}");
+    assert!(!file.contains("ctrl-alt-t"), "Clear drops the rebind from the file: {file}");
     let current = crate::keymap::effective_binding("NewSession", Some("AuiRoot")).expect("still bound");
     assert_eq!(current.keystroke, "cmd-n", "Clear restores the default");
     restore_shortcut_state(state);

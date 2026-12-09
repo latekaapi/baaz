@@ -73,6 +73,10 @@ pub struct Totals {
     /// Reported cost of every other turn — a subscription's — which is an
     /// estimate at API prices, not money spent (docs/90 9.5).
     pub estimate_usd: f64,
+    /// Turns on a provider whose login pays per token that reported no
+    /// cost (Muse's frames carry none): billed, at an amount Baaz was not
+    /// told (A-056). Never "included".
+    pub unpriced_turns: i64,
 }
 
 impl Totals {
@@ -84,8 +88,10 @@ impl Totals {
 }
 
 /// The last `days` days (today included) split `by`, largest first (newest
-/// first for days).
-pub fn totals(conn: &Connection, by: By, days: u32, now: i64) -> rusqlite::Result<Vec<Totals>> {
+/// first for days). `per_token` names the providers (by key) whose login
+/// pays per token now: their rows that reported no cost count as
+/// [`Totals::unpriced_turns`].
+pub fn totals(conn: &Connection, by: By, days: u32, now: i64, per_token: &[&str]) -> rusqlite::Result<Vec<Totals>> {
     let from = day_of(now - (days.saturating_sub(1) as i64) * 86_400_000);
     let (key, order) = match by {
         By::Day => ("day", "day DESC"),
@@ -94,10 +100,12 @@ pub fn totals(conn: &Connection, by: By, days: u32, now: i64) -> rusqlite::Resul
         By::Provider => ("provider", "SUM(tokens_in + tokens_out) DESC"),
     };
     let mut stmt = conn.prepare(&format!(
-        "SELECT {key}, SUM(turns), SUM(tokens_in), SUM(tokens_out), SUM(cache_read), SUM(cost_usd), SUM(estimate_usd)
+        "SELECT {key}, SUM(turns), SUM(tokens_in), SUM(tokens_out), SUM(cache_read), SUM(cost_usd), SUM(estimate_usd),
+                SUM(CASE WHEN instr(?2, ',' || provider || ',') > 0 AND cost_usd < 0.005 THEN turns ELSE 0 END)
          FROM usage_daily WHERE day >= ?1 GROUP BY {key} ORDER BY {order}"
     ))?;
-    let rows = stmt.query_map(params![from], |row| {
+    let per_token = format!(",{},", per_token.join(","));
+    let rows = stmt.query_map(params![from, per_token], |row| {
         Ok(Totals {
             key: row.get(0)?,
             turns: row.get(1)?,
@@ -106,6 +114,7 @@ pub fn totals(conn: &Connection, by: By, days: u32, now: i64) -> rusqlite::Resul
             cache_read: row.get(4)?,
             cost_usd: row.get(5)?,
             estimate_usd: row.get(6)?,
+            unpriced_turns: row.get(7)?,
         })
     })?;
     rows.collect()
@@ -175,19 +184,19 @@ mod tests {
         turn(&conn, "s-b", "t3", now - 3 * day, "claude-code", "sonnet", 200, 20, 600, 0.25);
         turn(&conn, "s-b", "t4", now - 40 * day, "claude-code", "sonnet", 999, 9, 0, 1.0);
         refresh(&conn, now).unwrap();
-        let by_provider = totals(&conn, By::Provider, 7, now).unwrap();
+        let by_provider = totals(&conn, By::Provider, 7, now, &[]).unwrap();
         assert_eq!(by_provider.iter().map(|t| (t.key.as_str(), t.turns)).collect::<Vec<_>>(), vec![("codex", 2), ("claude-code", 1)]);
         assert_eq!(by_provider[0].tokens_in, 1500);
-        let by_project = totals(&conn, By::Project, 90, now).unwrap();
+        let by_project = totals(&conn, By::Project, 90, now, &[]).unwrap();
         let api = by_project.iter().find(|t| t.key == "p-api").unwrap();
         assert_eq!((api.turns, api.cost_usd, api.estimate_usd), (2, 0.0, 1.25), "90 days reach the 40-day-old turn; with no billing mode, a cost is an estimate");
-        assert_eq!(totals(&conn, By::Day, 7, now).unwrap().len(), 2, "two days with turns in the last week");
-        assert_eq!(totals(&conn, By::Model, 30, now).unwrap()[0].key, "gpt");
+        assert_eq!(totals(&conn, By::Day, 7, now, &[]).unwrap().len(), 2, "two days with turns in the last week");
+        assert_eq!(totals(&conn, By::Model, 30, now, &[]).unwrap()[0].key, "gpt");
         // A later turn today lands on refresh; older days are not rebuilt.
         turn(&conn, "s-a", "t5", now + 1_000, "codex", "gpt", 10, 1, 0, 0.0);
         refresh(&conn, now + 1_000).unwrap();
-        assert_eq!(totals(&conn, By::Provider, 7, now).unwrap()[0].turns, 3);
-        assert_eq!(Totals { key: String::new(), turns: 1, tokens_in: 200, tokens_out: 0, cache_read: 600, cost_usd: 0.0, estimate_usd: 0.0 }.cache_pct(), 100);
+        assert_eq!(totals(&conn, By::Provider, 7, now, &[]).unwrap()[0].turns, 3);
+        assert_eq!(Totals { key: String::new(), turns: 1, tokens_in: 200, tokens_out: 0, cache_read: 600, cost_usd: 0.0, estimate_usd: 0.0, unpriced_turns: 0 }.cache_pct(), 100);
         assert_eq!(by_provider[0].cache_pct(), 53);
     }
 
@@ -205,10 +214,10 @@ mod tests {
         .unwrap();
         let now = 1_795_600_000_000;
         refresh(&conn, now).unwrap();
-        let mut shares: Vec<_> = totals(&conn, By::Provider, 7, now).unwrap().iter().map(|t| (t.key.clone(), t.cache_pct())).collect();
+        let mut shares: Vec<_> = totals(&conn, By::Provider, 7, now, &[]).unwrap().iter().map(|t| (t.key.clone(), t.cache_pct())).collect();
         shares.sort();
         assert_eq!(shares, [("codex".to_owned(), 90), ("muse".to_owned(), 60)]);
-        assert_eq!(totals(&conn, By::Day, 7, now).unwrap()[0].cache_pct(), 75);
+        assert_eq!(totals(&conn, By::Day, 7, now, &[]).unwrap()[0].cache_pct(), 75);
     }
 
     /// docs/90 9.5: a cost is billed only when the turn's login
@@ -238,11 +247,30 @@ mod tests {
         )
         .unwrap();
         refresh(&conn, now).unwrap();
-        let by_model = totals(&conn, By::Model, 7, now).unwrap();
+        let by_model = totals(&conn, By::Model, 7, now, &[]).unwrap();
         let opus = by_model.iter().find(|t| t.key == "claude-opus-5").unwrap();
         assert!((opus.cost_usd - 0.40).abs() < 1e-9, "only the API-key turn is billed: {}", opus.cost_usd);
         assert!((opus.estimate_usd - 5.65).abs() < 1e-9, "the subscription's and the unknown turn's are estimates: {}", opus.estimate_usd);
         assert!(by_model.iter().any(|t| t.key == "muse:default"), "{by_model:?}");
         assert!(!by_model.iter().any(|t| t.key.is_empty()));
+    }
+
+    /// A-056: a pay-as-you-go Muse turn reports no cost; its row counts
+    /// it as billed at an unreported amount, and a provider on a
+    /// subscription counts none.
+    #[test]
+    fn a_per_token_turn_with_no_cost_is_unpriced_not_included() {
+        let conn = crate::db::open_memory();
+        conn.execute_batch("INSERT INTO session(provider_key, provider_session_id, id) VALUES ('muse', 'm', 's-m'), ('codex', 'c', 's-c');").unwrap();
+        let now = 1_795_600_000_000;
+        turn(&conn, "s-m", "m1", now, "muse", "muse-spark-1.3", 1000, 10, 0, 0.0);
+        turn(&conn, "s-m", "m2", now, "muse", "muse-spark-1.3", 1000, 10, 0, 0.0);
+        turn(&conn, "s-c", "c1", now, "codex", "gpt", 1000, 10, 0, 0.0);
+        refresh(&conn, now).unwrap();
+        let by_provider = totals(&conn, By::Provider, 7, now, &["muse"]).unwrap();
+        let unpriced = |key: &str| by_provider.iter().find(|t| t.key == key).unwrap().unpriced_turns;
+        assert_eq!((unpriced("muse"), unpriced("codex")), (2, 0));
+        assert_eq!(totals(&conn, By::Day, 7, now, &["muse"]).unwrap()[0].unpriced_turns, 2, "a day mixing providers counts only Muse's");
+        assert_eq!(totals(&conn, By::Provider, 7, now, &[]).unwrap().iter().map(|t| t.unpriced_turns).sum::<i64>(), 0);
     }
 }

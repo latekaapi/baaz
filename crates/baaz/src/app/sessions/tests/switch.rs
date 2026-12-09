@@ -1768,6 +1768,30 @@ fn a_draft_switch_leaves_the_default_and_cmd_n_and_the_footer_follow_it(cx: &mut
     restore_state(state);
 }
 
+/// A-019: a Claude Code session whose reopen failed has no view open,
+/// and the footer fell back to the default (Codex) — another provider's
+/// account beside that session's error. The failure names its provider;
+/// the footer follows it.
+#[gpui::test]
+fn the_footer_follows_a_failed_reopens_provider(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("failed-reopen-footer");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.provider_model.update(cx, |model, _| model.point_new_provider(ProviderId::Codex));
+            harness.step_launch_failed("claude-code:crashed:s-claude", cx).expect("the failure view");
+        });
+    });
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        assert!(harness.active.is_none(), "the reopen opened no view");
+        assert_eq!(harness.account_provider(cx), Some(ProviderId::ClaudeCode), "the failed session's account, not the default's");
+    });
+    restore_state(state);
+}
+
 /// A session's `/status` names its
 /// own provider's sign-in, never another provider's plan.
 #[test]

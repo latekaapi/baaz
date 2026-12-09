@@ -495,6 +495,7 @@ impl ClaudeCodeAdapter {
         // `rate_limit_event` only comes with a turn.
         let usage_id = self.next_control_id();
         let line = controls::control_request(&usage_id, serde_json::json!({"subtype": "get_usage", "skip_behaviors": true}));
+        self.fold.lock().expect("fold mutex").note_usage_asked();
         let _ = self.send_control(&line, PendingControl::new(PendingControlKind::GetUsage, usage_id));
         // The owner's MCP servers, for the Read-only layer's MCP denies.
         self.hub.query_mcp_status();
