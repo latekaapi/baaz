@@ -961,13 +961,11 @@ impl Harness {
         highlight: Option<std::ops::Range<u32>>,
         cx: &mut Context<Self>,
     ) {
-        let name = abs
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
         let Some(is_dir) = is_dir else {
+            // A-031: name where Baaz looked, not the link's last part.
+            let looked = crate::layout::tilde_path(abs);
             self.overlays.update(cx, |overlays, cx| {
-                overlays.toast("Link", format!("No such file: {name}"), cx);
+                overlays.toast("Link", format!("No such file: {looked}"), cx);
             });
             return;
         };

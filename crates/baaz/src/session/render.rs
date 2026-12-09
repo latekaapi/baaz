@@ -1073,8 +1073,6 @@ impl SessionView {
     /// Command-click opens an existing project path in its default app.
     /// Finder reveals an outside path, including a link out of the project.
     pub(super) fn reveal_workspace_path(&mut self, raw: &str, cx: &mut Context<Self>) {
-        // A trailing `:line` is a viewer hint, not part of the path.
-        let path_part = raw.split(':').next().unwrap_or(raw);
         let workspace = PathBuf::from(&self.runtime.read(cx).workspace);
         let path = resolve_link_path(&workspace, raw);
         if let Some(inside) = external_open_in_workspace(&workspace, &path) {
@@ -1082,7 +1080,8 @@ impl SessionView {
         } else if path.exists() {
             cx.reveal_path(&path);
         } else {
-            self.toast("Link", format!("No such file: {path_part}"), cx);
+            // A-031: name where Baaz looked (`~/…` under home), not the link text.
+            self.toast("Link", format!("No such file: {}", crate::layout::tilde_path(&path)), cx);
         }
     }
 
@@ -2707,10 +2706,17 @@ pub(crate) fn percent_decode(text: &str) -> String {
 /// Resolve a markdown link target to a filesystem path, without touching the
 /// filesystem: accept `file://`, strip the `#L…` fragment and the trailing
 /// `:line` viewer hint (see [`parse_link_lines`]), take an absolute path
-/// as is (even outside the session workspace), join a relative one onto the
+/// as is (even outside the session workspace), expand a leading `~/` against
+/// the person's home (A-002), join any other relative one onto the
 /// workspace, and normalise `..` lexically. Whether anything opens is the
 /// caller's decision: only an existing path ever does.
 pub(crate) fn resolve_link_path(workspace: &Path, raw: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from);
+    resolve_link_path_from(workspace, raw, home.as_deref())
+}
+
+/// [`resolve_link_path`] with the home folder passed in, so tests pin it.
+pub(crate) fn resolve_link_path_from(workspace: &Path, raw: &str, home: Option<&Path>) -> PathBuf {
     // A `file://` URL is percent-encoded (an agent screenshot under
     // `Application Support` is `…/Application%20Support/…`); a bare path is not.
     let decoded;
@@ -2734,6 +2740,8 @@ pub(crate) fn resolve_link_path(workspace: &Path, raw: &str) -> PathBuf {
     }
     let candidate = if Path::new(path_part).is_absolute() {
         PathBuf::from(path_part)
+    } else if let Some(expanded) = home.and_then(|home| crate::layout::expand_tilde(path_part, home)) {
+        expanded
     } else {
         workspace.join(path_part.trim_start_matches('/'))
     };
