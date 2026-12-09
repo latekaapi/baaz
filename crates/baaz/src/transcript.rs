@@ -2374,7 +2374,8 @@ fn text_card(
         .streaming(streaming)
         .rail(last)
         .find_marks(find_marks)
-        .image_root((!folds.workspace_root.is_empty()).then(|| SharedString::from(folds.workspace_root.clone())));
+        .image_root((!folds.workspace_root.is_empty()).then(|| SharedString::from(folds.workspace_root.clone())))
+        .code_links(code_link_probe(&folds.workspace_root));
     if let Some(meta) = meta {
         if last && !streaming && meta != &TurnMeta::default() {
             // The library draws the footer from the meta as handed over,
@@ -3268,5 +3269,44 @@ pub fn empty_state(provider: crate::providers::ProviderId, display: &str, hint: 
 }
 
 #[cfg(feature = "probe")]
+
+/// A-003: the probe that links a file name in inline code (`report.md`, a
+/// path with spaces) only when that file exists in the session's folder,
+/// resolved as any link path is ([`crate::session::render::resolve_link_path`]).
+/// Answers are kept a few seconds, so a frame stats each name at most once
+/// in that time and a file the agent just wrote links soon after.
+pub(crate) fn code_link_probe(workspace_root: &str) -> Option<aui::transcript::CodeLinkProbe> {
+    if workspace_root.is_empty() {
+        return None;
+    }
+    let root = std::path::PathBuf::from(workspace_root);
+    Some(Rc::new(move |code: &str| {
+        let exists = code_link_exists(&root, code);
+        exists.then(|| code.to_owned())
+    }))
+}
+
+/// Whether `code` names an existing file under `root`, cached per
+/// (root, code) for [`CODE_LINK_TTL`].
+fn code_link_exists(root: &std::path::Path, code: &str) -> bool {
+    thread_local! {
+        static SEEN: std::cell::RefCell<HashMap<(std::path::PathBuf, String), (bool, std::time::Instant)>> = std::cell::RefCell::new(HashMap::new());
+    }
+    const CODE_LINK_TTL: std::time::Duration = std::time::Duration::from_secs(3);
+    let key = (root.to_path_buf(), code.to_owned());
+    if let Some(known) = SEEN.with(|seen| seen.borrow().get(&key).filter(|(_, at)| at.elapsed() < CODE_LINK_TTL).map(|(known, _)| *known)) {
+        return known;
+    }
+    let exists = crate::session::render::resolve_link_path(root, code).is_file();
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        if seen.len() > 512 {
+            seen.clear();
+        }
+        seen.insert(key, (exists, std::time::Instant::now()));
+    });
+    exists
+}
+
 #[cfg(test)]
 mod tests;

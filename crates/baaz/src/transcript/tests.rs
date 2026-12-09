@@ -1935,3 +1935,18 @@ fn the_cached_fold_plan_agrees_and_notices_updates() {
     assert_eq!(second.visible, vec![0]);
     assert!(second.folded.is_empty());
 }
+
+/// A-003: "File: `tally-explainer.html`" links when the agent's file is in
+/// the session folder, and a name that is not there stays plain code.
+#[test]
+fn a_file_name_in_code_links_only_when_the_file_exists() {
+    let root = std::env::temp_dir().join(format!("baaz-code-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("root");
+    std::fs::write(root.join("tally-explainer.html"), "<p>hi</p>").expect("file");
+    let probe = super::code_link_probe(&root.to_string_lossy()).expect("a probe for a session folder");
+    assert_eq!(probe("tally-explainer.html").as_deref(), Some("tally-explainer.html"));
+    assert_eq!(probe("missing.html"), None, "no dead links");
+    assert!(super::code_link_probe("").is_none(), "no folder, no probe");
+    let _ = std::fs::remove_dir_all(&root);
+}
