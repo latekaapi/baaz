@@ -1492,6 +1492,23 @@ impl Harness {
     }
 }
 
+/// "1 session", "134 sessions".
+pub(crate) fn plural(n: usize, noun: &str) -> String {
+    if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
+}
+
+/// What the kept-state notice and Settings › Data say about a kept
+/// generation: the counts, where it is, and that bringing it back restarts.
+pub(crate) fn kept_detail(kept: &baaz_core::restore::Kept) -> String {
+    let name = kept.archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    format!(
+        "This update set aside {} and {} from before it, untouched, in the Baaz folder ({name}). \
+         Bring them back to see them in the sidebar again: Baaz restarts to do it, and the kept copy stays.",
+        plural(kept.sessions, "session"),
+        plural(kept.projects, "project")
+    )
+}
+
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests;
@@ -1523,21 +1540,4 @@ mod engine_tests {
         assert_eq!(super::engine_from_plist(plist).as_deref(), Some("Chromium 154.0.8037.94 (CEF 154.0.33)"));
         assert_eq!(super::engine_from_plist("<dict></dict>"), None);
     }
-}
-
-/// "1 session", "134 sessions".
-pub(crate) fn plural(n: usize, noun: &str) -> String {
-    if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
-}
-
-/// What the kept-state notice and Settings › Data say about a kept
-/// generation: the counts, where it is, and that bringing it back restarts.
-pub(crate) fn kept_detail(kept: &baaz_core::restore::Kept) -> String {
-    let name = kept.archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    format!(
-        "This update set aside {} and {} from before it, untouched, in the Baaz folder ({name}). \
-         Bring them back to see them in the sidebar again: Baaz restarts to do it, and the kept copy stays.",
-        plural(kept.sessions, "session"),
-        plural(kept.projects, "project")
-    )
 }
