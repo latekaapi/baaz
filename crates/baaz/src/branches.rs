@@ -37,13 +37,20 @@ pub(crate) fn moved_folder_note(from: &str, to: &str) -> String {
 
 impl Harness {
     /// A branch opened (docs/90 10.5: once its fork landed, under the id it
-    /// opens as — `open_forked_on_provider`): recorded, nested, counted.
-    pub(crate) fn branched(&mut self, branch: &str, source: &str, message: &str, cx: &mut Context<Self>) {
+    /// opens as — `open_forked_on_provider`): recorded, nested, counted, and
+    /// the fork it opened as kept, so a reopen before its first turn can
+    /// open as that fork again (A-018).
+    pub(crate) fn branched(&mut self, branch: &str, source: &str, message: &str, fork: Option<provider::ForkSource>, cx: &mut Context<Self>) {
         let (b, s, m) = (branch.to_owned(), source.to_owned(), message.to_owned());
         let at = baaz_core::clock::now_ms() as i64;
         crate::db::run(crate::db::path(), move |opened| {
             if let Err(why) = baaz_core::db::branches::record(&opened.conn, &b, &s, &m, at) {
                 crate::baaz_log!("branch: not recorded ({why})");
+            }
+            if let Some(fork) = fork {
+                if let Err(why) = baaz_core::db::branches::keep_fork(&opened.conn, &b, &fork) {
+                    crate::baaz_log!("branch: its fork was not kept ({why})");
+                }
             }
         });
         self.session_list.update(cx, |list, cx| {

@@ -387,6 +387,12 @@ pub fn resume_command(
 ///
 /// `Ack::Session` is the only success shape: anything else is a refusal
 /// with its own reason, never a silent fallback onto a fresh session.
+///
+/// `kept_fork` is the fork a branch opened as ([`crate::db::branches::fork_of`]).
+/// A branch reopened before its first turn may have nothing saved with its
+/// provider yet (Claude Code writes a fork's transcript only when a turn
+/// runs: A-018); refused as `HistoryMissing`, it opens as that fork again,
+/// as its first open did. Any other refusal stands.
 pub fn send_resume(
     provider: &provider::Provider,
     record: &ProviderSessionRecord,
@@ -394,8 +400,20 @@ pub fn send_resume(
     mode: Option<aui_protocol::PermissionMode>,
     env: Vec<(String, String)>,
     from_store: bool,
+    kept_fork: Option<provider::ForkSource>,
 ) -> Result<String, provider::ProviderError> {
-    match provider.send(resume_command(record, request_id, mode, env, from_store))? {
+    let command = resume_command(record, request_id, mode, env.clone(), from_store);
+    let answer = match provider.send(command) {
+        Err(error) if error.hint() == provider::RefusalHint::HistoryMissing && kept_fork.is_some() => {
+            let mut again = resume_command(record, request_id, mode, env, from_store);
+            if let provider::Command::ResumeSession { fork, .. } = &mut again {
+                *fork = kept_fork;
+            }
+            provider.send(again)?
+        }
+        other => other?,
+    };
+    match answer {
         provider::Ack::Session { session_id, .. } => Ok(session_id),
         other => Err(provider::ProviderError::Rejected {
             reason: format!("ResumeSession answered {other:?} instead of a session"),
@@ -762,7 +780,7 @@ mod tests {
         upsert_open(&mut store, &mut Overrides::new(), "codex", "s-old", Some("/w".into()), None, None);
         let (adapter, commands) = RecordingAdapter::new();
         let provider = provider::Provider::new(adapter);
-        let resumed = send_resume(&provider, &store["s-old"], "r-1", None, Vec::new(), false).expect("resume lands");
+        let resumed = send_resume(&provider, &store["s-old"], "r-1", None, Vec::new(), false, None).expect("resume lands");
         assert_eq!(resumed, "s-old");
         let sent = commands.lock().expect("commands").clone();
         assert_eq!(sent.len(), 1, "exactly one command leaves the lane, drew {sent:?}");
@@ -841,6 +859,60 @@ mod tests {
         let mut store = ProviderSessionStore::new();
         upsert_open(&mut store, &mut Overrides::new(), "codex", "s-old", None, None, None);
         let provider = provider::Provider::new(Refusing);
-        assert!(send_resume(&provider, &store["s-old"], "r-1", None, Vec::new(), false).is_err());
+        assert!(send_resume(&provider, &store["s-old"], "r-1", None, Vec::new(), false, None).is_err());
     }
+
+    /// A-018: a Claude Code branch made and left before its first turn has
+    /// no transcript of its own, so its reopen is refused as
+    /// `HistoryMissing`. With the fork the branch kept, the reopen opens as
+    /// that fork again; with none, the refusal stands.
+    #[test]
+    fn an_unsent_branch_reopens_as_the_fork_it_kept() {
+        struct NoTranscriptYet(std::sync::Arc<std::sync::Mutex<Vec<provider::Command>>>);
+        impl provider::ProviderAdapter for NoTranscriptYet {
+            fn id(&self) -> provider::ProviderId {
+                aui_protocol::Provider::Claude
+            }
+            fn connect(&mut self, _c: &provider::ConnectInfo) -> Result<provider::Handshake, provider::ProviderError> {
+                Err(provider::ProviderError::Unavailable { reason: "offline".into() })
+            }
+            fn capabilities(&self) -> provider::CapabilitySet {
+                RecordingAdapter::new().0.capabilities()
+            }
+            fn dispatch(&self, command: provider::Command) -> Result<provider::Ack, provider::ProviderError> {
+                self.0.lock().expect("commands").push(command.clone());
+                match command {
+                    provider::Command::ResumeSession { session_id, fork: Some(_), .. } => {
+                        Ok(provider::Ack::Session { session_id, title: None })
+                    }
+                    _ => Err(provider::ProviderError::launch_refusal(
+                        provider::RefusalHint::HistoryMissing,
+                        "Session history missing",
+                        "no stored transcript".to_owned(),
+                    )),
+                }
+            }
+            fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
+                crossbeam_channel::unbounded().1
+            }
+            fn shutdown(&self) {}
+        }
+        let mut store = ProviderSessionStore::new();
+        upsert_open(&mut store, &mut Overrides::new(), "claude-code", "s-branch", Some("/w".into()), None, None);
+        let kept = provider::ForkSource { source: "s-source".into(), through_turn: Some("cut-1".into()), workspace: Some("/w".into()) };
+        let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let provider = provider::Provider::new(NoTranscriptYet(sent.clone()));
+        let resumed = send_resume(&provider, &store["s-branch"], "r-1", None, Vec::new(), false, Some(kept.clone()))
+            .expect("an unsent branch reopens");
+        assert_eq!(resumed, "s-branch");
+        let sent = sent.lock().expect("commands").clone();
+        assert!(
+            matches!(sent.last(), Some(provider::Command::ResumeSession { fork: Some(fork), .. }) if *fork == kept),
+            "the second resume carries the kept fork: {sent:?}"
+        );
+        let provider = provider::Provider::new(NoTranscriptYet(Default::default()));
+        let error = send_resume(&provider, &store["s-branch"], "r-1", None, Vec::new(), false, None).expect_err("no fork kept: refused");
+        assert_eq!(error.hint(), provider::RefusalHint::HistoryMissing);
+    }
+
 }

@@ -479,7 +479,7 @@ fn resume_then_default_turns(model: &str, resume_effort: &str) -> (Vec<serde_jso
 
 /// A resume whose rollout is gone ("no rollout found for thread id …",
 /// the real app-server's words) is refused typed `HistoryMissing`, so
-/// the host says the history is not on this Mac any more instead of
+/// the host says it has no saved history for the session instead of
 /// "Codex stopped before it could answer".
 #[test]
 fn a_resume_with_no_rollout_is_refused_as_missing_history() {

@@ -25,6 +25,8 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
     struct Recording {
         inner: provider::scripted::ScriptedProvider,
         sent: Sent,
+        /// Claude Code's and Codex's lanes answer a fork as `PreparedFork`.
+        prepares_forks: bool,
     }
     impl provider::ProviderAdapter for Recording {
         fn id(&self) -> provider::ProviderId {
@@ -120,6 +122,17 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
                     .collect();
                 self.sent.lock().expect("sent").push((text, display_text.clone().unwrap_or_default()));
             }
+            // Claude Code and Codex answer a fork with the work the branch's
+            // own child does on its first resume (`PreparedFork`), as their
+            // adapters do; the stand-in answers a plain session.
+            if let provider::Command::ForkSession { session_id, through_turn, workspace, .. } = &command {
+                let prepared = self.prepares_forks;
+                let source = provider::ForkSource { source: session_id.clone(), through_turn: through_turn.clone(), workspace: workspace.clone() };
+                return match self.inner.dispatch(command.clone())? {
+                    provider::Ack::Session { session_id, .. } if prepared => Ok(provider::Ack::PreparedFork { session_id, source }),
+                    other => Ok(other),
+                };
+            }
             self.inner.dispatch(command)
         }
         fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
@@ -132,10 +145,10 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
     let sent: Sent = std::sync::Arc::default();
     let factory_sent = sent.clone();
     let opened = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let factory = crate::providers::Registry::test(move |_: ProviderId| {
+    let factory = crate::providers::Registry::test(move |id: ProviderId| {
         let n = opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let inner = if numbered && n > 1 { provider::scripted::ScriptedProvider::with_session_id(format!("s-scripted-{n}")) } else { provider::scripted::ScriptedProvider::new() };
-        let mut adapter = Recording { inner, sent: factory_sent.clone() };
+        let mut adapter = Recording { inner, sent: factory_sent.clone(), prepares_forks: matches!(id, ProviderId::ClaudeCode | ProviderId::Codex) };
         adapter.connect(&conn::connect_info())?;
         Ok(provider::Provider::new(adapter))
     });

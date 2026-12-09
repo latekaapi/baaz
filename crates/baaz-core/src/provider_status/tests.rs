@@ -1199,7 +1199,7 @@ fn a_missing_history_says_so_plainly() {
     assert_eq!(kind, FailureKind::Refused(provider::RefusalHint::HistoryMissing));
     assert_eq!(
         kind.sentence("Claude Code"),
-        "This session's history is not on this Mac any more, so Claude Code can't reopen it."
+        "Claude Code has no saved history for this session, so it can't reopen it."
     );
     assert_eq!(kind.action(), None);
     let sentence = kind.sentence("Codex");
