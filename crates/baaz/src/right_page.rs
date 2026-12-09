@@ -201,6 +201,13 @@ pub(crate) fn recent_rows(state: &WebviewState, others: &[OtherPage]) -> Vec<Rec
         .collect()
 }
 
+/// Whether the Page reads "Opening the page": its address is still blank
+/// while it loads, and its tab was asked for an address. A blank tab
+/// nobody asked anything of shows "No page yet" at once.
+pub(crate) fn page_opening(blank: bool, loading: bool, asked: bool) -> bool {
+    blank && loading && asked
+}
+
 /// Whether the Page screen shows a page (not the "No page yet" state): then
 /// its nav row is the screen's row, the pane's title bar.
 pub(crate) fn shows_page(state: Option<&Entity<WebviewState>>, cx: &gpui::App) -> bool {
@@ -314,8 +321,10 @@ pub(crate) fn page_body(
         let s = state.read(cx);
         (s.url().to_string(), s.load_failed(), s.crashed())
     };
-    // A first address that is slow to answer is not "No page yet".
-    if is_blank(&url) && state.read(cx).loading() {
+    // A first address that is slow to answer is not "No page yet" — but a
+    // fresh blank page (the one a closed last page leaves) starting up is
+    // (A-012: it read "Opening the page" for ~8 s).
+    if page_opening(is_blank(&url), state.read(cx).loading(), browser.asked) {
         return state_block("right-browser-loading", IconName::Globe, "Opening the page").into_any_element();
     }
     if is_blank(&url) {

@@ -101,6 +101,8 @@ pub(crate) struct RightFacts {
     /// first in Recent pages so the menu and "N pages" name the same pages
     /// (A-017).
     pub other_pages: Vec<crate::right_page::OtherPage>,
+    /// The Page's tab was asked for an address (not a fresh blank tab).
+    pub page_asked: bool,
     /// The window's lifecycle runs: signed in, or a live launch. An offline
     /// or replayed capture that is still signed out reconciles nothing per
     /// frame (the root's frame never did), so no read and no file watch
@@ -1079,7 +1081,7 @@ impl RightPane {
             &self.cache,
             self.facts.project.clone(),
             &own,
-            right::BrowserPane { state: page, window, offers: self.facts.page_offers, others: &self.facts.other_pages },
+            right::BrowserPane { state: page, window, offers: self.facts.page_offers, others: &self.facts.other_pages, asked: self.facts.page_asked },
             &self.terminal,
             right_open,
             width,
@@ -1211,6 +1213,7 @@ impl Harness {
                 aui::workbench::PageNavExtras { send_page: offers.send_page, keep_tab: offers.keep, ..Default::default() }
             }),
             other_pages: self.other_pages(cx),
+            page_asked: self.pane_tab(cx).and_then(|tab| self.browser.read(cx).tabs.get(tab).map(|tab| !crate::browser::tabs::is_blank_url(&tab.url))).unwrap_or(false),
             live: matches!(self.auth, crate::login::Auth::SignedIn(_)) || !(self.args.offline || self.args.replay.is_some()),
             fill_after: self.right_fills(cx).then(|| if layout::Layout::get(cx).sidebar_open { self.sidebar_width(cx) } else { 0.0 }),
         }

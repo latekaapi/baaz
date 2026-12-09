@@ -554,6 +554,8 @@ pub(crate) struct BrowserPane<'a> {
     pub offers: aui::workbench::PageNavExtras,
     /// The session's other pages, listed first in Recent pages (A-017).
     pub others: &'a [crate::right_page::OtherPage],
+    /// The shown tab was asked for an address (A-012).
+    pub asked: bool,
 }
 
 /// The screen's place on the strip (D6): Changes 0, Files 1, Page 2,

@@ -331,3 +331,14 @@ fn the_empty_pages_address_is_per_session(cx: &mut gpui::TestAppContext) {
     cache.show_pushed_for("b");
     assert!(cache.page_address.is_none(), "another session starts empty");
 }
+
+/// A-012: closing the last page left a fresh blank page that read
+/// "Opening the page" while it started. Only a tab asked for an address
+/// reads "Opening"; a blank one nobody asked anything of is "No page yet".
+#[test]
+fn a_fresh_blank_page_is_no_page_yet() {
+    use crate::right_page::page_opening;
+    assert!(page_opening(true, true, true), "a first address slow to answer");
+    assert!(!page_opening(true, true, false), "a fresh blank page starting up");
+    assert!(!page_opening(false, true, true), "a page with an address shows itself");
+}

@@ -2894,7 +2894,7 @@ fn right_render_performs_no_io(cx: &mut gpui::TestAppContext) {
                         &pane.cache,
                         project.clone(),
                         &Default::default(),
-                        crate::right::BrowserPane { state: None, window: &mut *window, offers: Default::default(), others: &[] },
+                        crate::right::BrowserPane { state: None, window: &mut *window, offers: Default::default(), others: &[], asked: false },
                         &terminal,
                         true,
                         400.0,
