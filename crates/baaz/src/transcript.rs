@@ -191,7 +191,12 @@ pub struct Folds {
     pub user_action: Option<UserActionHandler>,
     /// user turns offer Branch (the provider forks), and how
     /// many branches start at each message, by its turn id.
+    /// Edit is "edit and resend from here", a branch through the answer
+    /// before the message (A-038), so it is offered with Branch only, and
+    /// never on the session's first message (`first_message`), which has
+    /// no answer before it.
     pub branchable: bool,
+    pub first_message: Option<String>,
     pub branches: Rc<HashMap<String, u32>>,
     /// docs/87 18.9: the session's folder is not a git repository, so its
     /// branches share it; the count says so.
@@ -1975,9 +1980,13 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             }
             // Branch from here, where the provider forks; the
             // count of branches started at this message under its bubble.
-            if folds.branchable {
-                turn = turn.actions(&[UserTurnAction::Edit, UserTurnAction::Copy, UserTurnAction::Branch]);
-            }
+            // Edit branches too (A-038): where the provider cannot, or
+            // before the first message, there is nothing to edit into.
+            turn = match (folds.branchable, folds.first_message.as_deref() == Some(id.as_str())) {
+                (true, false) => turn.actions(&[UserTurnAction::Edit, UserTurnAction::Copy, UserTurnAction::Branch]),
+                (true, true) => turn.actions(&[UserTurnAction::Copy, UserTurnAction::Branch]),
+                (false, _) => turn.actions(&[UserTurnAction::Copy]),
+            };
             if let Some(n) = folds.branches.get(id).copied().filter(|n| *n > 0) {
                 let count = if n == 1 { "1 branch".to_owned() } else { format!("{n} branches") };
                 let words = if folds.branches_share_folder { format!("{count} · same folder") } else { count };

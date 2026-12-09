@@ -439,6 +439,7 @@ impl SessionView {
             branchable: self.runtime.read(cx).offers(provider::Capability::ForkSession)
                 && self.runtime.read(cx).provider_kind().has(provider::ProviderTrait::ForkAtTurn)
                 && crate::providers::fork_works(self.runtime.read(cx).provider_kind()),
+            first_message: self.runtime.read(cx).first_message(),
             branches: Rc::new(self.runtime.read(cx).branch_counts.clone()),
             branches_share_folder: self.runtime.read(cx).branches_share_folder(),
             full_output: Rc::clone(&self.list.cached_full_output),
@@ -1144,8 +1145,9 @@ impl SessionView {
         }
     }
 
-    /// A user turn's hover action (D4): Copy is local, Edit drops the text
-    /// into the composer draft.
+    /// A user turn's hover action (D4): Copy is local; Edit and Branch
+    /// open a branch (A-038: Edit's holds the conversation up to the
+    /// message and its composer takes the message back).
     pub(super) fn user_action(
         &mut self,
         turn_id: String,
@@ -1154,6 +1156,7 @@ impl SessionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let _ = window;
         match action {
             aui::transcript::UserTurnAction::Copy => {
                 if !text.is_empty() {
@@ -1161,9 +1164,10 @@ impl SessionView {
                     self.hold_copy(turn_id, cx);
                 }
             }
+            // A-038: edit and resend from here — a branch through the
+            // answer before this message, its composer holding the message.
             aui::transcript::UserTurnAction::Edit => {
-                self.set_draft(text, window, cx);
-                self.focus_composer(window, cx);
+                self.runtime.update(cx, |rt, cx| rt.edit_from(&turn_id, cx));
             }
             // a new session through this message's answer.
             aui::transcript::UserTurnAction::Branch => {
@@ -1931,6 +1935,32 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         )
     }
 
+    /// A-051: under the strip after a Stop, the line that says the queue
+    /// waits and the Send that starts its oldest message.
+    fn stopped_queue_row(&self, next: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = cx.aui().colors;
+        let send = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+            this.runtime.update(cx, |rt, cx| rt.send_held_now(cx));
+        });
+        h_flex()
+            .id("queue-stopped")
+            .w_full()
+            .gap(px(scale::SP_3))
+            .px(px(scale::SP_4))
+            .items_center()
+            .ui(TextRole::Caption, cx)
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg_muted).child("Stopped. Queued messages wait for you."))
+            .child(
+                div()
+                    .id("queue-send-next")
+                    .flex_none()
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("Send the next queued message: {}", next.replace('\n', " ")))
+                    .child(button("queue-send-next-button", "Send").size(aui::data::ButtonSize::Xs).primary().on_click(send)),
+            )
+            .into_any_element()
+    }
+
     /// The queued strip: exactly what `SideState::queued` holds, in server
     /// order, then the messages Baaz holds for the next turn (docs/90 7.3).
     /// Above them, what was sent into the running turn and is not read yet.
@@ -1987,6 +2017,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 .to_owned();
             this.runtime.update(cx, |rt, cx| rt.unqueue(id.as_ref(), why, text, cx));
         });
+        let stopped = self.runtime.read(cx).stopped_held().map(|held| held.text.clone()).map(|text| self.stopped_queue_row(&text, cx));
         Some(
             div()
                 .w_full()
@@ -1999,7 +2030,8 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                         .children(sent)
                         .when(!rows.is_empty(), |strip| {
                             strip.child(queue_strip("queue", rows).on_intent(move |id, i, window, cx| intent(&(id.clone(), i), window, cx)))
-                        }),
+                        })
+                        .children(stopped),
                 ))
                 .into_any_element(),
         )

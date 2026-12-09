@@ -125,7 +125,8 @@ pub struct SessionRuntime {
     pub(super) pending_optimistic: Vec<PendingOptimistic>,
     /// docs/90 7.3: what the person sent while a turn ran where steering is
     /// Emulated, oldest first: drawn in the queued strip (Edit, Remove),
-    /// sent one turn at a time as each turn ends. per session,
+    /// sent one turn at a time as each turn ends — except what the person's
+    /// Stop left queued, which waits for their Send (A-051). per session,
     /// held by this runtime only — dropped with it (delete, archive), never
     /// copied to a fork, emptied when the session is handed off.
     pub(super) held: Vec<super::HeldSend>,

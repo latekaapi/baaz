@@ -1751,7 +1751,15 @@ impl Harness {
                     this.terminal_service.alias_session(&origin.request_id, &open.session_id, cx);
                 }
                 let branch = open.session_id.clone();
-                let source_folder = this.registry.find_runtime(this.active.as_ref(), &origin.source, cx).map(|source| source.read(cx).workspace_path().to_owned());
+                let source = this.registry.find_runtime(this.active.as_ref(), &origin.source, cx);
+                let source_folder = source.as_ref().map(|source| source.read(cx).workspace_path().to_owned());
+                // A-038: an Edit's branch takes the edited message back into
+                // its composer, words and attachments, read from the source.
+                let edit_draft = origin
+                    .message
+                    .as_deref()
+                    .filter(|_| origin.edit)
+                    .and_then(|message| source.as_ref().and_then(|source| source.read(cx).edit_draft(message)));
                 if let Some(from) = source_folder.filter(|from| !from.is_empty() && *from != open.workspace) {
                     crate::download_notes::push(&branch, crate::branches::branch_folder_note(&from, &open.workspace));
                 }
@@ -1767,7 +1775,12 @@ impl Harness {
                     this.set_override(&branch, |meta| meta.name = Some(name.clone()), cx);
                 }
                 if let Some(view) = this.active.clone().filter(|view| view.read(cx).rt(cx).session_id == branch) {
-                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.carry_branch_picks(&origin, cx)));
+                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| {
+                        rt.carry_branch_picks(&origin, cx);
+                        if let Some(draft) = edit_draft {
+                            rt.restore_edit(draft, cx);
+                        }
+                    }));
                     let runtime = view.read(cx).runtime().clone();
                     this.keep_picks(&runtime, Some(mode), cx);
                 }

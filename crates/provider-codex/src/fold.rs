@@ -9,9 +9,11 @@
 //! * the turn was interrupted (`interrupt.jsonl`): the streamed text stays,
 //!   settled as written;
 //! * a steer made Codex abandon it and answer again under a new item id
-//!   (`steer.jsonl`): it leaves when the new answer starts, or when the turn
-//!   completes having closed another answer. Codex keeps no trace of it
-//!   either, so a reopened session reads the same.
+//!   (`steer.jsonl`): the person has read it, so it stays, settled as
+//!   written, when the steer's echo arrives (A-022). Codex keeps no trace of
+//!   it, so a reopened session shows only the answer that followed;
+//! * a new answer that starts with no steer between, or a turn that
+//!   completes having closed another answer: the unfinished one leaves.
 //!
 //! `item/started` is carried, not rendered — except a `commandExecution`
 //! start, which opens the command's running shell card so the wait reads as
@@ -644,8 +646,9 @@ pub struct CodexFold {
     display_by_turn: HashMap<String, String>,
     /// Turns that already closed an `agentMessage` through `item/completed`
     /// (docs/90): a message still open at a normal `turn/completed` is
-    /// text Codex abandoned (a steer restarted the answer), never text to
-    /// keep.
+    /// text Codex abandoned with no steer echoed after it, never text to
+    /// keep. One a steer cut short was settled at the steer's echo and is
+    /// no longer open (A-022).
     answered_turns: std::collections::HashSet<String>,
     /// Per `(thread, turn)`: the thread's total before the turn's first
     /// usage update, and its total at the latest one. The turn's figure is
@@ -1890,7 +1893,8 @@ impl CodexFold {
 
     /// One streamed chunk of a message: its block appears with the first and
     /// grows with the rest. The first chunk of a new message takes out one
-    /// the same turn left unfinished: a steer made Codex start over.
+    /// the same turn left unfinished with no steer between: Codex started
+    /// over. One a steer cut short is already settled and stays (A-022).
     fn grow_message(&mut self, turn_id: &str, item_id: &str, delta: &str) {
         if delta.is_empty() {
             return;
@@ -2142,6 +2146,17 @@ impl CodexFold {
                         quote_of: None,
                     })
                     .collect();
+                // A-022: a steer echoed while the turn is still writing an
+                // answer. Codex discards that answer and starts again under
+                // a new item id, but the person has read it: it ends here,
+                // as written, above the steer, so the restart cannot take
+                // it out. The turn's first echo comes before any answer and
+                // finds nothing open.
+                if !self.builder.has_turn(item.id()) {
+                    for key in self.take_open_messages(turn_id) {
+                        self.settle_message(&key);
+                    }
+                }
                 let opened = self.builder.push(Delta::TurnStarted {
                     turn: Turn::User {
                         id: item.id().to_owned(),
@@ -2375,8 +2390,11 @@ impl CodexFold {
         // Messages no `item/completed` closed. The interrupted path never
         // sends one for the message being written: it stays, as written.
         // docs/90 a turn that completed normally and closed its
-        // answer leaves only a stream a steer made Codex abandon (recorded:
-        // `steer.jsonl`), which Codex itself never kept.
+        // answer leaves only a stream Codex abandoned with no steer echoed
+        // after it, which Codex itself never kept. A stream a steer cut
+        // short (`steer.jsonl`) was settled at the echo and stays (A-022).
+        // What is still open at a Stop is the answer after the last steer:
+        // only that is cut off and handed back to Codex.
         let answered = self.answered_turns.remove(turn_id);
         if answered && notification.completed_status() == Some("completed") {
             self.drop_open_messages(turn_id);

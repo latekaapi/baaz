@@ -569,6 +569,7 @@ fn terminal_cards_are_detected_and_their_tabs_parsed() {
 fn quiet_folds() -> Folds {
     Folds {
         branchable: false,
+        first_message: None,
         branches: Rc::new(HashMap::new()),
         branches_share_folder: false,
         toggled: Rc::new(HashSet::new()),
