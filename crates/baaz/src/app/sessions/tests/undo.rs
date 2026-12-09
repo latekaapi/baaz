@@ -432,7 +432,7 @@ fn the_agents_revert_waits_for_the_confirm_and_answers_what_happened(cx: &mut gp
     // Reverted: the confirm is the person's, the answer names the file.
     let rx = pane_call(&baaz, vc, &id, &root, "changes_revert", serde_json::json!({"path": "fresh.txt"}));
     let (title, ..) = dialog(&baaz, vc).expect("the person's confirm is up");
-    assert_eq!(title, "Revert fresh.txt?");
+    assert_eq!(title, "Delete fresh.txt?", "a file in no commit is a delete, the agent's ask as the person's (A-044)");
     assert!(rx.try_recv().is_err(), "no answer before the person's");
     confirm(&baaz, vc);
     let out = reply(&rx);
