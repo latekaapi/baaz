@@ -140,6 +140,32 @@ fn the_bridge_token_reaches_the_child_by_environment_only() {
     assert!(args.contains(&"mcp_servers.baaz.env_vars=[\"BAAZ_BRIDGE_TOKEN\"]".to_owned()), "{args:?}");
 }
 
+/// A-009: a child with the bridge has Baaz's `open` first on its `PATH`
+/// and as `BROWSER`, with the variables the shim needs — the session's open
+/// ticket, never its bridge token, for the shell — on an open and a resume;
+/// without the relay it keeps the system's `open`.
+#[test]
+fn a_child_with_the_bridge_opens_pages_in_baaz() {
+    let state = std::env::temp_dir().join(format!("codex-open-shim-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&state);
+    let adapter = CodexAdapter::new("codex-must-never-spawn");
+    adapter.set_state_dir(state.clone());
+    assert!(adapter.open_env("s-open").is_empty(), "no relay, no shim");
+    adapter.set_terminal_relay(TerminalRelay { bridge: "/b/mcp-bridge".into(), socket: "/s.sock".into() });
+    let shim = state.join("bin").join("open");
+    for env in [adapter.open_env("s-open"), adapter.resume_env_for("s-open")] {
+        let get = |key: &str| env.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default();
+        assert!(get("PATH").starts_with(&format!("{}:", state.join("bin").display())), "{env:?}");
+        assert_eq!(get("BROWSER"), shim.display().to_string());
+        assert_eq!(get(provider::open_shim::SESSION_ENV), "s-open");
+        assert_eq!(get(provider::open_shim::SOCKET_ENV), "/s.sock");
+        assert_eq!(get(provider::open_shim::BRIDGE_ENV), "/b/mcp-bridge");
+        assert_eq!(get(provider::open_shim::TICKET_ENV), provider::bridge_token::open_ticket_for("s-open"));
+    }
+    assert!(shim.is_file(), "the script is written");
+    let _ = std::fs::remove_dir_all(&state);
+}
+
 /// every Codex child gets the CLAUDE.md fallback exactly
 /// once, on the argv, bridge or not.
 #[test]

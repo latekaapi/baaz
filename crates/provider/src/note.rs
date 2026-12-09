@@ -32,10 +32,10 @@ pub struct NoteTools {
 /// The note's ceiling with the bridge's lines (docs/88 C.5): every request
 /// carries it, so it names only what the agent would not find on its own —
 /// each tool's own description says the rest. Without the bridge it is
-/// shorter still.
-pub const MAX_CHARS: usize = 500;
+/// shorter still. 500 until A-009 added the html-page clause.
+pub const MAX_CHARS: usize = 560;
 
-/// The note: at most [`MAX_CHARS`] characters (about 120 tokens), no dates,
+/// The note: at most [`MAX_CHARS`] characters (about 135 tokens), no dates,
 /// no model names.
 pub fn compose(tools: NoteTools) -> String {
     let mut lines = vec![
@@ -49,7 +49,10 @@ pub fn compose(tools: NoteTools) -> String {
         // Owner 2026-11-28: a "google search" ran on the agent's own web
         // tools and the Page stayed empty; asked to look at a site, the
         // agent uses the pane so the person sees it.
-        lines.push("browser_*: their browser pane; when they say search, open, browse or show a site, use it, not web tools. pane_show: file, diff, terminal, PR.");
+        // A-009: a page the agent made went to the person's default
+        // browser through the shell's `open` (the `open` shim catches the
+        // rest, provider::open_shim).
+        lines.push("browser_*: their browser pane; when they say search, open, browse or show a site, use it, not web tools; show html files you make there, never with `open`. pane_show: file, diff, terminal, PR.");
         // docs/90 2.9: a standing search-first line sent every
         // new task looking for itself; search only when asked about the past.
         lines.push("session_search only when asked about past work; memory_save what must last.");
@@ -129,6 +132,9 @@ mod tests {
         // Owner 2026-11-28: asked to search or open a site, the agent
         // uses the browser pane the person sees, not its own web tools.
         assert!(note.contains("when they say search, open, browse or show a site, use it, not web tools"), "{note}");
+        // A-009: a page the agent made went to the person's default
+        // browser through the shell's `open`.
+        assert!(note.contains("show html files you make there, never with `open`"), "{note}");
         for word in ["2026", "claude-", "gpt-", "haiku", "sonnet", "opus"] {
             assert!(!note.to_lowercase().contains(word), "{word} in the note");
         }

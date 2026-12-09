@@ -5,10 +5,13 @@
 //! ```bash
 //! mcp-bridge # one built-in `ping` tool on real stdin/stdout
 //! mcp-bridge --terminal --socket <path> --session <id> # session tools
+//! mcp-bridge --open -- <open args…> # the `open` shim's decision
 //! ```
 //!
 //! Pipe NDJSON requests in, read NDJSON replies out. Session tools forward to Baaz's socket and
-//! report when it is unavailable.
+//! report when it is unavailable. `--open` is no server: it shows one page in
+//! the session's Page, or runs `/usr/bin/open` with the arguments
+//! ([`mcp_bridge::open`]).
 
 use std::io::{BufReader, stdin, stdout};
 use std::path::PathBuf;
@@ -20,11 +23,36 @@ fn usage(error: &str) -> ! {
     if !error.is_empty() {
         eprintln!("error: {error}");
     }
-    eprintln!("usage: mcp-bridge [--terminal --socket <path> --session <id> [--tool-search]]");
+    eprintln!("usage: mcp-bridge [--terminal --socket <path> --session <id> [--tool-search]] | --open -- <args…>");
     std::process::exit(if error.is_empty() { 0 } else { 2 });
 }
 
+/// `--open`: show the page in the session's Page, else hand every argument,
+/// unchanged, to the system's `open` (this process becomes it: an `exec`,
+/// no child).
+fn open(args: Vec<std::ffi::OsString>) -> ! {
+    use mcp_bridge::open;
+    use std::os::unix::process::CommandExt as _;
+    let args = match args.first().and_then(|arg| arg.to_str()) {
+        Some("--") => args[1..].to_vec(),
+        _ => args,
+    };
+    // An argument that is not UTF-8 is no page: the system's, as given.
+    let text: Option<Vec<String>> = args.iter().map(|arg| arg.to_str().map(str::to_owned)).collect();
+    let target = open::OpenTarget::from_env(|name| std::env::var(name).ok());
+    let cwd = std::env::current_dir().unwrap_or_default();
+    if text.is_some_and(|text| open::shown_in_page(&text, &cwd, target.as_ref(), open::REPLY_TIMEOUT)) {
+        std::process::exit(0);
+    }
+    let error = std::process::Command::new(open::SYSTEM_OPEN).args(&args).exec();
+    eprintln!("open: {error}");
+    std::process::exit(1);
+}
+
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--open") {
+        open(std::env::args_os().skip(2).collect());
+    }
     let mut terminal = false;
     let mut tool_search = false;
     let mut socket: Option<PathBuf> = None;

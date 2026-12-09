@@ -831,7 +831,11 @@ impl ClaudeCodeAdapter {
         let config = self.spawn_config_for(&launch.session_id);
         self.prepare_home(crate::home::imported(&launch.session_id));
         match config {
-            None => RunningChild::spawn_in_owner_home(&self.program, &self.with_added_mcp(launch.clone()), &self.hub),
+            None => {
+                let path = provider::env_path::child_path_for(std::path::Path::new(&self.program));
+                let launch = self.with_open_shim(self.with_added_mcp(launch.clone()), &path);
+                RunningChild::spawn_in_owner_home(&self.program, &launch, &self.hub)
+            }
             Some(config) => RunningChild::spawn(&self.program, &self.with_session_settings(launch.clone()), &self.hub, &config),
         }
     }
@@ -888,7 +892,13 @@ impl ClaudeCodeAdapter {
         argv::merge_settings(&mut extra, argv::owner_config_guard_settings());
         // docs/90 4.9: the owner's SessionStart hooks run, then Baaz's puts
         // the login PATH order (every provider's) back in front.
+        // A-009: and, with the bridge, Baaz's `open` before all of it.
         let path = provider::env_path::child_path_for(std::path::Path::new(&self.program));
+        let launch = self.with_open_shim(launch, &path);
+        let path = match self.terminal.lock().expect("terminal mutex").is_some() {
+            true => provider::open_shim::path_first(&self.note_state_dir(), &path),
+            false => path,
+        };
         let names = launch.env.iter().map(|(key, _)| key.as_str()).chain(
             launch.added_mcp.iter().flat_map(|(_, added)| added.values().map(|v| v.var.as_str()))
         );
@@ -932,6 +942,20 @@ impl ClaudeCodeAdapter {
         }
         let note = self.note_for(&launch.session_id, cwd.as_deref().filter(|_| !reads_agents_md));
         argv::with_appended_note(launch, &note)
+    }
+
+    /// A-009: with the bridge, `launch`'s child starts with Baaz's `open`
+    /// first on its `PATH` (`path`, the login order) and as `BROWSER`, and
+    /// the shim's variables for its session
+    /// ([`provider::open_shim::child_env`]); each replaces an earlier value,
+    /// so building twice adds nothing. The script lives beside the notes.
+    fn with_open_shim(&self, mut launch: SessionLaunch, path: &std::ffi::OsStr) -> SessionLaunch {
+        let Some(relay) = self.terminal.lock().expect("terminal mutex").clone() else { return launch };
+        for (key, value) in provider::open_shim::child_env(&self.note_state_dir(), &relay.bridge, &relay.socket, &launch.session_id, path) {
+            launch.env.retain(|(name, _)| *name != key);
+            launch.env.push((key, value));
+        }
+        launch
     }
 
     /// Whether this CLI reads AGENTS.md itself, given the plugin setting

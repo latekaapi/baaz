@@ -150,6 +150,71 @@ fn browser_navigate_answers_the_pages_own_url_and_opens_the_pane(cx: &mut gpui::
     assert_eq!(&*seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &["sb-open".to_owned()]);
 }
 
+/// A-009: the agent's `open page.html` — the bridge's `--open` sending the
+/// Page verb with the session's open ticket — opens the session's Page and
+/// navigates it, exactly as `browser_navigate` does. The real client
+/// (`mcp_bridge::open::show`) talks to the real socket.
+#[gpui::test]
+fn an_agents_open_lands_in_the_sessions_page(cx: &mut gpui::TestAppContext) {
+    let (fx, _) = scripted_fixture(cx, "sb-shim", "file:///w/tiny.html");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    {
+        let seen = seen.clone();
+        fx.service.page_tools.set_browser_open_hook(move |_, session: String| {
+            seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(session);
+        });
+    }
+    let target = mcp_bridge::open::OpenTarget {
+        socket: fx.service.socket_path().to_owned(),
+        session: "sb-shim".into(),
+        ticket: provider::bridge_token::open_ticket_for("sb-shim"),
+    };
+    let client = std::thread::spawn(move || mcp_bridge::open::show(&target, "file:///w/tiny.html", Duration::from_secs(20)));
+    for _ in 0..300 {
+        if client.is_finished() {
+            break;
+        }
+        cx.update(|cx| fx.service.drain(cx, &unjudged));
+        cx.dispatcher.advance_clock(Duration::from_millis(60));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(client.join().expect("client ran"), Ok(()), "the page was shown");
+    assert_eq!(&*seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner), &["sb-shim".to_owned()], "the Page opened");
+}
+
+/// The open ticket opens a page and nothing else; the bridge token is no
+/// ticket, and a page verb without one is refused before it is queued.
+#[gpui::test]
+fn the_open_ticket_only_opens_pages(cx: &mut gpui::TestAppContext) {
+    let (fx, _) = scripted_fixture(cx, "sb-ticket", "https://example.com/");
+    let ticket = provider::bridge_token::open_ticket_for("sb-ticket");
+    let raw = |cx: &mut gpui::TestAppContext, tool: &str, token: &str, params: Value| {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let request = json!({"id": id, "session": "sb-ticket", "token": token, "tool": tool, "params": params});
+        let mut stream = UnixStream::connect(fx.service.socket_path()).expect("socket answers");
+        stream.set_read_timeout(Some(Duration::from_millis(10))).expect("read timeout");
+        stream.write_all(format!("{request}\n").as_bytes()).expect("request writes");
+        let mut reader = BufReader::new(stream);
+        for _ in 0..300 {
+            cx.update(|cx| fx.service.drain(cx, &unjudged));
+            cx.dispatcher.advance_clock(Duration::from_millis(60));
+            cx.run_until_parked();
+            if let Some(reply) = try_recv(&mut reader, id) {
+                return reply;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{tool}: no reply");
+    };
+    let token = provider::bridge_token::token_for("sb-ticket");
+    assert!(err_text(&raw(cx, "browser_read", &ticket, json!({}))).contains("bridge token"), "a ticket is no token");
+    assert!(err_text(&raw(cx, "terminal_list", &ticket, json!({}))).contains("bridge token"), "a ticket is no token");
+    assert!(err_text(&raw(cx, mcp_bridge::open::VERB, &token, json!({"url": "https://example.com"}))).contains("open ticket"), "a token is no ticket");
+    assert!(err_text(&raw(cx, mcp_bridge::open::VERB, &ticket, json!({"url": "javascript:alert(1)"}))).contains("refused URL"), "the navigate rules hold");
+    assert_eq!(raw(cx, mcp_bridge::open::VERB, &ticket, json!({"url": "https://example.com", "tab": 4}))["ok"], json!(true), "served, on the session's own page");
+}
+
 /// `javascript:` and friends never reach the page.
 #[gpui::test]
 fn browser_navigate_refuses_non_page_schemes(cx: &mut gpui::TestAppContext) {
