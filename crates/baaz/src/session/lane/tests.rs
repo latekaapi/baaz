@@ -6994,3 +6994,131 @@ fn the_hero_stands_down_under_a_drag_and_a_stale_flag_clears(cx: &mut gpui::Test
     assert!(vc.debug_bounds("session-hero").is_some());
     drop(sandbox);
 }
+
+/// Owner, 9 Dec 2026: a draft taller than the composer's eight rows could not
+/// be scrolled with the wheel. The transcript runs under the floating band and
+/// takes the wheel over its whole column in the capture phase, so the text
+/// box under the pointer never heard it. Drawn as the root draws it: the band
+/// absolute at the column's foot, over the list.
+#[gpui::test]
+fn the_wheel_over_a_long_draft_scrolls_the_draft(cx: &mut gpui::TestAppContext) {
+    use gpui::{ParentElement as _, Styled as _};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let size = gpui::size(gpui::px(900.), gpui::px(700.));
+    // The root's shape, drawn from inside a view so the band renders in a
+    // view's frame as it does in the app.
+    struct BandHost(gpui::Entity<SessionView>);
+    impl gpui::Render for BandHost {
+        fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let band = self.0.update(cx, |view, cx| view.render_composer_band(window, cx));
+            gpui::div()
+                .relative()
+                .size_full()
+                .child(self.0.clone())
+                .child(gpui::div().absolute().left_0().right_0().bottom_0().child(band))
+        }
+    }
+    let host = vc.update(|_, cx| cx.new(|_| BandHost(view.clone())));
+    let draw = |vc: &mut gpui::VisualTestContext| {
+        vc.run_until_parked();
+        for _ in 0..3 {
+            let host = host.clone();
+            vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), size, move |_, _| gpui::div().size_full().child(host));
+            vc.run_until_parked();
+        }
+    };
+    // A transcript that runs under the band: the list, not the hero.
+    {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        let para = "A press is a frame, a bed and a screw, and the rest is patience. ".repeat(8) + "\n\n";
+        let mut deltas = vec![Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }];
+        for _ in 0..6 {
+            deltas.push(Delta::BlockAdded { turn_id: "t-1".into(), block: Block::Text { text: para.repeat(4), streaming: false } });
+        }
+        deltas.push(Delta::TurnFinished { turn_id: "t-1".into(), meta: TurnMeta::default() });
+        tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+    }
+    let draft = (1..=40).map(|n| format!("line {n} of a long draft")).collect::<Vec<_>>().join("\n");
+    vc.update(|window, cx| view.update(cx, |view, cx| view.composer.update(cx, |state, cx| state.set_value(draft, window, cx))));
+    draw(vc);
+    let offset = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).composer.read(cx).scroll_offset().y);
+    let before = offset(vc);
+    // Away from whichever end the draft rests at.
+    let dy = if before < gpui::px(0.) { 120. } else { -120. };
+    // Over the composer: inside its lowest rows, above the band's foot.
+    let over = gpui::point(size.width / 2.0, size.height - gpui::px(crate::session::COMPOSER_BOTTOM + 60.));
+    vc.simulate_event(gpui::ScrollEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+        ..Default::default()
+    });
+    draw(vc);
+    assert_ne!(offset(vc), before, "the wheel over the draft scrolls the draft");
+}
+
+/// A-008: with a tall draft, a click inside the draft opened a link in the
+/// transcript under it. The band occludes: its clicks are the draft's.
+#[gpui::test]
+fn a_click_on_the_draft_never_opens_a_link_under_it(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, Turn, TurnMeta};
+    use gpui::{ParentElement as _, Styled as _};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    struct BandHost(gpui::Entity<SessionView>);
+    impl gpui::Render for BandHost {
+        fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let band = self.0.update(cx, |view, cx| view.render_composer_band(window, cx));
+            gpui::div()
+                .relative()
+                .size_full()
+                .child(self.0.clone())
+                .child(gpui::div().absolute().left_0().right_0().bottom_0().child(band))
+        }
+    }
+    let host = vc.update(|_, cx| cx.new(|_| BandHost(view.clone())));
+    let size = gpui::size(gpui::px(900.), gpui::px(700.));
+    let draw = |vc: &mut gpui::VisualTestContext| {
+        vc.run_until_parked();
+        for _ in 0..3 {
+            let host = host.clone();
+            vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), size, move |_, _| gpui::div().size_full().child(host));
+            vc.run_until_parked();
+        }
+    };
+    // Every line of the reply is a link, so whatever row sits under the
+    // draft is one.
+    let links = (1..=200).map(|n| format!("[page {n}](https://example.com/{n})")).collect::<Vec<_>>().join("\n\n");
+    let deltas = vec![
+        Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+        Delta::BlockAdded { turn_id: "t-1".into(), block: Block::Text { text: links, streaming: false } },
+        Delta::TurnFinished { turn_id: "t-1".into(), meta: TurnMeta::default() },
+    ];
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+    let draft = (1..=40).map(|n| format!("line {n} of a long draft")).collect::<Vec<_>>().join("\n");
+    vc.update(|window, cx| view.update(cx, |view, cx| view.composer.update(cx, |state, cx| state.set_value(draft, window, cx))));
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let _sub = vc.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&view, move |_, event: &crate::session::SessionEvent, _| {
+            if let crate::session::SessionEvent::OpenUrl { url, .. } = event {
+                opened.borrow_mut().push(url.clone());
+            }
+        })
+    });
+    draw(vc);
+    // Read up from the tail: at the end the tail row's inset sits under
+    // the band; up the reply, link rows run under the draft.
+    vc.update(|_, cx| view.update(cx, |view, _| view.push_wheel(gpui::px(1500.))));
+    draw(vc);
+    assert!(!vc.update(|_, cx| view.read(cx).at_transcript_end()), "setup: the reader went up");
+    // Inside the draft's lowest rows, above the band's foot.
+    let over = gpui::point(size.width / 2.0, size.height - gpui::px(crate::session::COMPOSER_BOTTOM + 60.));
+    vc.simulate_click(over, gpui::Modifiers::none());
+    draw(vc);
+    assert!(opened.borrow().is_empty(), "a click on the draft opened {:?}", opened.borrow());
+}

@@ -186,8 +186,12 @@ impl SessionView {
         let composer = self.render_composer(window, cx);
         // The composer is a card on the transcript's measure,
         // COMPOSER_BOTTOM above the column's bottom; no pane-wide band or
-        // hairline.
-        div().w_full().px(px(TRANSCRIPT_PAD_X)).pb(px(COMPOSER_BOTTOM)).child(
+        // hairline. The transcript runs under it and takes the wheel in the
+        // capture phase over its whole column (`wheel_capture`), so this
+        // box occludes: from the card's top edge down the ground is solid,
+        // and the wheel and clicks here are the draft's, never the hidden
+        // rows' (A-001, A-008).
+        div().w_full().occlude().px(px(TRANSCRIPT_PAD_X)).pb(px(COMPOSER_BOTTOM)).child(
             div()
                 .w_full()
                 .max_w(px(TRANSCRIPT_MEASURE))
@@ -840,8 +844,10 @@ impl SessionView {
                     // box resolves against its nearest *positioned* ancestor.
                     // Without a positioned wrapper here that ancestor is the
                     // window, and the transcript's wheel handler would sit
-                    // over the sidebar and the composer too — taking their
-                    // scroll events and scrolling the transcript instead.
+                    // over the sidebar too. The list (and so this canvas)
+                    // still runs under the floating composer band; the band
+                    // occludes, which is what keeps the draft's wheel its
+                    // own (`render_composer_band`).
                     .relative()
                     // The list's width, for the re-hint after a change.
                     .on_children_prepainted(move |bounds, _, cx| {
