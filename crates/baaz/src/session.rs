@@ -943,11 +943,15 @@ enum OptimisticState {
 /// docs/90 7.3: a message the person sent while a turn ran on a provider
 /// whose steering is Emulated (Claude Code): Baaz holds it, labelled and
 /// removable in the queued strip, and sends it as its own turn when the
-/// running one ends ([`SessionRuntime::send_next_held`]).
+/// running one ends ([`SessionRuntime::send_next_held`]) — unless the person
+/// stopped that turn (A-051): Stop means stop everything, so it stays queued
+/// until they press Send ([`SessionRuntime::send_held_now`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeldSend {
     pub(crate) id: String,
     pub(crate) text: String,
+    /// Held when the person pressed Stop: it waits for their Send.
+    pub(crate) stopped: bool,
 }
 
 /// The id prefix of a held send's row in the queued strip.

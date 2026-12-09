@@ -551,7 +551,7 @@ impl SessionRuntime {
             match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
                 provider::CapabilityState::Native if !self.asks_for_a_plan() => return self.steer_text(text, cx),
                 provider::CapabilityState::Native | provider::CapabilityState::Emulated { .. } if words_only => {
-                    self.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text });
+                    self.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text, stopped: false });
                     cx.emit(SessionEvent::DraftChanged);
                     cx.emit(RuntimeEvent::Changed);
                     return;
@@ -583,14 +583,48 @@ impl SessionRuntime {
     }
 
     /// docs/90 7.3: once nothing runs, the oldest held message goes as its
-    /// own turn — one at a time, so each waits for the turn before it.
+    /// own turn — one at a time, so each waits for the turn before it. One
+    /// held when the person pressed Stop stays queued (A-051): only their
+    /// Send takes it ([`Self::send_held_now`]).
     pub(crate) fn send_next_held(&mut self, cx: &mut Context<Self>) {
-        if self.held.is_empty() || self.busy() || !matches!(self.start, StartState::Started) {
+        if self.busy() || !matches!(self.start, StartState::Started) {
             return;
         }
-        let next = self.held.remove(0);
+        let Some(at) = self.held.iter().position(|held| !held.stopped) else { return };
+        let next = self.held.remove(at);
         cx.emit(SessionEvent::DraftChanged);
         self.submit(next.text, cx);
+    }
+
+    /// A-051: the person's Stop stops everything — what waits in the queue
+    /// stays there, shown with its Send, instead of starting as the next turn.
+    fn stop_held(&mut self) {
+        for held in &mut self.held {
+            held.stopped = true;
+        }
+    }
+
+    /// The oldest message a Stop left queued, if nothing runs to wait for.
+    pub(crate) fn stopped_held(&self) -> Option<&super::HeldSend> {
+        if self.busy() {
+            return None;
+        }
+        self.held.iter().find(|held| held.stopped)
+    }
+
+    /// A-051: the queued strip's Send after a Stop: the oldest message the
+    /// Stop left queued goes now as its own turn; the rest keep waiting for
+    /// theirs. `false` when nothing waits or a turn still runs.
+    pub(crate) fn send_held_now(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.stopped_held().is_none() || !matches!(self.start, StartState::Started) {
+            return false;
+        }
+        let Some(at) = self.held.iter().position(|held| held.stopped) else { return false };
+        let next = self.held.remove(at);
+        cx.emit(SessionEvent::DraftChanged);
+        self.submit(next.text, cx);
+        cx.emit(RuntimeEvent::Changed);
+        true
     }
 
     /// docs/90 7.3: the queued strip's buttons on a held row: Edit puts the
@@ -611,7 +645,7 @@ impl SessionRuntime {
 
     #[cfg(test)]
     pub(crate) fn hold_for_test(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.held.push(super::HeldSend { id: format!("{}t", super::HELD_ROW_PREFIX), text: text.to_owned() });
+        self.held.push(super::HeldSend { id: format!("{}t", super::HELD_ROW_PREFIX), text: text.to_owned(), stopped: false });
         cx.emit(SessionEvent::DraftChanged);
     }
 
@@ -784,6 +818,8 @@ impl SessionRuntime {
             self.set_banner(Some(Banner::plain(reason)), cx);
             return;
         }
+        // A-051: what waits in the queue does not start when this turn ends.
+        self.stop_held();
         // The provider lane stops with `retract` only while nothing from
         // the agent has arrived: Muse retracts
         // natively; the Claude Code and Codex folds retract or keep by the

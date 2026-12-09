@@ -1931,6 +1931,32 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         )
     }
 
+    /// A-051: under the strip after a Stop, the line that says the queue
+    /// waits and the Send that starts its oldest message.
+    fn stopped_queue_row(&self, next: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = cx.aui().colors;
+        let send = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+            this.runtime.update(cx, |rt, cx| rt.send_held_now(cx));
+        });
+        h_flex()
+            .id("queue-stopped")
+            .w_full()
+            .gap(px(scale::SP_3))
+            .px(px(scale::SP_4))
+            .items_center()
+            .ui(TextRole::Caption, cx)
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg_muted).child("Stopped. Queued messages wait for you."))
+            .child(
+                div()
+                    .id("queue-send-next")
+                    .flex_none()
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("Send the next queued message: {}", next.replace('\n', " ")))
+                    .child(button("queue-send-next-button", "Send").size(aui::data::ButtonSize::Xs).primary().on_click(send)),
+            )
+            .into_any_element()
+    }
+
     /// The queued strip: exactly what `SideState::queued` holds, in server
     /// order, then the messages Baaz holds for the next turn (docs/90 7.3).
     /// Above them, what was sent into the running turn and is not read yet.
@@ -1987,6 +2013,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 .to_owned();
             this.runtime.update(cx, |rt, cx| rt.unqueue(id.as_ref(), why, text, cx));
         });
+        let stopped = self.runtime.read(cx).stopped_held().map(|held| held.text.clone()).map(|text| self.stopped_queue_row(&text, cx));
         Some(
             div()
                 .w_full()
@@ -1999,7 +2026,8 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                         .children(sent)
                         .when(!rows.is_empty(), |strip| {
                             strip.child(queue_strip("queue", rows).on_intent(move |id, i, window, cx| intent(&(id.clone(), i), window, cx)))
-                        }),
+                        })
+                        .children(stopped),
                 ))
                 .into_any_element(),
         )

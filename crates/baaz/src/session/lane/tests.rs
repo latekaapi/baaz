@@ -238,34 +238,79 @@ fn a_lane_approval_tap_drives_the_needs_you_row(cx: &mut gpui::TestAppContext) {
     });
 }
 
+/// A-051 (9 Dec audit): Stop means stop everything. Messages queued for
+/// the next turn stay queued when the person stops the running one — the
+/// late finish and settle of the stopped turn start nothing — and wait,
+/// shown with their Send. Send takes the oldest, one turn, once; the rest
+/// keep waiting. A message queued after the Stop goes on as usual. Claude
+/// Code queues every message sent mid-turn; Muse queues one sent mid-turn
+/// in plan mode (its plan is asked for in a turn of its own).
 #[gpui::test]
-fn a_late_stop_settlement_releases_only_one_held_prompt(cx: &mut gpui::TestAppContext) {
+fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("late-stop-held");
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let vc = cx.add_empty_window();
-    let (adapter, handle) = RecordingProvider::new();
-    let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
-    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
-    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_text("A".into(), cx)));
-    vc.run_until_parked();
-    drain_recording(&view, &tx, vc);
-    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
-        let a = rt.running.as_ref().expect("A started").turn_id.clone();
-        rt.send_text("B".into(), cx);
-        rt.send_text("C".into(), cx);
-        assert_eq!(rt.held.len(), 2);
-        rt.interrupt(cx);
-        rt.on_provider_event(finished_turn(&a), cx);
-        rt.on_provider_event(provider::ProviderEvent::TurnSettled {
-            session_id: "s-1".into(), turn_id: a, outcome: provider::facts::TurnOutcome::Interrupted,
-        }, cx);
-        assert!(rt.submitting);
-        assert_eq!(rt.held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["C"]);
-    }));
-    vc.run_until_parked();
-    let sends = handle.commands_of("submit-input");
-    assert_eq!(sends.len(), 2);
-    assert!(matches!(&sends[1], provider::Command::SubmitInput { display_text, .. } if display_text.as_deref() == Some("B")));
+    for provider_id in ["claude-code", "muse"] {
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", provider_id, adapter);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        // The send lands; Muse reports its turn's lifecycle, so its
+        // `turn/started` arms the running turn.
+        let started = |vc: &mut gpui::VisualTestContext| {
+            drain_recording(&view, &tx, vc);
+            if provider_id == "muse" {
+                let opened = vc.update(|_, cx| view.read(cx).rt(cx).store.session().and_then(|s| s.turns.last().map(|t| t.id().to_owned())).expect("the reply turn"));
+                tx.unbounded_send(provider::ProviderEvent::TurnRunning { session_id: "s-1".into(), turn_id: opened }).expect("open");
+                vc.run_until_parked();
+            }
+            vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().map(|running| running.turn_id.clone())).expect("a running turn")
+        };
+        let settled = |turn_id: &str| provider::ProviderEvent::TurnSettled {
+            session_id: "s-1".into(), turn_id: turn_id.to_owned(), outcome: provider::facts::TurnOutcome::Interrupted,
+        };
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_text("A".into(), cx)));
+        vc.run_until_parked();
+        let a = started(vc);
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            // Muse steers a mid-turn message unless the session asks for a plan.
+            rt.plan = provider_id == "muse";
+            rt.send_text("B".into(), cx);
+            rt.send_text("C".into(), cx);
+            assert_eq!(rt.held.len(), 2, "{provider_id}");
+            rt.interrupt(cx);
+            rt.on_provider_event(finished_turn(&a), cx);
+            rt.on_provider_event(settled(&a), cx);
+        }));
+        vc.run_until_parked();
+        assert_eq!(handle.commands_of("submit-input").len(), 1, "{provider_id}: nothing queued starts after a Stop");
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert!(!rt.busy(), "{provider_id}: the session is idle");
+            assert_eq!(rt.held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["B", "C"], "{provider_id}");
+            assert_eq!(rt.stopped_held().map(|held| held.text.as_str()), Some("B"), "{provider_id}: Send offers the oldest");
+        });
+        vc.update(|_, cx| assert!(view.update(cx, |view, cx| view.render_queue(cx).is_some()), "{provider_id}: the strip still shows them"));
+        // Send: the oldest goes, once; the next waits for its own Send.
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| assert!(rt.send_held_now(cx), "{provider_id}")));
+        vc.run_until_parked();
+        let sends = handle.commands_of("submit-input");
+        assert_eq!(sends.len(), 2, "{provider_id}: {sends:?}");
+        assert!(matches!(&sends[1], provider::Command::SubmitInput { parts, .. } if parts.iter().any(|part| matches!(part, provider::SubmissionPart::Text(text) if text.ends_with('B')))), "{provider_id}: {sends:?}");
+        let b = started(vc);
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            assert!(!rt.send_held_now(cx), "{provider_id}: no Send while a turn runs");
+            rt.send_text("D".into(), cx);
+            assert_eq!(rt.held.len(), 2, "{provider_id}: D queues behind B");
+        }));
+        tx.unbounded_send(finished_turn(&b)).expect("open");
+        tx.unbounded_send(provider::ProviderEvent::TurnSettled {
+            session_id: "s-1".into(), turn_id: b, outcome: provider::facts::TurnOutcome::Completed,
+        }).expect("open");
+        vc.run_until_parked();
+        let sends = handle.commands_of("submit-input");
+        assert_eq!(sends.len(), 3, "{provider_id}: B's end sends D, queued after the Stop: {sends:?}");
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["C"], "{provider_id}: C still waits"));
+    }
     restore_state(state);
 }
 
