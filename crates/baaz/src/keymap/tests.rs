@@ -477,7 +477,7 @@ fn recovery_does_not_move_an_editors_corrected_keymap_aside() {
         std::fs::write(&corrected, r#"[{"bindings":{"cmd-alt-y":"NewSession"}}]"#).unwrap();
         std::fs::rename(corrected, path).unwrap();
     })));
-    let _ = super::set_binding("OpenModelMenu", "cmd-y", Some("AuiRoot"));
+    let _ = super::set_binding("OpenModelMenu", "ctrl-alt-y", Some("AuiRoot"));
     assert!(super::read_blocks(&path).unwrap().iter().any(|b| b.bindings.contains_key("cmd-alt-y")));
     assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry|
         entry.file_name().to_string_lossy().starts_with("keymap.json.corrupt-") &&
@@ -513,13 +513,13 @@ fn set_clear_and_unbind_round_trip_through_the_file() {
     let path = dir.join("keymap.json");
     let defaults = vec![("cmd-n".to_string(), Some("AuiRoot".to_string()))];
 
-    super::set_binding("NewSession", "cmd-t", Some("AuiRoot")).expect("set a binding");
+    super::set_binding("NewSession", "ctrl-alt-t", Some("AuiRoot")).expect("set a binding");
     let file = std::fs::read_to_string(&path).expect("the write lands in the file");
-    assert!(file.contains("cmd-t") && file.contains("NewSession"), "the file holds the rebind: {file}");
+    assert!(file.contains("ctrl-alt-t") && file.contains("NewSession"), "the file holds the rebind: {file}");
     let loaded = super::load_from_path(&path, false);
     assert_eq!(
         rows_for(loaded.bindings.iter(), "NewSession").last(),
-        Some(&("cmd-t".to_string(), Some("AuiRoot".to_string()))),
+        Some(&("ctrl-alt-t".to_string(), Some("AuiRoot".to_string()))),
         "the rebind loads after the default, so it wins"
     );
 
@@ -577,7 +577,7 @@ fn a_write_leaves_a_complete_file_and_no_temporary() {
         r#"[{ "context": null, "bindings": { "cmd-o": "OpenSettings" } }]"#,
     )
     .expect("seed file");
-    super::set_binding("NewSession", "cmd-t", Some("AuiRoot")).expect("a second write");
+    super::set_binding("NewSession", "ctrl-alt-t", Some("AuiRoot")).expect("a second write");
     let entries: Vec<String> = std::fs::read_dir(&dir)
         .expect("state dir")
         .map(|entry| entry.expect("dir entry").file_name().to_string_lossy().into_owned())
@@ -586,7 +586,7 @@ fn a_write_leaves_a_complete_file_and_no_temporary() {
     let text = std::fs::read_to_string(dir.join("keymap.json")).expect("the file");
     let blocks: Vec<serde_json::Value> = serde_json::from_str(&text).expect("complete JSON, never half a write");
     assert_eq!(blocks.len(), 2, "the seed block and the write are both there: {text}");
-    assert!(text.contains("cmd-o") && text.contains("cmd-t"), "both bindings survive: {text}");
+    assert!(text.contains("cmd-o") && text.contains("ctrl-alt-t"), "both bindings survive: {text}");
 }
 
 /// Whether the claimed set holds `keystroke`, parsed structurally.
@@ -896,4 +896,34 @@ fn transcript_copy_fires_with_the_root_holding_the_keyboard() {
     assert!(!predicate.eval(&stack(&[aui::keys::ROOT_CONTEXT, "BaazComposer"])), "the composer keeps its own copy");
     assert!(!predicate.eval(&stack(&[aui::keys::ROOT_CONTEXT, "BaazComposer field"])), "a card field keeps its own copy");
     assert!(!predicate.eval(&stack(&[aui::keys::ROOT_CONTEXT, "BaazRename"])), "the rename field keeps its own copy");
+}
+
+/// A-059: a rebind replaces the default instead of adding beside it — the
+/// old chord is inert (a `null` at it), and the Shortcuts list holds one
+/// row for the action, on the new keycap — and a chord another action
+/// holds in the same context is refused with that action's name.
+#[test]
+fn a_rebind_replaces_the_default_and_a_taken_chord_says_why() {
+    let _env = EnvLock::hold();
+    let dir = _env.point_state_at("replace");
+    let path = dir.join("keymap.json");
+    super::set_binding("ShowRightFiles", "ctrl-alt-f", Some("AuiRoot")).expect("rebind");
+    let loaded = super::load_from_path(&path, false);
+    let old = binding_rows(&loaded.bindings)
+        .into_iter()
+        .rfind(|(_, key, context)| key == "alt-cmd-e" && context.as_deref() == Some("AuiRoot"))
+        .map(|(action, _, _)| action);
+    assert_eq!(old.as_deref(), Some("NoAction"), "the old chord no longer opens Files");
+    let rows: Vec<String> = super::effective_bindings().into_iter().filter(|row| row.action == "ShowRightFiles").map(|row| row.keystroke).collect();
+    assert_eq!(rows, ["ctrl-alt-f"], "one row, on the new keycap");
+    // Back to the default: no null is left on the chord it now uses.
+    super::set_binding("ShowRightFiles", "cmd-alt-e", Some("AuiRoot")).expect("rebind to the default");
+    let rows: Vec<String> = super::effective_bindings().into_iter().filter(|row| row.action == "ShowRightFiles").map(|row| row.keystroke).collect();
+    assert_eq!(rows, ["cmd-alt-e"]);
+    match super::set_binding("ShowRightFiles", "cmd-shift-d", Some("AuiRoot")) {
+        Err(error @ super::KeymapError::Taken { .. }) => {
+            assert!(error.to_string().contains("Show Changes in the right pane"), "{error}");
+        }
+        other => panic!("a chord Changes holds is refused, saying so: {other:?}"),
+    }
 }
