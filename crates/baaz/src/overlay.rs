@@ -1022,7 +1022,7 @@ impl Harness {
             pane.page_menu_open(cx) && !pane.page_covered(page)
         };
         if menu_open {
-            let rows = crate::right_page::recent_rows(page);
+            let rows = crate::right_page::recent_rows(page, &self.right_pane.read(cx).facts.other_pages);
             let width = page.page_rect().map(|r| f32::from(r.size.width)).unwrap_or(400.0);
             let offers = self.right_pane.read(cx).facts.page_offers;
             let tools = crate::right_page::menu_tools(&state, offers, true, width, self.right_pane.downgrade(), cx);

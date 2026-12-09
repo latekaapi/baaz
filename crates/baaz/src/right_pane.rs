@@ -97,6 +97,10 @@ pub(crate) struct RightFacts {
     pub page: Option<Entity<aui_webview::WebviewState>>,
     /// What the Page's nav row offers for that page's tab.
     pub page_offers: aui::workbench::PageNavExtras,
+    /// The session's other pages (its tabs but the one on the Page), listed
+    /// first in Recent pages so the menu and "N pages" name the same pages
+    /// (A-017).
+    pub other_pages: Vec<crate::right_page::OtherPage>,
     /// The window's lifecycle runs: signed in, or a live launch. An offline
     /// or replayed capture that is still signed out reconciles nothing per
     /// frame (the root's frame never did), so no read and no file watch
@@ -137,6 +141,11 @@ pub(crate) enum RightPaneEvent {
     /// The Recent pages menu's "Close page" (or the ✕ on the address on
     /// screen): close the session's page (`Harness::close_session_page`).
     ClosePage,
+    /// A Recent pages row naming another of the session's pages: show it
+    /// on the Page (A-017).
+    ShowPage(crate::browser::TabId),
+    /// That row's ✕: close that page (its tab).
+    ClosePageTab(crate::browser::TabId),
     /// Reveal an absolute file in Files through the link path (a Changes
     /// row's file button).
     Reveal { root: PathBuf, abs: PathBuf },
@@ -1070,7 +1079,7 @@ impl RightPane {
             &self.cache,
             self.facts.project.clone(),
             &own,
-            right::BrowserPane { state: page, window, offers: self.facts.page_offers },
+            right::BrowserPane { state: page, window, offers: self.facts.page_offers, others: &self.facts.other_pages },
             &self.terminal,
             right_open,
             width,
@@ -1201,6 +1210,7 @@ impl Harness {
                 let offers = self.tab_offers(tab, cx);
                 aui::workbench::PageNavExtras { send_page: offers.send_page, keep_tab: offers.keep, ..Default::default() }
             }),
+            other_pages: self.other_pages(cx),
             live: matches!(self.auth, crate::login::Auth::SignedIn(_)) || !(self.args.offline || self.args.replay.is_some()),
             fill_after: self.right_fills(cx).then(|| if layout::Layout::get(cx).sidebar_open { self.sidebar_width(cx) } else { 0.0 }),
         }
@@ -1333,6 +1343,11 @@ impl Harness {
                 }
             },
             RightPaneEvent::ClosePage => self.close_session_page(window, cx),
+            RightPaneEvent::ShowPage(tab) => self.show_session_page(*tab, cx),
+            RightPaneEvent::ClosePageTab(tab) => {
+                let key = self.browser_key(cx);
+                self.close_tab(&key, *tab, window, cx);
+            }
             RightPaneEvent::Reveal { root, abs } => self.reveal_link_path(root, abs, Some(false), None, cx),
             RightPaneEvent::RevertFile { root, path, turn } => {
                 if let Err(why) = self.revert_file_from_changes(root, path, turn.clone(), cx) {

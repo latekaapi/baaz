@@ -795,3 +795,33 @@ fn a_new_tab_link_off_screen_stays_in_the_background(cx: &mut gpui::TestAppConte
     });
     restore_state(state);
 }
+
+/// A-017's default decision: Recent pages lists the session's other pages
+/// first, so the menu reaches every page "N pages" counts, and a row shows
+/// that page on the Page.
+#[gpui::test]
+fn recent_pages_lists_the_sessions_other_pages(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("recent-other-pages");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let first = session_with_a_page(vc, &baaz, &state.2, "https://example.com/a.html");
+    let second = vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let space = h.browser.read(cx).browse_space();
+        let tab = h.browser.update(cx, |b, _| b.tabs.open(space, Owner::Session("s-1".into()), "https://example.com/b.html", None));
+        h.browser.update(cx, |b, cx| b.tabs_changed(cx));
+        h.ensure_tab_page("s-1", tab, window, cx);
+        h.show_session_page(first, cx);
+        tab
+    }));
+    vc.run_until_parked();
+    let (count, others) = vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        (h.active_page_count(cx), h.with_right_pane(cx, |pane, _| pane.facts.other_pages.iter().map(|p| p.tab).collect::<Vec<_>>()))
+    }));
+    assert_eq!(count, 2);
+    assert_eq!(others, vec![second], "the page not on screen is listed");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.with_right_pane(cx, |pane, cx| pane.open_recent_page(0, cx))));
+    vc.run_until_parked();
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).pane_tab(cx)), Some(second), "the row shows that page on the Page");
+    restore_state(state);
+}

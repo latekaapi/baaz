@@ -19,7 +19,8 @@ use crate::sidebar::SessionRow as _;
 
 /// What the pages of a session open on: its Page in the pane when it owns
 /// one, Browse on its task folder when it owns several (the Page shows one
-/// page at a time and has no list of its own; the task folder lists them).
+/// page at a time; its Recent pages menu lists the others too since A-017,
+/// but the task folder is where several are laid out side by side).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PagesOpen {
     /// One page: Sessions, the session open, its Page in the pane.

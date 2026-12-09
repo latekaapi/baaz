@@ -549,6 +549,8 @@ pub(crate) struct BrowserPane<'a> {
     /// What the Page's nav row offers for the tab it shows:
     /// Send page to session, Keep this tab — only where they work.
     pub offers: aui::workbench::PageNavExtras,
+    /// The session's other pages, listed first in Recent pages (A-017).
+    pub others: &'a [crate::right_page::OtherPage],
 }
 
 /// The screen's place on the strip (D6): Changes 0, Files 1, Page 2,
@@ -652,7 +654,7 @@ pub(crate) fn render_screen(
                 // anywhere else in this one closes it.
                 let overlay_menu = page_menu
                     && browser.state.is_some_and(|st| st.read(cx).is_native() && !crate::right_page::page_covered(st.read(cx), cache));
-                let menu = crate::right_page::page_menu_in_window(page_menu, browser.state, browser.offers, cache, width, merged, cx);
+                let menu = crate::right_page::page_menu_in_window(page_menu, browser.state, browser.offers, browser.others, cache, width, merged, cx);
                 let body = crate::right_page::page_body(browser, pane_open, agent, cache.page_address.clone(), page_menu, &mut controls, cx);
                 let body = match menu {
                     Some(menu) => div().relative().size_full().child(body).child(menu).into_any_element(),
