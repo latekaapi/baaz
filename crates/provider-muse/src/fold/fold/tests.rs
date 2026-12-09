@@ -1689,3 +1689,30 @@ fn a_failed_turn_end_marks_a_still_approving_card_failed() {
         "the failed turn end marks the card failed: {finished:?}"
     );
 }
+
+/// A-050: a Muse turn's fold row read just "Worked": its terminal carries
+/// no `durationMs`, so the meta said 0 and the row had no time. The turn
+/// is timed by its items' wire clock instead — the first sighting of any
+/// of its items to the last revision of any — as a reasoning trace is.
+#[test]
+fn a_turn_with_no_duration_on_the_wire_is_timed_by_its_items() {
+    let mut fold = MuseFold::new();
+    started(&mut fold, "s");
+    notify(&mut fold, "turn/started", serde_json::json!({ "sessionId": "s", "turnId": "t-1" }));
+    for (method, item, status, revision, at) in [
+        ("item/started", "r-1", "inProgress", 1, "2026-09-09T07:23:19.000000Z"),
+        ("item/completed", "r-1", "completed", 2, "2026-09-09T07:23:21.000000Z"),
+        ("item/completed", "a-1", "completed", 1, "2026-09-09T07:23:49.000000Z"),
+    ] {
+        let kind = if item == "r-1" { "reasoning" } else { "agentMessage" };
+        let params = serde_json::json!({ "item": { "itemId": item, "turnId": "t-1", "kind": kind, "status": status, "revision": revision, "text": "words", "recordedAt": at } });
+        notify(&mut fold, method, params);
+    }
+    notify(&mut fold, "turn/completed", serde_json::json!({ "sessionId": "s", "turnId": "t-1", "terminal": "completed" }));
+    let session = fold.sessions["s"].builder.session();
+    let meta = session.turns.iter().find_map(|turn| match turn {
+        Turn::Assistant { id, meta, .. } if id == "t-1" => Some(meta.clone()),
+        _ => None,
+    });
+    assert_eq!(meta.map(|meta| meta.duration_ms), Some(30_000), "first sighting 07:23:19 to last revision 07:23:49");
+}
