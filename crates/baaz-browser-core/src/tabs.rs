@@ -121,6 +121,19 @@ pub fn is_blank_url(url: &str) -> bool {
     url.trim_end_matches('/') == BLANK
 }
 
+/// The title a live page reports for `url`, or none when it is still the
+/// blank document's own: Chromium names a page "about:blank" until its
+/// first document commits — a first load under way, a crashed renderer, a
+/// download that never commits one — and that is no page's title (A-062,
+/// A-065).
+pub fn page_title<'a>(url: &str, title: &'a str) -> &'a str {
+    if is_blank_url(title) && !is_blank_url(url) {
+        ""
+    } else {
+        title
+    }
+}
+
 /// The whole tab model: ordered tabs, each owner's active tab, and the
 /// recently closed for reopen. Serialisable as one JSON file.
 #[derive(Clone, Debug, Default, Eq, Serialize, Deserialize)]
@@ -572,7 +585,24 @@ impl Tabs {
         }
     }
 
+    /// A download began from tab `id`'s own navigation to `download`: the
+    /// page never left `live` (a new tab's blank, or the page it was on),
+    /// so the tab names that again instead of a file's address it never
+    /// showed (A-062: a tab left on about:blank, titled as nothing). True
+    /// when the tab changed.
+    pub fn undo_download_navigation(&mut self, id: TabId, download: &str, live: &str) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else { return false };
+        if tab.url != download || live == download {
+            return false;
+        }
+        tab.url = if live.is_empty() { BLANK.to_owned() } else { live.to_owned() };
+        tab.title = String::new();
+        self.bump();
+        true
+    }
+
     pub fn set_url_title(&mut self, id: TabId, url: &str, title: &str) -> bool {
+        let title = page_title(url, title);
         let changed = match self.tabs.iter_mut().find(|tab| tab.id == id) {
             Some(tab) => {
                 let mut changed = false;
@@ -925,11 +955,12 @@ pub fn should_discard(
 /// (`about:blank`, whatever the backend reports), else the title, else the
 /// URL's host (or the whole URL when it has no host) while the page has no
 /// title. The aria label uses this same visible text; an empty title falls
-/// back to the host.
+/// back to the host, and so does the blank document's ([`page_title`]).
 pub fn tab_label(title: &str, url: &str) -> String {
     if url.is_empty() || url == BLANK {
         return "New tab".to_owned();
     }
+    let title = page_title(url, title);
     if !title.is_empty() {
         return title.to_owned();
     }
@@ -993,6 +1024,26 @@ mod tests {
 
     fn session(id: &str) -> Owner {
         Owner::Session(id.to_owned())
+    }
+
+    /// A-062/A-065: a page that still carries the blank document's title
+    /// (a first load under way, a crashed renderer, a download that never
+    /// committed) is not titled "about:blank" in the strip; the page's own
+    /// title still lands, and a blank tab still reads "New tab".
+    #[test]
+    fn a_blank_documents_title_never_names_a_real_page() {
+        let mut model = tabs();
+        let id = model.open(None, Owner::Person, BLANK, None);
+        model.set_url_title(id, "https://example.org/", "about:blank");
+        let tab = model.get(id).unwrap();
+        // A navigation with no title yet reads as its URL (`set_url_title`).
+        assert_eq!(tab_label(&tab.title, &tab.url), "https://example.org/", "its address, not about:blank");
+        model.set_url_title(id, "https://example.org/", "Example Domain");
+        assert_eq!(model.get(id).unwrap().title, "Example Domain");
+        model.set_url_title(id, "https://example.org/", "about:blank");
+        assert_eq!(model.get(id).unwrap().title, "Example Domain", "a blank title never replaces the page's");
+        assert_eq!(tab_label("about:blank", "https://example.org/"), "example.org");
+        assert_eq!(tab_label("about:blank", BLANK), "New tab");
     }
 
     #[test]

@@ -11,8 +11,12 @@ impl Harness {
         self.browser.update(cx, |browser, cx| browser.dismiss_browse_popovers(cx))
     }
 
+    /// ⌘⇧C and the ⋯ menu's Copy link: the shown page's link, and a toast
+    /// that says so, as the tab menu's Copy link does.
     pub(crate) fn copy_shown_browse_link(&mut self, cx: &mut Context<Self>) {
-        self.browser.update(cx, |browser, cx| browser.copy_shown_browse_link(cx));
+        if let Some(url) = self.browser.update(cx, |browser, cx| browser.copy_shown_browse_link(cx)) {
+            self.overlays.update(cx, |overlays, cx| overlays.toast("Link copied", url, cx));
+        }
     }
 
     pub(crate) fn open_browse_devtools(&mut self, cx: &mut Context<Self>) {
@@ -390,8 +394,8 @@ impl BrowserView {
 
     /// Copy the shown tab's link (⇧⌘C in Browse, the ⋯ menu): the live
     /// page's URL, falling back to the tab's. A no-op with no shown tab
-    /// or no URL.
-    pub(crate) fn copy_shown_browse_link(&mut self, cx: &mut Context<Self>) {
+    /// or no URL. Answers the link it copied, for the root's toast.
+    pub(crate) fn copy_shown_browse_link(&mut self, cx: &mut Context<Self>) -> Option<String> {
         let url = self
             .browse_centre_state(cx)
             .map(|state| state.read(cx).url().to_string())
@@ -399,11 +403,12 @@ impl BrowserView {
             .or_else(|| {
                 self.browse_centre_shown(cx).and_then(|id| self.tabs.get(id).map(|tab| tab.url.clone()))
             })
-            .unwrap_or_default();
-        if !url.is_empty() {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url));
+            .filter(|url| !url.is_empty());
+        if let Some(url) = &url {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
         }
         self.dismiss_browse_popovers(cx);
+        url
     }
 
     /// Open the shown tab's developer tools (⌥⌘I in Browse, the ⋯ menu).

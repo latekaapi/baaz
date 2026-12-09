@@ -2097,6 +2097,15 @@ impl Harness {
                 this.with_session(cx, |view, cx| view.send(window, cx));
             }))
             .on_action(cx.listener(|this, _: &SteerTurn, window, cx| {
+                // This context wraps the whole centre, Browse's page and its
+                // Peek included, so ⌘↩ typed in a Peek met Steer first and
+                // stopped there (A-060). Off the composer, with a Peek open,
+                // it travels on to the Browse context's Open Peek as a tab.
+                let in_composer = this.active.as_ref().is_some_and(|view| view.read(cx).composer_focused(window, cx));
+                if !in_composer && this.browser.read(cx).peek.is_some() {
+                    cx.propagate();
+                    return;
+                }
                 this.with_session(cx, |view, cx| view.steer(window, cx));
             }))
             .on_action(cx.listener(|this, _: &MenuConfirm, window, cx| {

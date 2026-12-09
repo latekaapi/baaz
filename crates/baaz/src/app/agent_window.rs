@@ -310,7 +310,16 @@ impl Harness {
             self.open_agent_card(window, cx);
         } else {
             self.browser.update(cx, |browser, cx| browser.set_agent_card(CardUi::Closed, cx));
+            self.sync_card_now(cx);
         }
+    }
+
+    /// The card's window follows a person's ⌘J, ⌘E or ✦ at the end of this
+    /// effect cycle, straight to the floats sync — not only through the
+    /// queued one, whose next frame can be lost (A-063). The queued sync
+    /// still follows a frame later, once the layout has moved.
+    fn sync_card_now(&mut self, cx: &mut Context<Self>) {
+        self.run_on_main(cx, |this, window, cx| this.sync_floats(window, cx));
     }
 
     /// The one Ask: ⌘J, ⌘E, the ✦ button
@@ -338,6 +347,8 @@ impl Harness {
         // (`sync_page_overlays`); one already open takes it here.
         if open {
             self.focus_agent_card(cx);
+        } else {
+            self.sync_card_now(cx);
         }
     }
 

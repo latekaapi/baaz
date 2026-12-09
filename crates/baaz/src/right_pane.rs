@@ -1271,8 +1271,9 @@ impl Harness {
     /// pane at its own divider width (maximise never touches that width).
     /// The sidebar keeps its state either way. Only while the pane stands
     /// open in Sessions with no Settings page over it; anything that
-    /// closes the pane, switches to Browse or activates a session ends it
-    /// (`Layout::settle_right_maximised`, [`Self::restore_right_for_session`]).
+    /// closes the pane, switches to Browse, activates a session or picks the
+    /// open one again ends it (`Layout::settle_right_maximised`,
+    /// [`Self::restore_right_for_session`], [`Self::reselect_active`]).
     /// Never stored. Maximising takes the keyboard to the pane, off the
     /// hidden composer; restoring hands it back to the composer.
     pub(crate) fn toggle_right_maximised(&mut self, window: &mut Window, cx: &mut Context<Self>) {

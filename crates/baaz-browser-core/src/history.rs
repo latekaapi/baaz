@@ -512,6 +512,8 @@ impl Recorder {
             self.seen.remove(&id);
             return Note::Nothing;
         }
+        // The blank document's "about:blank" is no title for this page.
+        let title = crate::tabs::page_title(url, title);
         let seen = self.seen.entry(id).or_default();
         if seen.url != url {
             *seen = Seen { url: url.to_owned(), title: title.to_owned(), shown_since: None, text_asked: false };
@@ -705,6 +707,23 @@ mod tests {
         rec.observe(&db, crate::tabs::TabId(8), false, "https://agent.example/", "Agent", true, T0);
         assert!(db.search("agent", 5).is_empty());
         assert_eq!(db.len(), 2);
+    }
+
+    /// A-062: the title a page carries over from the blank document it
+    /// replaced ("about:blank" while example.org's first load is under
+    /// way, or for a download's URL, which never commits a document) is no
+    /// title: the visit keeps none, and the page's own title lands later.
+    #[test]
+    fn a_blank_documents_title_never_names_a_visit() {
+        let db = BrowserDb::memory();
+        let mut rec = Recorder::default();
+        let id = crate::tabs::TabId(9);
+        rec.observe(&db, id, true, "https://example.org/", "about:blank", true, T0);
+        assert_eq!(db.recent(5)[0].title, "", "no title yet, not about:blank");
+        rec.observe(&db, id, true, "https://example.org/", "Example Domain", true, T0 + 500);
+        assert_eq!(db.recent(5)[0].title, "Example Domain", "the page's own title lands");
+        rec.observe(&db, id, true, "https://example.org/", "about:blank", true, T0 + 900);
+        assert_eq!(db.recent(5)[0].title, "Example Domain", "and a blank one never replaces it");
     }
 
     #[test]

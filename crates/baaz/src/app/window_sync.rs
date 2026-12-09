@@ -10,7 +10,9 @@
 //! * **the floats** ([`Harness::sync_floats`]) — the five windows over the
 //!   native page — follow the settle, the Browse view's own events (its pages, its occlusion), the window's bounds and
 //!   the browser chat's turn, one frame later: after the layout that moved
-//!   what they anchor to;
+//!   what they anchor to (a person's ⌘J, ⌘E or ✦ also syncs them at once,
+//!   `Harness::toggle_agent_card`); the two queued passes hold their latch
+//!   in a [`PassLatch`], which a closure gpui drops unrun cannot strand;
 //! * **the title** follows the session list's events, the switch path and
 //!   the project path ([`Harness::queue_title`]);
 //! * **activation** re-probes the provider statuses and settles a resize
@@ -42,9 +44,9 @@ pub(crate) struct WindowSync {
     /// a landed switch, a closed sheet, a picked project).
     pub(crate) focus_composer: bool,
     /// A settle is queued for the end of this effect cycle.
-    settle_queued: bool,
+    settle_queued: PassLatch,
     /// A floats sync is queued for the frame after the next layout.
-    floats_queued: bool,
+    floats_queued: PassLatch,
     /// The windows that float above the native page.
     pub(crate) floats: crate::overlay::Floats,
     /// The browser chat's runtime, watched while it is the browser chat:
@@ -63,8 +65,8 @@ impl WindowSync {
             focus_root,
             lights_hidden: false,
             focus_composer: true,
-            settle_queued: false,
-            floats_queued: false,
+            settle_queued: PassLatch::default(),
+            floats_queued: PassLatch::default(),
             floats: Default::default(),
             browser_chat_watch: None,
             observers: Vec::new(),
@@ -78,6 +80,65 @@ impl WindowSync {
         if hidden != self.lights_hidden {
             self.lights_hidden = hidden;
             crate::native_lights::set_traffic_lights_hidden(window, hidden, cx);
+        }
+    }
+}
+
+/// The latch of a queued pass (the settle, the floats sync): set while one
+/// is queued, so a second ask before it runs is the same pass. gpui can drop
+/// a queued closure unrun — a next-frame callback taken while the App was
+/// already borrowed (a focus-taking float closed inside an update makes
+/// AppKit ask for a frame re-entrantly), a deferred update whose window or
+/// entity is busy — and a latch cleared only inside the closure would then
+/// stay set for the life of the process: no pass of that kind would ever be
+/// queued again (A-063: no Browse float synced until relaunch). The latch
+/// lives in a `Cell`, so the [`PassGuard`] the closure carries can clear it
+/// from `Drop` with no App borrow.
+#[derive(Default)]
+pub(crate) struct PassLatch(std::rc::Rc<std::cell::Cell<bool>>);
+
+impl PassLatch {
+    /// Set the latch and hand back the guard the queued closure carries, or
+    /// `None` when a pass is already queued. `rearm` runs if the guard is
+    /// dropped unrun, to queue the lost pass again.
+    pub(crate) fn arm(&self, rearm: Option<Box<dyn FnOnce()>>) -> Option<PassGuard> {
+        if self.0.replace(true) {
+            return None;
+        }
+        Some(PassGuard { latch: self.0.clone(), rearm })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_set(&self) -> bool {
+        self.0.get()
+    }
+}
+
+/// Carried by a queued pass's closure: [`PassGuard::run`] clears the latch
+/// as the pass runs; dropped unrun (the closure was lost), it clears the
+/// latch all the same and re-queues the pass.
+pub(crate) struct PassGuard {
+    latch: std::rc::Rc<std::cell::Cell<bool>>,
+    rearm: Option<Box<dyn FnOnce()>>,
+}
+
+impl PassGuard {
+    /// The pass is running: a later ask queues a new one.
+    pub(crate) fn run(mut self) {
+        self.rearm = None;
+        self.latch.set(false);
+    }
+}
+
+impl Drop for PassGuard {
+    /// Runs whether or not the pass ran: gpui drops a closure it could not
+    /// run without a word (its log's "running next-frame callbacks …
+    /// RefCell already borrowed"). Touches only the `Cell`; the re-queue
+    /// runs from a task of its own ([`Harness::rearm_pass`]).
+    fn drop(&mut self) {
+        self.latch.set(false);
+        if let Some(rearm) = self.rearm.take() {
+            rearm();
         }
     }
 }
@@ -173,13 +234,34 @@ impl Harness {
     /// Queue one settle for the end of this effect cycle (see
     /// [`Self::settle`]); a second ask before it runs is the same settle.
     pub(crate) fn queue_settle(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.window_sync.settle_queued, true) {
+        let rearm = self.rearm_pass(cx, Self::queue_settle);
+        let Some(guard) = self.window_sync.settle_queued.arm(rearm) else {
             return;
-        }
-        self.run_on_main(cx, |this, window, cx| {
-            this.window_sync.settle_queued = false;
+        };
+        self.run_on_main(cx, move |this, window, cx| {
+            guard.run();
             this.settle(window, cx);
         });
+    }
+
+    /// What a [`PassGuard`] dropped unrun does: queue its pass again, from a
+    /// task of its own (the drop can happen while the App is borrowed, so
+    /// nothing here may touch it). None before the window exists: a pass
+    /// that cannot reach the window is not re-queued, or it would spin.
+    fn rearm_pass(&self, cx: &mut Context<Self>, queue: fn(&mut Self, &mut Context<Self>)) -> Option<Box<dyn FnOnce()>> {
+        let main = self.window_sync.handle?;
+        let baaz = cx.weak_entity();
+        let executor = cx.foreground_executor().clone();
+        let mut app = cx.to_async();
+        Some(Box::new(move || {
+            executor
+                .spawn(async move {
+                    // Through the window, which fails rather than panics
+                    // when the App is gone, busy or quitting.
+                    let _ = main.update(&mut app, |_, _, cx| baaz.update(cx, queue));
+                })
+                .detach();
+        }))
     }
 
     /// What follows a change to what the window shows, run once per effect
@@ -399,15 +481,22 @@ impl Harness {
     /// [`Self::sync_floats`]): the anchors it reads — the page rects, the
     /// window's frame — are the ones that frame laid out.
     pub(crate) fn queue_floats(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.window_sync.floats_queued, true) {
+        let Some(guard) = self.arm_floats(cx) else {
             return;
-        }
-        self.run_on_main(cx, |_, window, cx| {
-            Self::after_next_frame(window, cx, |this, window, cx| {
-                this.window_sync.floats_queued = false;
+        };
+        self.run_on_main(cx, move |_, window, cx| {
+            Self::after_next_frame(window, cx, move |this, window, cx| {
+                guard.run();
                 this.sync_floats(window, cx);
             });
         });
+    }
+
+    /// Set the floats latch: the guard [`Self::queue_floats`]'s closure
+    /// carries, or `None` when a sync is already queued.
+    fn arm_floats(&mut self, cx: &mut Context<Self>) -> Option<PassGuard> {
+        let rearm = self.rearm_pass(cx, Self::queue_floats);
+        self.window_sync.floats_queued.arm(rearm)
     }
 
     /// The windows Browse floats over the native page follow what is open
@@ -623,6 +712,118 @@ mod tests {
         });
         assert_eq!(opened, Some(crate::overlay::OverlayKind::BrowseMenu), "the next frame's sync opened the menu's window");
         assert_eq!(renders, 0, "with no render of the root's");
+        restore_state(state);
+    }
+
+    /// A-063, the guard: a queued pass whose closure gpui drops unrun
+    /// clears its latch (a later ask queues again) and re-queues the lost
+    /// pass; one that runs clears it and re-queues nothing.
+    #[test]
+    fn a_pass_dropped_unrun_clears_its_latch_and_requeues() {
+        let latch = PassLatch::default();
+        let rearmed = std::rc::Rc::new(std::cell::Cell::new(0));
+        let rearm = |count: &std::rc::Rc<std::cell::Cell<i32>>| -> Option<Box<dyn FnOnce()>> {
+            let count = count.clone();
+            Some(Box::new(move || count.set(count.get() + 1)))
+        };
+        let guard = latch.arm(rearm(&rearmed)).expect("the first ask arms");
+        assert!(latch.arm(rearm(&rearmed)).is_none(), "a second ask before it runs is the same pass");
+        drop(guard);
+        assert!(!latch.is_set(), "a closure dropped unrun leaves the latch clear");
+        assert_eq!(rearmed.get(), 1, "and queues the lost pass again");
+        let guard = latch.arm(rearm(&rearmed)).expect("the latch arms again");
+        guard.run();
+        assert!(!latch.is_set(), "a pass that runs clears its latch");
+        assert_eq!(rearmed.get(), 1, "and re-queues nothing");
+    }
+
+    /// A-063, done-when: a floats sync whose next-frame callback gpui drops
+    /// unrun (the "running next-frame callbacks … RefCell already borrowed"
+    /// of the w8 log) does not strand the latch: the next thing that should
+    /// float — here a Browse menu, the same sync as the agent card — still
+    /// opens its window on the next frame.
+    #[gpui::test]
+    fn a_lost_floats_sync_does_not_stop_the_floats(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("lost-floats");
+        let (baaz, vc) = rooted(cx, &state.2);
+        vc.update(|_, cx| crate::layout::Layout::update(cx, |layout| layout.mode = crate::layout::Mode::Browse));
+        vc.run_until_parked();
+        vc.update(|window, cx| window.simulate_next_frame(cx));
+        vc.run_until_parked();
+        // The sync queued, and its closure lost before it ran. Armed right
+        // after a frame ran the queued one (in Browse a sync's effects queue
+        // the next before the test could look again).
+        vc.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            let guard = baaz.update(cx, |harness, cx| harness.arm_floats(cx));
+            drop(guard.expect("the frame ran the queued sync"));
+        });
+        vc.run_until_parked();
+        vc.update(|window, cx| window.simulate_next_frame(cx));
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let overlays = baaz.read(cx).overlays.clone();
+            overlays.update(cx, |overlays, cx| {
+                let menu = aui::screens::sidebar::BrowseMenu {
+                    target: aui::screens::sidebar::BrowseMenuTarget::Folder("f1".into()),
+                    at: gpui::point(px(40.0), px(40.0)),
+                };
+                overlays.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::BrowseMenu(menu)), cx);
+                cx.notify();
+            });
+        });
+        vc.run_until_parked();
+        vc.update(|window, cx| window.simulate_next_frame(cx));
+        vc.run_until_parked();
+        let open = vc.update(|_, cx| baaz.read(cx).window_sync.floats.overlay_kind());
+        assert_eq!(open, Some(crate::overlay::OverlayKind::BrowseMenu), "the menu still opens after a lost sync");
+        restore_state(state);
+    }
+
+    /// A-063, the slot: a float whose window went away behind the slot's
+    /// back (no `replace`, so the slot still names it) is opened again by
+    /// the next sync, not refreshed as if it stood there.
+    #[gpui::test]
+    fn a_float_whose_window_went_away_opens_again(cx: &mut gpui::TestAppContext) {
+        let state = hermetic_state("float-gone");
+        let (baaz, vc) = rooted(cx, &state.2);
+        vc.update(|_, cx| crate::layout::Layout::update(cx, |layout| layout.mode = crate::layout::Mode::Browse));
+        vc.run_until_parked();
+        vc.update(|window, cx| window.simulate_next_frame(cx));
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let overlays = baaz.read(cx).overlays.clone();
+            overlays.update(cx, |overlays, cx| {
+                let menu = aui::screens::sidebar::BrowseMenu {
+                    target: aui::screens::sidebar::BrowseMenuTarget::Folder("f1".into()),
+                    at: gpui::point(px(40.0), px(40.0)),
+                };
+                overlays.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::BrowseMenu(menu)), cx);
+                cx.notify();
+            });
+        });
+        let handle = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).window_sync.floats.overlay_handle());
+        for _ in 0..3 {
+            vc.run_until_parked();
+            vc.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        vc.run_until_parked();
+        let first = handle(vc).expect("the menu's window opened");
+        // Gone, and the slot never told.
+        vc.update(|_, cx| {
+            let _ = first.update(cx, |_, window, _| window.remove_window());
+        });
+        vc.run_until_parked();
+        assert!(vc.update(|_, cx| !cx.windows().contains(&first)), "the window is gone");
+        vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.queue_floats(cx)));
+        for _ in 0..3 {
+            vc.run_until_parked();
+            vc.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        vc.run_until_parked();
+        let again = handle(vc).expect("the menu's window opened again");
+        assert_ne!(again, first, "a new window, not the gone one");
+        assert!(vc.update(|_, cx| cx.windows().contains(&again)), "and it stands");
         restore_state(state);
     }
 }

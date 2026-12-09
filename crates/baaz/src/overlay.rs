@@ -387,6 +387,11 @@ impl Floats {
     pub(crate) fn overlay_kind(&self) -> Option<OverlayKind> {
         self.overlay.current.as_ref().map(|overlay| overlay.kind)
     }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn overlay_handle(&self) -> Option<AnyWindowHandle> {
+        self.overlay.current.as_ref().and_then(|overlay| overlay.handle)
+    }
 }
 
 impl FloatWindow {
@@ -663,6 +668,14 @@ impl Harness {
         measured_print: u64,
         cx: &mut Context<Self>,
     ) {
+        // A window that went away behind the slot's back (closed by AppKit,
+        // a removal the slot never heard of) is not one to refresh: the
+        // slot forgets it and this sync opens it again (A-063).
+        let slot = self.window_sync.floats.slot_mut(float);
+        if slot.current.as_ref().and_then(|open| open.handle).is_some_and(|handle| !cx.windows().contains(&handle)) {
+            trace(format_args!("{float:?}: its window is gone; reopening"));
+            slot.current = None;
+        }
         let current = self.window_sync.floats.slot_mut(float).placement();
         if wanted == current {
             if current.is_some() {
@@ -1431,6 +1444,15 @@ impl Harness {
         )
     }
 
+    /// The site sheet's permissions line: what the site at `url` may do,
+    /// kept from the person's answers, and its zoom — the line its row reads
+    /// under Browser › Site permissions — or `None` when nothing is kept.
+    pub(crate) fn site_sheet_permissions(&self, url: &str, cx: &App) -> Option<String> {
+        let origin = baaz_browser_core::sites::origin_of(url)?;
+        let line = crate::settings::site_summary(self.browser.read(cx).data.read(cx).sites(), &origin);
+        (!line.is_empty()).then_some(line)
+    }
+
     /// The site-information panel ("certificate details
     /// like Chrome"): the host, whether the connection is secure, and the
     /// certificate — issued to, issued by, validity, protocol, SHA-256 — on
@@ -1531,14 +1553,20 @@ impl Harness {
                 );
             }
         }
-        // what the site may do, kept from the person's answers,
-        // and its zoom — its own Settings page, on the main window.
+        // What the site may do, kept from the person's answers, and its
+        // zoom: the line here (plan 92), the button to its own Settings
+        // page, on the main window.
         if baaz_browser_core::sites::origin_of(&url).is_some() {
             let open = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
                 this.overlays.update(cx, |o, cx| { o.close(crate::overlay_stack::LayerKind::SiteInfo, cx); });
                 this.run_on_main(cx, |this, _, cx| this.open_shown_site_settings(cx));
             });
-            panel = panel.child(div().my(inset).mx(-inset).h(gpui::px(1.0)).bg(separator)).child(
+            let kept = self.site_sheet_permissions(&url, cx).unwrap_or_else(|| "Nothing kept for this site".to_owned());
+            panel = panel
+                .child(div().my(inset).mx(-inset).h(gpui::px(1.0)).bg(separator))
+                .child(label("Permissions", cx))
+                .child(div().px(metrics.item_px).pb(gpui::px(scale::SP_2)).text_role(TextRole::Body, cx).text_color(p.fg).child(kept))
+                .child(
                 div().px(metrics.item_px).pb(metrics.item_px).child(
                     aui::data::button("site-info-settings", "Site settings\u{2026}")
                         .sm()

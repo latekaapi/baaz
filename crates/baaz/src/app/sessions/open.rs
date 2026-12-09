@@ -1183,10 +1183,15 @@ impl Harness {
     /// The session in the centre picked again. Nothing about
     /// its lane, view or turn changes: settings and the Skills page step
     /// aside as on any pick, the row is highlighted (and revealed unless
-    /// `quiet`), and the composer takes focus again.
+    /// `quiet`), and the composer takes focus again — so a maximised pane
+    /// restores, and the chat it hid comes back (A-020), as it does when
+    /// another session activates.
     pub(crate) fn reselect_active(&mut self, session_id: &str, quiet: bool, cx: &mut Context<Self>) {
         self.exit_settings_for_navigation(cx);
         self.leave_skills(cx);
+        if crate::layout::Layout::get(cx).right_maximised {
+            crate::layout::Layout::stage(cx, |layout| layout.right_maximised = false);
+        }
         self.open_state.pending_id = Some(session_id.to_owned());
         let reveal = (!quiet).then(|| session_id.to_owned());
         self.sidebar_pane.update(cx, |pane, cx| pane.set_reveal(reveal, !quiet, cx));
