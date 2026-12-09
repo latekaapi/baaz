@@ -1083,6 +1083,33 @@ fn reads_a_page(call: &ToolCall) -> bool {
     matches!(&call.kind, ToolKind::Mcp { server, tool } if server == "baaz" && matches!(tool.as_str(), "browser_fetch" | "browser_read" | "browser_navigate"))
 }
 
+/// A final reply this short leans on what was said before it.
+const SHORT_ANSWER_CHARS: usize = 160;
+/// Prose shorter than this before the answer is narration ("Let me
+/// check…"), which folds with the work.
+const LEAD_MIN_CHARS: usize = 80;
+
+/// The prose block that stays beside a short answer (A-049): the reply to
+/// "tell me the file names" said them in a block before its last tool call
+/// ("Created notes2.md and data2.csv…") and closed on "Both files are
+/// untracked…", so the fold hid the answer. When the final answer is short
+/// and the last earlier prose block says more than it (and more than a
+/// line of narration), that block stays visible too.
+fn answer_lead(blocks: &[Block], answer: Option<usize>) -> Option<usize> {
+    let answer = answer?;
+    let Some(Block::Text { text: last, .. }) = blocks.get(answer) else { return None };
+    let last = last.trim().chars().count();
+    if last > SHORT_ANSWER_CHARS {
+        return None;
+    }
+    blocks[..answer].iter().enumerate().rev().find_map(|(index, block)| match block {
+        Block::Text { text, .. } if !text.trim().is_empty() => Some((index, text.trim().chars().count())),
+        _ => None,
+    })
+    .filter(|(_, len)| *len > last && *len >= LEAD_MIN_CHARS)
+    .map(|(index, _)| index)
+}
+
 /// B12: the fold plan for one assistant turn, or `None` when the turn gets
 /// no fold row: user turns, and assistant turns with no tool activity
 /// (a fold must hide something).
@@ -1093,7 +1120,8 @@ fn reads_a_page(call: &ToolCall) -> bool {
 /// turn ending on a tool or an error has no separate answer — the last
 /// non-blank Text stays visible in its original position along with the
 /// ending failure. The old rule (last non-empty Text anywhere) put the
-/// answer before kept-visible blocks that came after it.
+/// answer before kept-visible blocks that came after it. A short answer
+/// keeps a substantive prose block before it visible too ([`answer_lead`]).
 pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
     let Turn::Assistant { blocks, meta, .. } = turn else { return None };
     if !blocks.iter().any(|block| match block {
@@ -1131,6 +1159,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
         // all-blank tail is not an answer — it folds away with the work.
         plan.answer = last_text;
     }
+    let lead = answer_lead(blocks, plan.answer);
     // Q1c: one covered call per approval card, hidden in every turn
     // state — the approval card stands for it. The command still counts
     // (it ran or was attempted), so the header stays honest; it takes
@@ -1194,6 +1223,8 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
             Block::Text { text, .. } => {
                 if text.trim().is_empty() {
                     plan.folded.push(index);
+                } else if Some(index) == lead {
+                    plan.visible.push(index);
                 } else if ends_on_text {
                     // Trailing prose stays out with the answer; interim
                     // prose (before the tail's head) folds.

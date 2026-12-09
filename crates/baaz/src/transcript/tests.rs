@@ -1991,3 +1991,23 @@ fn each_text_block_holds_its_own_span() {
     assert_eq!(output_owner_turn(&second), "t-1");
     assert_eq!(output_owner_turn("t-1"), "t-1");
 }
+
+/// A-049: "tell me the file names" was answered in a block before the last
+/// tool call; the reply closed on one short line, and the fold hid the
+/// names. A short answer keeps the substantive prose before it visible;
+/// one line of narration still folds.
+#[test]
+fn a_short_answer_keeps_the_prose_that_answered_beside_it() {
+    let text = |t: &str| Block::Text { text: t.to_owned(), streaming: false };
+    let turn = Turn::Assistant { id: "t-names".to_owned(), meta: TurnMeta::default(), timestamp: None, blocks: vec![
+        text("I'll create the two files."),
+        read_call("notes.md"),
+        text("Created **notes2.md** and **data2.csv** in the project folder: the notes file has three headings and the CSV has a header row and two data rows."),
+        read_call("git diff"),
+        text("Both files are untracked, nothing staged or committed."),
+    ] };
+    let plan = fold_plan(&turn).expect("folds");
+    assert_eq!(plan.answer, Some(4));
+    assert_eq!(plan.visible, vec![2], "the names stay on screen");
+    assert_eq!(plan.folded, vec![0, 1, 3], "the narration and the tools fold");
+}
