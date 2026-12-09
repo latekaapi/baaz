@@ -8,6 +8,12 @@
 //! every agent child is relaunched with them. Delete revokes the token.
 //! Archive suspends trust. A child shared across sessions retains its
 //! token for reopen; a replacement child gets a fresh one.
+//!
+//! Beside it each session has an **open ticket** ([`open_ticket_for`]): a
+//! second secret that the agent's own shell may hold (the token never
+//! reaches it) and that authorizes one thing only — showing a page in the
+//! session's Page, what the `open` shim ([`crate::open_shim`]) asks for.
+//! It lives in its own map, so no session id can name a ticket as a token.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -19,6 +25,11 @@ pub const ENV: &str = "BAAZ_BRIDGE_TOKEN";
 fn tokens() -> &'static Mutex<HashMap<String, String>> {
     static TOKENS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
     TOKENS.get_or_init(Default::default)
+}
+
+fn tickets() -> &'static Mutex<HashMap<String, String>> {
+    static TICKETS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    TICKETS.get_or_init(Default::default)
 }
 
 /// 32 random hex characters (16 bytes from the OS).
@@ -46,19 +57,37 @@ pub fn token_for(session: &str) -> String {
     map.entry(session.to_owned()).or_insert_with(mint).clone()
 }
 
-/// Forget `session`'s token: a call carrying it is refused from now on,
-/// and the next [`token_for`] mints a fresh one (the session's next child,
-/// when it is opened again).
+/// `session`'s open ticket: minted on first ask like [`token_for`], never
+/// equal to it, and good only for [`verify_open`].
+pub fn open_ticket_for(session: &str) -> String {
+    let mut map = tickets().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    map.entry(session.to_owned()).or_insert_with(mint).clone()
+}
+
+/// Forget `session`'s token and open ticket: a call carrying either is
+/// refused from now on, and the next [`token_for`] mints a fresh one (the
+/// session's next child, when it is opened again).
 pub fn forget(session: &str) {
     tokens().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
+    tickets().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
 }
 
 /// Whether `token` is `session`'s. A session never minted here has no token,
 /// so nothing verifies for it. The comparison takes the same time wherever
 /// the strings differ.
 pub fn verify(session: &str, token: Option<&str>) -> bool {
+    matches_in(tokens(), session, token)
+}
+
+/// Whether `ticket` is `session`'s open ticket ([`open_ticket_for`]). The
+/// session's bridge token is not one.
+pub fn verify_open(session: &str, ticket: Option<&str>) -> bool {
+    matches_in(tickets(), session, ticket)
+}
+
+fn matches_in(map: &Mutex<HashMap<String, String>>, session: &str, token: Option<&str>) -> bool {
     let Some(token) = token else { return false };
-    let map = tokens().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let map = map.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let Some(expected) = map.get(session) else { return false };
     let (a, b) = (expected.as_bytes(), token.as_bytes());
     if a.len() != b.len() {
@@ -88,6 +117,20 @@ mod tests {
         assert!(!verify("tok-c", None), "missing");
         assert!(!verify("tok-c", Some("")), "empty");
         assert!(!verify("never-minted", Some(&a)), "unknown session");
+    }
+
+    #[test]
+    fn an_open_ticket_opens_only_and_a_token_is_no_ticket() {
+        let token = token_for("tok-f");
+        let ticket = open_ticket_for("tok-f");
+        assert_ne!(ticket, token);
+        assert_eq!(ticket, open_ticket_for("tok-f"));
+        assert!(verify_open("tok-f", Some(&ticket)));
+        assert!(!verify_open("tok-f", Some(&token)), "the bridge token is not a ticket");
+        assert!(!verify("tok-f", Some(&ticket)), "a ticket is not the bridge token");
+        assert!(!verify_open("tok-g", Some(&ticket)), "another session's");
+        forget("tok-f");
+        assert!(!verify_open("tok-f", Some(&ticket)), "forgotten with the token");
     }
 
     #[test]

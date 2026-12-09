@@ -25,6 +25,8 @@ pub mod memory;
 pub mod pane;
 /// The orchestration relay: delegate to other agents; workers report back.
 pub mod orchestra;
+/// `open` in a session: the Page for a web page, else the system's.
+pub mod open;
 /// One classification for every tool.
 pub mod classes;
 /// The session's own commands: rename, compact, archive, Continue in….

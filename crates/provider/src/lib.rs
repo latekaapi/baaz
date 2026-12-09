@@ -55,6 +55,7 @@ mod error;
 mod event;
 pub mod facts;
 pub mod note;
+pub mod open_shim;
 pub mod output_filter;
 pub mod plan;
 mod read_only;
