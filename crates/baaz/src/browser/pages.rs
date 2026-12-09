@@ -432,9 +432,11 @@ impl BrowserView {
     /// Drain popups and "open in new tab" requests for every live tab, on
     /// the page reconcile (a page reports its popup as a change): each becomes a new tab right after its opener, with the
     /// opener's owner and space, wrapping the given backend for popups — a
-    /// fresh tab at that URL for open requests. Only the shown tab's
-    /// popups may take the centre: a foreground ask from a background
-    /// opener lands in the background instead.
+    /// fresh tab at that URL for open requests. Only the tab on screen may
+    /// bring its popups forward — Browse's centre tab, or in Sessions the
+    /// Page's live tab (A-017: a link on the Page made a tab the Page never
+    /// showed) — a foreground ask from any other opener lands in the
+    /// background instead.
     ///
     /// Answers whether any tab was placed. Each placement redraws the view,
     /// so the root's next render pushes the new row into the cached
@@ -442,12 +444,23 @@ impl BrowserView {
     /// popup drained only by the frame waited for the next input —
     /// ⌘-click and the menu's "Open Link in New Tab" showed nothing until
     /// the person clicked again (owner, 9 Nov).
+    /// The tab whose popups may come forward: Browse's centre tab, else the
+    /// tab the last frame showed live on the Page (never a page under a
+    /// cover, and never a background session's agent page).
+    fn shown_for_popups(&self, cx: &gpui::App) -> Option<TabId> {
+        if crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse {
+            return self.browse_centre_shown(cx);
+        }
+        let shown = self.occlusion.shown();
+        shown.pane.filter(|_| shown.pane_live)
+    }
+
     pub(super) fn drain_browse_popups(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.tabs_loaded {
             return false;
         }
         let mut placed_any = false;
-        let shown = self.browse_centre_shown(cx);
+        let shown = self.shown_for_popups(cx);
         let openers: Vec<TabId> = self.states.keys().copied().collect();
         for opener in openers {
             let Some(state) = self.states.get(&opener).cloned() else { continue };

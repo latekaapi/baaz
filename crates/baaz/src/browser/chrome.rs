@@ -318,9 +318,10 @@ pub(crate) fn download_line(state: &DownloadState, elapsed_secs: u64) -> String 
 
 
 
-/// Whether a popup (or open request) may take the centre: only the shown
-/// tab's own popups may — a foreground ask from a background opener lands
-/// in the background instead.
+/// Whether a popup (or open request) may come forward: only the shown
+/// tab's own popups may — Browse's centre tab, or in Sessions the Page's
+/// live tab (`BrowserView::shown_for_popups`) — a foreground ask from a
+/// background opener lands in the background instead.
 pub(crate) fn popup_foreground(requested: bool, opener: TabId, shown: Option<TabId>) -> bool {
     requested && Some(opener) == shown
 }

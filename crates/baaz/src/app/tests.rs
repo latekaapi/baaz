@@ -753,6 +753,9 @@ impl aui_webview::WebBackend for SharedPage {
     fn answer_permission(&mut self, id: u64, decision: aui_webview::PermissionDecision) {
         self.0.borrow_mut().answer_permission(id, decision);
     }
+    fn take_open_requests(&mut self) -> Vec<(String, bool)> {
+        self.0.borrow_mut().take_open_requests()
+    }
 }
 
 /// A Browse tab on a [`SharedPage`] at `url`: the harness, the test

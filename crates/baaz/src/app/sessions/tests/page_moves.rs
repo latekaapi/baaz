@@ -729,3 +729,69 @@ fn a_crashed_page_clears_find_before_it_claims_the_whole_rect(cx: &mut gpui::Tes
     }));
     restore_state(state);
 }
+
+/// A-017: a `target=_blank` link clicked on the session's Page made a
+/// second tab the Page never showed — the popup drain asked only Browse's
+/// centre what is on screen. In Sessions the Page's live tab is on screen:
+/// its foreground link opens and shows there.
+#[gpui::test]
+fn a_new_tab_link_on_the_page_shows_on_the_page(cx: &mut gpui::TestAppContext) {
+    use aui_webview::{FakeWebBackend, WebBackend, WebviewState};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("page-link-new-tab");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let opener = session_with_a_page(vc, &baaz, &state.2, "https://example.com/a.html");
+    let fake = std::rc::Rc::new(std::cell::RefCell::new(FakeWebBackend::new()));
+    fake.borrow_mut().navigate("https://example.com/a.html");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.open_right_on(crate::layout::RightKind::Browser, cx);
+        let page = cx.new(|cx| WebviewState::new(Box::new(crate::app::tests::SharedPage(fake.clone())), cx));
+        h.browser.update(cx, |b, cx| b.adopt_page(opener, page, cx));
+        h.occlude_pages(window, cx);
+        assert_eq!(h.browser.read(cx).occlusion.shown().pane, Some(opener), "setup: the Page shows the opener");
+    }));
+    vc.run_until_parked();
+    // The page's target=_blank click, as CEF reports it: a foreground open request.
+    fake.borrow_mut().script_open_request("https://example.com/b.html", true);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, cx| b.reconcile_pages(cx))));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        assert_eq!(h.active_page_count(cx), 2, "the link made a second page");
+        let shown = h.pane_tab(cx).expect("the Page shows a tab");
+        assert_ne!(shown, opener, "the Page follows the link");
+        assert_eq!(h.browser.read(cx).tabs.get(shown).expect("the new tab").url, "https://example.com/b.html");
+    });
+    restore_state(state);
+}
+
+/// A-017's guard: with the Page not on screen (the pane closed), the same
+/// foreground link stays in the background — only the tab on screen may
+/// bring a tab forward.
+#[gpui::test]
+fn a_new_tab_link_off_screen_stays_in_the_background(cx: &mut gpui::TestAppContext) {
+    use aui_webview::{FakeWebBackend, WebBackend, WebviewState};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("page-link-off-screen");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let opener = session_with_a_page(vc, &baaz, &state.2, "https://example.com/a.html");
+    let fake = std::rc::Rc::new(std::cell::RefCell::new(FakeWebBackend::new()));
+    fake.borrow_mut().navigate("https://example.com/a.html");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        crate::layout::Layout::stage(cx, |layout| layout.right_open = false);
+        let page = cx.new(|cx| WebviewState::new(Box::new(crate::app::tests::SharedPage(fake.clone())), cx));
+        h.browser.update(cx, |b, cx| b.adopt_page(opener, page, cx));
+        h.occlude_pages(window, cx);
+    }));
+    fake.borrow_mut().script_open_request("https://example.com/b.html", true);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, cx| b.reconcile_pages(cx))));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        assert_eq!(h.active_page_count(cx), 2, "the tab is still made");
+        assert_eq!(h.pane_tab(cx), Some(opener), "but the session's active tab stays the opener");
+    });
+    restore_state(state);
+}
