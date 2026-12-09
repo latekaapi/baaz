@@ -2615,6 +2615,33 @@ fn the_handshake_asks_get_usage_and_its_answer_fills_the_meter() {
     assert_eq!(report.windows.len(), 2);
 }
 
+/// A-057: the card read "as of 51m ago" after several turns — a turn
+/// that brought no `rate_limit_event` left the spawn's `get_usage` reading
+/// standing. Each such finished turn asks `get_usage` again (as Codex's
+/// lane re-reads its limits), and the answer replaces the older reading;
+/// a turn that brought its own event asks nothing.
+#[test]
+fn a_turn_with_no_rate_limit_event_asks_get_usage_again() {
+    let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
+    adapter.attach_session_for_tests("sess-1");
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#;
+    let asks = || mcp_lines(&adapter).into_iter().filter(|line| line["request"]["subtype"] == "get_usage").collect::<Vec<_>>();
+    let event = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1790647800,"rateLimitType":"five_hour","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.12,"resetsAt":1790647800}}}}"#;
+    adapter.ingest_child_line(event);
+    adapter.ingest_child_line(result);
+    assert!(asks().is_empty(), "the turn brought its own reading");
+    adapter.ingest_child_line(result);
+    let ask = asks().pop().expect("a turn with no event asks get_usage");
+    assert_eq!(ask["request"]["skip_behaviors"], true);
+    let mut reply: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/claude-code/get-usage.json").trim()).unwrap();
+    reply["response"]["request_id"] = ask["request_id"].clone();
+    adapter.ingest_child_line(&reply.to_string());
+    let report = adapter.read_usage().expect("a reading");
+    assert!(report.unofficial, "the newer polled reading replaced the turn-old event: {report:?}");
+    assert_eq!(report.plan.as_deref(), Some("Max"));
+    assert_eq!(asks().len(), 1, "the answer asks nothing more");
+}
+
 fn probe_servers(later: &str) -> serde_json::Value {
     serde_json::json!([
         {"name": "probe", "status": "connected", "tools": [
