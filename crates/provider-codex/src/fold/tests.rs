@@ -3303,3 +3303,25 @@ fn goal_updates_report_every_status_but_active() {
     let thread = "01a212d5-6bb3-7f72-89a1-d54d205112a4".to_owned();
     assert_eq!(statuses, vec![(thread.clone(), "blocked".to_owned()), (thread, "complete".to_owned())]);
 }
+
+/// A-032: Codex's read card was inert — no output, no unfold, and a
+/// "0.0 s" duration. It carries what the command printed.
+#[test]
+fn a_codex_read_carries_what_it_read() {
+    let item = Item::CommandExecution {
+        id: "exec-read".to_owned(),
+        command: "/bin/zsh -lc 'cat src/tally.py'".to_owned(),
+        status: "completed".to_owned(),
+        exit_code: Some(0),
+        aggregated_output: Some("def add(a, b):\n    return a + b\n".to_owned()),
+        duration_ms: Some(0),
+        actions: vec![crate::frame::CommandAction { action_type: "read".to_owned(), command: String::new(), name: "tally.py".to_owned(), path: "src/tally.py".to_owned(), query: String::new() }],
+    };
+    match command_execution_block(&item).0.block() {
+        Block::ToolCall { kind: ToolKind::Read, body: ToolBody::Read { lines, output_lines }, .. } => {
+            assert_eq!(lines, 2);
+            assert_eq!(output_lines, vec!["def add(a, b):".to_owned(), "    return a + b".to_owned()]);
+        }
+        block => panic!("a read card with its text: {block:?}"),
+    }
+}

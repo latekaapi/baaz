@@ -273,7 +273,15 @@ fn read_search_block(item: &Item, status: ToolStatus, duration_ms: Option<u64>) 
             .or_else(|| actions.iter().find_map(|action| non_empty(&action.path)))
     }
     .unwrap_or_else(|| display_command(item.command()));
-    Some(ToolEvent::new(item.id(), kind, target, status).duration(duration_ms))
+    let is_read = matches!(kind, ToolKind::Read);
+    let event = ToolEvent::new(item.id(), kind, target, status).duration(duration_ms);
+    // A-032: a read carries what it read, so its card unfolds to the text
+    // and counts lines instead of drawing an inert header with "0.0 s".
+    if is_read {
+        let output_lines = item.aggregated_output().map(split_lines).unwrap_or_default();
+        return Some(event.body(ToolBody::Read { lines: output_lines.len(), output_lines }));
+    }
+    Some(event)
 }
 
 /// The model's command with the runner unwrapped: the server wraps what
