@@ -539,3 +539,40 @@ fn a_browser_chat_belongs_to_its_tabs_and_opens_new_ones_in_front(cx: &mut gpui:
     let left: Vec<String> = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_window.tab_chats.values().cloned().collect());
     assert_eq!(left, vec!["chat-b".to_owned()], "chat A ended with its last tab; tab B keeps its own");
 }
+
+/// A-064: a pointer click on a row of "Add to which session?" delivers
+/// what the picker holds, as Return does. The click used to reach the
+/// scrim under the picker too, whose dismissal dropped the entry — and
+/// the parcel in it — before the pick could take it.
+#[gpui::test]
+fn a_click_on_an_attach_picker_row_delivers_its_parcel(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("attach-click");
+    let mut args = crate::Args::test(&state.2);
+    args.login = crate::LoginSample::SignedIn;
+    let (baaz, vc) = cx.add_window_view(|window, cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
+    vc.update(|_, cx| {
+        crate::layout::Layout::update(cx, |layout| layout.mode = crate::layout::Mode::Sessions);
+        baaz.update(cx, |h, cx| {
+            h.session_list.update(cx, |list, _| list.sessions.push(chain_muse_entry("s-2", "Refund page", 1)));
+            let parcel = crate::browser::Parcel::Page { title: "Example".into(), url: "https://example.com/".into(), selection: None };
+            h.open_attach_picker(parcel, cx);
+        });
+    });
+    vc.run_until_parked();
+    let card = vc.debug_bounds("attach-picker-card").expect("the picker draws in the window");
+    // The first session row: under the query row (38) and the section's
+    // heading (26), half a row (34) down; mid-card across.
+    let row = card.origin + gpui::point(card.size.width / 2.0, gpui::px(38.0 + 26.0 + 17.0));
+    vc.simulate_click(row, gpui::Modifiers::default());
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        assert!(!h.overlays.read(cx).stack.is_open(LayerKind::AttachPicker), "the pick closes the picker");
+        assert_eq!(h.browser.read(cx).parcels.len(), 1, "the page waits for the session it was sent to");
+    });
+    let (title, action) = newest_toast(&baaz, vc);
+    assert_eq!(title, "Page added to Refund page");
+    assert_eq!(action.as_deref().and_then(crate::overlays::toast_open_target), Some("s-2"));
+    restore_state(state);
+}

@@ -148,7 +148,17 @@ impl crate::picker::PickerDelegate for HandoffDelegate {
                             .size_full()
                             .items_center()
                             .child(div().flex_none().w_full().h(gpui::relative(aui_tokens::scale::PALETTE_TOP)))
-                            .child(picker.note(note).headings("Recent sessions", "New session in")),
+                            // The card takes its own clicks: one on a row
+                            // must not reach the scrim, whose dismissal would
+                            // drop the entry and its parcel before the pick
+                            // could deliver it (A-064).
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .occlude()
+                                    .debug_selector(|| "attach-picker-card".into())
+                                    .child(picker.note(note).headings("Recent sessions", "New session in")),
+                            ),
                     ),
                 )
                 .into_any_element()
