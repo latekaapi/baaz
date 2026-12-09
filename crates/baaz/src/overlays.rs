@@ -670,7 +670,8 @@ pub enum Command {
     Empty,
     /// The session status dialog.
     Status,
-    /// The session usage dialog (the same dialog as `/status`).
+    /// Settings › Usage, where the usage numbers are (A-024: it opened
+    /// the `/status` sheet).
     Usage,
     /// Start a new session in this workspace.
     Clear,
@@ -836,7 +837,7 @@ impl Command {
             Command::Archive => "Archive this session",
             Command::Empty => "Show sessions with no turns in the sidebar",
             Command::Status => "Show current session status",
-            Command::Usage => "Show session usage",
+            Command::Usage => "Open Settings \u{203A} Usage",
             Command::Clear => "Start a new session in this workspace",
             Command::Handoff => "Continue in another provider…",
             Command::Project => "Add or switch project",
