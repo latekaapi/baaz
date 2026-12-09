@@ -1008,6 +1008,33 @@ fn every_spawn_puts_the_login_path_order_back_after_the_owners_hooks() {
     assert_eq!(after, format!("{}:/owner/hook/bin:/usr/bin:/bin", path.to_string_lossy()), "{written}");
 }
 
+/// A-009: with the bridge, the child starts with Baaz's `open` first on
+/// its `PATH` and as `BROWSER`, the shim's variables (the open ticket, never
+/// the bridge token) beside it, and the SessionStart line keeps the shim in
+/// front of the login order in the Bash tool's shell. Without it, neither.
+#[test]
+fn a_spawn_with_the_bridge_opens_pages_in_baaz() {
+    let root = scratch_dir("open-shim");
+    let adapter = ClaudeCodeAdapter::new("/opt/claude/bin/claude").with_config_dir(root.join("home"));
+    let launch = || argv::argv_for_resume("sess-open", None, None, None);
+    let bare = adapter.with_session_settings(launch());
+    assert!(!bare.env.iter().any(|(name, _)| name == provider::open_shim::SESSION_ENV), "no relay, no shim");
+    adapter.set_terminal_relay(TerminalRelay { bridge: "/b/mcp-bridge".into(), socket: "/s.sock".into(), config_dir: root.join("mcp") });
+    let spawned = adapter.with_session_settings(adapter.with_session_settings(launch()));
+    let get = |key: &str| spawned.env.iter().filter(|(name, _)| name == key).map(|(_, value)| value.clone()).collect::<Vec<_>>();
+    let bin = root.join("bin");
+    assert_eq!(get("BROWSER"), [bin.join("open").display().to_string()], "once, however often built");
+    assert_eq!(get(provider::open_shim::SESSION_ENV), ["sess-open"]);
+    assert_eq!(get(provider::open_shim::TICKET_ENV), [provider::bridge_token::open_ticket_for("sess-open")]);
+    assert_eq!(get(provider::open_shim::SOCKET_ENV), ["/s.sock"]);
+    assert_eq!(get(provider::open_shim::BRIDGE_ENV), ["/b/mcp-bridge"]);
+    assert!(get("PATH").first().is_some_and(|path| path.starts_with(&format!("{}:", bin.display()))), "{:?}", get("PATH"));
+    assert!(bin.join("open").is_file(), "the script is written");
+    let settings = argv::settings_on(&spawned).expect("a settings layer");
+    let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"].as_str().expect("command");
+    assert!(command.contains(&format!("export PATH='\\''{}:", bin.display())), "{command}");
+}
+
 #[test]
 fn spawn_keeps_credentials_out_of_a_child_with_no_hooks() {
     use provider::added_mcp::{server, AddedMcp, StoredTransport};
