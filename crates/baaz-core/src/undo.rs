@@ -351,6 +351,21 @@ pub fn revert_to_head(dir: &Path, key: &str, path: &str) -> Result<Applied, Refu
     })
 }
 
+/// Whether [`revert_to_head`] on `path` (top-relative) puts something back
+/// rather than only deleting it: `HEAD` holds it, or it is a staged
+/// rename of a file `HEAD` holds. `false` for a new file in no commit —
+/// what the confirm must call a delete (A-044). Unreadable: `true`, the
+/// old wording. Blocking.
+pub fn in_last_commit(dir: &Path, path: &str) -> bool {
+    let Ok(top) = top(dir) else { return true };
+    let Some(head) = checkpoints::head(&top) else { return false };
+    let files = vec![path.to_owned()];
+    match (held_by(&top, &head, &files), rename_source(&top, &head, path)) {
+        (Ok(held), Ok(source)) => !held.is_empty() || source.is_some(),
+        _ => true,
+    }
+}
+
 /// The old path of a staged rename whose new path is `path`, if any.
 fn rename_source(top: &Path, head: &str, path: &str) -> Result<Option<String>, Refusal> {
     let raw = git(top, &["diff", "--cached", "--name-status", "-M", "-z", head])?;

@@ -36,8 +36,9 @@ pub(crate) enum UndoAction {
     /// One finished turn's own change, `pre..post`; `number` is its place
     /// among the session's agent turns.
     Turn { turn_id: String, number: usize, pre: String, post: String },
-    /// One file back to `HEAD`.
-    FileToHead { path: String },
+    /// One file back to `HEAD`. `new`: no commit holds it, so going back
+    /// deletes it — the confirm says so (A-044).
+    FileToHead { path: String, new: bool },
     /// One file's part of one turn's change.
     FileInTurn { path: String, turn_id: String, number: usize, pre: String, post: String },
 }
@@ -140,7 +141,12 @@ pub(crate) fn confirm_copy(action: &UndoAction, files: &[String]) -> (String, St
             ),
             "Undo",
         ),
-        UndoAction::FileToHead { path } => (
+        UndoAction::FileToHead { path, new: true } => (
+            format!("Delete {}?", file_name(path)),
+            format!("{path} isn\u{2019}t in any commit, so reverting it deletes the file."),
+            "Delete",
+        ),
+        UndoAction::FileToHead { path, new: false } => (
             format!("Revert {}?", file_name(path)),
             format!("{path} goes back to the last commit, and its uncommitted changes are discarded."),
             "Revert",
@@ -168,7 +174,10 @@ pub(crate) fn preface_for(action: &UndoAction, files: &[String]) -> String {
             "Note: before this message, the person undid your changes from an earlier turn (files: {}). Those files are back to how they were before that turn.",
             name_files(files)
         ),
-        UndoAction::FileToHead { path } => {
+        UndoAction::FileToHead { path, new: true } => {
+            format!("Note: before this message, the person deleted {path}, a new file that was in no commit.")
+        }
+        UndoAction::FileToHead { path, new: false } => {
             format!("Note: before this message, the person reverted {path} to its last committed version, discarding its uncommitted changes.")
         }
         UndoAction::FileInTurn { path, .. } => format!(
@@ -190,7 +199,8 @@ pub(crate) fn redo_preface(files: &[String]) -> String {
 pub(crate) fn landed_copy(action: &UndoAction, files: &[String]) -> (String, String) {
     match action {
         UndoAction::Turn { .. } => ("Turn undone".to_owned(), format!("{} restored", files_word(files.len()))),
-        UndoAction::FileToHead { path } => (format!("Reverted {}", file_name(path)), "Back to the last commit".to_owned()),
+        UndoAction::FileToHead { path, new: true } => (format!("Deleted {}", file_name(path)), "It wasn\u{2019}t in any commit".to_owned()),
+        UndoAction::FileToHead { path, new: false } => (format!("Reverted {}", file_name(path)), "Back to the last commit".to_owned()),
         UndoAction::FileInTurn { path, number, .. } => (format!("Reverted {}", file_name(path)), format!("Back to before turn {number}")),
     }
 }
@@ -200,7 +210,7 @@ pub(crate) fn refused_copy(action: &UndoAction, refusal: &crate::undo::Refusal) 
     use crate::undo::Refusal;
     let title = match action {
         UndoAction::Turn { .. } => "Couldn't undo this turn".to_owned(),
-        UndoAction::FileToHead { path } | UndoAction::FileInTurn { path, .. } => format!("Couldn't revert {}", file_name(path)),
+        UndoAction::FileToHead { path, .. } | UndoAction::FileInTurn { path, .. } => format!("Couldn't revert {}", file_name(path)),
     };
     let body = match refusal {
         Refusal::Conflicts(files) if files.len() == 1 => format!("{} changed since, so nothing was changed.", files[0]),
@@ -342,12 +352,28 @@ impl SessionRuntime {
         if !self.undo_ready() {
             return Err("Revert is not offered here now".into());
         }
-        let action = match turn {
-            None => UndoAction::FileToHead { path: path.to_owned() },
-            Some((turn_id, number, pre, post)) => UndoAction::FileInTurn { path: path.to_owned(), turn_id, number, pre, post },
-        };
-        self.put_up_confirm(action, vec![path.to_owned()], folder.to_path_buf(), None, cx);
+        match turn {
+            None => self.ask_file_to_head(folder, path, None, cx),
+            Some((turn_id, number, pre, post)) => {
+                let action = UndoAction::FileInTurn { path: path.to_owned(), turn_id, number, pre, post };
+                self.put_up_confirm(action, vec![path.to_owned()], folder.to_path_buf(), None, cx);
+            }
+        }
         Ok(())
+    }
+
+    /// The confirm for `path` back to `HEAD`, once git has said whether
+    /// any commit holds it (off the UI thread): a file in none is a delete.
+    fn ask_file_to_head(&mut self, folder: &Path, path: &str, waiter: Option<std::sync::mpsc::Sender<Result<serde_json::Value, String>>>, cx: &mut Context<Self>) {
+        let (folder, path) = (folder.to_path_buf(), path.to_owned());
+        cx.spawn(async move |this, cx| {
+            let (dir, file) = (folder.clone(), path.clone());
+            let new = !cx.background_spawn(async move { crate::undo::in_last_commit(&dir, &file) }).await;
+            let _ = this.update(cx, |this: &mut Self, cx| {
+                this.put_up_confirm(UndoAction::FileToHead { path: path.clone(), new }, vec![path], folder, waiter, cx);
+            });
+        })
+        .detach();
     }
 
     /// an agent's `changes_revert`, through the same confirm.
@@ -365,11 +391,13 @@ impl SessionRuntime {
         if self.replay || self.read_only || self.checkpoints.folder().is_none() || self.undo.busy {
             return Err("Revert is not offered in this session now (no checkpoints here, or an undo is running)".into());
         }
-        let action = match turn {
-            None => UndoAction::FileToHead { path: path.to_owned() },
-            Some((turn_id, number, pre, post)) => UndoAction::FileInTurn { path: path.to_owned(), turn_id, number, pre, post },
-        };
-        self.put_up_confirm(action, vec![path.to_owned()], folder.to_path_buf(), Some(waiter), cx);
+        match turn {
+            None => self.ask_file_to_head(folder, path, Some(waiter), cx),
+            Some((turn_id, number, pre, post)) => {
+                let action = UndoAction::FileInTurn { path: path.to_owned(), turn_id, number, pre, post };
+                self.put_up_confirm(action, vec![path.to_owned()], folder.to_path_buf(), Some(waiter), cx);
+            }
+        }
         Ok(())
     }
 
@@ -424,7 +452,7 @@ impl SessionRuntime {
                     let key = known.or_else(|| session_key(&provider, &id)).ok_or_else(|| crate::undo::Refusal::Failed("this session has no saved record yet".into()))?;
                     match &action {
                         UndoAction::Turn { pre, post, .. } => crate::undo::undo_turn(&folder, &key, pre, post),
-                        UndoAction::FileToHead { path } => crate::undo::revert_to_head(&folder, &key, path),
+                        UndoAction::FileToHead { path, .. } => crate::undo::revert_to_head(&folder, &key, path),
                         UndoAction::FileInTurn { path, pre, post, .. } => crate::undo::revert_in_turn(&folder, &key, pre, post, path),
                     }
                 })
@@ -569,6 +597,6 @@ impl SessionRuntime {
     /// [`Self::fixture_undo_confirm`].
     #[cfg(feature = "probe")]
     pub(crate) fn fixture_revert_confirm(&mut self, folder: &Path, path: &str, cx: &mut Context<Self>) {
-        self.put_up_confirm(UndoAction::FileToHead { path: path.to_owned() }, vec![path.to_owned()], folder.to_path_buf(), None, cx);
+        self.put_up_confirm(UndoAction::FileToHead { path: path.to_owned(), new: false }, vec![path.to_owned()], folder.to_path_buf(), None, cx);
     }
 }

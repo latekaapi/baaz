@@ -348,15 +348,17 @@ fn revert_file_through_the_confirm_and_the_toasts_undo(cx: &mut gpui::TestAppCon
     turn(&baaz, vc, &id, "h-1", || std::fs::write(root.join("a.txt"), lines(&[(2, "TURN")])).expect("turn edits"));
     std::fs::write(root.join("fresh.txt"), "untracked\n").expect("the person's new file");
 
-    // All changes: the untracked file is removed, and Undo brings it back.
+    // All changes: the untracked file is in no commit, so the confirm says
+    // it is deleted (A-044, never "back to the last commit"), and Undo
+    // brings it back.
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.revert_file_from_changes(&root, "fresh.txt", None, cx))).expect("asked");
     vc.run_until_parked();
     let (title, detail, primary, _, _) = dialog(&baaz, vc).expect("the confirm is up");
-    assert_eq!((title.as_str(), primary), ("Revert fresh.txt?", "Revert"));
-    assert!(detail.contains("last commit"), "{detail}");
+    assert_eq!((title.as_str(), primary), ("Delete fresh.txt?", "Delete"));
+    assert!(detail.contains("isn\u{2019}t in any commit") && !detail.contains("last commit"), "{detail}");
     confirm(&baaz, vc);
     assert!(!root.join("fresh.txt").exists());
-    assert_eq!(newest_toast(&baaz, vc), ("Reverted fresh.txt".into(), "Back to the last commit".into(), true));
+    assert_eq!(newest_toast(&baaz, vc), ("Deleted fresh.txt".into(), "It wasn\u{2019}t in any commit".into(), true));
     press_toast_undo(&baaz, vc);
     assert_eq!(read(&root, "fresh.txt"), "untracked\n", "Undo restores the exact bytes");
     // Taken back before any message: the provider never hears of it.
