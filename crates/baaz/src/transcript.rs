@@ -3338,8 +3338,6 @@ pub fn empty_state(provider: crate::providers::ProviderId, display: &str, hint: 
         .into_any_element()
 }
 
-#[cfg(feature = "probe")]
-
 /// A-003: the probe that links a file name in inline code (`report.md`, a
 /// path with spaces) only when that file exists in the session's folder,
 /// resolved as any link path is ([`crate::session::render::resolve_link_path`]).
@@ -3378,5 +3376,6 @@ fn code_link_exists(root: &std::path::Path, code: &str) -> bool {
     exists
 }
 
+#[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests;

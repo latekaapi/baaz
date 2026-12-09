@@ -238,6 +238,7 @@ pub(crate) fn recent_menu_room(merged: bool, width: f32) -> f32 {
 /// The menu drawn inside the window, for a page that is not a native view
 /// (the scripted page captures and tests run); a native page gets it in its
 /// overlay window ([`crate::overlay`]), since it draws above gpui.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn page_menu_in_window(open: bool, state: Option<&Entity<WebviewState>>, offers: aui::workbench::PageNavExtras, others: &[OtherPage], cache: &crate::right::RightCache, width: f32, merged: bool, cx: &mut Context<RightPane>) -> Option<AnyElement> {
     let state = state?;
     // In the window unless a live native page is showing (that one gets the
