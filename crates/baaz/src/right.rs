@@ -306,10 +306,13 @@ pub(crate) struct RightCache {
 impl RightCache {
     /// The pushed views that draw are `session`'s from now on (the open
     /// session; "" with none). A change forgets which screens last showed
-    /// one, so the switch does not read as a Back.
+    /// one, so the switch does not read as a Back, and drops the empty
+    /// Page's address field, so text typed in one session never shows in
+    /// another's (A-053); the next draw makes a fresh one.
     pub(crate) fn show_pushed_for(&mut self, session: &str) {
         if self.pushed.show(session) {
             self.popped.borrow_mut().clear();
+            self.page_address = None;
         }
     }
 

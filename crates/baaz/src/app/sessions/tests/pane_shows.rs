@@ -314,3 +314,20 @@ fn a_folder_link_over_a_preview_shows_the_tree(cx: &mut gpui::TestAppContext) {
     assert_eq!(preview(vc), None, "the folder link leaves the preview for the tree");
     cleanup(&root, state);
 }
+
+/// A-053: text typed in the empty Page's address field in one session
+/// showed in another's. A session switch drops the field; the same
+/// session keeps it.
+#[gpui::test]
+fn the_empty_pages_address_is_per_session(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let mut cache = crate::right::RightCache::default();
+    cache.show_pushed_for("a");
+    let input = vc.update(|window, cx| cx.new(|cx| gpui_kit::base::input::InputState::new(window, cx)));
+    cache.page_address = Some(input);
+    cache.show_pushed_for("a");
+    assert!(cache.page_address.is_some(), "the same session keeps its field");
+    cache.show_pushed_for("b");
+    assert!(cache.page_address.is_none(), "another session starts empty");
+}
