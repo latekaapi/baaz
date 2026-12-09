@@ -2013,7 +2013,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
                 let body = match shown_report(blocks, index) {
                     Some(result) => {
                         let marks = folds.find_marks.get(&key).cloned();
-                        text_card(ElementId::from(SharedString::from(key.clone())), id, &result, false, last, library_meta, *timestamp, folds, marks)
+                        text_card(ElementId::from(SharedString::from(key.clone())), &key, id, &result, false, last, library_meta, *timestamp, folds, marks)
                     }
                     None => block(&key, id, b, last, words_follow(blocks, index), library_meta, *timestamp, folds, cx),
                 };
@@ -2226,7 +2226,7 @@ fn block(
     match block {
         Block::Text { text, streaming } => {
             let marks = folds.find_marks.get(key).cloned();
-            text_card(id, turn_id, text, *streaming, last, meta, timestamp, folds, marks)
+            text_card(id, key, turn_id, text, *streaming, last, meta, timestamp, folds, marks)
         }
         Block::Thinking { text, elapsed_ms, summary, state } => {
             thinking_card(id, key, text, *elapsed_ms, summary.as_deref(), *state, folds)
@@ -2386,6 +2386,7 @@ fn fold_toggle(key: &str, folds: &Folds) -> impl Fn(&gpui::ClickEvent, &mut Wind
 #[allow(clippy::too_many_arguments)]
 fn text_card(
     id: ElementId,
+    key: &str,
     turn_id: &str,
     text: &str,
     streaming: bool,
@@ -2432,19 +2433,20 @@ fn text_card(
         let on_link = on_link.clone();
         turn = turn.on_link(move |target, window, cx| on_link(target, window, cx));
     }
-    // The turn's own held span, if any (C8b). Sibling text blocks share
-    // the turn id, so a span over one block's `p0` also tints the other's
-    // — the library scopes keys to the markdown view, and a turn holds
-    // several. The source that travels back with an event is still exactly
-    // this block's text, so ⌘C copies what was dragged.
+    // This block's own held span, if any (C8b). A turn holds several text
+    // blocks and the library's span keys (`p0`…) restart in each, so the
+    // span is held per block (A-033: keyed by the turn, a span over one
+    // block's `p0` tinted its sibling's too while ⌘C copied only the
+    // dragged block). The source that travels back is this block's text.
     // A sent quote's source flashes here once (docs/43 §0), fading.
-    turn = match (folds.span_held.get(turn_id), folds.span_flash.as_ref().filter(|(t, _, _)| t == turn_id)) {
+    let owner = text_span_owner(turn_id, key);
+    turn = match (folds.span_held.get(&owner), folds.span_flash.as_ref().filter(|(t, _, _)| *t == owner)) {
         (None, Some((_, span, strength))) => turn.span_selection(Some(span)).span_strength(*strength),
         (held, _) => turn.span_selection(held.map(|(_, held)| held)),
     };
     if let Some(on_event) = &folds.span_event {
         let on_event = on_event.clone();
-        let (owner, source) = (turn_id.to_owned(), text.to_owned());
+        let source = text.to_owned();
         turn = turn.on_span_event(move |event, window, cx| {
             on_event(owner.clone(), source.clone(), event, window, cx);
         });
@@ -2861,9 +2863,18 @@ pub fn output_owner(turn_id: &str, call_id: &str) -> String {
 
 const OUTPUT_OWNER: &str = "#output:";
 
-/// The turn a span owner belongs to: itself, or a tool output's turn.
+/// The span owner of one text block of `turn_id` (`key` is the block's own
+/// key): each block holds its own span, like a tool output.
+const TEXT_OWNER: &str = "#text:";
+
+pub fn text_span_owner(turn_id: &str, key: &str) -> String {
+    format!("{turn_id}{TEXT_OWNER}{key}")
+}
+
+/// The turn a span owner belongs to: itself, or the turn of a tool output
+/// or a text block.
 pub fn output_owner_turn(owner: &str) -> &str {
-    owner.split_once(OUTPUT_OWNER).map(|(turn, _)| turn).unwrap_or(owner)
+    owner.split_once(OUTPUT_OWNER).or_else(|| owner.split_once(TEXT_OWNER)).map(|(turn, _)| turn).unwrap_or(owner)
 }
 
 /// A tool's output as the Markdown source its span is read from: one fence

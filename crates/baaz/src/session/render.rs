@@ -503,7 +503,8 @@ impl SessionView {
                           cx: &mut gpui::App| { act(&(id, text, action), window, cx) },
                 ))
             },
-            // Cross-block spans (C8b): every turn gets its own held span,
+            // Cross-block spans (C8b): every text block and tool output
+            // holds its own span (A-033),
             // and every event carries its turn's markdown source back, so
             // the fold slices the exact view the person dragged in.
             span_held: self.quote.span_snapshot(),

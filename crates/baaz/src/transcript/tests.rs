@@ -1978,3 +1978,16 @@ fn a_file_name_in_code_links_only_when_the_file_exists() {
     assert!(super::code_link_probe("").is_none(), "no folder, no probe");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A-033: a turn's text blocks held one span under the turn id, so a span
+/// over one block's `p0` tinted its sibling's `p0` too while ⌘C copied only
+/// the dragged block. Each block owns its span; the turn is recoverable.
+#[test]
+fn each_text_block_holds_its_own_span() {
+    let first = text_span_owner("t-1", &block_key("t-1", 0));
+    let second = text_span_owner("t-1", &block_key("t-1", 2));
+    assert_ne!(first, second, "sibling blocks never share a span");
+    assert_eq!(output_owner_turn(&first), "t-1");
+    assert_eq!(output_owner_turn(&second), "t-1");
+    assert_eq!(output_owner_turn("t-1"), "t-1");
+}
