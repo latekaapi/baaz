@@ -229,7 +229,7 @@ impl Harness {
             SessionEvent::ToggleWorktree => self.on_toggle_worktree(runtime, cx),
             SessionEvent::Status { detail } => {
                 // What the login is entitled to belongs at the top of
-                // `/status` and `/usage`: it is the first thing that decides
+                // `/status`: it is the first thing that decides
                 // what the next turn costs.
                 // The session's own provider: the
                 // billing tier is the Muse login's; every other provider
@@ -248,7 +248,7 @@ impl Harness {
                     action: DialogAction::Dismiss,
                     archive_target: None,
                 });
-                // `/usage` is a person asking; take the reading again behind
+                // `/status` is a person asking; take the reading again behind
                 // the dialog rather than serving a cache they just doubted.
                 // Only where the plan line is this provider's.
                 if provider.has(provider::ProviderTrait::BillingTier) {

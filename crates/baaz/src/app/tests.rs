@@ -1593,6 +1593,27 @@ fn sidebar_state_is_shared_across_modes(cx: &mut gpui::TestAppContext) {
     restore_state(state);
 }
 
+/// A-024: `/usage` promised usage and opened the `/status` sheet. It
+/// opens Settings › Usage, where the numbers are, from the composer and
+/// from ⌘K alike.
+#[gpui::test]
+fn usage_opens_settings_usage(cx: &mut gpui::TestAppContext) {
+    use crate::overlays::Command;
+    let state = hermetic_state("usage-command");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let ran = vc.update(|window, cx| baaz.update(cx, |h, cx| h.run_window_command(Command::Usage, window, cx)));
+    assert!(ran, "/usage is the window's to run");
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        assert!(h.settings_open(cx), "Settings opens");
+        assert_eq!(h.settings_section(cx), "usage");
+    });
+    assert!(!Command::Usage.description().contains("session usage"), "{}", Command::Usage.description());
+    restore_state(state);
+}
+
 /// A round trip through Browse keeps the Sessions pane and the tab the
 /// centre shows, and Browse's own pane stands closed. A person tab opened
 /// in Browse takes the centre over a held session tab.

@@ -176,7 +176,11 @@ fn change_set_key(files: &[FileChange]) -> u64 {
 /// What the foot shows for the tree (docs/43 §2.6.1–6).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Foot {
-    Commit,
+    /// Changes to commit; `beside` is what the branch also offers next to
+    /// Commit — Push when it has commits the remote lacks, Create PR when
+    /// it is a pushed feature branch with none — so a scratch file left
+    /// in the tree never hides them (A-042).
+    Commit { beside: Option<Beside> },
     Push { ahead: u32 },
     CreatePr,
     Pr(PullRequest),
@@ -184,12 +188,34 @@ pub(crate) enum Foot {
     Level,
 }
 
-/// The foot for `tree`: changes → Commit; commits the remote lacks → Push;
-/// a PR → its card; a pushed feature branch → Create PR.
+/// What the commit box offers beside Commit (see [`Foot::Commit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Beside {
+    Push { ahead: u32 },
+    CreatePr,
+}
+
+/// The foot for `tree`: changes → Commit (with Push or Create PR beside it
+/// where the clean tree would offer them); commits the remote lacks →
+/// Push; a PR → its card; a pushed feature branch → Create PR.
 pub(crate) fn foot_for(tree: &GitTree, ui: &ChangesUi) -> Foot {
-    if !tree.files.is_empty() {
-        return Foot::Commit;
+    let clean = clean_foot(tree, ui);
+    if tree.files.is_empty() {
+        return clean;
     }
+    // Push beside Commit only for commits counted: a branch never pushed
+    // and not yet counted has nothing known to push.
+    let counted = if tree.upstream.is_some() { tree.ahead } else { ui.unpushed_without_upstream.unwrap_or(0) };
+    let beside = match clean {
+        Foot::Push { ahead } if counted > 0 => Some(Beside::Push { ahead }),
+        Foot::CreatePr => Some(Beside::CreatePr),
+        _ => None,
+    };
+    Foot::Commit { beside }
+}
+
+/// [`foot_for`] with the files left out: what the branch offers.
+fn clean_foot(tree: &GitTree, ui: &ChangesUi) -> Foot {
     let ahead = if tree.upstream.is_some() { tree.ahead } else { ui.unpushed_without_upstream.unwrap_or(0) };
     if ahead > 0 || (tree.upstream.is_none() && ui.unpushed_without_upstream.is_none()) && tree.branch != default_of(ui) {
         return Foot::Push { ahead: ahead.max(1) };
@@ -1183,7 +1209,7 @@ impl RightPane {
         if !on_default(&tree, ui) {
             return Err(format!("`{}` is not the default branch: New branch… is not offered", tree.branch));
         }
-        if !matches!(foot_for(&tree, ui), Foot::Commit | Foot::Push { .. } | Foot::Level) {
+        if !matches!(foot_for(&tree, ui), Foot::Commit { .. } | Foot::Push { .. } | Foot::Level) {
             return Err("the foot has no branch line".into());
         }
         if ui.branch_field.is_none() {
@@ -1975,7 +2001,7 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
     let behind = if pull { 0 } else { tree.behind };
     let level = (!pull).then(|| level_note(tree.behind));
     match foot {
-        Foot::Commit => {
+        Foot::Commit { beside } => {
             let amend = ui.amend && ui.amendable;
             let label = commit_label(ticked, amend, busy == Some(GitBusy::Committing));
             let editing = editor.is_some();
@@ -2007,7 +2033,28 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
             let commit = primary_action("right-commit", label, None, busy == Some(GitBusy::Committing), disabled || busy.is_some(), cx)
                 .when(!disabled && busy.is_none(), |b| b.on_click(cx.listener(move |this, _, _, cx| this.commit_changes(&r, cx))));
             let amend_el = ui.amendable.then(|| amend_row(amend, &root_buf, cx));
-            let line = branch_line(ui, &root_buf, tree, ahead_behind(tree.ahead, behind), default, Some(commit.into_any_element()), window, cx);
+            // A-042: what the branch offers beyond this commit stays in
+            // reach while other files are uncommitted — a quiet action
+            // before Commit.
+            let beside_el = beside.map(|beside| {
+                let r = root_buf.clone();
+                match beside {
+                    Beside::Push { ahead } => {
+                        let label = if default { format!("Push to {}", tree.branch) } else { "Push".to_owned() };
+                        let label = if busy == Some(GitBusy::Pushing) { "Pushing…".to_owned() } else { label };
+                        text_action("right-push", label, None, scale::H_SM, cx)
+                            .aria_label(format!("Push {ahead} commit{} to {}", if ahead == 1 { "" } else { "s" }, tree.branch))
+                            .when(busy.is_none(), |b| b.on_click(cx.listener(move |this, _, _, cx| this.push_branch(&r, cx))))
+                            .into_any_element()
+                    }
+                    Beside::CreatePr => text_action("right-create-pr", "Create PR", None, scale::H_SM, cx)
+                        .aria_label("Create a pull request for this branch")
+                        .when(busy.is_none(), |b| b.on_click(cx.listener(move |_, _, _, cx| cx.emit(RightPaneEvent::OpenPrForm(r.clone())))))
+                        .into_any_element(),
+                }
+            });
+            let primary = h_flex().gap(px(scale::SP_2)).items_center().children(beside_el).child(commit).into_any_element();
+            let line = branch_line(ui, &root_buf, tree, ahead_behind(tree.ahead, behind), default, Some(primary), window, cx);
             let box_el = commit_frame(focused, cx).child(message_el).children(amend_el).child(line);
             match hook {
                 Some(lines) => {
@@ -2030,7 +2077,7 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
         }
         Foot::Push { ahead } => {
             let r = root_buf.clone();
-            let suffix = format!("· {ahead} commit{} not pushed", if ahead == 1 { "" } else { "s" });
+            let suffix = push_suffix(ahead);
             // On the default branch the foot leads with New branch… and
             // Push names where it goes: never a silent push to the default
             // branch.
@@ -2047,7 +2094,7 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
             } else {
                 primary_action("right-push", "Push", None, busy == Some(GitBusy::Pushing), busy.is_some(), cx).on_click(cx.listener(move |this, _, _, cx| this.push_branch(&r, cx))).into_any_element()
             };
-            commit_frame(false, cx).child(branch_line(ui, &root_buf, tree, Some(suffix.into()), false, Some(primary), window, cx)).into_any_element()
+            commit_frame(false, cx).child(branch_line(ui, &root_buf, tree, Some(suffix), false, Some(primary), window, cx)).into_any_element()
         }
         Foot::CreatePr => {
             let r = root_buf.clone();
@@ -2059,6 +2106,13 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
         Foot::Level => commit_frame(false, cx).child(branch_line(ui, &root_buf, tree, level, default, None, window, cx)).into_any_element(),
         Foot::Pr(pr) => crate::right_pr::pr_card_element(&pr, root, false, can_act, cx),
     }
+}
+
+/// The Push foot's suffix after the branch: short, with the commit box's
+/// `↑n`, so a worktree branch (`baaz/s-c967e9`) and Push fit one line
+/// (A-068: "· 2 commits not pushed" was cut short).
+fn push_suffix(ahead: u32) -> SharedString {
+    format!("↑{ahead} not pushed").into()
 }
 
 /// The foot's branch line: the branch and `suffix`, then New branch… (a
@@ -2392,7 +2446,7 @@ mod tests {
     #[test]
     fn the_foot_follows_the_branch() {
         let mut ui = ChangesUi { default_branch: Some("main".into()), ..ChangesUi::default() };
-        assert_eq!(foot_for(&tree(vec![change("a")], "f", Some("origin/f"), 0), &ui), Foot::Commit);
+        assert_eq!(foot_for(&tree(vec![change("a")], "f", Some("origin/f"), 0), &ui), Foot::Commit { beside: Some(Beside::CreatePr) });
         assert_eq!(foot_for(&tree(vec![], "f", Some("origin/f"), 2), &ui), Foot::Push { ahead: 2 });
         assert_eq!(foot_for(&tree(vec![], "f", Some("origin/f"), 0), &ui), Foot::CreatePr);
         assert_eq!(foot_for(&tree(vec![], "main", Some("origin/main"), 0), &ui), Foot::Level);
@@ -2401,6 +2455,31 @@ mod tests {
         // A branch never pushed: Push, counted against the default branch.
         let fresh = ChangesUi { default_branch: Some("main".into()), unpushed_without_upstream: Some(3), ..ChangesUi::default() };
         assert_eq!(foot_for(&tree(vec![], "f", None, 0), &fresh), Foot::Push { ahead: 3 });
+    }
+
+    #[test]
+    fn push_is_offered_beside_commit_when_the_branch_is_ahead() {
+        let ui = ChangesUi { default_branch: Some("main".into()), ..ChangesUi::default() };
+        let ahead = |files, branch, upstream, ahead, ui: &ChangesUi| match foot_for(&tree(files, branch, upstream, ahead), ui) {
+            Foot::Commit { beside } => beside,
+            other => panic!("changes to commit: the commit box, not {other:?}"),
+        };
+        assert_eq!(ahead(vec![change("scratch.txt")], "main", Some("origin/main"), 1, &ui), Some(Beside::Push { ahead: 1 }), "a scratch file must not hide Push");
+        assert_eq!(ahead(vec![change("a")], "f", Some("origin/f"), 3, &ui), Some(Beside::Push { ahead: 3 }));
+        assert_eq!(ahead(vec![change("a")], "main", Some("origin/main"), 0, &ui), None, "level on the default branch: Commit alone");
+        // A branch never pushed whose commits are counted: Push beside.
+        let fresh = ChangesUi { default_branch: Some("main".into()), unpushed_without_upstream: Some(2), ..ChangesUi::default() };
+        assert_eq!(ahead(vec![change("a")], "f", None, 0, &fresh), Some(Beside::Push { ahead: 2 }));
+        // Not yet counted: nothing promises a commit to push.
+        let unread = ChangesUi { default_branch: Some("main".into()), ..ChangesUi::default() };
+        assert_eq!(ahead(vec![change("a")], "f", None, 0, &unread), None);
+    }
+
+    #[test]
+    fn the_push_suffix_fits_beside_a_worktree_branch() {
+        // A-068: "baaz/s-c967e9 · 2 commits not…" was cut short in the foot.
+        assert_eq!(push_suffix(2).as_ref(), "↑2 not pushed");
+        assert_eq!(push_suffix(1).as_ref(), "↑1 not pushed");
     }
 
     #[test]

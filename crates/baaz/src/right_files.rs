@@ -109,6 +109,30 @@ pub(crate) fn filtered_nodes(paths: &[String], query: &str) -> (Vec<FileNode>, u
     (nodes, count)
 }
 
+/// The filter field's count: `1 match in 5 files` ("1 of 5" read like a
+/// match index, A-043).
+fn filter_count(matches: usize, total: usize) -> String {
+    format!(
+        "{} match{} in {} file{}",
+        crate::import_ui::group_thousands(matches),
+        if matches == 1 { "" } else { "es" },
+        crate::import_ui::group_thousands(total),
+        if total == 1 { "" } else { "s" }
+    )
+}
+
+/// The row ⏎ acts on: the cursor's, else the only file shown (a filter
+/// down to one match opens it with no ↓ first).
+fn enter_row(rows: &[&FileNode], at: Option<usize>) -> Option<usize> {
+    at.or_else(|| {
+        let mut files = rows.iter().enumerate().filter(|(_, n)| !n.is_dir());
+        match (files.next(), files.next()) {
+            (Some((i, _)), None) => Some(i),
+            _ => None,
+        }
+    })
+}
+
 fn file_type(name: &str) -> FileType {
     let l = name.to_ascii_lowercase();
     if l.ends_with(".json") {
@@ -220,7 +244,7 @@ impl RightPane {
                 }
             }
             "enter" => {
-                let Some(i) = at else { return false };
+                let Some(i) = enter_row(&rows, at) else { return false };
                 let id = rows[i].id.to_string();
                 if rows[i].is_dir() {
                     self.toggle_files_dir(root, &id, cx);
@@ -277,7 +301,7 @@ pub(crate) fn files_screen(
             Some((r, paths)) if *r == root => {
                 let (nodes, n) = filtered_nodes(paths, &query);
                 let total = paths.len();
-                (crate::right::decorate_nodes(nodes, tree.as_ref()), Some(format!("{} of {}", crate::import_ui::group_thousands(n), crate::import_ui::group_thousands(total))))
+                (crate::right::decorate_nodes(nodes, tree.as_ref()), Some(filter_count(n, total)))
             }
             _ => (Vec::new(), None),
         }
@@ -701,6 +725,26 @@ mod tests {
                 ("docs/right-pane.md".into(), 1, false),
             ]
         );
+    }
+
+    #[test]
+    fn the_filter_count_says_matches_in_files() {
+        // A-043: "1 of 5" read like a match index.
+        assert_eq!(filter_count(1, 5), "1 match in 5 files");
+        assert_eq!(filter_count(2, 1_200), "2 matches in 1,200 files");
+        assert_eq!(filter_count(0, 1), "0 matches in 1 file");
+    }
+
+    #[test]
+    fn enter_opens_the_filters_single_result() {
+        let paths = vec!["docs/hello.txt".to_string(), "src/main.rs".into()];
+        let (nodes, _) = filtered_nodes(&paths, "hello");
+        let rows: Vec<&FileNode> = nodes.iter().collect();
+        assert_eq!(enter_row(&rows, None).map(|i| rows[i].id.to_string()), Some("docs/hello.txt".into()), "⏎ with no cursor opens the one match");
+        let (nodes, _) = filtered_nodes(&paths, "s");
+        let rows: Vec<&FileNode> = nodes.iter().collect();
+        assert_eq!(enter_row(&rows, None), None, "two matches: ⏎ waits for a pick");
+        assert_eq!(enter_row(&rows, Some(1)), Some(1), "the cursor's row wins");
     }
 
     #[test]

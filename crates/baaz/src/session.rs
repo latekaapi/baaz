@@ -750,7 +750,7 @@ pub enum SessionEvent {
     /// The new-session row's "Own worktree" toggle: the application moves
     /// this unsent draft into a worktree of its own, or back to the root.
     ToggleWorktree,
-    /// `/status` or `/usage`: the application owns the dialog stack.
+    /// `/status`: the application owns the dialog stack.
     Status {
         /// The lines of the dialog body, already formatted.
         detail: String,

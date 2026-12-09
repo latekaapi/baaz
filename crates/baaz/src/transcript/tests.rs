@@ -885,6 +885,34 @@ fn fold_row_counts_and_summary_for_a_mixed_turn() {
     assert_eq!(turn_mapped_rows(&turn, true, &empty_toggled(), false), 7);
 }
 
+/// A-041: Claude Code writes its accepted plan to a file in its own home,
+/// outside the session's folder; the fold row counted it ("edited 2").
+/// Only files in the session's folder count, and only their lines.
+#[test]
+fn the_fold_counts_only_edits_in_the_sessions_folder() {
+    let write = |id: &str, target: &str, added: u64| Block::ToolCall {
+        id: id.to_owned(),
+        kind: ToolKind::Write,
+        verb: "Wrote".to_owned(),
+        target: target.to_owned(),
+        status: ToolStatus::Success,
+        duration_ms: Some(4),
+        body: ToolBody::None,
+        diff_stat: Some(aui_protocol::DiffStat { added, removed: 0, files: 1 }),
+    };
+    let Turn::Assistant { id, mut blocks, meta, timestamp } = mixed_turn() else { unreachable!() };
+    let answer = blocks.pop().expect("the answer");
+    blocks.push(write("plan", "/Users/me/state/claude-home/plans/plan-adding-a-sub.md", 9));
+    blocks.push(write("inside", "/ws/src/lib.rs", 3));
+    blocks.push(write("neighbour", "/ws-other/notes.md", 2));
+    blocks.push(answer);
+    let turn = Turn::Assistant { id, blocks, meta, timestamp };
+    let plan = fold_plan(&turn).expect("folds");
+    assert_eq!(plan.work_in("/ws"), (2, 8, 0), "index.html (+5) and /ws/src/lib.rs (+3); the plan file and a sibling folder do not count");
+    assert_eq!(plan.work_in("/ws/"), (2, 8, 0), "a trailing slash on the folder changes nothing");
+    assert_eq!(plan.work_in(""), (plan.edits, plan.diff_added, plan.diff_removed), "no folder known: everything counts");
+}
+
 /// docs/90 the person's own `!` line shows what it printed, alone
 /// or beside the agent's work, and is not counted as the agent's.
 #[test]

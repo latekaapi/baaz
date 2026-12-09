@@ -867,7 +867,8 @@ pub fn live_key(turn_id: &str, start: usize) -> String {
 pub struct FoldPlan {
     /// Files read (read-family tool calls, group members included).
     pub reads: u32,
-    /// Files edited or written.
+    /// Files edited or written, wherever they are: the fold row shows
+    /// [`FoldPlan::work_in`], the session folder's share.
     pub edits: u32,
     /// Shell commands run.
     pub commands: u32,
@@ -877,6 +878,10 @@ pub struct FoldPlan {
     pub diff_added: u64,
     /// Summed `−` lines over the turn's diff stats.
     pub diff_removed: u64,
+    /// Each counted edit whose target is an absolute path, with its `+`
+    /// and `−` lines: [`FoldPlan::work_in`] takes away those outside the
+    /// session's folder (Claude Code's plan file, A-041).
+    pub absolute_edits: Vec<(String, u64, u64)>,
     /// Block indices hidden while the fold is closed, in turn order:
     /// tool cards, groups, thinking, and interim prose.
     pub folded: Vec<usize>,
@@ -885,6 +890,26 @@ pub struct FoldPlan {
     /// The final answer's block index: the last non-blank text block.
     /// Rendered after the fold, never inside it.
     pub answer: Option<usize>,
+}
+
+impl FoldPlan {
+    /// The fold row's edits and diff lines for a session in `folder`: only
+    /// files in it count. An empty `folder` (none known) counts them all.
+    pub fn work_in(&self, folder: &str) -> (u32, u64, u64) {
+        let mut work = (self.edits, self.diff_added, self.diff_removed);
+        if folder.is_empty() {
+            return work;
+        }
+        let folder = std::path::Path::new(folder);
+        for (target, added, removed) in &self.absolute_edits {
+            if !std::path::Path::new(target).starts_with(folder) {
+                work.0 = work.0.saturating_sub(1);
+                work.1 = work.1.saturating_sub(*added);
+                work.2 = work.2.saturating_sub(*removed);
+            }
+        }
+        work
+    }
 }
 
 /// B12: whether an approval card stays visible after settle: only a
@@ -907,18 +932,22 @@ fn count_call(plan: &mut FoldPlan, call: &ToolCall) {
     if !ran {
         return;
     }
+    let (added, removed) = call.diff_stat.as_ref().map_or((0, 0), |stat| (stat.added, stat.removed));
     match &call.kind {
         ToolKind::Read => plan.reads += 1,
-        ToolKind::Edit | ToolKind::Write => plan.edits += 1,
+        ToolKind::Edit | ToolKind::Write => {
+            plan.edits += 1;
+            if call.target.trim().starts_with('/') {
+                plan.absolute_edits.push((call.target.trim().to_owned(), added, removed));
+            }
+        }
         // Answering a prompt or reading a tab ran no command.
         ToolKind::Shell if transcript_core::Verbs::is_terminal_other(&call.verb) => {}
         ToolKind::Shell => plan.commands += 1,
         _ => {}
     }
-    if let Some(stat) = &call.diff_stat {
-        plan.diff_added += stat.added;
-        plan.diff_removed += stat.removed;
-    }
+    plan.diff_added += added;
+    plan.diff_removed += removed;
 }
 
 /// B12: whether a tool call keeps its own row even inside a settled turn:
@@ -1081,6 +1110,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
         elapsed_ms: meta.duration_ms,
         diff_added: 0,
         diff_removed: 0,
+        absolute_edits: Vec::new(),
         folded: Vec::new(),
         visible: Vec::new(),
         answer: None,
@@ -2023,18 +2053,16 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
 fn fold_header_row(turn_id: &str, plan: &FoldPlan, open: bool, folds: &Folds, cx: &App) -> AnyElement {
     use aui_protocol::DiffStat;
     let id = ElementId::from(SharedString::from(format!("{turn_id}:fold")));
-    let diff = (plan.diff_added + plan.diff_removed > 0).then_some(DiffStat {
-        added: plan.diff_added,
-        removed: plan.diff_removed,
-        files: 0,
-    });
+    // Only the session's folder's files count (A-041).
+    let (edits, added, removed) = plan.work_in(&folds.workspace_root);
+    let diff = (added + removed > 0).then_some(DiffStat { added, removed, files: 0 });
     let toggle = folds.toggle.clone();
     let key = fold_key(turn_id);
     let open_diff = folds.open_turn_diff.clone();
     let undo = folds.undo_turn.as_ref().filter(|(offered, _)| offered.contains(&crate::checkpoints::component(turn_id))).map(|(_, undo)| undo.clone());
     let fold = {
         let turn_id = turn_id.to_owned();
-        turn_fold(id, plan.elapsed_ms, plan.reads, plan.edits, plan.commands)
+        turn_fold(id, plan.elapsed_ms, plan.reads, edits, plan.commands)
             .diff_stat(diff)
             .open(open)
             .on_intent(move |intent, window, cx| match intent {

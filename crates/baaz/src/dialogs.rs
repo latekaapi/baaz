@@ -696,6 +696,12 @@ impl Harness {
                 self.jump_to_next_waiting(window, cx);
                 true
             }
+            // A-024: `/usage` opens where the usage numbers are, rather
+            // than the `/status` sheet its row used to share.
+            Command::Usage => {
+                self.open_settings_page("usage", cx);
+                true
+            }
             Command::RightBrowser => {
                 self.select_right(RightKind::Browser, cx);
                 true
@@ -725,7 +731,6 @@ impl Harness {
             | Command::Plan
             | Command::Compact
             | Command::Status
-            | Command::Usage
             | Command::Clear
             | Command::Project
             | Command::Handoff
