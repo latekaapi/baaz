@@ -910,9 +910,9 @@ impl Layout {
     }
 
     /// Put the terminal in the pane (the dock header's "Move terminal to
-    /// the right pane", ⌃` there, the `terminal-place:pane` step): below an
-    /// open Page — the reference's browser over terminal — and otherwise
-    /// as the top view, opening the pane. The dock closes. Already in the
+    /// the right pane", ⌃` there, the `terminal-place:pane` step): the top
+    /// view, opening the pane, whatever it showed (A-016). The lower split
+    /// is the views menu's own control. The dock closes. Already in the
     /// pane and showing, nothing moves.
     pub fn seat_terminal_in_pane(&mut self) {
         self.terminal_place = TerminalPlace::Pane;
@@ -920,11 +920,10 @@ impl Layout {
         if self.terminal_in_pane() {
             return;
         }
-        if self.right_open && self.mode != Mode::Browse && right_kind(self) == RightKind::Browser {
-            self.right_lower = Some(RightKind::Terminal);
-        } else {
-            self.open_top(RightKind::Terminal);
-        }
+        // One shape whatever the pane showed (A-016: from the Page it
+        // stacked under the page, from Files or Changes it took the screen).
+        // The lower split stays available from its own control.
+        self.open_top(RightKind::Terminal);
     }
 
     /// The agent ran something in the terminal while it sits in the pane
@@ -1321,12 +1320,10 @@ mod tests {
         assert!(layout.right_open && right_kind(&layout) == RightKind::Terminal && !layout.dock_open());
         assert!(!layout.toggle_terminal(), "on top: the pane closes");
         assert!(!layout.right_open);
-        // Over an open Page it goes below, and ⌃` closes only the lower pane.
+        // Over an open Page it takes the pane too: one shape (A-016).
         layout.open_top(RightKind::Browser);
         assert!(layout.toggle_terminal());
-        assert_eq!((right_kind(&layout), layout.shown_lower()), (RightKind::Browser, Some(RightKind::Terminal)));
-        assert!(!layout.toggle_terminal());
-        assert!(layout.right_open && layout.right_lower.is_none(), "the Page stays");
+        assert_eq!((right_kind(&layout), layout.shown_lower()), (RightKind::Terminal, None));
     }
 
     /// Moving the terminal: into the pane closes the dock; back to the
@@ -1344,12 +1341,13 @@ mod tests {
         assert!(layout.dock_open());
         assert_eq!(right_kind(&layout), RightKind::Changes, "the view shown before the terminal");
         assert!(layout.right_open, "the pane stays open");
-        // Below a Page, and back.
+        // Over a Page the same shape (A-016: it used to stack below the
+        // Page and take the screen from Files), and back.
         layout.open_top(RightKind::Browser);
         layout.seat_terminal_in_pane();
-        assert_eq!((right_kind(&layout), layout.shown_lower()), (RightKind::Browser, Some(RightKind::Terminal)));
+        assert_eq!((right_kind(&layout), layout.shown_lower()), (RightKind::Terminal, None));
         layout.seat_terminal_in_pane();
-        assert_eq!(layout.shown_lower(), Some(RightKind::Terminal), "seating twice moves nothing");
+        assert_eq!(right_kind(&layout), RightKind::Terminal, "seating twice moves nothing");
         layout.dock_terminal_bottom();
         assert_eq!((right_kind(&layout), layout.right_lower), (RightKind::Browser, None));
         // A pane opened on the terminal (a restore, a pick) takes it.
