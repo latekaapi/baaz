@@ -215,6 +215,7 @@
 //! | `archive-confirm` | confirm it |
 //! | `error-dialog:<offline\|blocked\|sorry>` | capture aid: raise a critical error dialog of that family through the real dialog path (empty means `sorry`; an unknown family fails the step), free |
 //! | `crash-fixture` / `crash-fixture:notice` | capture aid: write a fixed, dated crash report into this run's state dir; `notice` also raises the one-time notice, free |
+//! | `kept-fixture` / `kept-fixture:notice` | capture aid: answer as if an update had set aside 134 sessions and 6 projects (nothing is written), so Settings › Data shows the offer; `notice` also raises the launch notice, free |
 //! | `toast:<title>\|<body>` | capture aid: raise a toast through the production toast path (empty title fails the step), free |
 //! | `projects` | open the Projects palette |
 //! | `project:<path>` | adopt `path` as a project and make it current (no panel, no session) |
