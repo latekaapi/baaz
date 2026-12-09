@@ -2148,7 +2148,8 @@ impl Harness {
                 });
             }))
             // 1–9 on a pending approval: the n-th server-minted choice, in the
-            // order the server sent them.
+            // order the server sent them; on a pending question, its n-th
+            // option (A-040).
             .on_action(cx.listener(|this, _: &aui::keys::Cancel, window, cx| {
                 // ⎋ denies a pending approval while the composer is empty;
                 // otherwise the key belongs to whoever is above us — an open

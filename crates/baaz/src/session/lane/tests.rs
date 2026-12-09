@@ -7122,3 +7122,19 @@ fn a_click_on_the_draft_never_opens_a_link_under_it(cx: &mut gpui::TestAppContex
     draw(vc);
     assert!(opened.borrow().is_empty(), "a click on the draft opened {:?}", opened.borrow());
 }
+
+/// A-040: a question card's options wear "1"/"2" badges, but the digit
+/// typed into the composer instead of picking. With the draft empty the
+/// digits are the card's, as they are an approval's.
+#[gpui::test]
+fn a_digit_picks_a_pending_questions_option(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: question_deltas() }).expect("lane open");
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| view.read(cx).card_has_keys(cx)), "a pending question owns the digits with an empty draft");
+    vc.update(|window, cx| view.update(cx, |view, cx| view.choose_nth(1, window, cx)));
+    assert_eq!(vc.update(|_, cx| view.read(cx).selections.get("q-1").cloned()), Some(vec![1]), "2 picks the second option");
+}

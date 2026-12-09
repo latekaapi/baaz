@@ -655,7 +655,8 @@ impl SessionView {
     /// Press the `n`-th choice (from 1) of the newest pending approval —
     /// the digits on the card, and the `choose:<n>` step. With no inline card
     /// pending, the same digits answer the most recently arrived pending tap,
-    /// in the order of the options the provider supplied. A choice
+    /// in the order of the options the provider supplied; with neither, they
+    /// pick the newest pending question's option (A-040). A choice
     /// that takes feedback opens its field on the first press (the second
     /// sends). Fails with nothing pending or a number past the card's
     /// choices.
@@ -679,7 +680,16 @@ impl SessionView {
             return Ok(());
         }
         let pending = self.runtime.read(cx).external_approvals.pending();
-        let tap = pending.last().ok_or("no approval is pending")?;
+        let Some(tap) = pending.last() else {
+            // A-040: a question's options wear the same digit badges; the
+            // digit picks as a click on the option does.
+            let (block_id, labels) = self.runtime.read(cx).newest_pending_question().ok_or("no approval or question is pending")?;
+            if n > labels.len() {
+                return Err(format!("the pending question has {} options, not {n}", labels.len()));
+            }
+            self.select_option(block_id, n - 1, cx);
+            return Ok(());
+        };
         let option = tap.options.get(n - 1)
             .ok_or_else(|| format!("the pending approval has {} choices, not {n}", tap.options.len()))?;
         let (id, choice) = (tap.id.clone(), option.choice.clone());

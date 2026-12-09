@@ -1468,13 +1468,15 @@ impl SessionView {
     ///
     /// Only with an empty draft: `1` in a half-typed sentence is a `1`, and a
     /// person mid-thought must never have a keystroke mean "allow". A parked
-    /// provider tap owns them the same way a muse card does (V1): either
-    /// surface pending is enough.
+    /// provider tap owns them the same way a muse card does (V1), and so
+    /// does a pending question, whose options wear the same digit badges
+    /// (A-040): any of them pending is enough.
     pub fn card_has_keys(&self, cx: &gpui::App) -> bool {
         self.draft_is_empty(cx)
             && !self.card_field_open()
             && (self.newest_pending_approval().is_some()
-                || !self.runtime.read(cx).external_approvals.pending().is_empty())
+                || !self.runtime.read(cx).external_approvals.pending().is_empty()
+                || self.runtime.read(cx).newest_pending_question().is_some())
     }
 }
 
@@ -1592,7 +1594,8 @@ impl SessionView {
         true
     }
 
-    /// Pick the n-th choice of the newest pending approval (`1`–`9`).
+    /// Pick the n-th choice of the newest pending approval, or the n-th
+    /// option of a pending question (`1`–`9`).
     pub fn choose_nth(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         // The same handler the `choose:<n>` step reaches, with the same
         // 1-based numbering the digits on the card carry. A digit past the
