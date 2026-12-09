@@ -98,8 +98,8 @@ impl BrowserView {
             for download in page.downloads() {
                 if download.state == aui_webview::DownloadStatus::Downloading {
                     live.insert((*id, download.id));
-                    if !self.download_started.contains_key(&(*id, download.id)) {
-                        self.download_started.insert((*id, download.id), now);
+                    if let std::collections::hash_map::Entry::Vacant(slot) = self.download_started.entry((*id, download.id)) {
+                        slot.insert(now);
                         began.push((*id, download.url.clone(), page.url().to_string()));
                     }
                 }
