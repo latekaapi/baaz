@@ -242,7 +242,7 @@ impl Harness {
         if layout.right_open && crate::layout::right_kind(layout) == crate::layout::RightKind::Browser {
             self.open_right_on(crate::layout::RightKind::Files, cx);
         }
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = image_title(&path, &crate::store::support_dir().join("sent"));
         let facts = std::fs::metadata(&path).ok().and_then(|meta| {
             let (w, h) = image_size(&path)?;
             let kind = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
@@ -250,6 +250,16 @@ impl Harness {
         });
         self.push_right_view(Pushed::Image(ImagePush { name, path, facts, actual: false }), cx);
     }
+}
+
+/// What the image view is titled: "Pasted image" for a picture Baaz saved
+/// from the composer (under `sent_root`, named by its hash: A-035), else
+/// the file's name.
+pub(crate) fn image_title(path: &std::path::Path, sent_root: &std::path::Path) -> String {
+    if path.starts_with(sent_root) {
+        return "Pasted image".to_owned();
+    }
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 impl RightPane {
@@ -410,6 +420,15 @@ pub(crate) fn pushed_screen(screen: usize, view: &Pushed, window: &mut Window, c
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+
+    /// A-035: a picture pasted into the composer is saved under `sent/`
+    /// by its hash; the image view calls it "Pasted image".
+    #[test]
+    fn a_pasted_picture_is_titled_pasted_image() {
+        let sent = std::path::Path::new("/state/sent");
+        assert_eq!(super::image_title(std::path::Path::new("/state/sent/s-1/433a91583c44731a92.png"), sent), "Pasted image");
+        assert_eq!(super::image_title(std::path::Path::new("/repo/shots/poster.png"), sent), "poster.png");
+    }
     use super::*;
 
     #[test]
