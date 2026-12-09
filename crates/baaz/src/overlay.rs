@@ -387,6 +387,11 @@ impl Floats {
     pub(crate) fn overlay_kind(&self) -> Option<OverlayKind> {
         self.overlay.current.as_ref().map(|overlay| overlay.kind)
     }
+
+    #[cfg(all(test, feature = "probe"))]
+    pub(crate) fn overlay_handle(&self) -> Option<AnyWindowHandle> {
+        self.overlay.current.as_ref().and_then(|overlay| overlay.handle)
+    }
 }
 
 impl FloatWindow {
@@ -663,6 +668,14 @@ impl Harness {
         measured_print: u64,
         cx: &mut Context<Self>,
     ) {
+        // A window that went away behind the slot's back (closed by AppKit,
+        // a removal the slot never heard of) is not one to refresh: the
+        // slot forgets it and this sync opens it again (A-063).
+        let slot = self.window_sync.floats.slot_mut(float);
+        if slot.current.as_ref().and_then(|open| open.handle).is_some_and(|handle| !cx.windows().contains(&handle)) {
+            trace(format_args!("{float:?}: its window is gone; reopening"));
+            slot.current = None;
+        }
         let current = self.window_sync.floats.slot_mut(float).placement();
         if wanted == current {
             if current.is_some() {
