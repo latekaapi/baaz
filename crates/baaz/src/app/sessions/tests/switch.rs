@@ -1892,3 +1892,35 @@ fn a_provider_switch_keeps_an_unfiled_drafts_folder(cx: &mut gpui::TestAppContex
     });
     restore_state(state);
 }
+
+/// A-020 (spec RP-05, any exit restores): a sidebar click on the session
+/// already open — the natural way back — gives a maximised pane's chat
+/// back, as a click on another session does; the pane stays open beside it.
+#[gpui::test]
+fn a_click_on_the_open_session_restores_a_maximised_panes_chat(cx: &mut gpui::TestAppContext) {
+    use crate::layout::Layout;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("maximise-reselect");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|window, cx| {
+        Layout::update(cx, |layout| {
+            layout.mode = crate::layout::Mode::Sessions;
+            layout.right_open = false;
+        });
+        baaz.update(cx, |h, cx| {
+            let view = view_for(h, "s-1", &state.2, window, cx);
+            h.active = Some(view);
+            h.session_list.update(cx, |list, _| list.sessions.push(chain_muse_entry("s-1", "Fix login", 2)));
+            h.select_right(crate::layout::RightKind::Changes, cx);
+            h.toggle_right_maximised(window, cx);
+        })
+    });
+    assert!(vc.update(|_, cx| Layout::get(cx).right_maximised), "maximised");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.resume("s-1".into(), window, cx)));
+    vc.run_until_parked();
+    assert!(!vc.update(|_, cx| Layout::get(cx).right_maximised), "a click on the session shows its chat");
+    assert!(vc.update(|_, cx| Layout::get(cx).right_open), "the pane stays open beside it");
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).active_id(cx)), Some("s-1".to_owned()), "still that session, not reopened");
+    restore_state(state);
+}
