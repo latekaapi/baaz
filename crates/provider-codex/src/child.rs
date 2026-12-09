@@ -683,7 +683,10 @@ pub fn thread_goal_clear_request(id: u64, thread_id: &str) -> Value {
 
 /// Inject a stopped reply as an assistant message so the agent can
 /// continue from it. The injected item is absent from `thread/resume`,
-/// and the caller does not wait for an acknowledgement.
+/// and the caller does not wait for an acknowledgement. In a steered turn
+/// it is only the answer after the last steer: an answer a steer cut short
+/// stays on screen, but Codex discarded it and it would land out of order
+/// after the abort (A-022).
 fn cut_off_request(thread_id: &str, words: &str) -> Value {
     json!({
         "id": format!("baaz-cut-off-{}", provider::new_request_id()),

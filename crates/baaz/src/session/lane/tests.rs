@@ -5609,6 +5609,63 @@ fn a_steer_mid_turn_draws_the_rest_of_the_turn_below_it(cx: &mut gpui::TestAppCo
     });
 }
 
+/// A-022 (9 Dec audit, diag/A-022.md), end to end from the wire: Codex is
+/// answering (1..79), the person steers, Codex discards that answer and
+/// starts again from 1 under a new item id, and the person presses Stop at
+/// 48. The 79 lines they read stay above the steer bubble, the bubble stays
+/// after the Stop, and the restarted answer ends on "Stopped" below it.
+#[gpui::test]
+fn a_codex_steer_mid_answer_keeps_the_answer_above_the_bubble(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, MarkerKind};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let numbers = |to: usize| (1..=to).map(|n| format!("{n}\n")).collect::<String>();
+    let delta = |item: &str, n: usize| {
+        serde_json::json!({"method":"item/agentMessage/delta","params":{"threadId":"th-1","turnId":"T","itemId":item,"delta":format!("{n}\n")}}).to_string()
+    };
+    let mut lines = vec![
+        r#"{"method":"thread/started","params":{"thread":{"id":"th-1","sessionId":"th-1"}}}"#.to_owned(),
+        r#"{"method":"turn/started","params":{"threadId":"th-1","turn":{"id":"T","items":[],"status":"inProgress"}}}"#.to_owned(),
+        r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"T","item":{"type":"userMessage","id":"U1","content":[{"type":"text","text":"Write the numbers from 1 to 400"}]}}}"#.to_owned(),
+    ];
+    lines.extend((1..=79).map(|n| delta("A", n)));
+    lines.push(r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"T","item":{"type":"userMessage","id":"S","content":[{"type":"text","text":"after that, say done"}]}}}"#.to_owned());
+    lines.extend((1..=48).map(|n| delta("B", n)));
+    lines.push(r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"T","items":[],"status":"interrupted"}}}"#.to_owned());
+    // Folded the way the live pump folds it, one wire line at a time.
+    let mut fold = provider_codex::fold::CodexFold::new();
+    for line in &lines {
+        let mut events = Vec::new();
+        provider_codex::fold::step_line(&mut fold, line, &mut |event| events.push(event));
+        for event in events {
+            if let provider::ProviderEvent::Deltas { deltas, .. } = event {
+                tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+            }
+        }
+        vc.run_until_parked();
+    }
+    let part = SessionRuntime::steer_part_id("T", 1);
+    vc.update(|_, cx| {
+        let rt = view.read(cx).rt(cx);
+        let session = rt.session().expect("a session");
+        let order: Vec<&str> = session.turns.iter().map(|t| t.id()).collect();
+        let at = |id: &str| order.iter().position(|turn| *turn == id).unwrap_or_else(|| panic!("{id} in {order:?}"));
+        assert!(at("T") < at("S") && at("S") < at(&part), "answer, steer bubble, then the rest: {order:?}");
+        let blocks = |id: &str| session.turns.iter().find(|t| t.id() == id).expect("turn").blocks().to_vec();
+        assert!(
+            matches!(blocks("T").as_slice(), [Block::Text { text, streaming: false }] if *text == numbers(79)),
+            "the 79 lines read before the steer stay above it: {:?}",
+            blocks("T")
+        );
+        let after = blocks(&part);
+        assert!(matches!(after.first(), Some(Block::Text { text, .. }) if *text == numbers(48)), "{after:?}");
+        assert!(matches!(after.last(), Some(Block::Marker { kind: MarkerKind::TurnCancelled, .. })), "{after:?}");
+        assert!(rt.running.is_none(), "the Stop stands the turn down");
+    });
+}
+
 /// docs/90 (Phase 6, B3 live on Muse): a stopped reply keeps its
 /// words through a reopen whose history has only its "Stopped" row.
 #[gpui::test]
