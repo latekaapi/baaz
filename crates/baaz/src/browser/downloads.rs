@@ -85,19 +85,35 @@ impl BrowserView {
 
     /// Stamp newly seen active downloads and prune ended ones, once per
     /// frame. The popover's "6 s left" reads the elapsed time since the
-    /// stamp against the average rate so far.
-    pub(super) fn stamp_browse_downloads(&mut self, cx: &mut gpui::App) {
+    /// stamp against the average rate so far. A download a tab's own
+    /// navigation became leaves that tab on the page it never left, and out
+    /// of history: the file's address was never a page (A-062). Answers
+    /// whether a tab changed.
+    pub(super) fn stamp_browse_downloads(&mut self, cx: &mut gpui::App) -> bool {
         let now = tabs::now_ms();
         let mut live = std::collections::HashSet::new();
+        let mut began: Vec<(TabId, String, String)> = Vec::new();
         for (id, state) in &self.states {
-            for download in state.read(cx).downloads() {
+            let page = state.read(cx);
+            for download in page.downloads() {
                 if download.state == aui_webview::DownloadStatus::Downloading {
                     live.insert((*id, download.id));
-                    self.download_started.entry((*id, download.id)).or_insert(now);
+                    if !self.download_started.contains_key(&(*id, download.id)) {
+                        self.download_started.insert((*id, download.id), now);
+                        began.push((*id, download.url.clone(), page.url().to_string()));
+                    }
                 }
             }
         }
         self.download_started.retain(|key, _| live.contains(key));
+        let mut changed = false;
+        for (id, url, page) in began {
+            if self.tabs.undo_download_navigation(id, &url, &page) {
+                changed = true;
+                self.data.update(cx, |data, cx| data.remove_visit(&url, cx));
+            }
+        }
+        changed
     }
 
     /// docs/90 8.9: the downloads that ended in a session's page

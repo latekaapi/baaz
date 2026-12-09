@@ -393,7 +393,9 @@ impl BrowserView {
             tabs_dirty = true;
         }
         self.prune_split();
-        self.stamp_browse_downloads(cx);
+        if self.stamp_browse_downloads(cx) {
+            tabs_dirty = true;
+        }
         // Asks with a kept answer answer themselves; background asks mark
         // their rows while in Browse.
         let in_browse = crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse;

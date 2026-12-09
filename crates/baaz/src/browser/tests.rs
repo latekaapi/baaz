@@ -1033,3 +1033,48 @@ fn peek_answers_cmd_enter_and_escape_from_inside(cx: &mut gpui::TestAppContext) 
     assert_eq!(tabs(vc), before + 2, "as a tab");
     restore_state(state);
 }
+
+/// A-062: a tab whose own navigation turned into a download is not left
+/// naming the file's address over a blank page: it reads as the page it
+/// never left (here a new tab's blank).
+#[gpui::test]
+fn a_download_leaves_its_tab_on_the_page_it_never_left(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("download-tab");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let file = "https://example.org/report.zip";
+    let id = vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            h.ensure_tabs_loaded(cx);
+            h.browser.update(cx, |b, _| b.tabs.open(None, Owner::Person, file, None))
+        })
+    });
+    let page = vc.update(|_, cx| {
+        gpui::AppContext::new(cx, |cx| {
+            let mut backend = FakeWebBackend::new();
+            backend.navigate("about:blank");
+            backend.script_download(aui_webview::DownloadState {
+                id: 1,
+                url: file.into(),
+                file_name: "report.zip".into(),
+                path: "/tmp/report.zip".into(),
+                received: 0,
+                total: None,
+                state: aui_webview::DownloadStatus::Downloading,
+            });
+            WebviewState::new(Box::new(backend), cx)
+        })
+    });
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, cx| b.adopt_page(id, page, cx))));
+    vc.run_until_parked();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, cx| b.reconcile_pages(cx))));
+    vc.run_until_parked();
+    let (url, title) = vc.update(|_, cx| {
+        let tab = baaz.read(cx).browser.read(cx).tabs.get(id).cloned().expect("the tab stays");
+        (tab.url, tab.title)
+    });
+    assert_eq!(url, "about:blank", "the tab is back on the page it never left");
+    assert_eq!(super::tabs::tab_label(&title, &url), "New tab");
+    restore_state(state);
+}

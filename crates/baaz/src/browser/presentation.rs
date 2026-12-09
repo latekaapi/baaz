@@ -368,6 +368,8 @@ impl BrowserView {
             self.host_listener(|_| BrowseIntent::Reload),
             cx,
         );
+        // A-065: the headline in words, the signal named in the detail.
+        let (headline, detail) = super::chrome::crash_words(&reason);
         v_flex()
             .size_full()
             .id("browse-crashed")
@@ -375,9 +377,9 @@ impl BrowserView {
             .justify_center()
             .gap(px(scale::SP_3))
             .role(gpui::Role::Group)
-            .aria_label("This page stopped")
-            .child(div().ui(TextRole::Subtitle, cx).text_color(p.ink).child("This page stopped"))
-            .child(div().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(reason))
+            .aria_label(headline)
+            .child(div().ui(TextRole::Subtitle, cx).text_color(p.ink).child(headline))
+            .children(detail.map(|detail| div().ui(TextRole::Caption, cx).text_color(p.fg_muted).child(detail)))
             .child(reload)
             .into_any_element()
     }
