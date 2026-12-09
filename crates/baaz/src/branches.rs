@@ -35,6 +35,16 @@ pub(crate) fn moved_folder_note(from: &str, to: &str) -> String {
     format!("This session's folder is now {to}. It was {from}, which the messages above still name: use the same paths under {to}.")
 }
 
+/// Where a branch cut into its own worktree starts
+/// ([`Harness::branch_into_worktree`]): the user message, the answer turn it
+/// holds through, and whether it is an Edit's branch, whose composer takes
+/// the message back (A-038).
+pub(crate) struct BranchAt {
+    pub(crate) message: String,
+    pub(crate) through: String,
+    pub(crate) edit: bool,
+}
+
 impl Harness {
     /// A branch opened (docs/90 10.5: once its fork landed, under the id it
     /// opens as — `open_forked_on_provider`): recorded, nested, counted, and
@@ -68,12 +78,12 @@ impl Harness {
     pub(crate) fn branch_into_worktree(
         &mut self,
         runtime: Entity<SessionRuntime>,
-        message: String,
-        through: String,
+        at: BranchAt,
         folder: std::path::PathBuf,
         key: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let BranchAt { message, through, edit } = at;
         let (provider, session) = {
             let rt = runtime.read(cx);
             (rt.provider_kind().as_str().to_owned(), rt.session_id.clone())
@@ -121,7 +131,7 @@ impl Harness {
                     None
                 }
             };
-            runtime.update(cx, |rt, cx| rt.send_branch(message, through_turn, workspace, cx));
+            runtime.update(cx, |rt, cx| rt.send_branch(message, through_turn, workspace, edit, cx));
         });
     }
 

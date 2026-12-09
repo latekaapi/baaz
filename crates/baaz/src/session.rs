@@ -238,6 +238,9 @@ pub struct ForkOrigin {
     pub model: Option<String>,
     /// The source's effort; `None` is its Default, and the branch's too.
     pub effort: Option<aui_protocol::ReasoningEffort>,
+    /// An Edit's branch (A-038): it holds the conversation up to `message`,
+    /// and its composer takes that message's words and attachments back.
+    pub edit: bool,
 }
 mod composer;
 mod quote_flow;
@@ -626,6 +629,8 @@ pub enum SessionEvent {
         folder: std::path::PathBuf,
         /// Its checkpoints' key, when the runtime knows it already.
         key: Option<String>,
+        /// An Edit's branch (A-038): its composer takes the message back.
+        edit: bool,
     },
     /// A provider lane admitted a turn: the `SubmitInput` ack named its
     /// turn. The application reveals the row, titles it from the prompt,

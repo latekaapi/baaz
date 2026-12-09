@@ -496,8 +496,8 @@ impl Harness {
             // follows every goal change.
             SessionEvent::GoalTurnEnded => self.goal_turn_ended(runtime.clone(), cx),
             // a branch landed.
-            SessionEvent::BranchIntoWorktree { message, through, folder, key } => {
-                self.branch_into_worktree(runtime.clone(), message.clone(), through.clone(), folder.clone(), key.clone(), cx)
+            SessionEvent::BranchIntoWorktree { message, through, folder, key, edit } => {
+                self.branch_into_worktree(runtime.clone(), crate::branches::BranchAt { message: message.clone(), through: through.clone(), edit: *edit }, folder.clone(), key.clone(), cx)
             }
             SessionEvent::GoalChanged => self.update_keep_awake(cx),
         }

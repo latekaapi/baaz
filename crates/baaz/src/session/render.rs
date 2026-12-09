@@ -439,6 +439,7 @@ impl SessionView {
             branchable: self.runtime.read(cx).offers(provider::Capability::ForkSession)
                 && self.runtime.read(cx).provider_kind().has(provider::ProviderTrait::ForkAtTurn)
                 && crate::providers::fork_works(self.runtime.read(cx).provider_kind()),
+            first_message: self.runtime.read(cx).first_message(),
             branches: Rc::new(self.runtime.read(cx).branch_counts.clone()),
             branches_share_folder: self.runtime.read(cx).branches_share_folder(),
             full_output: Rc::clone(&self.list.cached_full_output),
@@ -1144,8 +1145,9 @@ impl SessionView {
         }
     }
 
-    /// A user turn's hover action (D4): Copy is local, Edit drops the text
-    /// into the composer draft.
+    /// A user turn's hover action (D4): Copy is local; Edit and Branch
+    /// open a branch (A-038: Edit's holds the conversation up to the
+    /// message and its composer takes the message back).
     pub(super) fn user_action(
         &mut self,
         turn_id: String,
@@ -1154,6 +1156,7 @@ impl SessionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let _ = window;
         match action {
             aui::transcript::UserTurnAction::Copy => {
                 if !text.is_empty() {
@@ -1161,9 +1164,10 @@ impl SessionView {
                     self.hold_copy(turn_id, cx);
                 }
             }
+            // A-038: edit and resend from here — a branch through the
+            // answer before this message, its composer holding the message.
             aui::transcript::UserTurnAction::Edit => {
-                self.set_draft(text, window, cx);
-                self.focus_composer(window, cx);
+                self.runtime.update(cx, |rt, cx| rt.edit_from(&turn_id, cx));
             }
             // a new session through this message's answer.
             aui::transcript::UserTurnAction::Branch => {

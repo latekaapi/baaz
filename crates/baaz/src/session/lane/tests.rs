@@ -7240,3 +7240,104 @@ fn a_digit_picks_a_pending_questions_option(cx: &mut gpui::TestAppContext) {
     vc.update(|window, cx| view.update(cx, |view, cx| view.choose_nth(1, window, cx)));
     assert_eq!(vc.update(|_, cx| view.read(cx).selections.get("q-1").cloned()), Some(vec![1]), "2 picks the second option");
 }
+
+/// A-038 (9 Dec audit): Edit on a user message is "edit and resend from
+/// here". It branches through the answer *before* that message, and the
+/// branch's composer takes the message back — its words and its picture.
+/// Sending there goes to the branch; nothing is added to the conversation
+/// the message was edited from. The session's first message, with no
+/// answer before it, has nothing to edit into.
+#[gpui::test]
+fn editing_a_message_branches_before_it_with_its_picture_back(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Attachment, AttachmentKind, Block, Delta, Turn, TurnMeta, UploadState};
+    let state = hermetic_state("edit-branch");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let picture = state.2.join("sent-shot.png");
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255])).save(&picture).expect("a picture on disk");
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let user = |id: &str, text: &str, attachments: Vec<Attachment>| Delta::TurnStarted {
+        turn: Turn::User { id: id.into(), text: text.into(), attachments, mentions: Vec::new(), timestamp: None },
+    };
+    let answer = |id: &str, words: &str| {
+        vec![
+            Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+            Delta::BlockAdded { turn_id: id.into(), block: Block::Text { text: words.into(), streaming: false } },
+            Delta::TurnFinished { turn_id: id.into(), meta: TurnMeta::default() },
+        ]
+    };
+    let shot = Attachment {
+        name: "shot.png".into(),
+        kind: AttachmentKind::Image,
+        size_bytes: None,
+        meta: None,
+        state: UploadState::Ready,
+        path: Some(picture.to_string_lossy().into_owned()),
+        quote_of: None,
+    };
+    let mut deltas = vec![user("u-1", "draw a box", Vec::new())];
+    deltas.extend(answer("a-1", "Here is a box."));
+    deltas.push(user("u-2", "make it look like this", vec![shot]));
+    deltas.extend(answer("a-2", "Done."));
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("open");
+    vc.run_until_parked();
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<crate::session::ForkOrigin>::new()));
+    vc.update(|_, cx| {
+        let opened = opened.clone();
+        let sub = cx.subscribe(&view.read(cx).runtime().clone(), move |_, event: &super::super::SessionEvent, _| {
+            if let super::super::SessionEvent::ForkedOnProvider { origin, .. } = event {
+                opened.borrow_mut().push(origin.clone());
+            }
+        });
+        std::mem::forget(sub);
+    });
+    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).first_message().as_deref(), Some("u-1"), "the first message offers no Edit"));
+    // The bubble's Edit, through the view's own handler.
+    vc.update(|window, cx| view.update(cx, |view, cx| {
+        view.user_action("u-2".into(), "make it look like this".into(), aui::transcript::UserTurnAction::Edit, window, cx);
+    }));
+    vc.run_until_parked();
+    let forks = handle.commands_of("fork-session");
+    assert!(
+        matches!(forks.as_slice(), [provider::Command::ForkSession { through_turn, .. }] if through_turn.as_deref() == Some("a-1")),
+        "one branch, through the answer before the edited message: {forks:?}"
+    );
+    let origin = opened.borrow().first().cloned().expect("the branch opens");
+    assert!(origin.edit, "it opens as an Edit's branch");
+    assert_eq!(origin.message.as_deref(), Some("u-2"));
+    vc.update(|_, cx| {
+        let rt = view.read(cx).rt(cx);
+        assert!(rt.pending_prompt.is_none() && rt.attachments.images.is_empty(), "the edited session's composer is left alone");
+    });
+    // What the window does when the branch opens: its composer takes the
+    // message back from the source, picture and all.
+    let draft = vc.update(|_, cx| view.read(cx).rt(cx).edit_draft("u-2")).expect("the message");
+    let (branch_adapter, branch_handle) = RecordingProvider::new();
+    let (branch, _branch_tx) = open_recording_view(vc, "s-fork", "codex", branch_adapter);
+    let branch_rt = vc.update(|_, cx| branch.read(cx).runtime().clone());
+    vc.update(|_, cx| branch_rt.update(cx, |rt, cx| rt.restore_edit(draft, cx)));
+    let sent_bytes = std::fs::read(&picture).expect("the picture");
+    vc.update(|_, cx| {
+        let rt = branch_rt.read(cx);
+        assert_eq!(rt.pending_prompt.as_deref(), Some("make it look like this"), "the words are back");
+        assert_eq!(rt.attachments.images.len(), 1, "the picture is back");
+        let image = &rt.attachments.images[0];
+        assert_eq!((image.name.as_str(), image.width, image.height), ("shot.png", 3, 2));
+        use base64::Engine as _;
+        assert_eq!(base64::engine::general_purpose::STANDARD.decode(&image.base64_data).expect("base64"), sent_bytes);
+    });
+    vc.update(|_, cx| branch_rt.update(cx, |rt, cx| rt.send_text("make it look like this, but blue".into(), cx)));
+    vc.run_until_parked();
+    let sends = branch_handle.commands_of("submit-input");
+    assert!(
+        matches!(sends.as_slice(), [provider::Command::SubmitInput { session_id, parts, .. }]
+            if session_id == "s-fork" && parts.iter().any(|part| matches!(part, provider::SubmissionPart::Image { .. }))),
+        "the edit goes to the branch with its picture: {sends:?}"
+    );
+    assert!(handle.commands_of("submit-input").is_empty(), "nothing is appended to the edited conversation");
+    // The first message has no answer before it: an Edit there says so.
+    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| assert!(!rt.edit_from("u-1", cx)))));
+    assert_eq!(handle.commands_of("fork-session").len(), 1, "no second branch");
+    restore_state(state);
+}
