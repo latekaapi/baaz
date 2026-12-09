@@ -67,7 +67,7 @@ pub(crate) fn dropped_folder(paths: &[PathBuf]) -> Option<PathBuf> {
 }
 
 /// The line under the folder step's buttons: where "Not now" starts the
-/// session — the project the launch adopted (`current`), else the default
+/// session — the current project (`current`), else the default
 /// workspace (`default_workspace`, `~`-abbreviated).
 pub(crate) fn skip_line(current: Option<&str>, default_workspace: &str) -> String {
     match current {

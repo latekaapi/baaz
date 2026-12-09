@@ -3906,3 +3906,28 @@ fn transcript_copy_is_reachable_with_the_root_holding_the_keyboard(cx: &mut gpui
     });
     restore_state(state);
 }
+
+/// A-004: a first run launched from a shell inside a checkout adopted that
+/// folder as a project beside the one the person chose. The launch folder
+/// is adopted only when `--workspace` names it (or a scripted capture runs).
+#[gpui::test]
+fn a_first_run_never_adopts_the_launch_folder_unasked(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("launch-unasked");
+    let launch = state.2.join("checkout");
+    std::fs::create_dir_all(launch.join(".git")).expect("a checkout");
+    let vc = cx.add_empty_window();
+    let mut args = crate::Args::test(&launch);
+    args.workspace_explicit = false;
+    args.offline = false;
+    let baaz = harness_with(vc, args);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.session_list.update(cx, |list, _| list.projects = Default::default());
+        h.boot_projects(cx);
+    }));
+    let (adopted, current) = vc.update(|_, cx| {
+        let list = baaz.read(cx).session_list.read(cx);
+        (list.projects.projects.len(), list.projects.current.clone())
+    });
+    assert_eq!((adopted, current), (0, None), "nothing adopted unasked");
+    restore_state(state);
+}

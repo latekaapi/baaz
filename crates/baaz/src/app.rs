@@ -888,10 +888,9 @@ impl Harness {
                 }
             });
         }
-        // Only when a project is current. With none — a first launch, or a
-        // bundle opened from Finder, where `boot_projects` declined to adopt
-        // `/` — `workspace()` falls back to the launch directory, which is not
-        // a workspace and holds nothing worth priming a picker with. Adopting
+        // Only when a project is current. With none — a first launch, or no
+        // adopted project available — `workspace()` falls back to the
+        // Unfiled workspace, which holds nothing worth priming a picker with. Adopting
         // a project, or starting a session in a folder, loads them then.
         if this.current_project.is_some() {
             this.load_menu_sources(std::path::PathBuf::from(this.workspace(cx)), cx);
@@ -911,11 +910,12 @@ impl Harness {
     }
 
     /// The workspace path as the wire and the header want it: the current
-    /// project's root, else the launch workspace.
+    /// project's root, else where an Unfiled session starts — never the
+    /// launch directory unasked (A-004).
     pub(crate) fn workspace(&self, cx: &gpui::App) -> String {
         self.current_project(cx)
             .map(|p| p.root.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.args.workspace.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.unfiled_workspace())
     }
 
     /// Where a session that belongs to no project starts, on every
@@ -999,9 +999,9 @@ impl Harness {
     /// an explicit `--workspace` wins and is adopted if new; a scripted run's
     /// launch directory keeps today's semantics by the same rule; else the
     /// stored current project if it still exists; else the most recently
-    /// opened adoption; else the launch directory, unless it is `/` or
-    /// `$HOME`, where the window opens with no project and the hero owns the
-    /// empty state. The file is written when anything above changed it.
+    /// opened adoption; else no project, and the hero and the first-run
+    /// sheet own the empty state. The launch directory is never adopted
+    /// unasked (A-004). The file is written when anything above changed it.
     pub(super) fn boot_projects(&mut self, cx: &mut gpui::App) {
         // `--no-project` boots the hero: nothing adopted, nothing current.
         if self.args.no_project {
@@ -1033,17 +1033,13 @@ impl Harness {
         } else if let Some(recent) = self.session_list.read(cx).projects.most_recent_available().map(|p| p.id.clone()) {
             self.session_list.update(cx, |list, _| list.projects.current = Some(recent));
             dirty = true;
-        } else {
-            let launch = self.args.workspace.clone();
-            if projects::is_workspace_root(&launch) {
-                let id = self.session_list.update(cx, |list, _| list.projects.add(&launch).id.clone());
-                self.session_list.update(cx, |list, _| list.projects.touch(&id));
-                self.session_list.update(cx, |list, _| list.projects.current = Some(id));
-                dirty = true;
-            } else if self.session_list.read(cx).projects.current.is_some() {
-                self.session_list.update(cx, |list, _| list.projects.current = None);
-                dirty = true;
-            }
+        } else if self.session_list.read(cx).projects.current.is_some() {
+            // Nothing adopted is available. The folder Baaz was launched
+            // from is never adopted unasked (A-004: a launch from a shell in
+            // a checkout added it beside the folder the person chose on
+            // "Where will you work?"); the first-run sheet asks instead.
+            self.session_list.update(cx, |list, _| list.projects.current = None);
+            dirty = true;
         }
         self.current_project = self.session_list.read(cx).projects.current.clone();
         if dirty {
