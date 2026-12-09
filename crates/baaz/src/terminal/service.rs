@@ -994,6 +994,19 @@ fn serve_conn(stream: UnixStream, shared: Arc<Shared>, limits: ConnLimits) {
                 let tool = map.remove("tool").and_then(|v| v.as_str().map(str::to_owned));
                 let params = map.remove("params").unwrap_or_else(|| json!({}));
                 match (session, tool) {
+                    // A-009: the agent's `open` of a page (the bridge's
+                    // `--open`) carries the session's open ticket, which
+                    // the agent's shell may hold, never the bridge token:
+                    // it is served as `browser_navigate` of that URL on the
+                    // session's own page, and as nothing else.
+                    (Some(session), Some(tool)) if tool == mcp_bridge::open::VERB => {
+                        if !provider::bridge_token::verify_open(&session, token.as_deref()) {
+                            let _ = write_reply(reader.get_mut(), &id, false, json!({"error": REFUSED_TICKET}));
+                            continue;
+                        }
+                        let url = params.get("url").cloned().unwrap_or(Value::Null);
+                        (id, session, mcp_bridge::names::BROWSER_NAVIGATE.to_owned(), json!({"url": url}))
+                    }
                     // The caller is who its token says: a call without its session's token is refused
                     // here, before anything is queued.
                     (Some(session), Some(_)) if !provider::bridge_token::verify(&session, token.as_deref()) => {
@@ -1059,6 +1072,9 @@ fn mode_refusal(tool: &str, params: &Value, mode: aui_protocol::PermissionMode) 
 
 /// The refusal for a call without its session's bridge token.
 pub const REFUSED_TOKEN: &str = "refused: this call did not carry its session's bridge token";
+
+/// The refusal for a page open without its session's open ticket.
+pub const REFUSED_TICKET: &str = "refused: this page open did not carry its session's open ticket";
 
 /// Write one malformed-request reply line.
 fn write_reply(stream: &mut UnixStream, id: &Value, ok: bool, payload: Value) -> std::io::Result<()> {
