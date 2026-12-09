@@ -811,7 +811,12 @@ impl SessionRuntime {
     /// The `/status` and `/usage` body: everything the session knows about
     /// itself, from the fold rather than from what the app last sent.
     pub(super) fn status_text(&self, cx: &gpui::App) -> String {
-        let branch = self.session().and_then(|s| s.branch.clone()).unwrap_or_else(|| "—".to_owned());
+        // The branch checked out in the session's folder, from its HEAD:
+        // the session record's branch is set for worktree sessions only, so
+        // a session in a repository on main read "Branch: —" (A-023).
+        let branch = crate::git_ops::head_branch(std::path::Path::new(&self.workspace))
+            .or_else(|| self.session().and_then(|s| s.branch.clone()))
+            .unwrap_or_else(|| "—".to_owned());
         let queued = self.store.side().queued.len();
         let _ = cx;
         // Context only where the provider reported it; cost only where it

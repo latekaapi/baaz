@@ -735,6 +735,23 @@ pub fn head_amendable(root: &Path) -> bool {
     has_head && on_remote == Some(false)
 }
 
+/// The branch checked out in the working tree `dir` is in, read from its
+/// `HEAD` file (no git process): `None` outside a repository or on a
+/// detached `HEAD`.
+pub fn head_branch(dir: &Path) -> Option<String> {
+    let dot_git = dir.ancestors().map(|folder| folder.join(".git")).find(|dot_git| dot_git.exists())?;
+    // A linked worktree's (or submodule's) `.git` is a file naming its git dir.
+    let git_dir = if dot_git.is_file() {
+        let text = std::fs::read_to_string(&dot_git).ok()?;
+        let named = text.lines().find_map(|line| line.strip_prefix("gitdir:"))?.trim().to_owned();
+        dot_git.parent()?.join(named)
+    } else {
+        dot_git
+    };
+    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+    head.trim().strip_prefix("ref: refs/heads/").map(str::to_owned)
+}
+
 /// HEAD's whole message (what Amend starts from), `None` when unreadable.
 pub fn head_message(root: &Path) -> Option<String> {
     let deadline = Instant::now() + READ_TIMEOUT;
@@ -1493,6 +1510,27 @@ mod tests {
         run(&["add", "-A"]);
         run(&["commit", "-q", "-m", "first"]);
         dir
+    }
+
+    #[test]
+    fn head_branch_reads_the_folders_head_in_a_repo_a_subfolder_and_a_worktree() {
+        // A-023: /status said "Branch: —" in a repository on main.
+        let dir = scratch_repo();
+        let root = dir.path();
+        assert_eq!(head_branch(root).as_deref(), Some("main"));
+        std::fs::create_dir_all(root.join("src/deep")).unwrap();
+        assert_eq!(head_branch(&root.join("src/deep")).as_deref(), Some("main"), "a folder inside the repository");
+        let run = |args: &[&str]| {
+            let ok = std::process::Command::new("git").current_dir(root).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success();
+            assert!(ok, "git {args:?}");
+        };
+        let linked = root.join("linked");
+        run(&["worktree", "add", "-q", "-b", "baaz/s-1", linked.to_str().unwrap()]);
+        assert_eq!(head_branch(&linked).as_deref(), Some("baaz/s-1"), "a linked worktree's own HEAD");
+        run(&["checkout", "-q", "--detach"]);
+        assert_eq!(head_branch(root), None, "detached: no branch");
+        let plain = Scratch::new("plain");
+        assert_eq!(head_branch(plain.path()), None, "not a repository");
     }
 
     #[test]
