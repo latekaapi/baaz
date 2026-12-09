@@ -540,6 +540,64 @@ fn a_browser_chat_belongs_to_its_tabs_and_opens_new_ones_in_front(cx: &mut gpui:
     assert_eq!(left, vec!["chat-b".to_owned()], "chat A ended with its last tab; tab B keeps its own");
 }
 
+/// Plan 92 note: the site sheet (the shield) shows what the site may do,
+/// kept from the person's answers — not only its connection — above its
+/// link to the site's own page.
+#[gpui::test]
+fn the_site_sheet_reads_the_sites_kept_permissions(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("site-sheet");
+    let vc = cx.add_empty_window();
+    let baaz = browse_over_a_page(vc, &state.2);
+    let line = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).site_sheet_permissions("https://example.com/", cx));
+    assert_eq!(line(vc), None, "nothing kept yet");
+    vc.update(|_, cx| {
+        let data = baaz.read(cx).browser.read(cx).data.clone();
+        data.update(cx, |data, cx| {
+            data.set_site("https://example.com", "camera", Some("allow"), cx);
+            data.set_site("https://example.com", "notifications", Some("block"), cx);
+        });
+    });
+    assert_eq!(line(vc).as_deref(), Some("Camera allowed · Notifications blocked"));
+    restore_state(state);
+}
+
+/// Plan 92 note: the new-tab page's "Pick up where you left off" lists a
+/// session once — a continued chain is one session, under its head, as
+/// the sidebar shows it.
+#[gpui::test]
+fn the_new_tab_page_lists_a_session_once(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("pickup-once");
+    let vc = cx.add_empty_window();
+    let baaz = browse_over_a_page(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            // "s-0" was continued in "s-1": one chain, headed by "s-1".
+            // Every row in the current project, where the page looks.
+            let current = h.current_project_id();
+            h.session_list.update(cx, |list, _| {
+                list.sessions.push(chain_muse_entry("s-0", "Fix login", 1));
+                for entry in &mut list.sessions {
+                    entry.project = current.clone();
+                }
+            });
+            h.set_override("s-0", |meta| meta.handoff_to = Some("s-1".to_owned()), cx);
+        })
+    });
+    let rows = vc.update(|_, cx| baaz.read(cx).browse_pickup_full(cx));
+    let chain: Vec<(String, String)> = rows
+        .into_iter()
+        .filter_map(|(row, target)| match target {
+            crate::browser::PickupTarget::Session(id) if id == "s-0" || id == "s-1" => Some((row.title, id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(chain.len(), 1, "one row for the chain: {chain:?}");
+    assert_eq!(chain[0].1, "s-1", "it opens the chain's head, as the sidebar's row does");
+    restore_state(state);
+}
+
 /// A-064: a pointer click on a row of "Add to which session?" delivers
 /// what the picker holds, as Return does. The click used to reach the
 /// scrim under the picker too, whose dismissal dropped the entry — and

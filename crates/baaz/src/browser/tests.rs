@@ -993,6 +993,21 @@ fn rooted_browse<'a>(cx: &'a mut gpui::TestAppContext, dir: &std::path::Path, ur
     (baaz, vc)
 }
 
+/// Plan 92 note: ⌘⇧C copies the shown page's link and says so, as the
+/// tab menu's Copy link does.
+#[gpui::test]
+fn cmd_shift_c_copies_the_link_and_says_so(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("copy-link-toast");
+    let (baaz, vc) = rooted_browse(cx, &state.2, "https://example.org/");
+    vc.simulate_keystrokes("cmd-shift-c");
+    vc.run_until_parked();
+    let copied = vc.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("https://example.org/"), "the link is on the clipboard");
+    let toast = vc.update(|_, cx| baaz.read(cx).overlays.read(cx).toasts.last().map(|toast| (toast.title.to_string(), toast.body.to_string())));
+    assert_eq!(toast, Some(("Link copied".to_owned(), "https://example.org/".to_owned())), "and a toast says so");
+    restore_state(state);
+}
+
 /// A-060: ⌘↩ and Esc inside Peek — through the window's keymap (gpui holds
 /// the keyboard on the Peek's page) and through the page's key router (the
 /// native page holds it): ⌘↩ makes it a tab, Esc closes it.

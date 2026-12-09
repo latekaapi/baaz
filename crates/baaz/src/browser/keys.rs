@@ -92,6 +92,7 @@ impl Harness {
             BrowseIntent::BookmarkPage => self.bookmark_shown_page(window, cx),
             BrowseIntent::ShowLibrary(shelf) => self.toggle_library(shelf, window, cx),
             BrowseIntent::OpenFind => self.open_browse_find(window, cx),
+            BrowseIntent::CopyLink => self.copy_shown_browse_link(cx),
             BrowseIntent::FocusAddress => {
                 if !self.settings_open(cx) {
                     self.focus_browser_address(window, cx);
@@ -352,6 +353,8 @@ impl BrowserView {
             let to_tab = this.host_listener(|_: &PeekToTab| BrowseIntent::PeekToTab);
             let bookmark = this.host_listener(|_: &BookmarkPage| BrowseIntent::BookmarkPage);
             let find = this.host_listener(|_: &FindInPage| BrowseIntent::OpenFind);
+            // The root copies it and its toast says so.
+            let copy_link = this.host_listener(|_: &CopyLink| BrowseIntent::CopyLink);
             let in_browse = |cx: &gpui::App| crate::layout::Layout::get(cx).mode == Mode::Browse;
 
             root
@@ -411,11 +414,11 @@ impl BrowserView {
                         find(action, window, cx);
                     }
                 })
-                .on_action(cx.listener(move |this, _: &CopyLink, _, cx| {
+                .on_action(move |action: &CopyLink, window, cx| {
                     if in_browse(cx) {
-                        this.copy_shown_browse_link(cx);
+                        copy_link(action, window, cx);
                     }
-                }))
+                })
                 .on_action(cx.listener(move |this, _: &DevTools, _, cx| {
                     if in_browse(cx)
                         && this.browse_centre_state(cx).is_some_and(|state| state.read(cx).supports(aui_webview::BackendFeature::DevTools))

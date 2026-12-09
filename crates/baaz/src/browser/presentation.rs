@@ -36,6 +36,7 @@ pub(crate) enum BrowseIntent {
     BookmarkPage,
     ShowLibrary(super::library::Shelf),
     OpenFind,
+    CopyLink,
     FocusAddress,
     FocusNewTabAddress,
     CloseFind,
