@@ -650,6 +650,12 @@ ENTRIES = {
     # Mac; its output goes with the next message).
     "composer-shell-line":   {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "new;setprovider:claude-code;draft:!git log --oneline -5"]},
+    # A-027: the context meter's breakdown opened by hover — one mouse
+    # move at the ring (`meter-hover`), nothing pinned. The `meter` step
+    # pins the layer open, which is how a breakdown that never opened for a
+    # person kept its captures green. Muse has a meter before its first turn.
+    "composer-meter-hover":  {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "new;setprovider:muse;wait:300;meter-hover;wait:400"]},
     # docs/90 8.8: the drop overlay on a new Codex session — its subtitle
     # says what the lane takes (no screenshots promised: Codex takes no
     # images) and the empty-state hero stands down under it.

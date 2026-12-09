@@ -62,7 +62,8 @@
 //! | `compact` | `session/compact` |
 //! | `digest-now` | this session went idle: the application writes its digest when one is due |
 //! | `auto-compact:<seconds>` | the automatic-compaction decision as if `<seconds>` passed since the last turn, acted on |
-//! | `meter` | pin the context meter's breakdown open |
+//! | `meter` | pin the context meter's breakdown open, as ⌘⇧U does; no meter fails the step |
+//! | `meter-hover` | one mouse move dispatched at the context meter's ring, so its breakdown opens by hover with nothing pinned; no meter, or a composer not yet painted, fails the step |
 //! | `context:<used>/<window>/<level>` | a synthetic `session/contextUsage` |
 //! | `plan` | turn plan mode on |
 //! | `image:<path>` | attach an image |
@@ -1192,6 +1193,7 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     SessionVerb { verb: "auto-compact", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_auto_compact(rest, cx)) },
     SessionVerb { verb: "compact", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_compact(cx)) },
     SessionVerb { verb: "meter", run: |v, _, _, cx| v.step_meter(cx) },
+    SessionVerb { verb: "meter-hover", run: |v, _, window, cx| v.step_meter_hover(window, cx) },
     SessionVerb { verb: "context", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_context(rest, cx)) },
     // The Plan toggle, on: a provider with no plan mode has no toggle, so the step fails rather than doing nothing.
     SessionVerb { verb: "plan", run: |v, _, _, cx| {

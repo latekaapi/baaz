@@ -9,6 +9,17 @@
 use super::*;
 use crate::steps::StepResult;
 
+thread_local! {
+    /// Where each session view's composer last painted (window
+    /// coordinates), for `meter-hover`.
+    static COMPOSER_BOUNDS: std::cell::RefCell<std::collections::HashMap<gpui::EntityId, gpui::Bounds<gpui::Pixels>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Record where `view`'s composer painted.
+pub(super) fn note_composer_bounds(view: gpui::EntityId, bounds: gpui::Bounds<gpui::Pixels>) {
+    COMPOSER_BOUNDS.with(|map| map.borrow_mut().insert(view, bounds));
+}
+
 impl SessionRuntime {
     // -------------------------------------------------------------- scripting
 
@@ -465,17 +476,35 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-    /// `meter`: pin the context meter's breakdown open.
-    pub(crate) fn step_meter(&mut self, cx: &mut Context<Self>) -> StepResult {
-        // An entry on the overlay stack, drawn by this view's composer.
-        let owner = cx.entity_id();
-        self.overlays.update(cx, |o, cx| {
-            if !o.stack.is_open(crate::overlay_stack::LayerKind::Meter) {
-                o.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::Meter).owner(owner), cx);
-            }
+    /// `meter-hover`: rest the pointer on the context meter — one mouse
+    /// move dispatched at the ring, as a person's pointer would — so the
+    /// breakdown opens by hover, with nothing pinned (A-027). The ring sits
+    /// at the right end of the quiet row under the box, 17 px in from the
+    /// composer's right edge (the row's 2 px pad, the pill's 8, half the 14
+    /// px ring) and half a control's height up from its bottom. Fails before
+    /// the composer has painted, and where the session has no meter.
+    pub(crate) fn step_meter_hover(&mut self, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
+        if self.runtime.read(cx).context().is_none() {
+            return Err("this session has no context meter".into());
+        }
+        let bounds = COMPOSER_BOUNDS.with(|map| map.borrow().get(&cx.entity_id()).copied()).ok_or("the composer has not painted yet")?;
+        let control = { let app: &gpui::App = cx; aui_tokens::ActiveAui::aui(app).metrics.control_md };
+        let at = gpui::point(bounds.right() - px(17.0), bounds.bottom() - control / 2.0);
+        window.defer(cx, move |window, cx| {
+            window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, ..Default::default() }), cx);
         });
-        cx.notify();
         Ok(())
+    }
+
+    /// `meter`: pin the context meter's breakdown open, as the keyboard's
+    /// opener does (idempotent: an open breakdown stays open). No meter
+    /// fails the step.
+    pub(crate) fn step_meter(&mut self, cx: &mut Context<Self>) -> StepResult {
+        if self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter) || self.toggle_meter(cx) {
+            Ok(())
+        } else {
+            Err("this session has no context meter".into())
+        }
     }
 }
 

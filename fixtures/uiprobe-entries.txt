@@ -62,6 +62,7 @@ composer-menu-model
 composer-menu-model-light
 composer-menu-model-unlisted
 composer-menu-provider
+composer-meter-hover
 composer-model
 composer-model-catalog
 composer-new-row

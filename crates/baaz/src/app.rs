@@ -114,6 +114,8 @@ actions!(
         AddProject,
         /// Toggle plan mode (Shift+Tab).
         TogglePlan,
+        /// Pin the context meter's breakdown open, or unpin it (⌘⇧U).
+        ToggleContextMeter,
         /// Open the model picker (⌘⇧M).
         OpenModelMenu,
         /// Open the reasoning-effort picker (⌃⌘E; ⌘⇧E docks the agent column).
@@ -2119,6 +2121,11 @@ impl Harness {
             }))
             .on_action(cx.listener(|this, _: &HistoryNext, window, cx| {
                 this.with_session(cx, |view, cx| view.history_next(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleContextMeter, _, cx| {
+                this.with_session(cx, |view, cx| {
+                    view.toggle_meter(cx);
+                });
             }))
             .on_action(cx.listener(|this, _: &TogglePlan, _, cx| {
                 this.with_session(cx, |view, cx| {

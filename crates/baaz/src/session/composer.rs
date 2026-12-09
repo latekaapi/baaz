@@ -85,6 +85,27 @@ impl SessionView {
         cx.notify();
     }
 
+    /// Pin the context meter's breakdown open, or unpin it (A-027): the
+    /// keyboard's way to what a hover shows, and to its Compact. An entry
+    /// on the overlay stack, so Escape closes it; drawn by this view's
+    /// composer. Nothing happens where the session has no meter.
+    pub(crate) fn toggle_meter(&mut self, cx: &mut Context<Self>) -> bool {
+        use crate::overlay_stack::{Entry, Layer, LayerKind};
+        let owner = cx.entity_id();
+        let open = self.overlays.read(cx).stack.is_open(LayerKind::Meter);
+        if open {
+            self.overlays.update(cx, |o, cx| {
+                o.close(LayerKind::Meter, cx);
+            });
+        } else if self.runtime.read(cx).context().is_some() {
+            self.overlays.update(cx, |o, cx| o.push(Entry::new(Layer::Meter).owner(owner), cx));
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
     /// Open (or close) one of the chip pickers.
     pub fn toggle_picker(&mut self, kind: MenuKind, cx: &mut Context<Self>) {
         let open = self.own_menu(cx).is_some_and(|menu| menu.kind == kind);
