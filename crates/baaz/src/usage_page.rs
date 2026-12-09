@@ -102,13 +102,20 @@ pub(crate) fn key_words(by: By, key: &str, today: chrono::NaiveDate, projects: &
     }
 }
 
-/// The table's rows; `names` words each key ([`key_words`]).
+/// The table's rows; `names` words each key ([`key_words`]). A row whose
+/// turns reported no tokens at all says so (A-058), never "0 tokens · 0%
+/// cached", which read as turns that used nothing.
 pub(crate) fn lines(totals: &[Totals], names: &dyn Fn(&str) -> String) -> Vec<UsageLine> {
     totals
         .iter()
         .map(|t| UsageLine {
             key: names(&t.key).into(),
-            detail: format!("{} tokens \u{b7} {}% cached \u{b7} {} turn{}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), t.turns, if t.turns == 1 { "" } else { "s" }).into(),
+            detail: if t.tokens_in + t.tokens_out == 0 && t.turns > 0 {
+                format!("{} turn{} \u{b7} no tokens reported", t.turns, if t.turns == 1 { "" } else { "s" })
+            } else {
+                format!("{} tokens \u{b7} {}% cached \u{b7} {} turn{}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), t.turns, if t.turns == 1 { "" } else { "s" })
+            }
+            .into(),
             cost: cost_words(t.cost_usd, t.estimate_usd, t.unpriced_turns).into(),
         })
         .collect()
@@ -228,6 +235,16 @@ mod tests {
         assert_eq!(total_line(&rows, 30), "5.0M tokens, 213 turns, $0.31 billed in the last 30 days");
         assert_eq!(split_at(0), By::Day);
         assert_eq!(split_at(3), By::Provider);
+    }
+
+    /// A-058: a row of turns that reported no tokens (a title or summary
+    /// side turn, or a provider that sent no count) read "0 tokens · 0%
+    /// cached · 4 turns", as if the turns used nothing. It says the
+    /// tokens went unreported instead.
+    #[test]
+    fn a_row_with_no_tokens_says_none_were_reported() {
+        let out = lines(&[t("gpt-6.2-astra", 0, 0, 0, 4, 0.0)], &|id| id.to_owned());
+        assert_eq!(out[0].detail.as_ref(), "4 turns \u{b7} no tokens reported");
     }
 
     /// docs/90 9.5: a subscription's reported cost reads as an
