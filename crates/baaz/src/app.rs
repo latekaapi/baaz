@@ -899,6 +899,9 @@ impl Harness {
             harness.update(cx, |harness, cx| {
                 // Baaz quit unexpectedly last time: say so once (9.5).
                 harness.check_last_crash(cx);
+                // An update set the earlier state aside: say so once and
+                // offer it back (A-069).
+                harness.check_kept_state(cx);
             });
         });
         crate::log::boot_mark("harness-new-done");

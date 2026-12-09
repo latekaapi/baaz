@@ -86,6 +86,11 @@ pub enum DialogAction {
     /// Show the crash report in `archive_target` (its path) in Finder: the
     /// one-time notice after Baaz quit unexpectedly.
     RevealCrash,
+    /// Bring back the generation an update set aside (A-069): its folder
+    /// rides `archive_target`; Baaz records the request and relaunches, and
+    /// the merge runs before any store opens. Dismissing any other way
+    /// changes nothing.
+    RestoreKept,
     /// Flip a space's own sign-ins (R4); the space id rides the dialog.
     SpaceSignIns,
     /// Move a forgotten session's transcript, still in Baaz's own home, to

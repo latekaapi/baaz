@@ -77,6 +77,7 @@ pub mod skill_catalog;
 pub mod skill_packs;
 pub mod skills;
 pub mod stable_hash;
+pub mod restore;
 pub mod state;
 pub mod store;
 pub mod tasks;

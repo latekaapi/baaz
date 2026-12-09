@@ -1053,6 +1053,13 @@ impl Harness {
             }
             return;
         }
+        if action == DialogAction::RestoreKept {
+            self.close_dialog(cx);
+            if let Some(archive) = target.as_deref() {
+                self.restore_kept(std::path::Path::new(archive), cx);
+            }
+            return;
+        }
         // The transcript's paths rode the dialog: only this button moves
         // them, and only to the Trash.
         if action == DialogAction::TrashTranscript {
@@ -1118,6 +1125,7 @@ impl Harness {
             | DialogAction::ClearSessionSignIns
             | DialogAction::ClearPromptHistory
             | DialogAction::RevealCrash
+            | DialogAction::RestoreKept
             | DialogAction::SpaceSignIns
             | DialogAction::TrashTranscript
             | DialogAction::DeleteSession
@@ -1236,6 +1244,99 @@ impl Harness {
                 crate::baaz_log!("transcripts: pruned {pruned} long-archived session(s)");
             }
         });
+    }
+
+    /// The one-time notice after an update set the earlier state aside
+    /// (A-069): off the UI thread, the newest kept generation with sessions
+    /// or projects the person has not been told of raises a dialog whose
+    /// primary brings it back. Told once ([`baaz_core::restore::mark_told`]);
+    /// Settings › Data keeps the offer. After a relaunch that brought one
+    /// back, a toast says what came back. Never in a test or a capture.
+    pub(crate) fn check_kept_state(&mut self, cx: &mut Context<Self>) {
+        if cfg!(all(test, feature = "probe")) || crate::runtime::captures() {
+            return;
+        }
+        if let Some(restored) = baaz_core::restore::take_last_run() {
+            let body = format!(
+                "{} and {} from before the update are back. The kept copy stays where it was.",
+                plural(restored.sessions, "session"),
+                plural(restored.projects, "project")
+            );
+            self.overlays.update(cx, |overlays, cx| overlays.toast("Your earlier data is back", body, cx));
+        }
+        let state = crate::store::support_dir();
+        let work = move || {
+            let kept = baaz_core::restore::kept(&state).ok().flatten().filter(|kept| !kept.told);
+            if let Some(kept) = &kept {
+                let _ = baaz_core::restore::mark_told(&state, &kept.archive);
+            }
+            kept
+        };
+        self.wire_call(cx, work, |this: &mut Self, kept, cx| {
+            let Some(kept) = kept else { return };
+            crate::baaz_log!("kept state: told of {}", kept.archive.display());
+            this.show_kept_notice(&kept, cx);
+        });
+    }
+
+    /// The kept-state dialog: what was set aside, where, and Bring it back.
+    pub(crate) fn show_kept_notice(&mut self, kept: &baaz_core::restore::Kept, cx: &mut Context<Self>) {
+        self.set_dialog(
+            cx,
+            Dialog {
+                title: "Your earlier Baaz data is kept".into(),
+                detail: kept_detail(kept),
+                kind: DialogKind::Info,
+                primary: "Bring it back",
+                action: DialogAction::RestoreKept,
+                archive_target: Some(kept.archive.to_string_lossy().into_owned()),
+            },
+        );
+    }
+
+    /// Bring it back: record the request, then relaunch, so the merge runs
+    /// before any store opens. A capture records nothing.
+    pub(crate) fn restore_kept(&mut self, archive: &std::path::Path, cx: &mut Context<Self>) {
+        if crate::runtime::captures() {
+            return;
+        }
+        let state = crate::store::support_dir();
+        let restarted = baaz_core::restore::request(&state, archive).and_then(|()| crate::relaunch::relaunch());
+        match restarted {
+            Ok(()) => {
+                crate::baaz_log!("kept state: bringing back {} after a relaunch", archive.display());
+                cx.quit();
+            }
+            Err(error) => {
+                crate::baaz_log!("kept state: could not relaunch ({error})");
+                self.overlays.update(cx, |overlays, cx| {
+                    overlays.toast("Couldn't restart Baaz", "Quit and open Baaz again to bring your earlier data back.", cx)
+                });
+            }
+        }
+    }
+
+    #[cfg(feature = "probe")]
+    /// `kept-fixture` / `kept-fixture:notice`: capture aid. Makes this run
+    /// answer as if an update had set aside 134 sessions and 6 projects
+    /// (nothing is written), so Settings › Data shows the offer; `notice`
+    /// also raises the launch notice through the production path. Free.
+    pub(crate) fn step_kept_fixture(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let kept = baaz_core::restore::Kept {
+            archive: crate::store::support_dir().join("pre-91-2026-12-09"),
+            sessions: 134,
+            projects: 6,
+            told: false,
+        };
+        baaz_core::restore::set_cached(Some(kept.clone()));
+        match rest {
+            "" => Ok(()),
+            "notice" => {
+                self.show_kept_notice(&kept, cx);
+                Ok(())
+            }
+            other => Err(format!("kept-fixture: unknown payload {other:?} (empty or notice)")),
+        }
     }
 
     /// The notice itself: "Show report" reveals `report` in Finder.
@@ -1422,4 +1523,21 @@ mod engine_tests {
         assert_eq!(super::engine_from_plist(plist).as_deref(), Some("Chromium 154.0.8037.94 (CEF 154.0.33)"));
         assert_eq!(super::engine_from_plist("<dict></dict>"), None);
     }
+}
+
+/// "1 session", "134 sessions".
+pub(crate) fn plural(n: usize, noun: &str) -> String {
+    if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
+}
+
+/// What the kept-state notice and Settings › Data say about a kept
+/// generation: the counts, where it is, and that bringing it back restarts.
+pub(crate) fn kept_detail(kept: &baaz_core::restore::Kept) -> String {
+    let name = kept.archive.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    format!(
+        "This update set aside {} and {} from before it, untouched, in the Baaz folder ({name}). \
+         Bring them back to see them in the sidebar again: Baaz restarts to do it, and the kept copy stays.",
+        plural(kept.sessions, "session"),
+        plural(kept.projects, "project")
+    )
 }

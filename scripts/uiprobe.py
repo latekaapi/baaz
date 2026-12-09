@@ -535,6 +535,14 @@ ENTRIES = {
     # through the production dialog path. Offline, idempotent.
     "crash-notice":         {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "crash-fixture:notice"]},
+    # A-069: an update set the earlier state aside. The one-time notice
+    # (Bring it back) and the Settings › Data row that keeps the offer, from
+    # a fixture answer (134 sessions, 6 projects; nothing written). Offline,
+    # idempotent; nothing is clicked.
+    "kept-notice":          {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "kept-fixture:notice"]},
+    "settings-data-kept":   {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "kept-fixture;settings:data"]},
     # Settings › Appearance (task 2.9): the theme choice and the summary
     # line. `-light` switches the theme by the page's own setter
     # (`settings-set:theme=light`), not by `--theme`, so it proves the live

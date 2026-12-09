@@ -616,6 +616,9 @@ pub(crate) struct SettingsFacts {
     pub storage: Option<baaz_core::store::StorageSize>,
     /// Data: the newest crash report kept, when there is one.
     pub last_crash: Option<std::path::PathBuf>,
+    /// Data: the earlier state an update set aside, when it has sessions or
+    /// projects and was not brought back (A-069).
+    pub kept: Option<baaz_core::restore::Kept>,
     /// Browser › Your data: the sites history never records.
     pub excluded_sites: Vec<String>,
     /// Browser › Site permissions and a site's page: every site's kept
@@ -685,6 +688,8 @@ pub(crate) enum SettingsEvent {
     ClearHistory,
     /// Data › History › Prompt history: Clear… (its own confirm).
     ClearPromptHistory,
+    /// Data › Earlier Baaz data: Bring it back… (the kept-state confirm).
+    RestoreKept,
     /// Memory: show a note in the right pane.
     OpenNote(std::path::PathBuf),
     /// Memory: delete a note (its file and its index line).
@@ -2311,6 +2316,7 @@ impl Harness {
                 facts.history_pages = self.browser.read(cx).data.read(cx).history_len();
                 facts.storage = baaz_core::store::storage_size_cached();
                 facts.last_crash = baaz_core::crash::latest(&crate::store::support_dir());
+                facts.kept = baaz_core::restore::kept_cached();
             }
             "browser" => {
                 facts.default_browser = self.default_browser_handler(cx).map(str::to_owned);
@@ -2389,6 +2395,11 @@ impl Harness {
             SettingsEvent::ClearHistory => self.ask_clear_history(cx),
             SettingsEvent::ClearSessionSignIns => self.ask_clear_session_signins(cx),
             SettingsEvent::ClearPromptHistory => self.ask_clear_prompt_history(cx),
+            SettingsEvent::RestoreKept => {
+                if let Some(kept) = baaz_core::restore::kept_cached() {
+                    self.show_kept_notice(&kept, cx);
+                }
+            }
             SettingsEvent::OpenNote(path) => {
                 if !self.show_text_file(path, cx) {
                     self.overlays.update(cx, |overlays, cx| overlays.toast("Memory", "That note is gone.", cx));

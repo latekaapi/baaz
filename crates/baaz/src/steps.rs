@@ -567,6 +567,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "archive", run: |this, _, _, cx| this.step_archive(cx) },
     WindowVerb { verb: "error-dialog", run: |this, rest, _, cx| this.step_error_dialog(rest, cx) },
     WindowVerb { verb: "crash-fixture", run: |this, rest, _, cx| this.step_crash_fixture(rest, cx) },
+    WindowVerb { verb: "kept-fixture", run: |this, rest, _, cx| this.step_kept_fixture(rest, cx) },
     // the last send's billing mode on a provider
     // (`billing-last:<provider>:<subscription|perToken>`), so a capture
     // can show the one hold.

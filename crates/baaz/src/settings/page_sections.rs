@@ -766,6 +766,20 @@ impl SettingsPage {
         // The last crash report, when Baaz kept one: shown in
         // Finder or copied to pass on. Nothing is ever sent.
         let mut where_rows = vec![place];
+        // What an update set aside (A-069): told once at launch, kept here.
+        if let Some(kept) = &self.facts.kept {
+            let restore = cx.listener(|_: &mut Self, _: &gpui::ClickEvent, _, cx| cx.emit(SettingsEvent::RestoreKept));
+            where_rows.push(
+                settings_row("Earlier Baaz data")
+                    .description(crate::dialogs::kept_detail(kept))
+                    .control(
+                        button("settings-data-restore", "Bring it back…")
+                            .accessibility_label("Bring back the Baaz data an update set aside")
+                            .on_click(restore),
+                    )
+                    .into_any_element(),
+            );
+        }
         if let Some(report) = self.facts.last_crash.clone() {
             let when = std::fs::metadata(&report)
                 .and_then(|meta| meta.modified())
