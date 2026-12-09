@@ -645,7 +645,7 @@ fn a_message_the_person_did_not_write_draws_as_one_row_without_edit_or_branch(cx
         aui::data::arm_ax_probe(false);
         labels
     };
-    let mine = |labels: &[String]| labels.iter().any(|l| l == "Edit message") && labels.iter().any(|l| l == "Branch from here");
+    let mine = |labels: &[String]| labels.iter().any(|l| l == "Edit and resend from here") && labels.iter().any(|l| l == "Branch from here");
     let person = draw(user("u-0", "Build habit packs".into()), None);
     assert!(mine(&person), "the person's bubble keeps Edit and Branch: {person:?}");
     for (text, who) in [
@@ -654,7 +654,7 @@ fn a_message_the_person_did_not_write_draws_as_one_row_without_edit_or_branch(cx
         (baaz_core::origin::from_session("Deploy", "s-deploy", "The go-ahead arrived."), "Message from Deploy"),
     ] {
         let labels = draw(user("u-1", text.clone()), None);
-        assert!(!labels.iter().any(|l| l == "Edit message" || l == "Branch from here" || l == "Copy message"), "{who}: no bubble actions: {labels:?}");
+        assert!(!labels.iter().any(|l| l == "Edit and resend from here" || l == "Branch from here" || l == "Copy message"), "{who}: no bubble actions: {labels:?}");
         let first = baaz_core::origin::first_line(baaz_core::origin::words(&text)).to_owned();
         assert!(labels.contains(&format!("{who}: {first}. Show the whole message.")), "{who}: one row naming its sender: {labels:?}");
     }
