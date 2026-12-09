@@ -1181,7 +1181,9 @@ impl Harness {
     /// tab clicks, where toggling would punish the active tab. A legacy
     /// `diff`/`git` kind is stored as-is and reads back as the merged
     /// Changes view through [`layout::right_kind`]. Works with no session
-    /// open and never touches [`Self::active`].
+    /// open and never touches [`Self::active`]. A view pushed over that
+    /// screen (a picture, an outside text copy) is popped (A-029): the pick
+    /// is for the screen, and a link reveal lands on it.
     pub(crate) fn select_right(&mut self, kind: layout::RightKind, cx: &mut Context<Self>) {
         // A user pick always animates (see `toggle_right`), and leaves a
         // worker open beside the session.
@@ -1189,6 +1191,8 @@ impl Harness {
             pane.snap = false;
             pane.worker = None;
         });
+        let screen = right::screen_index(kind);
+        self.with_right_pane(cx, |pane, cx| pane.pop_right_view(screen, cx));
         self.overlays.update(cx, |o, cx| { o.close(crate::overlay_stack::LayerKind::PageMenu, cx); });
         self.open_right_on(kind, cx);
         self.arm_browser_url_focus(cx);
@@ -1620,7 +1624,7 @@ impl Harness {
             (layout::RightKind::Browser, "hd-centre-pane-page"),
         ] {
             let (glyph, label) = (right::screen_glyph(kind), kind.label());
-            let lit = open && shown == kind;
+            let lit = open && shown == kind && !self.right_shows_pushed(cx);
             let click = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.pane_toggle_click(kind, cx);
                 if kind == layout::RightKind::Browser && crate::layout::Layout::get(cx).right_open {
@@ -1640,10 +1644,28 @@ impl Harness {
         self.right_pane.read(cx).worker.is_some()
     }
 
+    /// Whether a pushed view (a picture, a full output, an outside text
+    /// copy) stands over the screen the pane shows (A-029): no toggle is
+    /// lit then, since none of them names what is drawn, and a click on any
+    /// pops it and shows its screen.
+    fn right_shows_pushed(&self, cx: &App) -> bool {
+        let screen = right::screen_index(layout::right_kind(crate::layout::Layout::get(cx)));
+        self.right_pane.read(cx).cache.pushed.contains(screen)
+    }
+
+    /// Whether `kind`'s toggle is lit: the pane is open on that screen and
+    /// draws it — no worker and no pushed view stands over it.
+    pub(crate) fn pane_toggle_lit(&self, kind: layout::RightKind, cx: &App) -> bool {
+        crate::layout::Layout::get(cx).right_open
+            && layout::right_kind(crate::layout::Layout::get(cx)) == kind
+            && !self.right_shows_worker(cx)
+            && !self.right_shows_pushed(cx)
+    }
+
     /// A pane toggle's click: the lit one closes the pane; any other opens
-    /// the pane on its screen.
+    /// the pane on its screen (popping a view pushed over it).
     pub(crate) fn pane_toggle_click(&mut self, kind: layout::RightKind, cx: &mut Context<Self>) {
-        let lit = crate::layout::Layout::get(cx).right_open && layout::right_kind(crate::layout::Layout::get(cx)) == kind && !self.right_shows_worker(cx);
+        let lit = self.pane_toggle_lit(kind, cx);
         if lit {
             self.toggle_right(cx);
         } else {

@@ -947,8 +947,10 @@ impl Harness {
     /// behind [`SessionEvent::RevealPath`](crate::session::SessionEvent),
     /// after the lifecycle's background task settled existence. `is_dir`
     /// is `None` when nothing exists there (a quiet toast, like the old
-    /// link path); a folder selects and scrolls with no preview, a file
-    /// previews banded on `highlight`. A path outside the project falls
+    /// link path); a folder closes any open preview, then selects and
+    /// scrolls in the tree, a file previews banded on `highlight`. Either
+    /// lands through [`Self::select_right`], which pops a view pushed over
+    /// Files (a picture, an outside text copy: A-029). A path outside the project falls
     /// back to Finder with a toast — the tree cannot show it —
     /// except a small `.md`/`.txt` file (a memory note, a found session's
     /// copy), which reads in the pane as text.
@@ -985,6 +987,10 @@ impl Harness {
             return;
         }
         let rel = rel.to_string_lossy().into_owned();
+        // A-030: a folder is shown in the tree, so an open preview gives way.
+        if is_dir {
+            self.with_right_pane(cx, |pane, cx| pane.close_file_preview_for(root, cx));
+        }
         if rel.is_empty() {
             self.select_right(RightKind::Files, cx);
             return;

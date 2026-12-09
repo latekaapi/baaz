@@ -240,3 +240,77 @@ fn the_pane_reads_the_open_sessions_folder_not_the_current_project(cx: &mut gpui
     let _ = std::fs::remove_dir_all(&other);
     cleanup(&own, state);
 }
+
+/// A-029: after a picture was shown, a later file link did nothing — the
+/// preview started under the pushed image. A link reveal pops the pushed
+/// view, so the preview is what the screen draws.
+#[gpui::test]
+fn a_link_after_a_picture_shows_its_preview(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("link-after-picture");
+    let root = folder(&state.2, true);
+    std::fs::write(root.join("guide.md"), "# Guide\n").expect("guide.md");
+    let (baaz, vc, _session) = session_with(cx, &root, scripted_factory());
+    let shot = root.join("picture.png");
+    image::RgbaImage::new(4, 3).save(&shot).expect("a picture");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_image(shot.clone(), cx)));
+    assert_eq!(drawn_on_files(&baaz, vc).as_deref(), Some("picture.png"), "setup: the picture stands on Files");
+    let guide = root.join("guide.md");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.reveal_link_path(&root, &guide, Some(false), None, cx)));
+    assert_eq!(drawn_on_files(&baaz, vc), None, "the picture is popped");
+    let preview = vc.update(|_, cx| baaz.read(cx).right_pane.read(cx).cache.preview_for(&root).map(|p| p.path));
+    assert_eq!(preview.as_deref(), Some("guide.md"), "the link's preview is on top");
+    cleanup(&root, state);
+}
+
+/// A-029 seed 2: the Page toggle over a pushed note lit while the note
+/// stayed on screen (and a first click closed the pane). While a pushed
+/// view stands on the screen no toggle is lit, and a toggle's click pops it
+/// and shows that screen.
+#[gpui::test]
+fn a_pane_toggle_over_a_pushed_view_shows_its_screen(cx: &mut gpui::TestAppContext) {
+    use crate::layout::RightKind;
+    let state = hermetic_state("toggle-over-pushed");
+    let root = folder(&state.2, true);
+    let (baaz, vc, _session) = session_with(cx, &root, scripted_factory());
+    let note = state.2.join("memory-note.md");
+    std::fs::write(&note, "# A memory note\n\nRemembered.\n").expect("note");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_right_on(RightKind::Files, cx)));
+    assert!(vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_text_file(&note, cx))), "the note is pushed");
+    assert!(
+        !vc.update(|_, cx| baaz.update(cx, |h, cx| h.pane_toggle_lit(RightKind::Files, cx))),
+        "no toggle is lit while the note covers the screen"
+    );
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.pane_toggle_click(RightKind::Files, cx)));
+    assert!(vc.update(|_, cx| crate::layout::Layout::get(cx).right_open), "the click never closes the pane");
+    assert_eq!(drawn_on_files(&baaz, vc), None, "the note is popped: the tree shows");
+    assert!(vc.update(|_, cx| baaz.update(cx, |h, cx| h.pane_toggle_lit(RightKind::Files, cx))), "now Files is lit");
+
+    // The same over the Page: the toggle shows the Page.
+    assert!(vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_text_file(&note, cx))));
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.pane_toggle_click(RightKind::Browser, cx)));
+    assert_eq!(vc.update(|_, cx| crate::layout::right_kind(crate::layout::Layout::get(cx))), RightKind::Browser);
+    let on_page = vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| h.with_right_pane(cx, |pane, _| pane.cache.pushed.contains(crate::right::screen_index(RightKind::Browser))))
+    });
+    assert!(!on_page, "nothing covers the Page");
+    cleanup(&root, state);
+}
+
+/// A-030: a folder link while a file preview is open left the preview on
+/// screen. A folder reveal closes the preview and shows the tree.
+#[gpui::test]
+fn a_folder_link_over_a_preview_shows_the_tree(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("folder-over-preview");
+    let root = folder(&state.2, true);
+    std::fs::create_dir_all(root.join("src")).expect("src");
+    std::fs::write(root.join("guide.md"), "# Guide\n").expect("guide.md");
+    let (baaz, vc, _session) = session_with(cx, &root, scripted_factory());
+    let guide = root.join("guide.md");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.reveal_link_path(&root, &guide, Some(false), None, cx)));
+    let preview = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).right_pane.read(cx).cache.preview_for(&root).map(|p| p.path));
+    assert_eq!(preview(vc).as_deref(), Some("guide.md"), "setup: guide.md previews");
+    let src = root.join("src");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.reveal_link_path(&root, &src, Some(true), None, cx)));
+    assert_eq!(preview(vc), None, "the folder link leaves the preview for the tree");
+    cleanup(&root, state);
+}
