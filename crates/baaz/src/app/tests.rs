@@ -2900,6 +2900,7 @@ fn right_render_performs_no_io(cx: &mut gpui::TestAppContext) {
                         400.0,
                         "Muse",
                         &pane.focus,
+                        &pane.screen_focus[crate::right::screen_index(kind)],
                         false,
                         false,
                         None,

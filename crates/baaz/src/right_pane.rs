@@ -253,6 +253,11 @@ pub(crate) struct RightPane {
     /// D6: the Files screen's keyboard focus (↑ ↓ ← → ⏎, ⌘F, /, Esc): the
     /// pane's focus handle.
     pub(crate) focus: FocusHandle,
+    /// One keyboard focus per screen, by [`right::screen_index`]: a press
+    /// in a screen that no focusable inside takes gives the keyboard to the
+    /// screen, so the pane's keys (⌘[ Back, A-047) reach it. One per screen
+    /// because the top and lower panes are drawn at once.
+    pub(crate) screen_focus: Vec<FocusHandle>,
     /// D6: a drafted PR description waiting for a frame with the window to
     /// land in its editor.
     pub(crate) pending_pr_body: Option<(Entity<TextareaState>, String)>,
@@ -319,6 +324,7 @@ impl RightPane {
             snap: false,
             restored: Default::default(),
             focus: cx.focus_handle(),
+            screen_focus: RightKind::ALL.iter().map(|_| cx.focus_handle()).collect(),
             pending_pr_body: None,
             overlays,
             host,
@@ -1076,6 +1082,7 @@ impl RightPane {
             width,
             self.facts.agent(),
             &self.focus,
+            &self.screen_focus[right::screen_index(kind)],
             page_menu,
             base_menu,
             controls,

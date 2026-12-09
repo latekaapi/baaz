@@ -604,6 +604,7 @@ pub(crate) fn render_screen(
     width: f32,
     agent: &str,
     files_focus: &gpui::FocusHandle,
+    screen_focus: &gpui::FocusHandle,
     page_menu: bool,
     base_menu: bool,
     mut controls: Option<AnyElement>,
@@ -695,13 +696,25 @@ pub(crate) fn render_screen(
     };
     v_flex()
         .id(SharedString::from(format!("right-screen-{slug}")))
+        .debug_selector(move || format!("right-screen-{slug}"))
         .relative()
         .size_full()
         .role(gpui::Role::Complementary)
         .aria_label(format!("Right pane: {}", kind.label()))
         .key_context("RightPane")
+        // The screen is focusable, so a press anywhere in it that no
+        // focusable inside takes (a field, the Files body) gives the
+        // keyboard to the screen and the pane's keys reach it (A-047).
+        .track_focus(screen_focus)
+        // ⌘[ goes back as the row's chevron does: a pushed view first, and
+        // on Files the file preview to the tree (A-047: only a pushed view
+        // ever popped, so ⌘[ on a preview did nothing).
         .on_action(cx.listener(move |this: &mut RightPane, _: &crate::app::RightBack, _, cx| {
-            this.pop_right_view(screen, cx);
+            if !this.pop_right_view(screen, cx) && kind == RightKind::Files {
+                if let Some((root, _)) = this.facts.project.clone() {
+                    this.close_file_preview_for(&root, cx);
+                }
+            }
         }))
         .children(title_bar(row, controls, kind, cx))
         .child(div().flex_1().min_h(px(0.0)).child(body))

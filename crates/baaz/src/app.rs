@@ -161,7 +161,7 @@ actions!(
         ToggleRightPane,
         /// Commit from the commit message (⌘⏎).
         CommitMessage,
-        /// Pop the pane's pushed view (Esc, ⌘[).
+        /// Back in the pane (⌘[): pop its pushed view, or close a file preview.
         RightBack,
         /// Show Changes in the right pane (⌘⇧D).
         ShowRightChanges,
@@ -2147,54 +2147,6 @@ impl Harness {
                     }
                 });
             }))
-            .on_action(cx.listener(|this, _: &FindInTranscript, window, cx| {
-                // Sessions with a session open; Settings and
-                // Skills keep their own ⌘F (their contexts sit deeper), and
-                // Browse never reaches here (the binding excludes it).
-                if this.transcript_find_available(cx) {
-                    this.with_session(cx, |view, cx| view.open_find(window, cx));
-                } else {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &FindNextInTranscript, _, cx| {
-                let stepped = this.transcript_find_available(cx)
-                    && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.find_step(true, cx)));
-                if !stepped {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &FindPrevInTranscript, _, cx| {
-                let stepped = this.transcript_find_available(cx)
-                    && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.find_step(false, cx)));
-                if !stepped {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &JumpNextWaiting, window, cx| {
-                this.jump_to_next_waiting(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
-                this.toggle_terminal(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ToggleRightPane, window, cx| {
-                this.toggle_right(cx);
-                // B7fix2: the key builds the real webview itself, with the
-                // window — render never constructs first.
-                this.prewarm_browser_in(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowRightChanges, _, cx| {
-                this.select_right(layout::RightKind::Changes, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowRightFiles, _, cx| {
-                this.select_right(layout::RightKind::Files, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowRightBrowser, window, cx| {
-                this.select_right(layout::RightKind::Browser, cx);
-                // B7fix2: the key builds the real webview itself, with the
-                // window — render never constructs first.
-                this.prewarm_browser_in(window, cx);
-            }))
             // 1–9 on a pending approval: the n-th server-minted choice, in the
             // order the server sent them.
             .on_action(cx.listener(|this, _: &aui::keys::Cancel, window, cx| {
@@ -3024,6 +2976,74 @@ impl Render for Harness {
                 .on_file_drop_exit(cx.listener(|this, _: &gpui::FileDropEvent, _, cx| this.end_file_drag(cx)))
                 .on_drop(cx.listener(|this, _: &ExternalPaths, _, cx| this.end_file_drag(cx)))
                 .on_action(cx.listener(|this, _: &OpenModelMenu, _, cx| this.open_picker(MenuKind::Model, cx)))
+                // The window's own shortcuts sit here, on the root, so they
+                // reach a handler wherever the keyboard rests (A-036, A-047,
+                // A-054): on the chat column they were skipped whenever focus
+                // sat on the root itself — after a click in the transcript,
+                // the right pane or an empty frame — and ⌘⇧D, ⌃`, ⌘F did
+                // nothing. The pane shortcuts do nothing while Settings stands
+                // open (it hides the pane without writing its state, B11b), as
+                // `toggle_terminal` already does.
+                .on_action(cx.listener(|this, _: &FindInTranscript, window, cx| {
+                    // Sessions with a session open; Settings and
+                    // Skills keep their own ⌘F (their contexts sit deeper), and
+                    // Browse never reaches here (the binding excludes it).
+                    if this.transcript_find_available(cx) {
+                        this.with_session(cx, |view, cx| view.open_find(window, cx));
+                    } else {
+                        cx.propagate();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &FindNextInTranscript, _, cx| {
+                    let stepped = this.transcript_find_available(cx)
+                        && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.find_step(true, cx)));
+                    if !stepped {
+                        cx.propagate();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &FindPrevInTranscript, _, cx| {
+                    let stepped = this.transcript_find_available(cx)
+                        && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.find_step(false, cx)));
+                    if !stepped {
+                        cx.propagate();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &JumpNextWaiting, window, cx| {
+                    this.jump_to_next_waiting(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
+                    this.toggle_terminal(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ToggleRightPane, window, cx| {
+                    if this.settings_open(cx) {
+                        return;
+                    }
+                    this.toggle_right(cx);
+                    // B7fix2: the key builds the real webview itself, with the
+                    // window — render never constructs first.
+                    this.prewarm_browser_in(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowRightChanges, _, cx| {
+                    if this.settings_open(cx) {
+                        return;
+                    }
+                    this.select_right(layout::RightKind::Changes, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowRightFiles, _, cx| {
+                    if this.settings_open(cx) {
+                        return;
+                    }
+                    this.select_right(layout::RightKind::Files, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowRightBrowser, window, cx| {
+                    if this.settings_open(cx) {
+                        return;
+                    }
+                    this.select_right(layout::RightKind::Browser, cx);
+                    // B7fix2: the key builds the real webview itself, with the
+                    // window — render never constructs first.
+                    this.prewarm_browser_in(window, cx);
+                }))
                 // ⌘C over a transcript selection: the press leaves the keyboard
                 // with this root, so the handler sits here, on the focused
                 // path (on the composer column it was never reached).
