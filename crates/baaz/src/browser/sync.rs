@@ -142,7 +142,7 @@ impl Harness {
 
     /// Release a live page and its tool registrations. The caller owns the
     /// tab's lifetime and may leave its address to rebuild later.
-    pub(super) fn release_page(&mut self, id: TabId, cx: &mut Context<Self>) {
+    pub(crate) fn release_page(&mut self, id: TabId, cx: &mut Context<Self>) {
         let page = self.browser.update(cx, |browser, _| browser.forget_live_page(id));
         self.terminal_service.page_tools.unregister_tab_page(id.0, page.as_ref());
     }

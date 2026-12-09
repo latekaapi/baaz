@@ -657,7 +657,11 @@ pub(crate) fn done_sessions_due(
 impl Harness {
     /// Close the tabs of task folders done for [`DONE_CLOSES_AFTER_MS`]
     /// A tab the person dragged into their own list is
-    /// theirs and stays; the tab on screen stays until they leave it. Runs
+    /// theirs and stays; the tab on screen stays until they leave it. A
+    /// coding session's pages are its Page's (A-052): they go to sleep
+    /// instead — the live page is released, the tab stays, so "N pages",
+    /// Recent pages and the Page still reach it and showing it rebuilds it
+    /// at its address. Only a Browse chat's task folder closes. Runs
     /// on the Browse view's page reconcile, on every session event (which
     /// is where a session starts and stops working), and on the view's own
     /// timer when the next folder comes due ([`BrowserEvent::DoneTasksDue`](crate::browser::BrowserEvent)).
@@ -696,10 +700,17 @@ impl Harness {
             if ids.is_empty() {
                 continue;
             }
-            crate::baaz_log!("done task folder closes {} tab(s) session={session}", ids.len());
             self.browser.update(cx, |browser, _| browser.task_done_at.remove(&session));
             self.browser.update(cx, |browser, _| browser.task_seen_working.remove(&session));
-            closing.extend(ids);
+            if self.is_browser_chat(&session, cx) {
+                crate::baaz_log!("done task folder closes {} tab(s) session={session}", ids.len());
+                closing.extend(ids);
+            } else {
+                crate::baaz_log!("done session's pages sleep: {} tab(s) kept, session={session}", ids.len());
+                for id in ids {
+                    self.release_page(id, cx);
+                }
+            }
         }
         // Closing builds the next tab's page, which needs the window: close
         // on the next turn, through the window this root draws in.

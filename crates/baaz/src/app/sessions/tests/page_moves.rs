@@ -825,3 +825,36 @@ fn recent_pages_lists_the_sessions_other_pages(cx: &mut gpui::TestAppContext) {
     assert_eq!(vc.update(|_, cx| baaz.read(cx).pane_tab(cx)), Some(second), "the row shows that page on the Page");
     restore_state(state);
 }
+
+/// A-052: a coding session done for the sweep's wait lost its pages, and
+/// its Page said "No page yet". Its pages now sleep: the live page goes,
+/// the tab stays, so the session still has its pages to show again.
+#[gpui::test]
+fn a_done_sessions_pages_sleep_and_stay(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("done-pages-sleep");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let first = session_with_a_page(vc, &baaz, &state.2, "https://example.com/a.html");
+    let second = vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let space = h.browser.read(cx).browse_space();
+        let tab = h.browser.update(cx, |b, _| b.tabs.open(space, Owner::Session("s-1".into()), "https://example.com/b.html", None));
+        h.browser.update(cx, |b, cx| b.tabs_changed(cx));
+        h.ensure_tab_page("s-1", tab, window, cx);
+        // Seen working, done long ago: due now.
+        h.browser.update(cx, |b, _| {
+            b.task_seen_working.insert("s-1".into());
+            b.task_done_at.insert("s-1".into(), 0);
+        });
+        tab
+    }));
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.close_done_task_tabs(cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let browser = baaz.read(cx).browser.read(cx);
+        assert!(browser.tabs.get(first).is_some() && browser.tabs.get(second).is_some(), "both pages stay the session's");
+        assert!(!browser.states.contains_key(&second), "the page not on screen went to sleep");
+    });
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).active_page_count(cx)), 2, "\"2 pages\" still");
+    restore_state(state);
+}
