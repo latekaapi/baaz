@@ -7482,3 +7482,46 @@ fn a_click_on_the_context_meter_opens_its_breakdown(cx: &mut gpui::TestAppContex
     draw(vc);
     assert!(!open(vc), "a second click closes it");
 }
+
+/// A-025 (9 Dec audit): ⌘Z after typing "XX " into "my draft" left
+/// "my Xdraft": the typed run was not one undo step. It is: undo takes the
+/// whole run back.
+#[gpui::test]
+fn undo_takes_back_a_typed_run_whole(cx: &mut gpui::TestAppContext) {
+    use gpui::{ParentElement as _, Styled as _};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, _tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    struct BandHost(gpui::Entity<SessionView>);
+    impl gpui::Render for BandHost {
+        fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let band = self.0.update(cx, |view, cx| view.render_composer_band(window, cx));
+            gpui::div().relative().size_full().child(self.0.clone()).child(gpui::div().absolute().left_0().right_0().bottom_0().child(band))
+        }
+    }
+    let shown = view.clone();
+    let (_host, vc) = cx.add_window_view(move |_, _| BandHost(shown));
+    vc.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
+    vc.run_until_parked();
+    vc.update(|window, cx| view.update(cx, |view, cx| {
+        view.composer.update(cx, |state, cx| state.set_value("my draft", window, cx));
+        let focus = view.composer_focus_handle(cx);
+        focus.focus(window, cx);
+    }));
+    vc.run_until_parked();
+    vc.simulate_keystrokes("cmd-left right right right");
+    // Typed at a person's pace: whatever waits on a quiet moment between
+    // keys (a draft save, a menu's filter) runs in between.
+    for key in ["shift-x", "shift-x", "space"] {
+        vc.simulate_keystrokes(key);
+        vc.executor().advance_clock(std::time::Duration::from_millis(400));
+        vc.run_until_parked();
+    }
+    let typed = vc.update(|_, cx| view.read(cx).composer.read(cx).value().to_string());
+    assert_eq!(typed, "my XX draft", "setup");
+    vc.simulate_keystrokes("cmd-z");
+    vc.run_until_parked();
+    let undone = vc.update(|_, cx| view.read(cx).composer.read(cx).value().to_string());
+    assert_eq!(undone, "my draft");
+}
