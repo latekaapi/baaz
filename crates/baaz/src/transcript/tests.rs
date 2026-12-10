@@ -2012,3 +2012,60 @@ fn a_short_answer_keeps_the_prose_that_answered_beside_it() {
     assert_eq!(plan.visible, vec![2], "the names stay on screen");
     assert_eq!(plan.folded, vec![0, 1, 3], "the narration and the tools fold");
 }
+
+/// A-032 (9 Dec audit, rest): a read's path in its card's header opens
+/// like a path link in prose — in a lone card and in an open step group —
+/// with the path the call read (not the shortened one drawn); a command's
+/// header stays text.
+#[gpui::test]
+fn a_read_cards_path_opens_like_a_link(cx: &mut gpui::TestAppContext) {
+    use aui::transcript::LinkTarget;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let read = |id: &str| ToolCall {
+        id: id.into(),
+        kind: ToolKind::Read,
+        verb: "Read".into(),
+        target: "/ws/src/tally.py".into(),
+        status: ToolStatus::Success,
+        duration_ms: None,
+        body: ToolBody::Read { lines: 2, output_lines: vec!["a".into(), "b".into()] },
+        diff_stat: None,
+    };
+    let shell = ToolCall { kind: ToolKind::Shell, verb: "Ran".into(), target: "ls".into(), body: ToolBody::Shell { output_lines: Vec::new(), exit_code: Some(0), live: false }, ..read("c-0") };
+    struct Host {
+        group: bool,
+        folds: Folds,
+        shell: ToolCall,
+        read: ToolCall,
+    }
+    impl gpui::Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let card = if self.group {
+                let block = Block::ToolGroup { calls: vec![self.shell.clone(), self.read.clone()], summary: "Read 1 file".into(), state: aui_protocol::ActivityState::Done };
+                tool_group_card(ElementId::from(SharedString::from("g")), "t:0", &block, &self.folds)
+            } else {
+                tool_call_card("t:0", "t", ElementId::from(SharedString::from("c")), &self.read, true, &self.folds)
+            };
+            v_flex().w(px(720.)).child(card)
+        }
+    }
+    for group in [false, true] {
+        let opened = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let got = opened.clone();
+        let folds = Folds {
+            toggled: Rc::new(HashSet::from(["t:0".to_owned()])),
+            link: Some(Rc::new(move |target: LinkTarget, _: &mut Window, _: &mut App| {
+                if let LinkTarget::Path(path) = target {
+                    got.borrow_mut().push(path);
+                }
+            })),
+            ..quiet_folds()
+        };
+        let (shell, read) = (shell.clone(), read("c-1"));
+        let (_host, vc) = cx.add_window_view(move |_, _| Host { group, folds, shell, read });
+        vc.run_until_parked();
+        let target = vc.debug_bounds("tool-card-target").unwrap_or_else(|| panic!("group={group}: the read's path is a link"));
+        vc.simulate_click(target.center(), gpui::Modifiers::none());
+        assert_eq!(*opened.borrow(), vec!["/ws/src/tally.py".to_owned()], "group={group}");
+    }
+}
