@@ -7241,6 +7241,55 @@ fn a_digit_picks_a_pending_questions_option(cx: &mut gpui::TestAppContext) {
     assert_eq!(vc.update(|_, cx| view.read(cx).selections.get("q-1").cloned()), Some(vec![1]), "2 picks the second option");
 }
 
+/// A-038, seen live 10 Dec: Codex echoes a sent picture as a `data:` URL,
+/// so the transcript's user turn has no path for it; the picture lives in
+/// what Baaz kept of the send (`sent/<session>/…`, the turn's tile). Edit
+/// brings it back from there.
+#[gpui::test]
+fn an_edit_brings_a_codex_echoed_picture_back_from_what_baaz_kept(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Attachment, AttachmentKind, Block, Delta, Turn, TurnMeta, UploadState};
+    let state = hermetic_state("edit-codex-picture");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let picture = state.2.join("kept.png");
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([40, 80, 160, 255])).save(&picture).expect("a picture on disk");
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let image = |path: Option<String>| Attachment {
+        name: "picture.png".into(),
+        kind: AttachmentKind::Image,
+        size_bytes: None,
+        meta: None,
+        state: UploadState::Ready,
+        path,
+        quote_of: None,
+    };
+    let mut deltas = vec![Delta::TurnStarted { turn: Turn::User { id: "u-1".into(), text: "hi".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } }];
+    deltas.push(Delta::TurnStarted { turn: Turn::Assistant { id: "a-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } });
+    deltas.push(Delta::BlockAdded { turn_id: "a-1".into(), block: Block::Text { text: "hello".into(), streaming: false } });
+    deltas.push(Delta::TurnFinished { turn_id: "a-1".into(), meta: TurnMeta::default() });
+    // The echo's shape: a picture with no path (`image-1`, a data URL).
+    deltas.push(Delta::TurnStarted { turn: Turn::User { id: "u-2".into(), text: "what colour?".into(), attachments: vec![Attachment { name: "image-1".into(), ..image(None) }], mentions: Vec::new(), timestamp: None } });
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("open");
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        view.read(cx).runtime().clone().update(cx, |rt, _| {
+            rt.attachments.sent_items.push(crate::sent::SentItem {
+                text: "what colour?".into(),
+                attachments: vec![image(Some(picture.to_string_lossy().into_owned()))],
+                turn_id: "u-2".into(),
+                ..Default::default()
+            });
+        });
+    });
+    let draft = vc.update(|_, cx| view.read(cx).rt(cx).edit_draft("u-2")).expect("the message");
+    assert_eq!(draft.text, "what colour?");
+    assert_eq!(draft.images.len(), 1, "the picture Baaz kept comes back: {:?}", draft.images.iter().map(|i| &i.name).collect::<Vec<_>>());
+    assert_eq!(draft.images[0].name, "picture.png");
+    use base64::Engine as _;
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(&draft.images[0].base64_data).expect("base64"), std::fs::read(&picture).expect("bytes"));
+}
+
 /// A-038 (9 Dec audit): Edit on a user message is "edit and resend from
 /// here". It branches through the answer *before* that message, and the
 /// branch's composer takes the message back — its words and its picture.
