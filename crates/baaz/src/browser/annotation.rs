@@ -152,8 +152,8 @@ impl WebBackend for AnnotationBridge {
         self.backend.stop_find()
     }
 
-    fn show_devtools(&mut self) {
-        self.backend.show_devtools()
+    fn toggle_devtools(&mut self, at: Option<gpui::Bounds<gpui::Pixels>>) {
+        self.backend.toggle_devtools(at)
     }
 
     fn supports(&self, feature: BackendFeature) -> bool {
