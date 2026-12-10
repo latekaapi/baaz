@@ -556,8 +556,6 @@ pub(crate) struct BrowserPane<'a> {
     pub others: &'a [crate::right_page::OtherPage],
     /// The shown tab was asked for an address (A-012).
     pub asked: bool,
-    /// A-013: the room the window's header end takes at the row's right.
-    pub end_room: f32,
 }
 
 /// The screen's place on the strip (D6): Changes 0, Files 1, Page 2,
@@ -662,8 +660,7 @@ pub(crate) fn render_screen(
                 // anywhere else in this one closes it.
                 let overlay_menu = page_menu
                     && browser.state.is_some_and(|st| st.read(cx).is_native() && !crate::right_page::page_covered(st.read(cx), cache));
-                // The row's own room ends where the header end's begins (A-013).
-                let menu = crate::right_page::page_menu_in_window(page_menu, browser.state, browser.offers, browser.others, cache, width - browser.end_room, merged, cx);
+                let menu = crate::right_page::page_menu_in_window(page_menu, browser.state, browser.offers, browser.others, cache, width, merged, cx);
                 let body = crate::right_page::page_body(browser, pane_open, agent, cache.page_address.clone(), page_menu, &mut controls, cx);
                 let body = match menu {
                     Some(menu) => div().relative().size_full().child(body).child(menu).into_any_element(),
@@ -797,8 +794,6 @@ impl RightPane {
             })
             .on_maximise(maximised, cx.listener(|_: &mut RightPane, _: &gpui::ClickEvent, _, cx| cx.emit(crate::right_pane::RightPaneEvent::ToggleMaximise)))
             .on_close(cx.listener(|_: &mut RightPane, _: &gpui::ClickEvent, _, cx| cx.emit(crate::right_pane::RightPaneEvent::Toggle)))
-            // A-013: the window's header end stands over the row's end.
-            .reserve(gpui::px(self.header_end_room))
             .into_any_element()
     }
 

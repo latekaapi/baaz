@@ -106,14 +106,13 @@ impl Harness {
         if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {
             // Browse: the page controls and the address live in the sidebar's
             // own header; the centre is the page, so the row shows nothing.
-            BarChrome { lead, switch: Some(switch), title: None, right: None, end: None }
+            BarChrome { lead, switch: Some(switch), title: None, right: None }
         } else {
             BarChrome {
                 lead,
                 switch: Some(switch),
                 title: Some(self.render_session_title(window, cx)),
                 right: Some(self.session_header_actions(cx)),
-                end: Some(self.session_header_end(cx)),
             }
         }
     }

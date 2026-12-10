@@ -243,9 +243,6 @@ pub(crate) struct BarChrome {
     pub(crate) switch: Option<AnyElement>,
     pub(crate) title: Option<AnyElement>,
     pub(crate) right: Option<AnyElement>,
-    /// A-013: held at the window's right edge over both headers
-    /// ([`aui::shell::AppShell::header_end`]).
-    pub(crate) end: Option<AnyElement>,
 }
 
 /// The context the composer holder wears, so Enter reaches [`SendTurn`] instead
@@ -1772,10 +1769,26 @@ impl Harness {
         }
     }
 
-    /// The session header's own actions — per-token billing and the
-    /// session's pages — drawn in the centre column's header, before the
-    /// header end ([`Self::session_header_end`]).
+    /// The session header's actions — the right pane's views, terminal,
+    /// the session menu — drawn in the centre column's header.
     fn session_header_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let overflow =
+            cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.open_menu(MenuKind::Overflow, cx));
+        let overflow_open = self.overlays.read(cx).is_open(MenuKind::Overflow);
+        let has_session = self.active_id(cx).is_some();
+        // The terminal toggle: ⌃`'s button, lit while the terminal shows,
+        // at the bottom or in the pane.
+        let term_toggle = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+            this.toggle_terminal(window, cx);
+        });
+        // Lit like the pane's other views (the terminal is one
+        // of them now), wherever it shows.
+        let term_lit = crate::layout::Layout::get(cx).terminal_shown();
+        let term_button = aui::workbench::pane_toggle("hd-centre-terminal", right::screen_glyph(layout::RightKind::Terminal), "Terminal", term_lit)
+            .on_click(term_toggle);
+        // Changes · Files · Page choose the pane's screen
+        // (lit = the screen it shows); then Terminal, a hairline, the menu.
+        let toggles = self.pane_toggles(cx);
         // the pages the open session owns, before the views —
         // its Page, or Browse on its task folder when it owns several.
         let pages = self.active_page_count(cx);
@@ -1815,38 +1828,6 @@ impl Harness {
                     .accessibility_label("This login bills per token: check again")
                     .on_click(recheck)
             });
-        h_flex()
-            .flex_none()
-            .items_center()
-            .gap(px(ROW_GAP))
-            .children(billing_chip)
-            .children(pages_button)
-            .into_any_element()
-    }
-
-    /// A-013: the header end — the right pane's views, the terminal, a
-    /// hairline, the session menu — held at the window's right edge over
-    /// both headers, so none of them moves when the pane opens or closes
-    /// (they jumped by the pane's width, and a second click landed on the
-    /// pane's title bar).
-    fn session_header_end(&self, cx: &mut Context<Self>) -> AnyElement {
-        let overflow =
-            cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.open_menu(MenuKind::Overflow, cx));
-        let overflow_open = self.overlays.read(cx).is_open(MenuKind::Overflow);
-        let has_session = self.active_id(cx).is_some();
-        // The terminal toggle: ⌃`'s button, lit while the terminal shows,
-        // at the bottom or in the pane.
-        let term_toggle = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-            this.toggle_terminal(window, cx);
-        });
-        // Lit like the pane's other views (the terminal is one
-        // of them now), wherever it shows.
-        let term_lit = crate::layout::Layout::get(cx).terminal_shown();
-        let term_button = aui::workbench::pane_toggle("hd-centre-terminal", right::screen_glyph(layout::RightKind::Terminal), "Terminal", term_lit)
-            .on_click(term_toggle);
-        // Changes · Files · Page choose the pane's screen
-        // (lit = the screen it shows); then Terminal, a hairline, the menu.
-        let toggles = self.pane_toggles(cx);
         // The wrapper reports the overflow button's own rect (its only
         // child), which is what the overflow menu seats at.
         let overflow_report = cx.entity().downgrade();
@@ -1854,6 +1835,8 @@ impl Harness {
             .flex_none()
             .items_center()
             .gap(px(ROW_GAP))
+            .children(billing_chip)
+            .children(pages_button)
             .child(toggles)
             .child(term_button)
             // The session menu only while a session is open: with
@@ -2803,30 +2786,6 @@ impl Render for Harness {
             }
             if let Some(right) = chrome.right {
                 shell = shell.chrome_right(right);
-            }
-            // A-013: the pane toggles, the terminal and the session menu
-            // stand at the window's right edge whether the pane is open or
-            // not; the pane's row leaves them the room the shell reports.
-            match chrome.end {
-                Some(end) => {
-                    let pane = self.right_pane.downgrade();
-                    shell = shell.header_end(end).on_header_end_room(move |room, _, cx| {
-                        let _ = pane.update(cx, |pane, cx| {
-                            if (pane.header_end_room - f32::from(room)).abs() > 0.5 {
-                                pane.header_end_room = f32::from(room);
-                                cx.notify();
-                            }
-                        });
-                    });
-                }
-                None => {
-                    if self.right_pane.read(cx).header_end_room != 0.0 {
-                        self.right_pane.update(cx, |pane, cx| {
-                            pane.header_end_room = 0.0;
-                            cx.notify();
-                        });
-                    }
-                }
             }
             if !settings_open {
                 shell = shell.peek(self.sidebar_pane.clone().into_any_element());
