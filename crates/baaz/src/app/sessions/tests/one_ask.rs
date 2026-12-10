@@ -634,3 +634,42 @@ fn a_click_on_an_attach_picker_row_delivers_its_parcel(cx: &mut gpui::TestAppCon
     assert_eq!(action.as_deref().and_then(crate::overlays::toast_open_target), Some("s-2"));
     restore_state(state);
 }
+
+/// Defect 3 (docs/92, A-063 re-check): on a tab with no chat while the
+/// card still held another tab's chat, the first ⌘J opened the card and
+/// the floats sync that followed closed it again (the shown tab has no
+/// chat) — nothing showed; the second ⌘J worked. The card ⌘J opens stays.
+#[gpui::test]
+fn the_first_cmd_j_on_a_chatless_tab_keeps_its_card(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("first-cmd-j");
+    let vc = cx.add_empty_window();
+    let baaz = browse_over_a_page(vc, &state.2);
+    let tab_a = vc.update(|_, cx| baaz.read(cx).browser.read(cx).browse_centre_shown(cx).expect("a tab in front"));
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            let provider = h.assistant_choice(cx).map(|choice| choice.provider.as_str().to_owned()).unwrap_or_else(|| "echo".to_owned());
+            let host = crate::session::SessionHost {
+                provider_id: provider,
+                workspace: state.2.to_string_lossy().into_owned(),
+                overlays: h.overlays.clone(),
+                capture: crate::runtime::CaptureToken::default(),
+                terminal_host: None,
+            };
+            let view = cx.new(|cx| SessionView::new("chat-a".to_owned(), host, window, cx));
+            h.set_override("chat-a", |meta| { meta.hidden = true; meta.browser_chat = true; }, cx);
+            h.set_browser_chat(view, cx);
+            h.bind_chat_tab("chat-a", tab_a, true, cx);
+            // ⌘E closed the card on tab A; the chat is still the card's.
+            h.browser.update(cx, |b, cx| b.set_agent_card(CardUi::Closed, cx));
+        })
+    });
+    // A new tab of the person's, before any floats sync ran.
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.new_browse_sidebar_tab(window, cx)));
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.toggle_agent_card(window, cx)));
+    // The sync that follows every switch and every ⌘J.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.follow_shown_tab_chat(cx)));
+    vc.run_until_parked();
+    assert_eq!(card(&baaz, vc), CardUi::Card, "the first ⌘J's card stays open");
+    restore_state(state);
+}
