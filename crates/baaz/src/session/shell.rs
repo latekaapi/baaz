@@ -263,7 +263,7 @@ impl SessionRuntime {
     /// The words and attachments of user message `message`, as a draft for
     /// the composer of the branch its Edit opened (A-038): the pictures and
     /// files read back from where the sent turn keeps them — what Baaz kept
-    /// of the send (`crate::sent`, paired as the transcript pairs it for the
+    /// of the send (`crate::sent`, paired by `pair_from` as the transcript pairs it for the
     /// turn's tiles) before the provider's echo, which for Codex carries a
     /// picture as a `data:` URL with no path (seen live 10 Dec). A quote
     /// goes back as the words the message carried.
@@ -274,7 +274,9 @@ impl SessionRuntime {
             _ => None,
         })?;
         let turns: Vec<std::rc::Rc<aui_protocol::Turn>> = session.turns.iter().cloned().map(std::rc::Rc::new).collect();
-        let kept = crate::sent::pair(&turns, &self.attachments.sent_items).remove(message).map(|item| item.attachments).filter(|kept| !kept.is_empty());
+        let mut paired = std::collections::HashMap::new();
+        crate::sent::pair_from(&turns, &self.attachments.sent_items, 0, &mut Vec::new(), &mut paired);
+        let kept = paired.remove(message).map(|item| item.attachments).filter(|kept| !kept.is_empty());
         let attachments = kept.unwrap_or(echoed);
         let mut draft = Draft { text, ..Draft::default() };
         for attachment in attachments {
