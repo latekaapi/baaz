@@ -604,6 +604,26 @@ impl SessionRuntime {
         }
     }
 
+    /// A-051: a message the provider queued itself (Muse, in plan mode or
+    /// behind its memory tail) would start as the server's next turn once
+    /// the stopped one ends. Each is reclaimed before the interrupt goes
+    /// out; its words then join the held messages, stopped
+    /// ([`Unqueue::Hold`]). A reclaim that loses the race leaves the row,
+    /// which runs, as only the provider removes it.
+    fn hold_server_queued(&mut self, cx: &mut Context<Self>) {
+        let rows: Vec<(String, String)> = self
+            .store
+            .side()
+            .queued
+            .iter()
+            .filter(|row| !self.unqueueing.contains_key(&row.turn_id))
+            .map(|row| (row.turn_id.clone(), self.store.command_text(&row.request_id).unwrap_or_default().to_owned()))
+            .collect();
+        for (turn_id, text) in rows {
+            self.unqueue(&turn_id, Unqueue::Hold, text, cx);
+        }
+    }
+
     /// The oldest message a Stop left queued, if nothing runs to wait for.
     pub(crate) fn stopped_held(&self) -> Option<&super::HeldSend> {
         if self.busy() {
@@ -612,14 +632,15 @@ impl SessionRuntime {
         self.held.iter().find(|held| held.stopped)
     }
 
-    /// A-051: the queued strip's Send after a Stop: the oldest message the
-    /// Stop left queued goes now as its own turn; the rest keep waiting for
-    /// theirs. `false` when nothing waits or a turn still runs.
-    pub(crate) fn send_held_now(&mut self, cx: &mut Context<Self>) -> bool {
+    /// A-051: a queued row's Send after a Stop: that message (`id`), or
+    /// with `None` the oldest one the Stop left queued, goes now as its own
+    /// turn; the rest keep waiting for theirs. `false` when it does not
+    /// wait or a turn still runs.
+    pub(crate) fn send_held_now(&mut self, id: Option<&str>, cx: &mut Context<Self>) -> bool {
         if self.stopped_held().is_none() || !matches!(self.start, StartState::Started) {
             return false;
         }
-        let Some(at) = self.held.iter().position(|held| held.stopped) else { return false };
+        let Some(at) = self.held.iter().position(|held| held.stopped && id.is_none_or(|id| held.id == id)) else { return false };
         let next = self.held.remove(at);
         cx.emit(SessionEvent::DraftChanged);
         self.submit(next.text, cx);
@@ -820,6 +841,7 @@ impl SessionRuntime {
         }
         // A-051: what waits in the queue does not start when this turn ends.
         self.stop_held();
+        self.hold_server_queued(cx);
         // The provider lane stops with `retract` only while nothing from
         // the agent has arrived: Muse retracts
         // natively; the Claude Code and Codex folds retract or keep by the

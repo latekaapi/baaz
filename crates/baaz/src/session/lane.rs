@@ -875,6 +875,15 @@ impl SessionRuntime {
                         super::Unqueue::Remove => {}
                         super::Unqueue::Edit => self.restore_prompt(pending.text, cx),
                         super::Unqueue::Steer => self.steer_text(pending.text, cx),
+                        // A-051: reclaimed by a Stop: it waits for Send.
+                        super::Unqueue::Hold => {
+                            self.held.push(super::HeldSend {
+                                id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()),
+                                text: pending.text,
+                                stopped: true,
+                            });
+                            cx.emit(super::SessionEvent::DraftChanged);
+                        }
                     },
                     // Reclaimed by someone else, or retracted: the words go
                     // back in the composer rather than evaporating.
