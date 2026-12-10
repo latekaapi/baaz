@@ -1036,7 +1036,8 @@ impl Harness {
         };
         if menu_open {
             let rows = crate::right_page::recent_rows(page, &self.right_pane.read(cx).facts.other_pages);
-            let width = page.page_rect().map(|r| f32::from(r.size.width)).unwrap_or(400.0);
+            // The row's own room ends where the header end's begins (A-013).
+            let width = page.page_rect().map(|r| f32::from(r.size.width)).unwrap_or(400.0) - self.right_pane.read(cx).header_end_room;
             let offers = self.right_pane.read(cx).facts.page_offers;
             let tools = crate::right_page::menu_tools(&state, offers, true, width, self.right_pane.downgrade(), cx);
             let menu = crate::right_page::recent_menu(&rows, crate::right_page::recent_menu_room(true, width), self.right_pane.downgrade(), tools);

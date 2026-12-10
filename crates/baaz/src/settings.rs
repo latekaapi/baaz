@@ -2360,7 +2360,7 @@ impl Harness {
         let (nav, title, right) = self.with_settings_page(cx, |page, cx| {
             (page.render_nav(cx), page.render_crumbs(cx), page.actions(window, cx))
         });
-        let chrome = crate::app::BarChrome { lead, switch: None, title: Some(title), right };
+        let chrome = crate::app::BarChrome { lead, switch: None, title: Some(title), right, end: None };
         (nav, self.settings_page.clone().into_any_element(), chrome)
     }
 
