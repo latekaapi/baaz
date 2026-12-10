@@ -2274,6 +2274,10 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             ComposerIntent::Stop => this.runtime.update(cx, |rt, cx| rt.person_interrupt(cx)),
             ComposerIntent::Steer => this.steer(window, cx),
             ComposerIntent::Compact => this.runtime.update(cx, |rt, cx| rt.compact(cx)),
+            // A-027: the ring's click pins the breakdown, as ⌘⇧U does.
+            ComposerIntent::Context => {
+                this.toggle_meter(cx);
+            }
             ComposerIntent::ExitPlan => this.runtime.update(cx, |rt, cx| rt.set_plan(false, cx)),
             ComposerIntent::Attach => this.prompt_for_image(window, cx),
             ComposerIntent::Model => this.toggle_picker(MenuKind::Model, cx),
@@ -2411,8 +2415,9 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         if let Some(meter) = self.runtime.read(cx).context() {
             element = element.context(meter);
         }
-        // Pinned only while its layer is open (the keyboard's opener, a
-        // capture's `meter`); otherwise the pointer opens it (A-027).
+        // Pinned only while its layer is open (the ring's click, the
+        // keyboard's opener, a capture's `meter`); otherwise the pointer's
+        // hover opens it (A-027).
         if let Some(open) = meter_pin(self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter)) {
             element = element.context_open(open);
         }

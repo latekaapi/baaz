@@ -7420,3 +7420,49 @@ fn editing_a_message_branches_before_it_with_its_picture_back(cx: &mut gpui::Tes
     assert_eq!(handle.commands_of("fork-session").len(), 1, "no second branch");
     restore_state(state);
 }
+
+/// A-027 (9 Dec audit, rest): a click on the context meter's ring opens
+/// its breakdown (the Meter layer, with Compact), and a second click
+/// closes it. Hover and ⌘⇧U were the only ways in.
+#[gpui::test]
+fn a_click_on_the_context_meter_opens_its_breakdown(cx: &mut gpui::TestAppContext) {
+    use gpui::{ParentElement as _, Styled as _};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let size = gpui::size(gpui::px(900.), gpui::px(700.));
+    struct BandHost(gpui::Entity<SessionView>);
+    impl gpui::Render for BandHost {
+        fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let band = self.0.update(cx, |view, cx| view.render_composer_band(window, cx));
+            gpui::div().relative().size_full().child(self.0.clone()).child(gpui::div().absolute().left_0().right_0().bottom_0().child(band))
+        }
+    }
+    // The host is its window's root, so a click dispatches against the
+    // frame the ring was drawn in (a one-off `draw` is redrawn over).
+    let shown = view.clone();
+    let (_host, vc) = cx.add_window_view(move |_, _| BandHost(shown));
+    vc.simulate_resize(size);
+    let draw = |vc: &mut gpui::VisualTestContext| {
+        vc.run_until_parked();
+        vc.refresh().ok();
+        vc.run_until_parked();
+    };
+    tx.unbounded_send(provider::ProviderEvent::SessionFacts {
+        session_id: "s-1".into(),
+        side: provider::facts::SessionSide { context: Some(provider::facts::ContextReading::measured(50_000, Some(200_000))), ..Default::default() },
+    })
+    .expect("the lane channel is open");
+    draw(vc);
+    let open = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter));
+    assert!(!open(vc));
+    let ring = vc.debug_bounds("context-meter-ring").expect("the ring is drawn as a control");
+    vc.simulate_click(ring.center(), gpui::Modifiers::none());
+    draw(vc);
+    assert!(open(vc), "a click opens the breakdown");
+    let ring = vc.debug_bounds("context-meter-ring").expect("still drawn");
+    vc.simulate_click(ring.center(), gpui::Modifiers::none());
+    draw(vc);
+    assert!(!open(vc), "a second click closes it");
+}

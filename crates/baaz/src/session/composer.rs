@@ -86,7 +86,8 @@ impl SessionView {
     }
 
     /// Pin the context meter's breakdown open, or unpin it (A-027): the
-    /// keyboard's way to what a hover shows, and to its Compact. An entry
+    /// keyboard's and the ring click's way to what a hover shows, and to
+    /// its Compact. An entry
     /// on the overlay stack, so Escape closes it; drawn by this view's
     /// composer. Nothing happens where the session has no meter.
     pub(crate) fn toggle_meter(&mut self, cx: &mut Context<Self>) -> bool {
