@@ -315,6 +315,7 @@ impl Harness {
         });
         self.tasks.push(task);
         self.install_cef_wheel_router(cx);
+        self.install_cef_pointer_router(home, cx);
     }
 
     /// The native wheel router (D6 follow-up; docs/43 §3): the right pane's
@@ -344,6 +345,34 @@ impl Harness {
     }
 }
 
+
+impl Harness {
+    /// The native pointer router (A-039): the pointer moving from host
+    /// content onto a page window never reached gpui, so a tooltip ("Copy
+    /// reply") stayed up over the page. Each arrival the shim reports is
+    /// replayed as a mouse move at that point, in the active shell window
+    /// (or the installing one while Chromium holds the key).
+    #[cfg(feature = "cef")]
+    pub(super) fn install_cef_pointer_router(&mut self, home: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<(f64, f64)>();
+        aui_cef::set_pointer_router(move |x, y| {
+            let _ = tx.unbounded_send((x, y));
+        });
+        let task = cx.spawn(async move |_, cx| {
+            use futures::StreamExt as _;
+            while let Some((x, y)) = rx.next().await {
+                cx.update(|cx| {
+                    let target = cx.active_window().unwrap_or(home);
+                    let _ = target.update(cx, |_, window, cx| {
+                        let event = super::page_pointer_event(x, y, window.modifiers());
+                        window.dispatch_event(gpui::PlatformInput::MouseMove(event), cx);
+                    });
+                });
+            }
+        });
+        self.tasks.push(task);
+    }
+}
 
 impl BrowserView {
     /// Install on the window's focus root. The same listeners receive keys
