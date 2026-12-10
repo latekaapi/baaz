@@ -1451,6 +1451,27 @@ fn opening_browser_constructs_once_before_render(cx: &mut gpui::TestAppContext) 
 }
 
 
+/// A-054 (9 Dec audit, rest): ⌘L on a session's Page with no page yet
+/// moved the keyboard nowhere; it reaches the "No page yet" address field.
+#[gpui::test]
+fn focus_address_with_no_page_reaches_the_empty_pages_field(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("focus-address-no-page");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_signed_in(vc, &state.2);
+    open_test_session(&mut *vc, &baaz, &state.2);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Browser, cx)));
+    draw_shell(&mut *vc, &baaz);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.focus_browser_address(window, cx)));
+    vc.run_until_parked();
+    let focused = vc.update(|window, cx| {
+        let field = baaz.read(cx).right_pane.read(cx).cache.page_address.clone().expect("the empty Page has its field");
+        gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window)
+    });
+    assert!(focused, "⌘L puts the keyboard in the empty Page's address field");
+    restore_state(state);
+}
+
 /// ⌘L from a page that holds the keyboard: the page lets go, so typing
 /// reaches the Field (it landed nowhere).
 #[gpui::test]
