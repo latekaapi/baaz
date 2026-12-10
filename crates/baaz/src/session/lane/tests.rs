@@ -291,14 +291,14 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
         });
         vc.update(|_, cx| assert!(view.update(cx, |view, cx| view.render_queue(cx).is_some()), "{provider_id}: the strip still shows them"));
         // Send: the oldest goes, once; the next waits for its own Send.
-        vc.update(|_, cx| runtime.update(cx, |rt, cx| assert!(rt.send_held_now(cx), "{provider_id}")));
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| assert!(rt.send_held_now(None, cx), "{provider_id}")));
         vc.run_until_parked();
         let sends = handle.commands_of("submit-input");
         assert_eq!(sends.len(), 2, "{provider_id}: {sends:?}");
         assert!(matches!(&sends[1], provider::Command::SubmitInput { parts, .. } if parts.iter().any(|part| matches!(part, provider::SubmissionPart::Text(text) if text.ends_with('B')))), "{provider_id}: {sends:?}");
         let b = started(vc);
         vc.update(|_, cx| runtime.update(cx, |rt, cx| {
-            assert!(!rt.send_held_now(cx), "{provider_id}: no Send while a turn runs");
+            assert!(!rt.send_held_now(None, cx), "{provider_id}: no Send while a turn runs");
             rt.send_text("D".into(), cx);
             assert_eq!(rt.held.len(), 2, "{provider_id}: D queues behind B");
         }));
@@ -310,6 +310,22 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
         let sends = handle.commands_of("submit-input");
         assert_eq!(sends.len(), 3, "{provider_id}: B's end sends D, queued after the Stop: {sends:?}");
         vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["C"], "{provider_id}: C still waits"));
+        // Its own row's Send takes it by id, once D's turn has ended; an id
+        // that does not wait sends nothing.
+        let d = started(vc);
+        tx.unbounded_send(finished_turn(&d)).expect("open");
+        tx.unbounded_send(provider::ProviderEvent::TurnSettled {
+            session_id: "s-1".into(), turn_id: d, outcome: provider::facts::TurnOutcome::Completed,
+        }).expect("open");
+        vc.run_until_parked();
+        let c = vc.update(|_, cx| view.read(cx).rt(cx).held[0].id.clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            assert!(!rt.send_held_now(Some("held:none"), cx), "{provider_id}");
+            assert!(rt.send_held_now(Some(&c), cx), "{provider_id}");
+        }));
+        vc.run_until_parked();
+        let sends = handle.commands_of("submit-input");
+        assert!(matches!(sends.last(), Some(provider::Command::SubmitInput { parts, .. }) if parts.iter().any(|part| matches!(part, provider::SubmissionPart::Text(text) if text.ends_with('C')))), "{provider_id}: {sends:?}");
     }
     restore_state(state);
 }
