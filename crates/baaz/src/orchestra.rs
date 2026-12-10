@@ -2710,11 +2710,22 @@ fn minutes_words(start: i64, now: i64) -> String {
 pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, String>, live: &HashMap<String, WorkerLive>) -> (Vec<aui::transcript::WorkerRow>, Vec<aui::transcript::CriteriaTask>) {
     use aui::transcript::{CriteriaTask, CriterionLine, CriterionState, WorkerRow, WorkerState};
     let label = |provider: &str| crate::providers::ProviderId::parse_known(provider).map(|p| p.label().to_owned()).unwrap_or_else(|| provider.to_owned());
+    // Some criterion in the task's verdict was proven met. A task with no
+    // verdict was passed by something other than the criteria check, as
+    // before.
+    let proven = |t: &Task| {
+        t.verdict.as_ref().is_none_or(|verdict| {
+            verdict.get("criteria").and_then(Value::as_array).is_none_or(|lines| lines.iter().any(|line| line["state"].as_str() == Some("met")))
+        })
+    };
     let state_of = |t: &Task| match t.status {
         Status::Waiting => WorkerState::Waiting,
         Status::Queued => WorkerState::Starting,
         Status::Running => WorkerState::Running,
         Status::Reported | Status::Checking => WorkerState::Checking,
+        // A-066: "passed" only with a criterion proven met; a task that
+        // finished with none proven never reads as a verdict it did not get.
+        Status::Passed if !proven(t) => WorkerState::Unchecked,
         Status::Passed => WorkerState::Passed,
         Status::Failed => WorkerState::Failed,
         Status::NeedsYou => WorkerState::NeedsYou,
@@ -3144,6 +3155,27 @@ mod needs_you_tests {
         passed.status = Status::Passed;
         let (rows, _) = workers_view(&[passed], 0, &waiting, &HashMap::new());
         assert_eq!(rows[0].state, aui::transcript::WorkerState::Passed, "only a running task asks");
+    }
+
+    /// A-066 (9 Dec audit): a worker whose criteria nothing proved
+    /// reads "Finished, not checked", not "passed", under a summary that
+    /// says none was met; one with a proven criterion still reads Passed,
+    /// and so does a chain whose last step passed with proof.
+    #[test]
+    fn a_worker_with_nothing_proven_reads_finished_not_checked() {
+        use aui::transcript::WorkerState;
+        let line = |state: &str| json!({"criterion": "README has 12 lines", "state": state, "by": "nothing checks it"});
+        let mut unproven = running("w-1");
+        unproven.status = Status::Passed;
+        unproven.verdict = Some(json!({"passed": true, "by": "the report", "criteria": [line("not proven"), line("not proven")]}));
+        let mut proven = unproven.clone();
+        proven.verdict = Some(json!({"passed": true, "by": "the check", "criteria": [line("met"), line("not proven")]}));
+        let (rows, summary) = workers_view(&[unproven], 0, &HashMap::new(), &HashMap::new());
+        assert_eq!(rows[0].state, WorkerState::Unchecked);
+        assert_eq!(aui::transcript::workers_headline(&rows), "1 finished, not checked");
+        assert_eq!(summary.len(), 1, "the summary still lists the criteria");
+        let (rows, _) = workers_view(&[proven], 0, &HashMap::new(), &HashMap::new());
+        assert_eq!(rows[0].state, WorkerState::Passed);
     }
 
     /// docs/90 5.5: on a frozen clock, a running

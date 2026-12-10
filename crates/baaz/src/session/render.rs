@@ -1936,28 +1936,17 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     }
 
     /// A-051: under the strip after a Stop, the line that says the queue
-    /// waits and the Send that starts its oldest message.
-    fn stopped_queue_row(&self, next: &str, cx: &mut Context<Self>) -> AnyElement {
+    /// waits; each row it left carries its own Send.
+    fn stopped_queue_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.aui().colors;
-        let send = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-            this.runtime.update(cx, |rt, cx| rt.send_held_now(cx));
-        });
-        h_flex()
+        div()
             .id("queue-stopped")
             .w_full()
-            .gap(px(scale::SP_3))
             .px(px(scale::SP_4))
-            .items_center()
             .ui(TextRole::Caption, cx)
-            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg_muted).child("Stopped. Queued messages wait for you."))
-            .child(
-                div()
-                    .id("queue-send-next")
-                    .flex_none()
-                    .role(gpui::Role::Button)
-                    .aria_label(format!("Send the next queued message: {}", next.replace('\n', " ")))
-                    .child(button("queue-send-next-button", "Send").size(aui::data::ButtonSize::Xs).primary().on_click(send)),
-            )
+            .text_color(p.fg_muted)
+            .truncate()
+            .child("Stopped. Queued messages wait for you.")
             .into_any_element()
     }
 
@@ -1973,8 +1962,15 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             return None;
         }
         let editing = self.runtime.read(cx).unqueueing.clone();
-        let held_rows: Vec<QueueStripRow> =
-            held.iter().map(|held| QueueStripRow::new(held.id.clone(), held.text.clone())).collect();
+        // A-051: what a Stop left queued goes by its own row's Send.
+        let waiting = self.runtime.read(cx).stopped_held().is_some();
+        let held_rows: Vec<QueueStripRow> = held
+            .iter()
+            .map(|held| {
+                let row = QueueStripRow::new(held.id.clone(), held.text.clone());
+                if waiting && held.stopped { row.sendable() } else { row }
+            })
+            .collect();
         let rows: Vec<QueueStripRow> = side
             .queued
             .iter()
@@ -1995,6 +1991,10 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         let intent = cx.listener(|this: &mut Self, (id, intent): &(SharedString, QueueIntent), _, cx| {
             // docs/90 7.3: a row Baaz holds never reached the provider.
             if id.starts_with(crate::session::HELD_ROW_PREFIX) {
+                if *intent == QueueIntent::Send {
+                    this.runtime.update(cx, |rt, cx| rt.send_held_now(Some(id.as_ref()), cx));
+                    return;
+                }
                 let (edit, steer) = (matches!(intent, QueueIntent::Edit), matches!(intent, QueueIntent::Steer));
                 this.runtime.update(cx, |rt, cx| rt.act_on_held(id.as_ref(), edit, steer, cx));
                 return;
@@ -2003,6 +2003,8 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 QueueIntent::Edit => Unqueue::Edit,
                 QueueIntent::Remove => Unqueue::Remove,
                 QueueIntent::Steer => Unqueue::Steer,
+                // Only a row Baaz holds offers Send.
+                QueueIntent::Send => return,
             };
             // The row's text, captured now: by the time `turn/unqueued`
             // lands the fold may no longer be able to echo it back.
@@ -2017,7 +2019,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 .to_owned();
             this.runtime.update(cx, |rt, cx| rt.unqueue(id.as_ref(), why, text, cx));
         });
-        let stopped = self.runtime.read(cx).stopped_held().map(|held| held.text.clone()).map(|text| self.stopped_queue_row(&text, cx));
+        let stopped = waiting.then(|| self.stopped_queue_row(cx));
         Some(
             div()
                 .w_full()
@@ -2274,6 +2276,10 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             ComposerIntent::Stop => this.runtime.update(cx, |rt, cx| rt.person_interrupt(cx)),
             ComposerIntent::Steer => this.steer(window, cx),
             ComposerIntent::Compact => this.runtime.update(cx, |rt, cx| rt.compact(cx)),
+            // A-027: the ring's click pins the breakdown, as ⌘⇧U does.
+            ComposerIntent::Context => {
+                this.toggle_meter(cx);
+            }
             ComposerIntent::ExitPlan => this.runtime.update(cx, |rt, cx| rt.set_plan(false, cx)),
             ComposerIntent::Attach => this.prompt_for_image(window, cx),
             ComposerIntent::Model => this.toggle_picker(MenuKind::Model, cx),
@@ -2411,8 +2417,9 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         if let Some(meter) = self.runtime.read(cx).context() {
             element = element.context(meter);
         }
-        // Pinned only while its layer is open (the keyboard's opener, a
-        // capture's `meter`); otherwise the pointer opens it (A-027).
+        // Pinned only while its layer is open (the ring's click, the
+        // keyboard's opener, a capture's `meter`); otherwise the pointer's
+        // hover opens it (A-027).
         if let Some(open) = meter_pin(self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter)) {
             element = element.context_open(open);
         }

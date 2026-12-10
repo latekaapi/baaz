@@ -2599,6 +2599,19 @@ fn tool_group_card(id: ElementId, key: &str, block: &Block, folds: &Folds) -> An
         let key = key.to_owned();
         group = group.on_intent(move |intent, window, cx| handler(key.clone(), intent, window, cx));
     }
+    // A-032: a file call's path opens like a path link in prose, with the
+    // path the call named (the drawn one is shortened).
+    if let (Some(on_link), Block::ToolGroup { calls, .. }) = (folds.link.clone(), block) {
+        let paths: Vec<Option<String>> = calls.iter().map(path_target).collect();
+        for (index, path) in paths.iter().enumerate() {
+            group = group.call_link(index, path.is_some());
+        }
+        group = group.on_target(move |index, _, window, cx| {
+            if let Some(Some(path)) = paths.get(index) {
+                on_link(LinkTarget::Path(path.clone()), window, cx);
+            }
+        });
+    }
     group.into_any_element()
 }
 
@@ -3023,6 +3036,14 @@ fn memory_answer(result_json: &str) -> Option<serde_json::Value> {
     serde_json::from_str(text).ok()
 }
 
+/// The file a call read or wrote, when its header's target is one: what
+/// the header's link opens (A-032). A command, a search or a web call has
+/// none.
+fn path_target(call: &ToolCall) -> Option<String> {
+    let path = call.target.trim();
+    (matches!(call.kind, ToolKind::Read | ToolKind::Edit | ToolKind::Write) && !path.is_empty() && !path.contains('\n')).then(|| path.to_owned())
+}
+
 fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, answered: bool, folds: &Folds) -> AnyElement {
     if let Some(row) = memory_tool_row(&id, call, folds) {
         return row;
@@ -3109,6 +3130,11 @@ fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, answ
     // docs/90 7.9: a Browser card's kept screenshot hands its file's path,
     // which opens in the image view.
     if let Some(on_link) = folds.link.clone() {
+        // A-032: a file call's path in the header opens like a path link.
+        if let Some(path) = path_target(call) {
+            let on_link = on_link.clone();
+            card = card.on_target(move |_, window, cx| on_link(LinkTarget::Path(path.clone()), window, cx));
+        }
         card = card.on_link(move |url, window, cx| {
             let target = if url.starts_with('/') { LinkTarget::Path(url) } else { LinkTarget::Url(url) };
             on_link(target, window, cx)

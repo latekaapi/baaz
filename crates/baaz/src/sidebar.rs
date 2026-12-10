@@ -433,6 +433,12 @@ pub fn grouping_by_project(
         }
         if !view.closed.contains(&project.id) {
             group = group.open(shown);
+        } else {
+            // Closed, the group still hands over its pinned rows, which
+            // `lift_pinned` moves to the Pinned section: collapsing a
+            // project hid its pins (owner, 10 Dec). The group stays closed
+            // and lists nothing once they are lifted.
+            group.sessions = rows.iter().filter(|e| e.pinned).map(|e| e.summary(now)).collect();
         }
         if held > 0 {
             group = group.folded(held, is_expanded);
@@ -463,6 +469,9 @@ pub fn grouping_by_project(
         // adopted would otherwise land out of sight.
         if !view.closed.contains(OTHER_GROUP) {
             group = group.open(sessions);
+        } else {
+            // Its pins still lift, as a closed project's do.
+            group.sessions = other.iter().zip(sessions).filter(|(e, _)| e.pinned).map(|(_, row)| row).collect();
         }
         groups.push(group);
     }

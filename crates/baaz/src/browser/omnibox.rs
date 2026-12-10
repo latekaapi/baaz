@@ -9,8 +9,9 @@ use crate::layout::LayoutGlobal as _;
 impl Harness {
 
     /// ⌘L from anywhere at window level: begin editing the address field
-    /// (whole URL selected) when the right pane shows the Browser, and
-    /// otherwise ignore the key. The webview's own `cmd-l` binding only
+    /// (whole URL selected) when the right pane shows the Browser — the
+    /// "No page yet" field when it has no page (A-054) — and otherwise
+    /// ignore the key. The webview's own `cmd-l` binding only
     /// fires while gpui holds the keyboard — with the native page focused
     /// the keystroke never reaches the pane, so this root binding carries
     /// it ([`aui_webview::FocusAddress`]). Already editing is a no-op, so
@@ -49,6 +50,13 @@ impl Harness {
         }
         let key = self.browser_key(cx);
         let state = self.browser_for(&key, false, window, cx);
+        // A-054: with no page yet the pane draws "No page yet" and its own
+        // address field; the page's field is not on screen, so ⌘L goes there.
+        if !crate::right_page::shows_page(Some(&state), cx) {
+            let field = self.right_pane.update(cx, |pane, cx| pane.ensure_page_address(window, cx));
+            field.update(cx, |field, cx| field.focus(window, cx));
+            return;
+        }
         // Always (re)focus, even when the field still says it is editing: a
         // click into a Chromium page moves no gpui focus, so the field never
         // blurs and stays "editing" — returning early made every later ⌘L a

@@ -152,12 +152,16 @@ impl WebBackend for AnnotationBridge {
         self.backend.stop_find()
     }
 
-    fn show_devtools(&mut self) {
-        self.backend.show_devtools()
+    fn toggle_devtools(&mut self, at: Option<gpui::Bounds<gpui::Pixels>>) {
+        self.backend.toggle_devtools(at)
     }
 
     fn supports(&self, feature: BackendFeature) -> bool {
         self.backend.supports(feature)
+    }
+
+    fn page_frame(&self, dark: bool) -> Option<aui_webview::PageFrame> {
+        self.backend.page_frame(dark)
     }
 
     fn take_popup_backends(&mut self) -> Vec<(String, bool, Box<dyn WebBackend>)> {
@@ -182,5 +186,37 @@ impl WebBackend for AnnotationBridge {
 
     fn cancel_download(&mut self, id: u32) {
         self.backend.cancel_download(id)
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use aui_webview::{PageFrame, WebBackend};
+
+    /// An engine that draws a frame around its page.
+    struct Framed;
+    impl WebBackend for Framed {
+        fn navigate(&mut self, _: &str) {}
+        fn back(&mut self) {}
+        fn forward(&mut self) {}
+        fn reload(&mut self) {}
+        fn eval(&mut self, _: &str) {}
+        fn set_annotate(&mut self, _: bool) {}
+        fn poll_events(&mut self) -> Vec<aui_webview::WebEvent> {
+            Vec::new()
+        }
+        fn page_frame(&self, dark: bool) -> Option<PageFrame> {
+            dark.then(|| PageFrame { top: 1.0, radius: 8.0, color: gpui::black() })
+        }
+    }
+
+    /// Owner, 10 Dec: the stand-in shown while a menu covers the page draws
+    /// the engine's frame, so the bridge every Baaz page goes through must
+    /// hand the frame on.
+    #[test]
+    fn the_bridge_hands_on_the_engines_frame() {
+        let bridge = super::annotation_bridge(Box::new(Framed));
+        assert_eq!(bridge.page_frame(true).map(|f| f.radius), Some(8.0));
+        assert_eq!(bridge.page_frame(false), None);
     }
 }

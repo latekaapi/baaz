@@ -335,6 +335,11 @@ impl Harness {
         if self.browser.read(cx).browse_centre_shown(cx).is_none() {
             self.ensure_browse_tab(window, cx);
         }
+        // Defect 3 (docs/92): settle the shown tab's chat first. A card
+        // still holding another tab's chat was opened here and then closed
+        // by the floats sync that follows (the shown tab has no chat), so the
+        // first ⌘J on a chatless tab showed nothing.
+        self.follow_shown_tab_chat(cx);
         let page = self.real_page_shown(cx);
         let open = self.browser.read(cx).agent_window.card_ui != CardUi::Closed;
         self.browser.update(cx, |browser, cx| {

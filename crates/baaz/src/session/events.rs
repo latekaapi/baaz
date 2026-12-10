@@ -587,6 +587,44 @@ for line in sys.stdin:
         assert!(stub.saw("turn/steer").is_none(), "edit never steers");
     }
 
+    /// A-051 (rest): a message the provider queued itself (Muse in plan
+    /// mode, or behind its memory tail) started as the server's next turn
+    /// once a Stop ended this one. The Stop reclaims it before the
+    /// interrupt, and its words wait with the held messages for Send.
+    #[gpui::test]
+    fn a_stop_holds_what_the_server_queued(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let (client, stub) = StubServe::start("stop-holds", &[]);
+        let vc = cx.add_empty_window();
+        let view = open_live_view(vc, client, "/tmp/unqueue-stop-holds");
+        let mut side = provider::facts::SessionSide::default();
+        side.queued.push(provider::facts::QueuedTurn { turn_id: "t-q".into(), request_id: "c-q".into() });
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.remember_command("c-q", "the queued words"))));
+        report(
+            &view,
+            vc,
+            vec![
+                provider::ProviderEvent::SessionFacts { session_id: "s-1".into(), side },
+                provider::ProviderEvent::TurnRunning { session_id: "s-1".into(), turn_id: "t-run".into() },
+            ],
+        );
+        vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.person_interrupt(cx))));
+        wait_for_wire(&stub, vc, "turn/unqueue");
+        report(
+            &view,
+            vc,
+            vec![
+                unqueued(true),
+                provider::ProviderEvent::SessionFacts { session_id: "s-1".into(), side: Default::default() },
+            ],
+        );
+        assert_eq!(pending_prompt_of(&view, vc), None, "the words wait in the queue, not the composer");
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert_eq!(rt.held.iter().map(|held| (held.text.as_str(), held.stopped)).collect::<Vec<_>>(), [("the queued words", true)]);
+        });
+    }
+
     /// Remove drops silently: nothing in the composer, no banner, the row
     /// gone, nothing more on the wire.
     #[gpui::test]

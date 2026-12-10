@@ -1728,7 +1728,12 @@ impl Harness {
                     title,
                     epoch,
                     lease_held: false, continuation_notice: None,
-                    stored_turns: None, stopped_turns: Vec::new(),
+                    // The answers its source showed that the provider's
+                    // fork leaves out (an interrupted or steered turn's):
+                    // the branch's history takes them back where its cut
+                    // still holds what each followed.
+                    stored_turns: None,
+                    stopped_turns: crate::transcripts::stopped_turns(&crate::store::support_dir(), provider_id.as_str(), &landing.source),
                     fresh_thread_model: None,
                     origin: Some(landing),
                     resumed_in: Some(mode),

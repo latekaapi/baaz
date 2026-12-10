@@ -1005,6 +1005,9 @@ enum Unqueue {
     Remove,
     /// Interject it into the running turn instead.
     Steer,
+    /// Keep it queued in Baaz, waiting for Send: a Stop's reclaim of what
+    /// the provider queued itself (A-051).
+    Hold,
 }
 
 /// A queued row whose reclaim (`turn/unqueue`) is in flight.

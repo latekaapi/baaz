@@ -291,14 +291,14 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
         });
         vc.update(|_, cx| assert!(view.update(cx, |view, cx| view.render_queue(cx).is_some()), "{provider_id}: the strip still shows them"));
         // Send: the oldest goes, once; the next waits for its own Send.
-        vc.update(|_, cx| runtime.update(cx, |rt, cx| assert!(rt.send_held_now(cx), "{provider_id}")));
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| assert!(rt.send_held_now(None, cx), "{provider_id}")));
         vc.run_until_parked();
         let sends = handle.commands_of("submit-input");
         assert_eq!(sends.len(), 2, "{provider_id}: {sends:?}");
         assert!(matches!(&sends[1], provider::Command::SubmitInput { parts, .. } if parts.iter().any(|part| matches!(part, provider::SubmissionPart::Text(text) if text.ends_with('B')))), "{provider_id}: {sends:?}");
         let b = started(vc);
         vc.update(|_, cx| runtime.update(cx, |rt, cx| {
-            assert!(!rt.send_held_now(cx), "{provider_id}: no Send while a turn runs");
+            assert!(!rt.send_held_now(None, cx), "{provider_id}: no Send while a turn runs");
             rt.send_text("D".into(), cx);
             assert_eq!(rt.held.len(), 2, "{provider_id}: D queues behind B");
         }));
@@ -310,6 +310,22 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
         let sends = handle.commands_of("submit-input");
         assert_eq!(sends.len(), 3, "{provider_id}: B's end sends D, queued after the Stop: {sends:?}");
         vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["C"], "{provider_id}: C still waits"));
+        // Its own row's Send takes it by id, once D's turn has ended; an id
+        // that does not wait sends nothing.
+        let d = started(vc);
+        tx.unbounded_send(finished_turn(&d)).expect("open");
+        tx.unbounded_send(provider::ProviderEvent::TurnSettled {
+            session_id: "s-1".into(), turn_id: d, outcome: provider::facts::TurnOutcome::Completed,
+        }).expect("open");
+        vc.run_until_parked();
+        let c = vc.update(|_, cx| view.read(cx).rt(cx).held[0].id.clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            assert!(!rt.send_held_now(Some("held:none"), cx), "{provider_id}");
+            assert!(rt.send_held_now(Some(&c), cx), "{provider_id}");
+        }));
+        vc.run_until_parked();
+        let sends = handle.commands_of("submit-input");
+        assert!(matches!(sends.last(), Some(provider::Command::SubmitInput { parts, .. }) if parts.iter().any(|part| matches!(part, provider::SubmissionPart::Text(text) if text.ends_with('C')))), "{provider_id}: {sends:?}");
     }
     restore_state(state);
 }
@@ -7419,4 +7435,93 @@ fn editing_a_message_branches_before_it_with_its_picture_back(cx: &mut gpui::Tes
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| assert!(!rt.edit_from("u-1", cx)))));
     assert_eq!(handle.commands_of("fork-session").len(), 1, "no second branch");
     restore_state(state);
+}
+
+/// A-027 (9 Dec audit, rest): a click on the context meter's ring opens
+/// its breakdown (the Meter layer, with Compact), and a second click
+/// closes it. Hover and ⌘⇧U were the only ways in.
+#[gpui::test]
+fn a_click_on_the_context_meter_opens_its_breakdown(cx: &mut gpui::TestAppContext) {
+    use gpui::{ParentElement as _, Styled as _};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let size = gpui::size(gpui::px(900.), gpui::px(700.));
+    struct BandHost(gpui::Entity<SessionView>);
+    impl gpui::Render for BandHost {
+        fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let band = self.0.update(cx, |view, cx| view.render_composer_band(window, cx));
+            gpui::div().relative().size_full().child(self.0.clone()).child(gpui::div().absolute().left_0().right_0().bottom_0().child(band))
+        }
+    }
+    // The host is its window's root, so a click dispatches against the
+    // frame the ring was drawn in (a one-off `draw` is redrawn over).
+    let shown = view.clone();
+    let (_host, vc) = cx.add_window_view(move |_, _| BandHost(shown));
+    vc.simulate_resize(size);
+    let draw = |vc: &mut gpui::VisualTestContext| {
+        vc.run_until_parked();
+        vc.refresh().ok();
+        vc.run_until_parked();
+    };
+    tx.unbounded_send(provider::ProviderEvent::SessionFacts {
+        session_id: "s-1".into(),
+        side: provider::facts::SessionSide { context: Some(provider::facts::ContextReading::measured(50_000, Some(200_000))), ..Default::default() },
+    })
+    .expect("the lane channel is open");
+    draw(vc);
+    let open = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter));
+    assert!(!open(vc));
+    let ring = vc.debug_bounds("context-meter-ring").expect("the ring is drawn as a control");
+    vc.simulate_click(ring.center(), gpui::Modifiers::none());
+    draw(vc);
+    assert!(open(vc), "a click opens the breakdown");
+    let ring = vc.debug_bounds("context-meter-ring").expect("still drawn");
+    vc.simulate_click(ring.center(), gpui::Modifiers::none());
+    draw(vc);
+    assert!(!open(vc), "a second click closes it");
+}
+
+/// A-025 (9 Dec audit): ⌘Z after typing "XX " into "my draft" left
+/// "my Xdraft": the typed run was not one undo step. It is: undo takes the
+/// whole run back.
+#[gpui::test]
+fn undo_takes_back_a_typed_run_whole(cx: &mut gpui::TestAppContext) {
+    use gpui::{ParentElement as _, Styled as _};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, _tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    struct BandHost(gpui::Entity<SessionView>);
+    impl gpui::Render for BandHost {
+        fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let band = self.0.update(cx, |view, cx| view.render_composer_band(window, cx));
+            gpui::div().relative().size_full().child(self.0.clone()).child(gpui::div().absolute().left_0().right_0().bottom_0().child(band))
+        }
+    }
+    let shown = view.clone();
+    let (_host, vc) = cx.add_window_view(move |_, _| BandHost(shown));
+    vc.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
+    vc.run_until_parked();
+    vc.update(|window, cx| view.update(cx, |view, cx| {
+        view.composer.update(cx, |state, cx| state.set_value("my draft", window, cx));
+        let focus = view.composer_focus_handle(cx);
+        focus.focus(window, cx);
+    }));
+    vc.run_until_parked();
+    vc.simulate_keystrokes("cmd-left right right right");
+    // Typed at a person's pace: whatever waits on a quiet moment between
+    // keys (a draft save, a menu's filter) runs in between.
+    for key in ["shift-x", "shift-x", "space"] {
+        vc.simulate_keystrokes(key);
+        vc.executor().advance_clock(std::time::Duration::from_millis(400));
+        vc.run_until_parked();
+    }
+    let typed = vc.update(|_, cx| view.read(cx).composer.read(cx).value().to_string());
+    assert_eq!(typed, "my XX draft", "setup");
+    vc.simulate_keystrokes("cmd-z");
+    vc.run_until_parked();
+    let undone = vc.update(|_, cx| view.read(cx).composer.read(cx).value().to_string());
+    assert_eq!(undone, "my draft");
 }
