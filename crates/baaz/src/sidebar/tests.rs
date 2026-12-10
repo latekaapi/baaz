@@ -1240,3 +1240,26 @@ fn lift_pinned_lifts_pinned_rows_out_of_a_date_grouping() {
     assert!(groups.iter().all(|g| !g.sessions.is_empty()), "no empty bucket survives the lift");
     assert!(groups.iter().flat_map(|g| &g.sessions).all(|s| !s.pinned));
 }
+
+/// Owner, 10 Dec (recording): collapsing a project hid the Pinned section.
+/// A closed group handed no rows, so `lift_pinned` found none of its pins.
+/// A pin shows whether its project is open or closed, and the closed
+/// project still lists nothing itself.
+#[test]
+fn a_closed_projects_pins_still_lift() {
+    let projects = grouped_projects();
+    let mut entries = vec![
+        grouped_entry("a1", Some("p-agentic"), Some("/w/a"), 0),
+        grouped_entry("a2", Some("p-agentic"), Some("/w/a"), 1),
+        grouped_entry("b1", Some("p-baaz"), Some("/w/b"), 0),
+    ];
+    entries[1].pinned = true; // a2
+    let closed: HashSet<String> = ["p-agentic".to_owned()].into_iter().collect();
+    let (grouping, pinned) = lift_pinned(by_project_view(&entries, &projects, &closed, &HashSet::new(), None));
+    let ids: Vec<&str> = pinned.iter().map(|s| s.id.as_ref()).collect();
+    assert_eq!(ids, ["a2"], "the closed project's pin still lifts");
+    let Grouping::Project(groups) = grouping else { panic!("still a project grouping") };
+    let agentic = folded_group(&groups, "p-agentic");
+    assert!(!agentic.open, "the project stays closed");
+    assert!(agentic.sessions.is_empty(), "and lists nothing itself");
+}
