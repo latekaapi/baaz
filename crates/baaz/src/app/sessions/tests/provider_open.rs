@@ -475,6 +475,81 @@ fn opening_a_fork_resumes_it_on_a_new_lane_of_the_same_provider(cx: &mut gpui::T
     restore_state(state);
 }
 
+/// A-038: the branch an Edit opens lands with the edited message back in
+/// its composer — the words and the picture, read from the source session
+/// — and a plain branch of the same message lands with an empty one.
+#[gpui::test]
+fn an_edits_branch_opens_with_the_message_back_in_its_composer(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Attachment, AttachmentKind, Delta, Turn, TurnMeta, UploadState};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("edit-branch-open");
+    let picture = state.2.join("sent-shot.png");
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 10, 10, 255])).save(&picture).expect("a picture on disk");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let (factory, _commands) = recording_resumable_factory();
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, _| {
+            harness.providers = harness.providers.with_opens_of(&factory);
+            mark_muse_up(harness);
+        });
+    });
+    let shot = Attachment {
+        name: "shot.png".into(),
+        kind: AttachmentKind::Image,
+        size_bytes: None,
+        meta: None,
+        state: UploadState::Ready,
+        path: Some(picture.to_string_lossy().into_owned()),
+        quote_of: None,
+    };
+    let deltas = vec![
+        Delta::TurnStarted { turn: Turn::User { id: "u-1".into(), text: "draw a box".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } },
+        Delta::TurnStarted { turn: Turn::Assistant { id: "a-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+        Delta::TurnFinished { turn_id: "a-1".into(), meta: TurnMeta::default() },
+        Delta::TurnStarted { turn: Turn::User { id: "u-2".into(), text: "like this".into(), attachments: vec![shot], mentions: Vec::new(), timestamp: None } },
+    ];
+    for edit in [true, false] {
+        vc.update(|window, cx| {
+            baaz.update(cx, |harness, cx| {
+                let workspace = harness.workspace(cx);
+                let host = SessionHost {
+                    provider_id: ProviderId::Codex.as_str().to_owned(),
+                    workspace: workspace.clone(),
+                    overlays: harness.overlays.clone(),
+                    capture: crate::runtime::CaptureToken::default(),
+                    terminal_host: None,
+                };
+                let source = cx.new(|cx| SessionView::new("s-source".to_owned(), host, window, cx));
+                source.read(cx).runtime().clone().update(cx, |rt, cx| rt.land_for_test(deltas.clone(), cx));
+                harness.park_active(cx);
+                harness.active = Some(source);
+                let origin = crate::session::ForkOrigin {
+                    source: "s-source".into(),
+                    request_id: "s-fork".into(),
+                    message: Some("u-2".into()),
+                    edit,
+                    ..Default::default()
+                };
+                harness.open_forked_on_provider(ProviderId::Codex, "s-fork".to_owned(), workspace, origin, window, cx);
+            });
+        });
+        vc.run_until_parked();
+        let draft = vc.update(|window, cx| {
+            let view = baaz.read(cx).active.clone().expect("the branch is open");
+            assert_eq!(view.read(cx).rt(cx).session_id, "s-fork");
+            view.update(cx, |view, cx| view.take_draft(window, cx))
+        });
+        if edit {
+            assert_eq!(draft.text, "like this", "the words are back");
+            assert_eq!(draft.images.iter().map(|image| image.name.as_str()).collect::<Vec<_>>(), ["shot.png"], "the picture is back");
+        } else {
+            assert!(draft.text.is_empty() && draft.images.is_empty(), "a plain branch opens empty");
+        }
+    }
+    restore_state(state);
+}
+
 #[gpui::test]
 fn new_session_in_routes_a_provider_pick_to_the_lane_offline(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));

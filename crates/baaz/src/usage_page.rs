@@ -32,17 +32,25 @@ pub(crate) fn tokens_words(n: i64) -> String {
     }
 }
 
+/// The words for turns billed per token whose cost was never reported
+/// (Muse's frames carry none, and Baaz has no Muse rates): A-056.
+const NOT_REPORTED: &str = "billed \u{b7} amount not reported";
+
 /// What a row cost: dollars billed (an API-key
 /// login), an estimate at API prices (a subscription's reported cost —
 /// nothing was billed per turn), both, or "included" on a plan that
-/// reports no cost.
-pub(crate) fn cost_words(billed: f64, estimate: f64) -> String {
-    match (billed >= 0.005, estimate >= 0.005) {
+/// reports no cost. `unpriced` turns were billed per token at an amount
+/// nobody reported: a row with any reads "billed · amount not reported"
+/// (beside any dollars it has), never "included" (A-056).
+pub(crate) fn cost_words(billed: f64, estimate: f64, unpriced: i64) -> String {
+    let known = match (billed >= 0.005, estimate >= 0.005) {
         (true, true) => format!("${billed:.2} \u{b7} \u{2248} ${estimate:.2} at API prices"),
         (true, false) => format!("${billed:.2}"),
         (false, true) => format!("\u{2248} ${estimate:.2} at API prices"),
-        (false, false) => "included".to_owned(),
-    }
+        (false, false) if unpriced > 0 => return NOT_REPORTED.to_owned(),
+        (false, false) => return "included".to_owned(),
+    };
+    if unpriced > 0 { format!("{known} \u{b7} more {NOT_REPORTED}") } else { known }
 }
 
 /// A model key as the table words it, named as the model menus name it: a
@@ -94,20 +102,28 @@ pub(crate) fn key_words(by: By, key: &str, today: chrono::NaiveDate, projects: &
     }
 }
 
-/// The table's rows; `names` words each key ([`key_words`]).
+/// The table's rows; `names` words each key ([`key_words`]). A row whose
+/// turns reported no tokens at all says so (A-058), never "0 tokens · 0%
+/// cached", which read as turns that used nothing.
 pub(crate) fn lines(totals: &[Totals], names: &dyn Fn(&str) -> String) -> Vec<UsageLine> {
     totals
         .iter()
         .map(|t| UsageLine {
             key: names(&t.key).into(),
-            detail: format!("{} tokens \u{b7} {}% cached \u{b7} {} turn{}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), t.turns, if t.turns == 1 { "" } else { "s" }).into(),
-            cost: cost_words(t.cost_usd, t.estimate_usd).into(),
+            detail: if t.tokens_in + t.tokens_out == 0 && t.turns > 0 {
+                format!("{} turn{} \u{b7} no tokens reported", t.turns, if t.turns == 1 { "" } else { "s" })
+            } else {
+                format!("{} tokens \u{b7} {}% cached \u{b7} {} turn{}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), t.turns, if t.turns == 1 { "" } else { "s" })
+            }
+            .into(),
+            cost: cost_words(t.cost_usd, t.estimate_usd, t.unpriced_turns).into(),
         })
         .collect()
 }
 
 /// The range's total, in one line: what was billed, and apart from it what
-/// a subscription's turns would cost at API prices.
+/// a subscription's turns would cost at API prices, and how many turns
+/// were billed at an amount nobody reported (A-056).
 pub(crate) fn total_line(totals: &[Totals], days: u32) -> String {
     let tokens: i64 = totals.iter().map(|t| t.tokens_in + t.tokens_out).sum();
     let turns: i64 = totals.iter().map(|t| t.turns).sum();
@@ -120,18 +136,27 @@ pub(crate) fn total_line(totals: &[Totals], days: u32) -> String {
     if estimate >= 0.005 {
         cost.push_str(&format!(", \u{2248} ${estimate:.2} at API prices"));
     }
+    let unpriced: i64 = totals.iter().map(|t| t.unpriced_turns).sum();
+    if unpriced > 0 {
+        cost.push_str(&format!(", {unpriced} turn{} billed at an amount not reported", if unpriced == 1 { "" } else { "s" }));
+    }
     format!("{} tokens, {turns} turns{cost} in the last {days} days", tokens_words(tokens))
 }
 
 /// The ledger split `by` over `days`, refreshed first; empty when baaz.db
-/// cannot answer. Runs on baaz.db's writer thread (milliseconds).
+/// cannot answer. Runs on baaz.db's writer thread (milliseconds). A
+/// provider whose login pays per token now has its unpriced turns counted.
 pub(crate) fn totals(by: By, days: u32) -> Vec<Totals> {
     let now = baaz_core::clock::now_ms() as i64;
+    let per_token: Vec<&'static str> = ProviderId::registered()
+        .filter(|id| baaz_core::billing::mode(*id) == baaz_core::billing::BillingMode::PerToken)
+        .map(|id| id.as_str())
+        .collect();
     crate::db::call(crate::db::path(), move |opened| {
         if let Err(why) = baaz_core::db::usage_daily::refresh(&opened.conn, now) {
             crate::baaz_log!("usage: the roll-up did not refresh ({why})");
         }
-        baaz_core::db::usage_daily::totals(&opened.conn, by, days, now).unwrap_or_default()
+        baaz_core::db::usage_daily::totals(&opened.conn, by, days, now, &per_token).unwrap_or_default()
     })
     .unwrap_or_default()
 }
@@ -175,7 +200,7 @@ mod tests {
     use super::*;
 
     fn t(key: &str, tin: i64, tout: i64, cache: i64, turns: i64, cost: f64) -> Totals {
-        Totals { key: key.into(), turns, tokens_in: tin, tokens_out: tout, cache_read: cache, cost_usd: cost, estimate_usd: 0.0 }
+        Totals { key: key.into(), turns, tokens_in: tin, tokens_out: tout, cache_read: cache, cost_usd: cost, estimate_usd: 0.0, unpriced_turns: 0 }
     }
 
     fn today() -> chrono::NaiveDate {
@@ -210,6 +235,16 @@ mod tests {
         assert_eq!(total_line(&rows, 30), "5.0M tokens, 213 turns, $0.31 billed in the last 30 days");
         assert_eq!(split_at(0), By::Day);
         assert_eq!(split_at(3), By::Provider);
+    }
+
+    /// A-058: a row of turns that reported no tokens (a title or summary
+    /// side turn, or a provider that sent no count) read "0 tokens · 0%
+    /// cached · 4 turns", as if the turns used nothing. It says the
+    /// tokens went unreported instead.
+    #[test]
+    fn a_row_with_no_tokens_says_none_were_reported() {
+        let out = lines(&[t("gpt-6.2-astra", 0, 0, 0, 4, 0.0)], &|id| id.to_owned());
+        assert_eq!(out[0].detail.as_ref(), "4 turns \u{b7} no tokens reported");
     }
 
     /// docs/90 9.5: a subscription's reported cost reads as an
@@ -247,5 +282,19 @@ mod tests {
         assert_eq!(cards.iter().map(|c| c.provider).collect::<Vec<_>>(), [Provider::Claude, Provider::Codex]);
         assert_eq!(cards[1].note.as_ref().map(|n| n.as_ref()), Some("No reading yet"));
         assert!(cards[1].windows.is_empty());
+    }
+
+    /// A-056: Muse frames carry no cost, so a pay-as-you-go Muse row is
+    /// at 0 billed / 0 estimate; it reads billed at an unreported amount,
+    /// never "included" — alone, beside dollars, and in the total.
+    #[test]
+    fn a_pay_as_you_go_row_with_no_cost_is_never_included() {
+        let mut muse = t("muse-spark-1.3", 600_000, 8_000, 0, 5, 0.0);
+        muse.unpriced_turns = 5;
+        let out = lines(&[muse.clone()], &|id| key_words(By::Model, id, today(), &|id| id.into()));
+        assert_eq!(out[0].cost.as_ref(), "billed \u{b7} amount not reported");
+        assert_eq!(cost_words(0.33, 0.0, 2), "$0.33 \u{b7} more billed \u{b7} amount not reported");
+        assert_eq!(total_line(&[muse], 7), "608k tokens, 5 turns, 5 turns billed at an amount not reported in the last 7 days");
+        assert_eq!(cost_words(0.0, 0.0, 0), "included", "a plan that reports no cost is still included");
     }
 }

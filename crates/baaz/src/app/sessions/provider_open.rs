@@ -519,7 +519,8 @@ impl Harness {
             #[cfg(not(all(test, feature = "probe")))]
             let (provider, events) = conn::gate(provider);
             let env = baaz_core::worktrees::env_for_folder(&crate::store::support_dir(), std::path::Path::new(&workspace));
-            let session_id = crate::provider_sessions::send_resume(&provider, &record, &provider::new_request_id(), Some(mode), env, false)
+            let kept_fork = kept_fork(&record.session_id);
+            let session_id = crate::provider_sessions::send_resume(&provider, &record, &provider::new_request_id(), Some(mode), env, false, kept_fork)
                 .map_err(|error| crate::app::OpenFailed { error, stderr: provider.stderr_tail() })?;
             #[cfg(feature = "probe")]
             #[cfg(test)]
@@ -1472,8 +1473,9 @@ impl Harness {
                 None => crate::transcripts::stopped_turns(&state, &record.provider, &record.session_id),
             };
             crate::log::trace_mark(if stored_turns.is_some() { "reopen from store" } else { "reopen from provider" });
+            let kept_fork = kept_fork(&record.session_id);
             let (session_id, lease_held) =
-                match crate::provider_sessions::send_resume(&provider, &record, &provider::new_request_id(), Some(mode), env, stored_turns.is_some()) {
+                match crate::provider_sessions::send_resume(&provider, &record, &provider::new_request_id(), Some(mode), env, stored_turns.is_some(), kept_fork) {
                     Ok(session_id) => (session_id, false),
                     Err(error) if error.hint() == provider::RefusalHint::StaleHistory => {
                         crate::baaz_log!("resume of {} hit a stale history ({error}); paging anyway", record.session_id);
@@ -1749,13 +1751,21 @@ impl Harness {
                     this.terminal_service.alias_session(&origin.request_id, &open.session_id, cx);
                 }
                 let branch = open.session_id.clone();
-                let source_folder = this.registry.find_runtime(this.active.as_ref(), &origin.source, cx).map(|source| source.read(cx).workspace_path().to_owned());
+                let source = this.registry.find_runtime(this.active.as_ref(), &origin.source, cx);
+                let source_folder = source.as_ref().map(|source| source.read(cx).workspace_path().to_owned());
+                // A-038: an Edit's branch takes the edited message back into
+                // its composer, words and attachments, read from the source.
+                let edit_draft = origin
+                    .message
+                    .as_deref()
+                    .filter(|_| origin.edit)
+                    .and_then(|message| source.as_ref().and_then(|source| source.read(cx).edit_draft(message)));
                 if let Some(from) = source_folder.filter(|from| !from.is_empty() && *from != open.workspace) {
                     crate::download_notes::push(&branch, crate::branches::branch_folder_note(&from, &open.workspace));
                 }
                 this.finish_provider_open(open, window, cx);
                 if let Some(message) = &origin.message {
-                    this.branched(&branch, &origin.source, message, cx);
+                    this.branched(&branch, &origin.source, message, origin.prepared.clone(), cx);
                 }
                 if let Some(title) = &source_title {
                     let name = {
@@ -1765,7 +1775,12 @@ impl Harness {
                     this.set_override(&branch, |meta| meta.name = Some(name.clone()), cx);
                 }
                 if let Some(view) = this.active.clone().filter(|view| view.read(cx).rt(cx).session_id == branch) {
-                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.carry_branch_picks(&origin, cx)));
+                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| {
+                        rt.carry_branch_picks(&origin, cx);
+                        if let Some(draft) = edit_draft {
+                            rt.restore_edit(draft, cx);
+                        }
+                    }));
                     let runtime = view.read(cx).runtime().clone();
                     this.keep_picks(&runtime, Some(mode), cx);
                 }
@@ -1881,4 +1896,12 @@ mod migration_tests {
     fn quit_reaps_a_provider_draft_waiting_for_its_migration(cx: &mut gpui::TestAppContext) {
         check_migrating_draft(cx, true);
     }
+}
+
+/// The fork a branch opened as, when it kept one (A-018): what its reopen
+/// falls back to while the provider has nothing saved for it. Blocking (it
+/// waits on the database writer): only from an open's background work.
+fn kept_fork(session: &str) -> Option<provider::ForkSource> {
+    let session = session.to_owned();
+    crate::db::read(crate::db::path(), move |db| baaz_core::db::branches::fork_of(&db.conn, &session).ok().flatten()).flatten()
 }

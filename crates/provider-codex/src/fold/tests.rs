@@ -284,13 +284,14 @@ fn each_completed_message_renders_exactly_once() {
 
 /// docs/90 1.4, (recorded live 30 Nov 2026, codex-cli
 /// 0.172.0, `steer.jsonl`): a turn steered twice mid-answer. Codex echoes
-/// each steer as a `userMessage` of the same turn, and the stream it
-/// abandoned and the answer it finished share one `agentMessage` item
-/// id; only the finished answer completes. The fold shows each steer in
-/// its own words — even when the turn's first submit recorded a bubble
-/// text — and the finished answer once, never the abandoned stream.
+/// each steer as a `userMessage` of the same turn, abandons the answer it
+/// was writing and answers again under a new `agentMessage` item id; only
+/// the finished answer completes. The fold shows each steer in its own
+/// words — even when the turn's first submit recorded a bubble text — and
+/// the finished answer once. The abandoned answer, which the person read,
+/// stays above the first steer as written (A-022).
 #[test]
-fn a_steered_turn_folds_its_steers_and_only_its_final_answer() {
+fn a_steered_turn_folds_its_steers_and_keeps_the_answer_it_cut_short() {
     let mut fold = CodexFold::new();
     let turn = "01a22c83-987d-79f2-9975-f67e0ca5032c";
     fold.record_display_text(Some(turn), "write a 600 word essay with Baaz's notice", "write a 600 word essay");
@@ -308,8 +309,10 @@ fn a_steered_turn_folds_its_steers_and_only_its_final_answer() {
         .collect();
     assert_eq!(users, ["write a 600 word essay", "actually, make it bullet points only", "and give it a short title"]);
     let answers = texts(&deltas);
-    assert_eq!(answers.len(), 1, "one answer, not the abandoned stream too: {answers:?}");
-    assert!(answers[0].starts_with("# More Trees, Better Streets"), "the finished bullet answer");
+    assert_eq!(answers.len(), 2, "the cut-short answer and the finished one: {answers:?}");
+    assert!(answers[0].starts_with("# Why Cities Should Plant More Street Trees"), "the answer read before the steer");
+    assert!(answers[0].ends_with("especially older"), "kept as written, not completed");
+    assert!(answers[1].starts_with("# More Trees, Better Streets"), "the finished bullet answer");
     assert_eq!(deltas.iter().filter(|d| matches!(d, Delta::TurnFinished { .. })).count(), 1);
 }
 
@@ -425,8 +428,9 @@ fn questions_a_turn_goes_on_past_are_cards_until_answered() {
 /// docs/90 (Phase 6, live: a 2000-word answer read "Working…" for
 /// a minute and landed whole): the message is on screen from its first
 /// chunk, grows with each one, and its completion settles that same
-/// block. A steer's new answer takes the abandoned one's place as soon
-/// as it starts.
+/// block. A steer ends the answer being written where it stands (A-022):
+/// it settles once at the steer, the new answer once at its completion,
+/// and nothing is taken out.
 #[test]
 fn a_message_is_drawn_as_it_is_written() {
     let mut fold = CodexFold::new();
@@ -451,9 +455,9 @@ fn a_message_is_drawn_as_it_is_written() {
         deltas.extend(step);
     }
     assert!(grew > 600, "each later chunk grows the block: {grew}");
-    assert_eq!((replaced, settled), (1, 1), "the abandoned message leaves; the answer settles in place");
+    assert_eq!((replaced, settled), (0, 2), "the cut-short message settles at the steer; the answer settles in place");
     assert!(fold.open_messages.is_empty());
-    assert_eq!(texts(&deltas).len(), 1);
+    assert_eq!(texts(&deltas).len(), 2);
 }
 
 /// THE INTERRUPTION TEST. `interrupt.jsonl` streams 374 delta chunks of
@@ -3302,4 +3306,96 @@ fn goal_updates_report_every_status_but_active() {
         .collect();
     let thread = "01a212d5-6bb3-7f72-89a1-d54d205112a4".to_owned();
     assert_eq!(statuses, vec![(thread.clone(), "blocked".to_owned()), (thread, "complete".to_owned())]);
+}
+
+/// A-032: Codex's read card was inert — no output, no unfold, and a
+/// "0.0 s" duration. It carries what the command printed.
+#[test]
+fn a_codex_read_carries_what_it_read() {
+    let item = Item::CommandExecution {
+        id: "exec-read".to_owned(),
+        command: "/bin/zsh -lc 'cat src/tally.py'".to_owned(),
+        status: "completed".to_owned(),
+        exit_code: Some(0),
+        aggregated_output: Some("def add(a, b):\n    return a + b\n".to_owned()),
+        duration_ms: Some(0),
+        actions: vec![crate::frame::CommandAction { action_type: "read".to_owned(), command: String::new(), name: "tally.py".to_owned(), path: "src/tally.py".to_owned(), query: String::new() }],
+    };
+    match command_execution_block(&item).0.block() {
+        Block::ToolCall { kind: ToolKind::Read, body: ToolBody::Read { lines, output_lines }, .. } => {
+            assert_eq!(lines, 2);
+            assert_eq!(output_lines, vec!["def add(a, b):".to_owned(), "    return a + b".to_owned()]);
+        }
+        block => panic!("a read card with its text: {block:?}"),
+    }
+}
+
+/// A-022 (9 Dec audit, diag/A-022.md): the person steers while Codex is
+/// answering. Codex discards the answer it was writing and starts again
+/// under a new item id; the words the person already read stay above
+/// the steer, settled as written. A Stop then cuts off only the new
+/// answer, and only that is handed back to Codex; a turn that completes
+/// keeps both.
+#[test]
+fn a_steer_mid_answer_keeps_the_answer_already_shown() {
+    let numbers = |to: usize| (1..=to).map(|n| format!("{n}\n")).collect::<String>();
+    let frames = |end: &[&str]| {
+        let mut lines = vec![
+            r#"{"method":"thread/started","params":{"thread":{"id":"th-1","sessionId":"th-1"}}}"#.to_owned(),
+            r#"{"method":"turn/started","params":{"threadId":"th-1","turn":{"id":"T","items":[],"status":"inProgress"}}}"#.to_owned(),
+            r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"T","item":{"type":"userMessage","id":"U1","content":[{"type":"text","text":"Write the numbers from 1 to 400"}]}}}"#.to_owned(),
+        ];
+        let delta = |item: &str, n: usize| {
+            serde_json::json!({"method":"item/agentMessage/delta","params":{"threadId":"th-1","turnId":"T","itemId":item,"delta":format!("{n}\n")}}).to_string()
+        };
+        lines.extend((1..=79).map(|n| delta("A", n)));
+        lines.push(r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"T","item":{"type":"userMessage","id":"S","content":[{"type":"text","text":"after that, say done"}]}}}"#.to_owned());
+        lines.extend((1..=48).map(|n| delta("B", n)));
+        lines.extend(end.iter().map(|line| (*line).to_owned()));
+        lines
+    };
+    let fold_all = |lines: &[String]| {
+        let mut fold = CodexFold::new();
+        for line in lines {
+            step_line(&mut fold, line, &mut |_| {});
+        }
+        fold
+    };
+    let blocks_of = |fold: &CodexFold, id: &str| -> Vec<Block> {
+        fold.builder.session().turn(id).map(|turn| turn.blocks().to_vec()).unwrap_or_default()
+    };
+
+    let stopped = frames(&[r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"T","items":[],"status":"interrupted"}}}"#]);
+    let mut fold = fold_all(&stopped);
+    let blocks = blocks_of(&fold, "T");
+    assert!(
+        matches!(blocks.first(), Some(Block::Text { text, streaming: false }) if *text == numbers(79)),
+        "the answer the person read stays, settled: {blocks:?}"
+    );
+    assert!(
+        matches!(blocks.get(1), Some(Block::Text { text, streaming: false }) if *text == numbers(48)),
+        "the restarted answer follows: {blocks:?}"
+    );
+    assert!(matches!(blocks.get(2), Some(Block::Marker { kind: MarkerKind::TurnCancelled, .. })), "{blocks:?}");
+    assert!(
+        fold.builder.session().turns.iter().any(|turn| matches!(turn, Turn::User { id, text, .. } if id == "S" && text == "after that, say done")),
+        "the steer keeps its bubble"
+    );
+    let (_, words) = fold.take_cut_off().expect("a stopped reply");
+    assert_eq!(words, numbers(48), "only what followed the steer goes back to Codex");
+
+    let completed = frames(&[
+        r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"T","item":{"type":"agentMessage","id":"B","text":"1\n2\ndone"}}}"#,
+        r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"T","items":[],"status":"completed"}}}"#,
+    ]);
+    let mut fold = fold_all(&completed);
+    let shown: Vec<String> = blocks_of(&fold, "T")
+        .into_iter()
+        .filter_map(|block| match block {
+            Block::Text { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [numbers(79), "1\n2\ndone".to_owned()], "both answers stay on a completed turn");
+    assert!(fold.take_cut_off().is_none());
 }

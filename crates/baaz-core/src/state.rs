@@ -192,7 +192,7 @@ pub(crate) fn readable(dir: &Path) -> io::Result<bool> {
     Ok(kind(dir)?.is_some_and(|t| t.is_dir()) && pending_archive(dir)?.is_none() && !retired(dir)?)
 }
 
-fn archive_name(name: &OsStr) -> bool {
+pub(crate) fn archive_name(name: &OsStr) -> bool {
     name.to_str().is_some_and(|name| name.starts_with("pre-91-"))
 }
 
@@ -398,7 +398,7 @@ mod tests {
         let session_uuid = crate::db::as_writer(|| {
             let conn = crate::db::open_at(&path).unwrap();
             let uuid = crate::db::sessions::ensure_session(&conn, "codex", "existing", crate::db::sessions::ORIGIN_BAAZ).unwrap();
-            conn.execute_batch("DROP TABLE acp_agent; ALTER TABLE session DROP COLUMN acp_agent_id; PRAGMA user_version = 14;").unwrap();
+            conn.execute_batch("DROP TABLE acp_agent; ALTER TABLE session DROP COLUMN acp_agent_id; ALTER TABLE branch DROP COLUMN fork; PRAGMA user_version = 14;").unwrap();
             uuid
         });
         assert_eq!(prepare(&state).unwrap(), None);
@@ -408,6 +408,30 @@ mod tests {
             assert_eq!(row, Some(session_uuid));
             let count: i64 = conn.query_row("SELECT count(*) FROM acp_agent", [], |row| row.get(0)).unwrap();
             assert_eq!(count, 0);
+            conn.query_row("SELECT count(fork) FROM branch", [], |row| row.get::<_, i64>(0)).expect("14 updates through 16");
+        });
+    }
+
+    /// 15 → 16 (A-018): the branch table gains the fork a branch opened
+    /// as, in place; nothing is set aside and the branch rows stay.
+    #[test]
+    fn branch_fork_schema_upgrade_keeps_existing_branches_in_place() {
+        let scratch = Fixture::new();
+        let state = scratch.0.join("state");
+        fs::create_dir(&state).unwrap();
+        let path = crate::db::path_in(&state);
+        crate::db::as_writer(|| {
+            let conn = crate::db::open_at(&path).unwrap();
+            crate::db::branches::record(&conn, "b-1", "s-1", "m-1", 1).unwrap();
+            conn.execute_batch("ALTER TABLE branch DROP COLUMN fork; PRAGMA user_version = 15;").unwrap();
+        });
+        assert_eq!(prepare(&state).unwrap(), None, "a 15 is updated in place, not set aside");
+        crate::db::as_writer(|| {
+            let conn = crate::db::open_at(&path).unwrap();
+            assert_eq!(crate::db::branches::source_of(&conn, "b-1").unwrap().as_deref(), Some("s-1"));
+            let fork = provider::ForkSource { source: "s-1".into(), through_turn: Some("cut".into()), workspace: None };
+            crate::db::branches::keep_fork(&conn, "b-1", &fork).unwrap();
+            assert_eq!(crate::db::branches::fork_of(&conn, "b-1").unwrap(), Some(fork));
         });
     }
 

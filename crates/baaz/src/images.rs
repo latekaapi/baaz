@@ -139,7 +139,12 @@ pub fn from_bytes(id: impl Into<String>, name: impl Into<String>, bytes: &[u8]) 
         .map_err(|error| format!("the image could not be read: {error}"))?;
     let (width, height) = (decoded.width(), decoded.height());
     // The chip's preview, downscaled once here so no frame ever decodes.
-    let preview = decoded.thumbnail(THUMB_LONG_EDGE, THUMB_LONG_EDGE).into_rgba8();
+    let mut preview = decoded.thumbnail(THUMB_LONG_EDGE, THUMB_LONG_EDGE).into_rgba8();
+    // A `RenderImage` is BGRA, as gpui's own loaders make it; RGBA here drew
+    // a blue picture's chip orange.
+    for pixel in preview.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
     let thumb = std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(preview)]));
     let mut name: String = name.into();
     if name.is_empty() {
@@ -170,6 +175,21 @@ impl Image {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+
+    /// A gpui `RenderImage` is BGRA (gpui's own loaders swap bytes 0 and 2).
+    /// The chip's thumbnail was handed RGBA, so a blue picture's chip drew
+    /// orange (seen live 10 Dec, Edit's restored chip and a plain attach).
+    #[test]
+    fn the_chips_thumbnail_is_in_gpuis_pixel_order() {
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([40, 80, 160, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encodes");
+        let image = from_bytes("t", "blue.png", &png).expect("reads");
+        let bytes = image.thumb.as_ref().expect("a thumbnail").as_bytes(0).expect("a frame");
+        assert_eq!(&bytes[..4], &[160, 80, 40, 255], "BGRA: blue first");
+    }
+
     use super::*;
 
     /// A real 1×1 transparent PNG, CRCs and all.

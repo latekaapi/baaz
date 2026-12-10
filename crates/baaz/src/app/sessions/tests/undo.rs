@@ -25,6 +25,8 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
     struct Recording {
         inner: provider::scripted::ScriptedProvider,
         sent: Sent,
+        /// Claude Code's and Codex's lanes answer a fork as `PreparedFork`.
+        prepares_forks: bool,
     }
     impl provider::ProviderAdapter for Recording {
         fn id(&self) -> provider::ProviderId {
@@ -120,6 +122,17 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
                     .collect();
                 self.sent.lock().expect("sent").push((text, display_text.clone().unwrap_or_default()));
             }
+            // Claude Code and Codex answer a fork with the work the branch's
+            // own child does on its first resume (`PreparedFork`), as their
+            // adapters do; the stand-in answers a plain session.
+            if let provider::Command::ForkSession { session_id, through_turn, workspace, .. } = &command {
+                let prepared = self.prepares_forks;
+                let source = provider::ForkSource { source: session_id.clone(), through_turn: through_turn.clone(), workspace: workspace.clone() };
+                return match self.inner.dispatch(command.clone())? {
+                    provider::Ack::Session { session_id, .. } if prepared => Ok(provider::Ack::PreparedFork { session_id, source }),
+                    other => Ok(other),
+                };
+            }
             self.inner.dispatch(command)
         }
         fn events(&self) -> crossbeam_channel::Receiver<provider::ProviderEvent> {
@@ -132,10 +145,10 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
     let sent: Sent = std::sync::Arc::default();
     let factory_sent = sent.clone();
     let opened = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let factory = crate::providers::Registry::test(move |_: ProviderId| {
+    let factory = crate::providers::Registry::test(move |id: ProviderId| {
         let n = opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let inner = if numbered && n > 1 { provider::scripted::ScriptedProvider::with_session_id(format!("s-scripted-{n}")) } else { provider::scripted::ScriptedProvider::new() };
-        let mut adapter = Recording { inner, sent: factory_sent.clone() };
+        let mut adapter = Recording { inner, sent: factory_sent.clone(), prepares_forks: matches!(id, ProviderId::ClaudeCode | ProviderId::Codex) };
         adapter.connect(&conn::connect_info())?;
         Ok(provider::Provider::new(adapter))
     });
@@ -335,15 +348,17 @@ fn revert_file_through_the_confirm_and_the_toasts_undo(cx: &mut gpui::TestAppCon
     turn(&baaz, vc, &id, "h-1", || std::fs::write(root.join("a.txt"), lines(&[(2, "TURN")])).expect("turn edits"));
     std::fs::write(root.join("fresh.txt"), "untracked\n").expect("the person's new file");
 
-    // All changes: the untracked file is removed, and Undo brings it back.
+    // All changes: the untracked file is in no commit, so the confirm says
+    // it is deleted (A-044, never "back to the last commit"), and Undo
+    // brings it back.
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.revert_file_from_changes(&root, "fresh.txt", None, cx))).expect("asked");
     vc.run_until_parked();
     let (title, detail, primary, _, _) = dialog(&baaz, vc).expect("the confirm is up");
-    assert_eq!((title.as_str(), primary), ("Revert fresh.txt?", "Revert"));
-    assert!(detail.contains("last commit"), "{detail}");
+    assert_eq!((title.as_str(), primary), ("Delete fresh.txt?", "Delete"));
+    assert!(detail.contains("isn\u{2019}t in any commit") && !detail.contains("last commit"), "{detail}");
     confirm(&baaz, vc);
     assert!(!root.join("fresh.txt").exists());
-    assert_eq!(newest_toast(&baaz, vc), ("Reverted fresh.txt".into(), "Back to the last commit".into(), true));
+    assert_eq!(newest_toast(&baaz, vc), ("Deleted fresh.txt".into(), "It wasn\u{2019}t in any commit".into(), true));
     press_toast_undo(&baaz, vc);
     assert_eq!(read(&root, "fresh.txt"), "untracked\n", "Undo restores the exact bytes");
     // Taken back before any message: the provider never hears of it.
@@ -417,7 +432,7 @@ fn the_agents_revert_waits_for_the_confirm_and_answers_what_happened(cx: &mut gp
     // Reverted: the confirm is the person's, the answer names the file.
     let rx = pane_call(&baaz, vc, &id, &root, "changes_revert", serde_json::json!({"path": "fresh.txt"}));
     let (title, ..) = dialog(&baaz, vc).expect("the person's confirm is up");
-    assert_eq!(title, "Revert fresh.txt?");
+    assert_eq!(title, "Delete fresh.txt?", "a file in no commit is a delete, the agent's ask as the person's (A-044)");
     assert!(rx.try_recv().is_err(), "no answer before the person's");
     confirm(&baaz, vc);
     let out = reply(&rx);

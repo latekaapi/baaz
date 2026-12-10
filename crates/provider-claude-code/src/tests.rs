@@ -1008,6 +1008,33 @@ fn every_spawn_puts_the_login_path_order_back_after_the_owners_hooks() {
     assert_eq!(after, format!("{}:/owner/hook/bin:/usr/bin:/bin", path.to_string_lossy()), "{written}");
 }
 
+/// A-009: with the bridge, the child starts with Baaz's `open` first on
+/// its `PATH` and as `BROWSER`, the shim's variables (the open ticket, never
+/// the bridge token) beside it, and the SessionStart line keeps the shim in
+/// front of the login order in the Bash tool's shell. Without it, neither.
+#[test]
+fn a_spawn_with_the_bridge_opens_pages_in_baaz() {
+    let root = scratch_dir("open-shim");
+    let adapter = ClaudeCodeAdapter::new("/opt/claude/bin/claude").with_config_dir(root.join("home"));
+    let launch = || argv::argv_for_resume("sess-open", None, None, None);
+    let bare = adapter.with_session_settings(launch());
+    assert!(!bare.env.iter().any(|(name, _)| name == provider::open_shim::SESSION_ENV), "no relay, no shim");
+    adapter.set_terminal_relay(TerminalRelay { bridge: "/b/mcp-bridge".into(), socket: "/s.sock".into(), config_dir: root.join("mcp") });
+    let spawned = adapter.with_session_settings(adapter.with_session_settings(launch()));
+    let get = |key: &str| spawned.env.iter().filter(|(name, _)| name == key).map(|(_, value)| value.clone()).collect::<Vec<_>>();
+    let bin = root.join("bin");
+    assert_eq!(get("BROWSER"), [bin.join("open").display().to_string()], "once, however often built");
+    assert_eq!(get(provider::open_shim::SESSION_ENV), ["sess-open"]);
+    assert_eq!(get(provider::open_shim::TICKET_ENV), [provider::bridge_token::open_ticket_for("sess-open")]);
+    assert_eq!(get(provider::open_shim::SOCKET_ENV), ["/s.sock"]);
+    assert_eq!(get(provider::open_shim::BRIDGE_ENV), ["/b/mcp-bridge"]);
+    assert!(get("PATH").first().is_some_and(|path| path.starts_with(&format!("{}:", bin.display()))), "{:?}", get("PATH"));
+    assert!(bin.join("open").is_file(), "the script is written");
+    let settings = argv::settings_on(&spawned).expect("a settings layer");
+    let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"].as_str().expect("command");
+    assert!(command.contains(&format!("export PATH='\\''{}:", bin.display())), "{command}");
+}
+
 #[test]
 fn spawn_keeps_credentials_out_of_a_child_with_no_hooks() {
     use provider::added_mcp::{server, AddedMcp, StoredTransport};
@@ -2613,6 +2640,33 @@ fn the_handshake_asks_get_usage_and_its_answer_fills_the_meter() {
     let report = adapter.read_usage().expect("the meter is filled");
     assert_eq!(report.plan.as_deref(), Some("Max"));
     assert_eq!(report.windows.len(), 2);
+}
+
+/// A-057: the card read "as of 51m ago" after several turns — a turn
+/// that brought no `rate_limit_event` left the spawn's `get_usage` reading
+/// standing. Each such finished turn asks `get_usage` again (as Codex's
+/// lane re-reads its limits), and the answer replaces the older reading;
+/// a turn that brought its own event asks nothing.
+#[test]
+fn a_turn_with_no_rate_limit_event_asks_get_usage_again() {
+    let adapter = ClaudeCodeAdapter::new("claude-must-never-spawn");
+    adapter.attach_session_for_tests("sess-1");
+    let result = r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#;
+    let asks = || mcp_lines(&adapter).into_iter().filter(|line| line["request"]["subtype"] == "get_usage").collect::<Vec<_>>();
+    let event = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1790647800,"rateLimitType":"five_hour","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.12,"resetsAt":1790647800}}}}"#;
+    adapter.ingest_child_line(event);
+    adapter.ingest_child_line(result);
+    assert!(asks().is_empty(), "the turn brought its own reading");
+    adapter.ingest_child_line(result);
+    let ask = asks().pop().expect("a turn with no event asks get_usage");
+    assert_eq!(ask["request"]["skip_behaviors"], true);
+    let mut reply: serde_json::Value = serde_json::from_str(include_str!("../../../fixtures/claude-code/get-usage.json").trim()).unwrap();
+    reply["response"]["request_id"] = ask["request_id"].clone();
+    adapter.ingest_child_line(&reply.to_string());
+    let report = adapter.read_usage().expect("a reading");
+    assert!(report.unofficial, "the newer polled reading replaced the turn-old event: {report:?}");
+    assert_eq!(report.plan.as_deref(), Some("Max"));
+    assert_eq!(asks().len(), 1, "the answer asks nothing more");
 }
 
 fn probe_servers(later: &str) -> serde_json::Value {

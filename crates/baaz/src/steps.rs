@@ -62,7 +62,8 @@
 //! | `compact` | `session/compact` |
 //! | `digest-now` | this session went idle: the application writes its digest when one is due |
 //! | `auto-compact:<seconds>` | the automatic-compaction decision as if `<seconds>` passed since the last turn, acted on |
-//! | `meter` | pin the context meter's breakdown open |
+//! | `meter` | pin the context meter's breakdown open, as ⌘⇧U does; no meter fails the step |
+//! | `meter-hover` | one mouse move dispatched at the context meter's ring, so its breakdown opens by hover with nothing pinned; no meter, or a composer not yet painted, fails the step |
 //! | `context:<used>/<window>/<level>` | a synthetic `session/contextUsage` |
 //! | `plan` | turn plan mode on |
 //! | `image:<path>` | attach an image |
@@ -214,11 +215,11 @@
 //! | `archive-confirm` | confirm it |
 //! | `error-dialog:<offline\|blocked\|sorry>` | capture aid: raise a critical error dialog of that family through the real dialog path (empty means `sorry`; an unknown family fails the step), free |
 //! | `crash-fixture` / `crash-fixture:notice` | capture aid: write a fixed, dated crash report into this run's state dir; `notice` also raises the one-time notice, free |
+//! | `kept-fixture` / `kept-fixture:notice` | capture aid: a fixed kept generation from before 91 (134 sessions, 6 projects) for Settings › Data, nothing written; `notice` also raises the kept-data notice (A-069), free |
 //! | `toast:<title>\|<body>` | capture aid: raise a toast through the production toast path (empty title fails the step), free |
 //! | `projects` | open the Projects palette |
 //! | `project:<path>` | adopt `path` as a project and make it current (no panel, no session) |
 //! | `project-menu` | open the header's project menu (`project-menu:<name>` opens the group row menu for the project named) |
-//! | `project-colour:<n>` | set the current project's colour slot (1–8); with no payload, open the Colour submenu |
 //! | `group-by:<date\|project>` | persist the sidebar grouping and regroup |
 //! | `group-bar` | flip the current-project accent bar flag |
 //! | `needs-you-filter:<on\|off>` | set the sidebar's "Needs you" filter (a setter; anything else fails the step) |
@@ -567,6 +568,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "archive", run: |this, _, _, cx| this.step_archive(cx) },
     WindowVerb { verb: "error-dialog", run: |this, rest, _, cx| this.step_error_dialog(rest, cx) },
     WindowVerb { verb: "crash-fixture", run: |this, rest, _, cx| this.step_crash_fixture(rest, cx) },
+    WindowVerb { verb: "kept-fixture", run: |this, rest, _, cx| this.step_kept_fixture(rest, cx) },
     // the last send's billing mode on a provider
     // (`billing-last:<provider>:<subscription|perToken>`), so a capture
     // can show the one hold.
@@ -580,7 +582,6 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "projects", run: |this, _, window, cx| this.step_projects(window, cx) },
     WindowVerb { verb: "project", run: |this, rest, _, cx| this.step_adopt(rest, cx) },
     WindowVerb { verb: "project-menu", run: |this, rest, _, cx| this.step_project_menu(rest, cx) },
-    WindowVerb { verb: "project-colour", run: |this, rest, _, cx| this.step_project_colour(rest, cx) },
     WindowVerb { verb: "group-by", run: |this, rest, _, cx| this.step_group_by(rest, cx) },
     WindowVerb { verb: "title-pending", run: |this, _, _, cx| this.step_title_pending(cx) },
     WindowVerb { verb: "title-timeout", run: |this, _, _, cx| this.step_title_timeout(cx) },
@@ -1191,6 +1192,7 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     SessionVerb { verb: "auto-compact", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_auto_compact(rest, cx)) },
     SessionVerb { verb: "compact", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_compact(cx)) },
     SessionVerb { verb: "meter", run: |v, _, _, cx| v.step_meter(cx) },
+    SessionVerb { verb: "meter-hover", run: |v, _, window, cx| v.step_meter_hover(window, cx) },
     SessionVerb { verb: "context", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_context(rest, cx)) },
     // The Plan toggle, on: a provider with no plan mode has no toggle, so the step fails rather than doing nothing.
     SessionVerb { verb: "plan", run: |v, _, _, cx| {

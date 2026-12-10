@@ -85,6 +85,27 @@ impl SessionView {
         cx.notify();
     }
 
+    /// Pin the context meter's breakdown open, or unpin it (A-027): the
+    /// keyboard's way to what a hover shows, and to its Compact. An entry
+    /// on the overlay stack, so Escape closes it; drawn by this view's
+    /// composer. Nothing happens where the session has no meter.
+    pub(crate) fn toggle_meter(&mut self, cx: &mut Context<Self>) -> bool {
+        use crate::overlay_stack::{Entry, Layer, LayerKind};
+        let owner = cx.entity_id();
+        let open = self.overlays.read(cx).stack.is_open(LayerKind::Meter);
+        if open {
+            self.overlays.update(cx, |o, cx| {
+                o.close(LayerKind::Meter, cx);
+            });
+        } else if self.runtime.read(cx).context().is_some() {
+            self.overlays.update(cx, |o, cx| o.push(Entry::new(Layer::Meter).owner(owner), cx));
+        } else {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
     /// Open (or close) one of the chip pickers.
     pub fn toggle_picker(&mut self, kind: MenuKind, cx: &mut Context<Self>) {
         let open = self.own_menu(cx).is_some_and(|menu| menu.kind == kind);
@@ -751,7 +772,7 @@ impl SessionView {
                 }
             }
             Command::Logout => cx.emit(SessionEvent::Logout),
-            Command::Status | Command::Usage => {
+            Command::Status => {
                 let detail = self.runtime.read(cx).status_text(cx);
                 cx.emit(SessionEvent::Status { detail });
             }
@@ -802,16 +823,22 @@ impl SessionView {
             | Command::Terminal
             | Command::Skills
             | Command::NextWaiting
-            | Command::NewTerminalCmd => cx.emit(SessionEvent::WindowCommand(command)),
+            | Command::NewTerminalCmd
+            | Command::Usage => cx.emit(SessionEvent::WindowCommand(command)),
         }
     }
 }
 
 impl SessionRuntime {
-    /// The `/status` and `/usage` body: everything the session knows about
+    /// The `/status` body: everything the session knows about
     /// itself, from the fold rather than from what the app last sent.
     pub(super) fn status_text(&self, cx: &gpui::App) -> String {
-        let branch = self.session().and_then(|s| s.branch.clone()).unwrap_or_else(|| "—".to_owned());
+        // The branch checked out in the session's folder, from its HEAD:
+        // the session record's branch is set for worktree sessions only, so
+        // a session in a repository on main read "Branch: —" (A-023).
+        let branch = crate::git_ops::head_branch(std::path::Path::new(&self.workspace))
+            .or_else(|| self.session().and_then(|s| s.branch.clone()))
+            .unwrap_or_else(|| "—".to_owned());
         let queued = self.store.side().queued.len();
         let _ = cx;
         // Context only where the provider reported it; cost only where it

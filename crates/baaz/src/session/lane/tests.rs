@@ -238,34 +238,79 @@ fn a_lane_approval_tap_drives_the_needs_you_row(cx: &mut gpui::TestAppContext) {
     });
 }
 
+/// A-051 (9 Dec audit): Stop means stop everything. Messages queued for
+/// the next turn stay queued when the person stops the running one — the
+/// late finish and settle of the stopped turn start nothing — and wait,
+/// shown with their Send. Send takes the oldest, one turn, once; the rest
+/// keep waiting. A message queued after the Stop goes on as usual. Claude
+/// Code queues every message sent mid-turn; Muse queues one sent mid-turn
+/// in plan mode (its plan is asked for in a turn of its own).
 #[gpui::test]
-fn a_late_stop_settlement_releases_only_one_held_prompt(cx: &mut gpui::TestAppContext) {
+fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("late-stop-held");
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
-    let vc = cx.add_empty_window();
-    let (adapter, handle) = RecordingProvider::new();
-    let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
-    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
-    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_text("A".into(), cx)));
-    vc.run_until_parked();
-    drain_recording(&view, &tx, vc);
-    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
-        let a = rt.running.as_ref().expect("A started").turn_id.clone();
-        rt.send_text("B".into(), cx);
-        rt.send_text("C".into(), cx);
-        assert_eq!(rt.held.len(), 2);
-        rt.interrupt(cx);
-        rt.on_provider_event(finished_turn(&a), cx);
-        rt.on_provider_event(provider::ProviderEvent::TurnSettled {
-            session_id: "s-1".into(), turn_id: a, outcome: provider::facts::TurnOutcome::Interrupted,
-        }, cx);
-        assert!(rt.submitting);
-        assert_eq!(rt.held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["C"]);
-    }));
-    vc.run_until_parked();
-    let sends = handle.commands_of("submit-input");
-    assert_eq!(sends.len(), 2);
-    assert!(matches!(&sends[1], provider::Command::SubmitInput { display_text, .. } if display_text.as_deref() == Some("B")));
+    for provider_id in ["claude-code", "muse"] {
+        let vc = cx.add_empty_window();
+        let (adapter, handle) = RecordingProvider::new();
+        let (view, tx) = open_recording_view(vc, "s-1", provider_id, adapter);
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        // The send lands; Muse reports its turn's lifecycle, so its
+        // `turn/started` arms the running turn.
+        let started = |vc: &mut gpui::VisualTestContext| {
+            drain_recording(&view, &tx, vc);
+            if provider_id == "muse" {
+                let opened = vc.update(|_, cx| view.read(cx).rt(cx).store.session().and_then(|s| s.turns.last().map(|t| t.id().to_owned())).expect("the reply turn"));
+                tx.unbounded_send(provider::ProviderEvent::TurnRunning { session_id: "s-1".into(), turn_id: opened }).expect("open");
+                vc.run_until_parked();
+            }
+            vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().map(|running| running.turn_id.clone())).expect("a running turn")
+        };
+        let settled = |turn_id: &str| provider::ProviderEvent::TurnSettled {
+            session_id: "s-1".into(), turn_id: turn_id.to_owned(), outcome: provider::facts::TurnOutcome::Interrupted,
+        };
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_text("A".into(), cx)));
+        vc.run_until_parked();
+        let a = started(vc);
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            // Muse steers a mid-turn message unless the session asks for a plan.
+            rt.plan = provider_id == "muse";
+            rt.send_text("B".into(), cx);
+            rt.send_text("C".into(), cx);
+            assert_eq!(rt.held.len(), 2, "{provider_id}");
+            rt.interrupt(cx);
+            rt.on_provider_event(finished_turn(&a), cx);
+            rt.on_provider_event(settled(&a), cx);
+        }));
+        vc.run_until_parked();
+        assert_eq!(handle.commands_of("submit-input").len(), 1, "{provider_id}: nothing queued starts after a Stop");
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            assert!(!rt.busy(), "{provider_id}: the session is idle");
+            assert_eq!(rt.held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["B", "C"], "{provider_id}");
+            assert_eq!(rt.stopped_held().map(|held| held.text.as_str()), Some("B"), "{provider_id}: Send offers the oldest");
+        });
+        vc.update(|_, cx| assert!(view.update(cx, |view, cx| view.render_queue(cx).is_some()), "{provider_id}: the strip still shows them"));
+        // Send: the oldest goes, once; the next waits for its own Send.
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| assert!(rt.send_held_now(cx), "{provider_id}")));
+        vc.run_until_parked();
+        let sends = handle.commands_of("submit-input");
+        assert_eq!(sends.len(), 2, "{provider_id}: {sends:?}");
+        assert!(matches!(&sends[1], provider::Command::SubmitInput { parts, .. } if parts.iter().any(|part| matches!(part, provider::SubmissionPart::Text(text) if text.ends_with('B')))), "{provider_id}: {sends:?}");
+        let b = started(vc);
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            assert!(!rt.send_held_now(cx), "{provider_id}: no Send while a turn runs");
+            rt.send_text("D".into(), cx);
+            assert_eq!(rt.held.len(), 2, "{provider_id}: D queues behind B");
+        }));
+        tx.unbounded_send(finished_turn(&b)).expect("open");
+        tx.unbounded_send(provider::ProviderEvent::TurnSettled {
+            session_id: "s-1".into(), turn_id: b, outcome: provider::facts::TurnOutcome::Completed,
+        }).expect("open");
+        vc.run_until_parked();
+        let sends = handle.commands_of("submit-input");
+        assert_eq!(sends.len(), 3, "{provider_id}: B's end sends D, queued after the Stop: {sends:?}");
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["C"], "{provider_id}: C still waits"));
+    }
     restore_state(state);
 }
 
@@ -5609,6 +5654,63 @@ fn a_steer_mid_turn_draws_the_rest_of_the_turn_below_it(cx: &mut gpui::TestAppCo
     });
 }
 
+/// A-022 (9 Dec audit, diag/A-022.md), end to end from the wire: Codex is
+/// answering (1..79), the person steers, Codex discards that answer and
+/// starts again from 1 under a new item id, and the person presses Stop at
+/// 48. The 79 lines they read stay above the steer bubble, the bubble stays
+/// after the Stop, and the restarted answer ends on "Stopped" below it.
+#[gpui::test]
+fn a_codex_steer_mid_answer_keeps_the_answer_above_the_bubble(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, MarkerKind};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let numbers = |to: usize| (1..=to).map(|n| format!("{n}\n")).collect::<String>();
+    let delta = |item: &str, n: usize| {
+        serde_json::json!({"method":"item/agentMessage/delta","params":{"threadId":"th-1","turnId":"T","itemId":item,"delta":format!("{n}\n")}}).to_string()
+    };
+    let mut lines = vec![
+        r#"{"method":"thread/started","params":{"thread":{"id":"th-1","sessionId":"th-1"}}}"#.to_owned(),
+        r#"{"method":"turn/started","params":{"threadId":"th-1","turn":{"id":"T","items":[],"status":"inProgress"}}}"#.to_owned(),
+        r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"T","item":{"type":"userMessage","id":"U1","content":[{"type":"text","text":"Write the numbers from 1 to 400"}]}}}"#.to_owned(),
+    ];
+    lines.extend((1..=79).map(|n| delta("A", n)));
+    lines.push(r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"T","item":{"type":"userMessage","id":"S","content":[{"type":"text","text":"after that, say done"}]}}}"#.to_owned());
+    lines.extend((1..=48).map(|n| delta("B", n)));
+    lines.push(r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"T","items":[],"status":"interrupted"}}}"#.to_owned());
+    // Folded the way the live pump folds it, one wire line at a time.
+    let mut fold = provider_codex::fold::CodexFold::new();
+    for line in &lines {
+        let mut events = Vec::new();
+        provider_codex::fold::step_line(&mut fold, line, &mut |event| events.push(event));
+        for event in events {
+            if let provider::ProviderEvent::Deltas { deltas, .. } = event {
+                tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+            }
+        }
+        vc.run_until_parked();
+    }
+    let part = SessionRuntime::steer_part_id("T", 1);
+    vc.update(|_, cx| {
+        let rt = view.read(cx).rt(cx);
+        let session = rt.session().expect("a session");
+        let order: Vec<&str> = session.turns.iter().map(|t| t.id()).collect();
+        let at = |id: &str| order.iter().position(|turn| *turn == id).unwrap_or_else(|| panic!("{id} in {order:?}"));
+        assert!(at("T") < at("S") && at("S") < at(&part), "answer, steer bubble, then the rest: {order:?}");
+        let blocks = |id: &str| session.turns.iter().find(|t| t.id() == id).expect("turn").blocks().to_vec();
+        assert!(
+            matches!(blocks("T").as_slice(), [Block::Text { text, streaming: false }] if *text == numbers(79)),
+            "the 79 lines read before the steer stay above it: {:?}",
+            blocks("T")
+        );
+        let after = blocks(&part);
+        assert!(matches!(after.first(), Some(Block::Text { text, .. }) if *text == numbers(48)), "{after:?}");
+        assert!(matches!(after.last(), Some(Block::Marker { kind: MarkerKind::TurnCancelled, .. })), "{after:?}");
+        assert!(rt.running.is_none(), "the Stop stands the turn down");
+    });
+}
+
 /// docs/90 (Phase 6, B3 live on Muse): a stopped reply keeps its
 /// words through a reopen whose history has only its "Stopped" row.
 #[gpui::test]
@@ -6993,4 +7095,298 @@ fn the_hero_stands_down_under_a_drag_and_a_stale_flag_clears(cx: &mut gpui::Test
     assert!(!vc.update(|_, cx| view.read(cx).dragging), "a flag with no drag in progress comes down");
     assert!(vc.debug_bounds("session-hero").is_some());
     drop(sandbox);
+}
+
+/// Owner, 9 Dec 2026: a draft taller than the composer's eight rows could not
+/// be scrolled with the wheel. The transcript runs under the floating band and
+/// takes the wheel over its whole column in the capture phase, so the text
+/// box under the pointer never heard it. Drawn as the root draws it: the band
+/// absolute at the column's foot, over the list.
+#[gpui::test]
+fn the_wheel_over_a_long_draft_scrolls_the_draft(cx: &mut gpui::TestAppContext) {
+    use gpui::{ParentElement as _, Styled as _};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let size = gpui::size(gpui::px(900.), gpui::px(700.));
+    // The root's shape, drawn from inside a view so the band renders in a
+    // view's frame as it does in the app.
+    struct BandHost(gpui::Entity<SessionView>);
+    impl gpui::Render for BandHost {
+        fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let band = self.0.update(cx, |view, cx| view.render_composer_band(window, cx));
+            gpui::div()
+                .relative()
+                .size_full()
+                .child(self.0.clone())
+                .child(gpui::div().absolute().left_0().right_0().bottom_0().child(band))
+        }
+    }
+    let host = vc.update(|_, cx| cx.new(|_| BandHost(view.clone())));
+    let draw = |vc: &mut gpui::VisualTestContext| {
+        vc.run_until_parked();
+        for _ in 0..3 {
+            let host = host.clone();
+            vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), size, move |_, _| gpui::div().size_full().child(host));
+            vc.run_until_parked();
+        }
+    };
+    // A transcript that runs under the band: the list, not the hero.
+    {
+        use aui_protocol::{Block, Delta, Turn, TurnMeta};
+        let para = "A press is a frame, a bed and a screw, and the rest is patience. ".repeat(8) + "\n\n";
+        let mut deltas = vec![Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }];
+        for _ in 0..6 {
+            deltas.push(Delta::BlockAdded { turn_id: "t-1".into(), block: Block::Text { text: para.repeat(4), streaming: false } });
+        }
+        deltas.push(Delta::TurnFinished { turn_id: "t-1".into(), meta: TurnMeta::default() });
+        tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+    }
+    let draft = (1..=40).map(|n| format!("line {n} of a long draft")).collect::<Vec<_>>().join("\n");
+    vc.update(|window, cx| view.update(cx, |view, cx| view.composer.update(cx, |state, cx| state.set_value(draft, window, cx))));
+    draw(vc);
+    let offset = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).composer.read(cx).scroll_offset().y);
+    let before = offset(vc);
+    // Away from whichever end the draft rests at.
+    let dy = if before < gpui::px(0.) { 120. } else { -120. };
+    // Over the composer: inside its lowest rows, above the band's foot.
+    let over = gpui::point(size.width / 2.0, size.height - gpui::px(crate::session::COMPOSER_BOTTOM + 60.));
+    vc.simulate_event(gpui::ScrollEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy))),
+        ..Default::default()
+    });
+    draw(vc);
+    assert_ne!(offset(vc), before, "the wheel over the draft scrolls the draft");
+}
+
+/// A-008: with a tall draft, a click inside the draft opened a link in the
+/// transcript under it. The band occludes: its clicks are the draft's.
+#[gpui::test]
+fn a_click_on_the_draft_never_opens_a_link_under_it(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, Turn, TurnMeta};
+    use gpui::{ParentElement as _, Styled as _};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    struct BandHost(gpui::Entity<SessionView>);
+    impl gpui::Render for BandHost {
+        fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+            let band = self.0.update(cx, |view, cx| view.render_composer_band(window, cx));
+            gpui::div()
+                .relative()
+                .size_full()
+                .child(self.0.clone())
+                .child(gpui::div().absolute().left_0().right_0().bottom_0().child(band))
+        }
+    }
+    let host = vc.update(|_, cx| cx.new(|_| BandHost(view.clone())));
+    let size = gpui::size(gpui::px(900.), gpui::px(700.));
+    let draw = |vc: &mut gpui::VisualTestContext| {
+        vc.run_until_parked();
+        for _ in 0..3 {
+            let host = host.clone();
+            vc.draw(gpui::point(gpui::px(0.), gpui::px(0.)), size, move |_, _| gpui::div().size_full().child(host));
+            vc.run_until_parked();
+        }
+    };
+    // Every line of the reply is a link, so whatever row sits under the
+    // draft is one.
+    let links = (1..=200).map(|n| format!("[page {n}](https://example.com/{n})")).collect::<Vec<_>>().join("\n\n");
+    let deltas = vec![
+        Delta::TurnStarted { turn: Turn::Assistant { id: "t-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+        Delta::BlockAdded { turn_id: "t-1".into(), block: Block::Text { text: links, streaming: false } },
+        Delta::TurnFinished { turn_id: "t-1".into(), meta: TurnMeta::default() },
+    ];
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("lane open");
+    let draft = (1..=40).map(|n| format!("line {n} of a long draft")).collect::<Vec<_>>().join("\n");
+    vc.update(|window, cx| view.update(cx, |view, cx| view.composer.update(cx, |state, cx| state.set_value(draft, window, cx))));
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let _sub = vc.update(|_, cx| {
+        let opened = opened.clone();
+        cx.subscribe(&view, move |_, event: &crate::session::SessionEvent, _| {
+            if let crate::session::SessionEvent::OpenUrl { url, .. } = event {
+                opened.borrow_mut().push(url.clone());
+            }
+        })
+    });
+    draw(vc);
+    // Read up from the tail: at the end the tail row's inset sits under
+    // the band; up the reply, link rows run under the draft.
+    vc.update(|_, cx| view.update(cx, |view, _| view.push_wheel(gpui::px(1500.))));
+    draw(vc);
+    assert!(!vc.update(|_, cx| view.read(cx).at_transcript_end()), "setup: the reader went up");
+    // Inside the draft's lowest rows, above the band's foot.
+    let over = gpui::point(size.width / 2.0, size.height - gpui::px(crate::session::COMPOSER_BOTTOM + 60.));
+    vc.simulate_click(over, gpui::Modifiers::none());
+    draw(vc);
+    assert!(opened.borrow().is_empty(), "a click on the draft opened {:?}", opened.borrow());
+}
+
+/// A-040: a question card's options wear "1"/"2" badges, but the digit
+/// typed into the composer instead of picking. With the draft empty the
+/// digits are the card's, as they are an approval's.
+#[gpui::test]
+fn a_digit_picks_a_pending_questions_option(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: question_deltas() }).expect("lane open");
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| view.read(cx).card_has_keys(cx)), "a pending question owns the digits with an empty draft");
+    vc.update(|window, cx| view.update(cx, |view, cx| view.choose_nth(1, window, cx)));
+    assert_eq!(vc.update(|_, cx| view.read(cx).selections.get("q-1").cloned()), Some(vec![1]), "2 picks the second option");
+}
+
+/// A-038, seen live 10 Dec: Codex echoes a sent picture as a `data:` URL,
+/// so the transcript's user turn has no path for it; the picture lives in
+/// what Baaz kept of the send (`sent/<session>/…`, the turn's tile). Edit
+/// brings it back from there.
+#[gpui::test]
+fn an_edit_brings_a_codex_echoed_picture_back_from_what_baaz_kept(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Attachment, AttachmentKind, Block, Delta, Turn, TurnMeta, UploadState};
+    let state = hermetic_state("edit-codex-picture");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let picture = state.2.join("kept.png");
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([40, 80, 160, 255])).save(&picture).expect("a picture on disk");
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let image = |path: Option<String>| Attachment {
+        name: "picture.png".into(),
+        kind: AttachmentKind::Image,
+        size_bytes: None,
+        meta: None,
+        state: UploadState::Ready,
+        path,
+        quote_of: None,
+    };
+    let mut deltas = vec![Delta::TurnStarted { turn: Turn::User { id: "u-1".into(), text: "hi".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } }];
+    deltas.push(Delta::TurnStarted { turn: Turn::Assistant { id: "a-1".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } });
+    deltas.push(Delta::BlockAdded { turn_id: "a-1".into(), block: Block::Text { text: "hello".into(), streaming: false } });
+    deltas.push(Delta::TurnFinished { turn_id: "a-1".into(), meta: TurnMeta::default() });
+    // The echo's shape: a picture with no path (`image-1`, a data URL).
+    deltas.push(Delta::TurnStarted { turn: Turn::User { id: "u-2".into(), text: "what colour?".into(), attachments: vec![Attachment { name: "image-1".into(), ..image(None) }], mentions: Vec::new(), timestamp: None } });
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("open");
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        view.read(cx).runtime().clone().update(cx, |rt, _| {
+            rt.attachments.sent_items.push(crate::sent::SentItem {
+                text: "what colour?".into(),
+                attachments: vec![image(Some(picture.to_string_lossy().into_owned()))],
+                turn_id: "u-2".into(),
+                ..Default::default()
+            });
+        });
+    });
+    let draft = vc.update(|_, cx| view.read(cx).rt(cx).edit_draft("u-2")).expect("the message");
+    assert_eq!(draft.text, "what colour?");
+    assert_eq!(draft.images.len(), 1, "the picture Baaz kept comes back: {:?}", draft.images.iter().map(|i| &i.name).collect::<Vec<_>>());
+    assert_eq!(draft.images[0].name, "picture.png");
+    use base64::Engine as _;
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(&draft.images[0].base64_data).expect("base64"), std::fs::read(&picture).expect("bytes"));
+}
+
+/// A-038 (9 Dec audit): Edit on a user message is "edit and resend from
+/// here". It branches through the answer *before* that message, and the
+/// branch's composer takes the message back — its words and its picture.
+/// Sending there goes to the branch; nothing is added to the conversation
+/// the message was edited from. The session's first message, with no
+/// answer before it, has nothing to edit into.
+#[gpui::test]
+fn editing_a_message_branches_before_it_with_its_picture_back(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Attachment, AttachmentKind, Block, Delta, Turn, TurnMeta, UploadState};
+    let state = hermetic_state("edit-branch");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let picture = state.2.join("sent-shot.png");
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255])).save(&picture).expect("a picture on disk");
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let user = |id: &str, text: &str, attachments: Vec<Attachment>| Delta::TurnStarted {
+        turn: Turn::User { id: id.into(), text: text.into(), attachments, mentions: Vec::new(), timestamp: None },
+    };
+    let answer = |id: &str, words: &str| {
+        vec![
+            Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+            Delta::BlockAdded { turn_id: id.into(), block: Block::Text { text: words.into(), streaming: false } },
+            Delta::TurnFinished { turn_id: id.into(), meta: TurnMeta::default() },
+        ]
+    };
+    let shot = Attachment {
+        name: "shot.png".into(),
+        kind: AttachmentKind::Image,
+        size_bytes: None,
+        meta: None,
+        state: UploadState::Ready,
+        path: Some(picture.to_string_lossy().into_owned()),
+        quote_of: None,
+    };
+    let mut deltas = vec![user("u-1", "draw a box", Vec::new())];
+    deltas.extend(answer("a-1", "Here is a box."));
+    deltas.push(user("u-2", "make it look like this", vec![shot]));
+    deltas.extend(answer("a-2", "Done."));
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("open");
+    vc.run_until_parked();
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<crate::session::ForkOrigin>::new()));
+    vc.update(|_, cx| {
+        let opened = opened.clone();
+        let sub = cx.subscribe(&view.read(cx).runtime().clone(), move |_, event: &super::super::SessionEvent, _| {
+            if let super::super::SessionEvent::ForkedOnProvider { origin, .. } = event {
+                opened.borrow_mut().push(origin.clone());
+            }
+        });
+        std::mem::forget(sub);
+    });
+    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).first_message().as_deref(), Some("u-1"), "the first message offers no Edit"));
+    // The bubble's Edit, through the view's own handler.
+    vc.update(|window, cx| view.update(cx, |view, cx| {
+        view.user_action("u-2".into(), "make it look like this".into(), aui::transcript::UserTurnAction::Edit, window, cx);
+    }));
+    vc.run_until_parked();
+    let forks = handle.commands_of("fork-session");
+    assert!(
+        matches!(forks.as_slice(), [provider::Command::ForkSession { through_turn, .. }] if through_turn.as_deref() == Some("a-1")),
+        "one branch, through the answer before the edited message: {forks:?}"
+    );
+    let origin = opened.borrow().first().cloned().expect("the branch opens");
+    assert!(origin.edit, "it opens as an Edit's branch");
+    assert_eq!(origin.message.as_deref(), Some("u-2"));
+    vc.update(|_, cx| {
+        let rt = view.read(cx).rt(cx);
+        assert!(rt.pending_prompt.is_none() && rt.attachments.images.is_empty(), "the edited session's composer is left alone");
+    });
+    // What the window does when the branch opens: its composer takes the
+    // message back from the source, picture and all.
+    let draft = vc.update(|_, cx| view.read(cx).rt(cx).edit_draft("u-2")).expect("the message");
+    let (branch_adapter, branch_handle) = RecordingProvider::new();
+    let (branch, _branch_tx) = open_recording_view(vc, "s-fork", "codex", branch_adapter);
+    let branch_rt = vc.update(|_, cx| branch.read(cx).runtime().clone());
+    vc.update(|_, cx| branch_rt.update(cx, |rt, cx| rt.restore_edit(draft, cx)));
+    let sent_bytes = std::fs::read(&picture).expect("the picture");
+    vc.update(|_, cx| {
+        let rt = branch_rt.read(cx);
+        assert_eq!(rt.pending_prompt.as_deref(), Some("make it look like this"), "the words are back");
+        assert_eq!(rt.attachments.images.len(), 1, "the picture is back");
+        let image = &rt.attachments.images[0];
+        assert_eq!((image.name.as_str(), image.width, image.height), ("shot.png", 3, 2));
+        use base64::Engine as _;
+        assert_eq!(base64::engine::general_purpose::STANDARD.decode(&image.base64_data).expect("base64"), sent_bytes);
+    });
+    vc.update(|_, cx| branch_rt.update(cx, |rt, cx| rt.send_text("make it look like this, but blue".into(), cx)));
+    vc.run_until_parked();
+    let sends = branch_handle.commands_of("submit-input");
+    assert!(
+        matches!(sends.as_slice(), [provider::Command::SubmitInput { session_id, parts, .. }]
+            if session_id == "s-fork" && parts.iter().any(|part| matches!(part, provider::SubmissionPart::Image { .. }))),
+        "the edit goes to the branch with its picture: {sends:?}"
+    );
+    assert!(handle.commands_of("submit-input").is_empty(), "nothing is appended to the edited conversation");
+    // The first message has no answer before it: an Edit there says so.
+    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| assert!(!rt.edit_from("u-1", cx)))));
+    assert_eq!(handle.commands_of("fork-session").len(), 1, "no second branch");
+    restore_state(state);
 }

@@ -12,6 +12,14 @@ use aui_tokens::{ActiveAui, AuiStyled as _};
 use crate::layout::LayoutGlobal as _;
 use crate::providers::ProviderMark as _;
 
+/// What the composer is told about the context meter's breakdown, given
+/// whether its layer is open: pinned open while it is, else nothing — a
+/// pinned value (even `false`) turns off the library's hover, which is how
+/// the breakdown never opened for a person (A-027).
+fn meter_pin(layer_open: bool) -> Option<bool> {
+    layer_open.then_some(true)
+}
+
 /// How far above the measured band's top edge the jump pill's bottom sits: 8
 /// clear of `stack_h`, the measured height of what stands on it (status,
 /// approvals, banners, the queue). With nothing there, 8 above the band.
@@ -186,15 +194,24 @@ impl SessionView {
         let composer = self.render_composer(window, cx);
         // The composer is a card on the transcript's measure,
         // COMPOSER_BOTTOM above the column's bottom; no pane-wide band or
-        // hairline.
-        div().w_full().px(px(TRANSCRIPT_PAD_X)).pb(px(COMPOSER_BOTTOM)).child(
-            div()
-                .w_full()
-                .max_w(px(TRANSCRIPT_MEASURE))
-                .mx_auto()
-                .relative()
-                .child(composer),
-        ).into_any_element()
+        // hairline. The transcript runs under it and takes the wheel in the
+        // capture phase over its whole column (`wheel_capture`), so this
+        // box occludes: from the card's top edge down the ground is solid,
+        // and the wheel and clicks here are the draft's, never the hidden
+        // rows' (A-001, A-008).
+        let card = div().w_full().max_w(px(TRANSCRIPT_MEASURE)).mx_auto().relative();
+        // A capture's `meter-hover` points at the meter from where the
+        // composer last painted.
+        #[cfg(feature = "probe")]
+        let card = {
+            let id = cx.entity_id();
+            card.on_children_prepainted(move |bounds, _, _| {
+                if let Some(bounds) = bounds.first() {
+                    super::scripting::note_composer_bounds(id, *bounds);
+                }
+            })
+        };
+        div().w_full().occlude().px(px(TRANSCRIPT_PAD_X)).pb(px(COMPOSER_BOTTOM)).child(card.child(composer)).into_any_element()
     }
 
     /// Jump to latest (docs/41 §2.9): Floating, centred over the measure,
@@ -422,6 +439,7 @@ impl SessionView {
             branchable: self.runtime.read(cx).offers(provider::Capability::ForkSession)
                 && self.runtime.read(cx).provider_kind().has(provider::ProviderTrait::ForkAtTurn)
                 && crate::providers::fork_works(self.runtime.read(cx).provider_kind()),
+            first_message: self.runtime.read(cx).first_message(),
             branches: Rc::new(self.runtime.read(cx).branch_counts.clone()),
             branches_share_folder: self.runtime.read(cx).branches_share_folder(),
             full_output: Rc::clone(&self.list.cached_full_output),
@@ -486,7 +504,8 @@ impl SessionView {
                           cx: &mut gpui::App| { act(&(id, text, action), window, cx) },
                 ))
             },
-            // Cross-block spans (C8b): every turn gets its own held span,
+            // Cross-block spans (C8b): every text block and tool output
+            // holds its own span (A-033),
             // and every event carries its turn's markdown source back, so
             // the fold slices the exact view the person dragged in.
             span_held: self.quote.span_snapshot(),
@@ -840,8 +859,10 @@ impl SessionView {
                     // box resolves against its nearest *positioned* ancestor.
                     // Without a positioned wrapper here that ancestor is the
                     // window, and the transcript's wheel handler would sit
-                    // over the sidebar and the composer too — taking their
-                    // scroll events and scrolling the transcript instead.
+                    // over the sidebar too. The list (and so this canvas)
+                    // still runs under the floating composer band; the band
+                    // occludes, which is what keeps the draft's wheel its
+                    // own (`render_composer_band`).
                     .relative()
                     // The list's width, for the re-hint after a change.
                     .on_children_prepainted(move |bounds, _, cx| {
@@ -1073,8 +1094,6 @@ impl SessionView {
     /// Command-click opens an existing project path in its default app.
     /// Finder reveals an outside path, including a link out of the project.
     pub(super) fn reveal_workspace_path(&mut self, raw: &str, cx: &mut Context<Self>) {
-        // A trailing `:line` is a viewer hint, not part of the path.
-        let path_part = raw.split(':').next().unwrap_or(raw);
         let workspace = PathBuf::from(&self.runtime.read(cx).workspace);
         let path = resolve_link_path(&workspace, raw);
         if let Some(inside) = external_open_in_workspace(&workspace, &path) {
@@ -1082,7 +1101,8 @@ impl SessionView {
         } else if path.exists() {
             cx.reveal_path(&path);
         } else {
-            self.toast("Link", format!("No such file: {path_part}"), cx);
+            // A-031: name where Baaz looked (`~/…` under home), not the link text.
+            self.toast("Link", format!("No such file: {}", crate::layout::tilde_path(&path)), cx);
         }
     }
 
@@ -1125,8 +1145,9 @@ impl SessionView {
         }
     }
 
-    /// A user turn's hover action (D4): Copy is local, Edit drops the text
-    /// into the composer draft.
+    /// A user turn's hover action (D4): Copy is local; Edit and Branch
+    /// open a branch (A-038: Edit's holds the conversation up to the
+    /// message and its composer takes the message back).
     pub(super) fn user_action(
         &mut self,
         turn_id: String,
@@ -1135,6 +1156,7 @@ impl SessionView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let _ = window;
         match action {
             aui::transcript::UserTurnAction::Copy => {
                 if !text.is_empty() {
@@ -1142,9 +1164,10 @@ impl SessionView {
                     self.hold_copy(turn_id, cx);
                 }
             }
+            // A-038: edit and resend from here — a branch through the
+            // answer before this message, its composer holding the message.
             aui::transcript::UserTurnAction::Edit => {
-                self.set_draft(text, window, cx);
-                self.focus_composer(window, cx);
+                self.runtime.update(cx, |rt, cx| rt.edit_from(&turn_id, cx));
             }
             // a new session through this message's answer.
             aui::transcript::UserTurnAction::Branch => {
@@ -1912,6 +1935,32 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         )
     }
 
+    /// A-051: under the strip after a Stop, the line that says the queue
+    /// waits and the Send that starts its oldest message.
+    fn stopped_queue_row(&self, next: &str, cx: &mut Context<Self>) -> AnyElement {
+        let p = cx.aui().colors;
+        let send = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+            this.runtime.update(cx, |rt, cx| rt.send_held_now(cx));
+        });
+        h_flex()
+            .id("queue-stopped")
+            .w_full()
+            .gap(px(scale::SP_3))
+            .px(px(scale::SP_4))
+            .items_center()
+            .ui(TextRole::Caption, cx)
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_color(p.fg_muted).child("Stopped. Queued messages wait for you."))
+            .child(
+                div()
+                    .id("queue-send-next")
+                    .flex_none()
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("Send the next queued message: {}", next.replace('\n', " ")))
+                    .child(button("queue-send-next-button", "Send").size(aui::data::ButtonSize::Xs).primary().on_click(send)),
+            )
+            .into_any_element()
+    }
+
     /// The queued strip: exactly what `SideState::queued` holds, in server
     /// order, then the messages Baaz holds for the next turn (docs/90 7.3).
     /// Above them, what was sent into the running turn and is not read yet.
@@ -1968,6 +2017,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                 .to_owned();
             this.runtime.update(cx, |rt, cx| rt.unqueue(id.as_ref(), why, text, cx));
         });
+        let stopped = self.runtime.read(cx).stopped_held().map(|held| held.text.clone()).map(|text| self.stopped_queue_row(&text, cx));
         Some(
             div()
                 .w_full()
@@ -1980,7 +2030,8 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
                         .children(sent)
                         .when(!rows.is_empty(), |strip| {
                             strip.child(queue_strip("queue", rows).on_intent(move |id, i, window, cx| intent(&(id.clone(), i), window, cx)))
-                        }),
+                        })
+                        .children(stopped),
                 ))
                 .into_any_element(),
         )
@@ -2289,7 +2340,6 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             .docked(true)
             .raised(true)
             .mode(agent_mode.unwrap_or_else(|| rt.mode_label().into()))
-            .context_open(self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter))
             .plan(!acp && rt.plan)
             // docs/90 10.4: a leading `!` makes the draft a shell line.
             .shell(crate::session::is_shell_line(&self.composer.read(cx).value()))
@@ -2360,6 +2410,11 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // The meter only where the provider reported real context: absent, never a running token sum.
         if let Some(meter) = self.runtime.read(cx).context() {
             element = element.context(meter);
+        }
+        // Pinned only while its layer is open (the keyboard's opener, a
+        // capture's `meter`); otherwise the pointer opens it (A-027).
+        if let Some(open) = meter_pin(self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Meter)) {
+            element = element.context_open(open);
         }
         for (anchor, menu) in self.render_pickers(cx) {
             element = element.chip_menu(anchor, menu);
@@ -2707,10 +2762,17 @@ pub(crate) fn percent_decode(text: &str) -> String {
 /// Resolve a markdown link target to a filesystem path, without touching the
 /// filesystem: accept `file://`, strip the `#L…` fragment and the trailing
 /// `:line` viewer hint (see [`parse_link_lines`]), take an absolute path
-/// as is (even outside the session workspace), join a relative one onto the
+/// as is (even outside the session workspace), expand a leading `~/` against
+/// the person's home (A-002), join any other relative one onto the
 /// workspace, and normalise `..` lexically. Whether anything opens is the
 /// caller's decision: only an existing path ever does.
 pub(crate) fn resolve_link_path(workspace: &Path, raw: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from);
+    resolve_link_path_from(workspace, raw, home.as_deref())
+}
+
+/// [`resolve_link_path`] with the home folder passed in, so tests pin it.
+pub(crate) fn resolve_link_path_from(workspace: &Path, raw: &str, home: Option<&Path>) -> PathBuf {
     // A `file://` URL is percent-encoded (an agent screenshot under
     // `Application Support` is `…/Application%20Support/…`); a bare path is not.
     let decoded;
@@ -2734,6 +2796,8 @@ pub(crate) fn resolve_link_path(workspace: &Path, raw: &str) -> PathBuf {
     }
     let candidate = if Path::new(path_part).is_absolute() {
         PathBuf::from(path_part)
+    } else if let Some(expanded) = home.and_then(|home| crate::layout::expand_tilde(path_part, home)) {
+        expanded
     } else {
         workspace.join(path_part.trim_start_matches('/'))
     };

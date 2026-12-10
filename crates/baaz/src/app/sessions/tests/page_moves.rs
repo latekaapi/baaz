@@ -729,3 +729,132 @@ fn a_crashed_page_clears_find_before_it_claims_the_whole_rect(cx: &mut gpui::Tes
     }));
     restore_state(state);
 }
+
+/// A-017: a `target=_blank` link clicked on the session's Page made a
+/// second tab the Page never showed — the popup drain asked only Browse's
+/// centre what is on screen. In Sessions the Page's live tab is on screen:
+/// its foreground link opens and shows there.
+#[gpui::test]
+fn a_new_tab_link_on_the_page_shows_on_the_page(cx: &mut gpui::TestAppContext) {
+    use aui_webview::{FakeWebBackend, WebBackend, WebviewState};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("page-link-new-tab");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let opener = session_with_a_page(vc, &baaz, &state.2, "https://example.com/a.html");
+    let fake = std::rc::Rc::new(std::cell::RefCell::new(FakeWebBackend::new()));
+    fake.borrow_mut().navigate("https://example.com/a.html");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.open_right_on(crate::layout::RightKind::Browser, cx);
+        let page = cx.new(|cx| WebviewState::new(Box::new(crate::app::tests::SharedPage(fake.clone())), cx));
+        h.browser.update(cx, |b, cx| b.adopt_page(opener, page, cx));
+        h.occlude_pages(window, cx);
+        assert_eq!(h.browser.read(cx).occlusion.shown().pane, Some(opener), "setup: the Page shows the opener");
+    }));
+    vc.run_until_parked();
+    // The page's target=_blank click, as CEF reports it: a foreground open request.
+    fake.borrow_mut().script_open_request("https://example.com/b.html", true);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, cx| b.reconcile_pages(cx))));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        assert_eq!(h.active_page_count(cx), 2, "the link made a second page");
+        let shown = h.pane_tab(cx).expect("the Page shows a tab");
+        assert_ne!(shown, opener, "the Page follows the link");
+        assert_eq!(h.browser.read(cx).tabs.get(shown).expect("the new tab").url, "https://example.com/b.html");
+    });
+    restore_state(state);
+}
+
+/// A-017's guard: with the Page not on screen (the pane closed), the same
+/// foreground link stays in the background — only the tab on screen may
+/// bring a tab forward.
+#[gpui::test]
+fn a_new_tab_link_off_screen_stays_in_the_background(cx: &mut gpui::TestAppContext) {
+    use aui_webview::{FakeWebBackend, WebBackend, WebviewState};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("page-link-off-screen");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let opener = session_with_a_page(vc, &baaz, &state.2, "https://example.com/a.html");
+    let fake = std::rc::Rc::new(std::cell::RefCell::new(FakeWebBackend::new()));
+    fake.borrow_mut().navigate("https://example.com/a.html");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        crate::layout::Layout::stage(cx, |layout| layout.right_open = false);
+        let page = cx.new(|cx| WebviewState::new(Box::new(crate::app::tests::SharedPage(fake.clone())), cx));
+        h.browser.update(cx, |b, cx| b.adopt_page(opener, page, cx));
+        h.occlude_pages(window, cx);
+    }));
+    fake.borrow_mut().script_open_request("https://example.com/b.html", true);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, cx| b.reconcile_pages(cx))));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        assert_eq!(h.active_page_count(cx), 2, "the tab is still made");
+        assert_eq!(h.pane_tab(cx), Some(opener), "but the session's active tab stays the opener");
+    });
+    restore_state(state);
+}
+
+/// A-017's default decision: Recent pages lists the session's other pages
+/// first, so the menu reaches every page "N pages" counts, and a row shows
+/// that page on the Page.
+#[gpui::test]
+fn recent_pages_lists_the_sessions_other_pages(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("recent-other-pages");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let first = session_with_a_page(vc, &baaz, &state.2, "https://example.com/a.html");
+    let second = vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let space = h.browser.read(cx).browse_space();
+        let tab = h.browser.update(cx, |b, _| b.tabs.open(space, Owner::Session("s-1".into()), "https://example.com/b.html", None));
+        h.browser.update(cx, |b, cx| b.tabs_changed(cx));
+        h.ensure_tab_page("s-1", tab, window, cx);
+        h.show_session_page(first, cx);
+        tab
+    }));
+    vc.run_until_parked();
+    let (count, others) = vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        (h.active_page_count(cx), h.with_right_pane(cx, |pane, _| pane.facts.other_pages.iter().map(|p| p.tab).collect::<Vec<_>>()))
+    }));
+    assert_eq!(count, 2);
+    assert_eq!(others, vec![second], "the page not on screen is listed");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.with_right_pane(cx, |pane, cx| pane.open_recent_page(0, cx))));
+    vc.run_until_parked();
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).pane_tab(cx)), Some(second), "the row shows that page on the Page");
+    restore_state(state);
+}
+
+/// A-052: a coding session done for the sweep's wait lost its pages, and
+/// its Page said "No page yet". Its pages now sleep: the live page goes,
+/// the tab stays, so the session still has its pages to show again.
+#[gpui::test]
+fn a_done_sessions_pages_sleep_and_stay(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("done-pages-sleep");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let first = session_with_a_page(vc, &baaz, &state.2, "https://example.com/a.html");
+    let second = vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let space = h.browser.read(cx).browse_space();
+        let tab = h.browser.update(cx, |b, _| b.tabs.open(space, Owner::Session("s-1".into()), "https://example.com/b.html", None));
+        h.browser.update(cx, |b, cx| b.tabs_changed(cx));
+        h.ensure_tab_page("s-1", tab, window, cx);
+        // Seen working, done long ago: due now.
+        h.browser.update(cx, |b, _| {
+            b.task_seen_working.insert("s-1".into());
+            b.task_done_at.insert("s-1".into(), 0);
+        });
+        tab
+    }));
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.close_done_task_tabs(cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let browser = baaz.read(cx).browser.read(cx);
+        assert!(browser.tabs.get(first).is_some() && browser.tabs.get(second).is_some(), "both pages stay the session's");
+        assert!(!browser.states.contains_key(&second), "the page not on screen went to sleep");
+    });
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).active_page_count(cx)), 2, "\"2 pages\" still");
+    restore_state(state);
+}

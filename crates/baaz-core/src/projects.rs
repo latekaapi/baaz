@@ -1,7 +1,7 @@
 //! Projects: the workspaces this window has adopted (design `docs/12-projects.md` §4).
 //!
-//! A project is an adopted root with an identity of its own: a UUID, a stable
-//! colour, a name that can be changed without touching the folder, and the
+//! A project is an adopted root with an identity of its own: a UUID, a
+//! stored colour slot (kept for old files; nothing draws or picks it), a name that can be changed without touching the folder, and the
 //! last-used model, effort and approval mode new sessions start with. The file
 //! is `~/Library/Application Support/baaz/projects.json`, camelCase,
 //! written atomically through [`crate::store`], and every read is
@@ -160,7 +160,8 @@ pub struct Project {
     /// The folder name at adoption; renameable without touching the folder.
     #[serde(default)]
     pub name: String,
-    /// The label-ramp slot, 1–8.
+    /// The label-ramp slot, 1–8. Kept so files round-trip; since A-055
+    /// nothing draws it and nothing in the app sets it.
     #[serde(default = "default_colour")]
     pub colour: u8,
     /// Pinned projects sort before unpinned ones.
@@ -441,8 +442,9 @@ impl Projects {
 
     /// Adopt `root`, or hand back the project that already holds it.
     ///
-    /// A newcomer is named for the folder's last component, takes the
-    /// least-used colour slot (ties go to the lowest), and is stamped now.
+    /// A newcomer is named for the folder's last component and is stamped
+    /// now. It takes no colour of its own (A-055): the flat design draws
+    /// none, so the slot stays the stored default.
     pub fn add(&mut self, root: &Path) -> &Project {
         let canonical = canonical_path(root);
         if let Some(ix) = self.projects.iter().position(|p| canonical_path(&p.root) == canonical) {
@@ -452,19 +454,12 @@ impl Projects {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| canonical.to_string_lossy().into_owned());
-        let mut counts = [0usize; 8];
-        for project in &self.projects {
-            if (1..=8).contains(&project.colour) {
-                counts[project.colour as usize - 1] += 1;
-            }
-        }
-        let colour = counts.iter().enumerate().min_by_key(|(_, count)| **count).map(|(ix, _)| ix as u8 + 1).unwrap_or(1);
         let now = now_utc();
         self.projects.push(Project {
             id: uuid::Uuid::new_v4().to_string(),
             root: canonical,
             name,
-            colour,
+            colour: default_colour(),
             pinned: false,
             added_at: now.clone(),
             last_opened_at: now,
@@ -935,16 +930,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A-055: the flat design draws no project colour, so nothing picks
+    /// one: a newcomer keeps the stored field's default, and a colour a
+    /// file already carries is kept (an older file imports unchanged).
     #[test]
-    fn a_newcomer_takes_the_least_used_colour() {
+    fn a_newcomer_takes_no_colour_and_a_stored_one_is_kept() {
         let mut projects = Projects::default();
+        projects.projects.push(project_with("/x/c", 5, false));
         assert_eq!(projects.add(Path::new("/x/a")).colour, 1);
-        assert_eq!(projects.add(Path::new("/x/b")).colour, 2);
-        // Colours 1, 1, 2 in use: the next least-used slot is 3.
-        projects.projects[0].colour = 1;
-        projects.projects[1].colour = 1;
-        projects.projects.push(project_with("/x/c", 2, false));
-        assert_eq!(projects.add(Path::new("/x/d")).colour, 3);
+        assert_eq!(projects.add(Path::new("/x/b")).colour, 1);
+        assert_eq!(projects.projects[0].colour, 5);
     }
 
     #[test]

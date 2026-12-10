@@ -1768,6 +1768,30 @@ fn a_draft_switch_leaves_the_default_and_cmd_n_and_the_footer_follow_it(cx: &mut
     restore_state(state);
 }
 
+/// A-019: a Claude Code session whose reopen failed has no view open,
+/// and the footer fell back to the default (Codex) — another provider's
+/// account beside that session's error. The failure names its provider;
+/// the footer follows it.
+#[gpui::test]
+fn the_footer_follows_a_failed_reopens_provider(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("failed-reopen-footer");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.provider_model.update(cx, |model, _| model.point_new_provider(ProviderId::Codex));
+            harness.step_launch_failed("claude-code:crashed:s-claude", cx).expect("the failure view");
+        });
+    });
+    vc.update(|_, cx| {
+        let harness = baaz.read(cx);
+        assert!(harness.active.is_none(), "the reopen opened no view");
+        assert_eq!(harness.account_provider(cx), Some(ProviderId::ClaudeCode), "the failed session's account, not the default's");
+    });
+    restore_state(state);
+}
+
 /// A session's `/status` names its
 /// own provider's sign-in, never another provider's plan.
 #[test]
@@ -1866,5 +1890,37 @@ fn a_provider_switch_keeps_an_unfiled_drafts_folder(cx: &mut gpui::TestAppContex
         assert_eq!(view.read(cx).draft_text(cx), "stay here", "the typed text carried");
         assert_eq!(view.read(cx).rt(cx).workspace_path(), own.to_string_lossy(), "the replacement keeps the draft's folder");
     });
+    restore_state(state);
+}
+
+/// A-020 (spec RP-05, any exit restores): a sidebar click on the session
+/// already open — the natural way back — gives a maximised pane's chat
+/// back, as a click on another session does; the pane stays open beside it.
+#[gpui::test]
+fn a_click_on_the_open_session_restores_a_maximised_panes_chat(cx: &mut gpui::TestAppContext) {
+    use crate::layout::Layout;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("maximise-reselect");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|window, cx| {
+        Layout::update(cx, |layout| {
+            layout.mode = crate::layout::Mode::Sessions;
+            layout.right_open = false;
+        });
+        baaz.update(cx, |h, cx| {
+            let view = view_for(h, "s-1", &state.2, window, cx);
+            h.active = Some(view);
+            h.session_list.update(cx, |list, _| list.sessions.push(chain_muse_entry("s-1", "Fix login", 2)));
+            h.select_right(crate::layout::RightKind::Changes, cx);
+            h.toggle_right_maximised(window, cx);
+        })
+    });
+    assert!(vc.update(|_, cx| Layout::get(cx).right_maximised), "maximised");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.resume("s-1".into(), window, cx)));
+    vc.run_until_parked();
+    assert!(!vc.update(|_, cx| Layout::get(cx).right_maximised), "a click on the session shows its chat");
+    assert!(vc.update(|_, cx| Layout::get(cx).right_open), "the pane stays open beside it");
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).active_id(cx)), Some("s-1".to_owned()), "still that session, not reopened");
     restore_state(state);
 }

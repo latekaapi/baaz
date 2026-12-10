@@ -318,9 +318,10 @@ pub(crate) fn download_line(state: &DownloadState, elapsed_secs: u64) -> String 
 
 
 
-/// Whether a popup (or open request) may take the centre: only the shown
-/// tab's own popups may — a foreground ask from a background opener lands
-/// in the background instead.
+/// Whether a popup (or open request) may come forward: only the shown
+/// tab's own popups may — Browse's centre tab, or in Sessions the Page's
+/// live tab (`BrowserView::shown_for_popups`) — a foreground ask from a
+/// background opener lands in the background instead.
 pub(crate) fn popup_foreground(requested: bool, opener: TabId, shown: Option<TabId>) -> bool {
     requested && Some(opener) == shown
 }
@@ -455,10 +456,65 @@ pub(crate) fn parse_permission_kinds(rest: &str) -> Option<Vec<PermissionKind>> 
     (!kinds.is_empty()).then_some(kinds)
 }
 
+/// The crashed page's headline and its detail line, from the engine's
+/// reason (`the page crashed: 11 (11)`, aui-cef's `<what>[: <detail>]
+/// (<code>)`): what happened in words, and the signal that ended a
+/// crashed or killed renderer by name — never the raw number (A-065).
+/// Words the engine gave stay as the detail; a bare number goes.
+pub(crate) fn crash_words(reason: &str) -> (&'static str, Option<String>) {
+    let reason = reason.trim();
+    let (head, code) = match reason.rsplit_once(" (") {
+        Some((head, rest)) if rest.ends_with(')') => (head, rest.trim_end_matches(')').trim().parse::<i32>().ok()),
+        _ => (reason, None),
+    };
+    let (what, detail) = match head.split_once(": ") {
+        Some((what, detail)) => (what, Some(detail.trim())),
+        None => (head, None),
+    };
+    let (headline, by_signal) = match what {
+        "the page crashed" => ("This page crashed", true),
+        "the page was killed" => ("This page was stopped", true),
+        "the page ran out of memory" => ("This page ran out of memory", false),
+        _ => ("This page stopped", false),
+    };
+    let signal = code.filter(|_| by_signal).and_then(|code| signal_name(code).map(|name| format!("{name} (signal {code})")));
+    let words = detail.filter(|detail| !detail.is_empty() && detail.parse::<i32>().is_err()).map(str::to_owned);
+    (headline, signal.or(words))
+}
+
+/// The macOS name of signal `code`, when it is one.
+fn signal_name(code: i32) -> Option<&'static str> {
+    const NAMES: [&str; 31] = [
+        "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGEMT", "SIGFPE", "SIGKILL", "SIGBUS", "SIGSEGV",
+        "SIGSYS", "SIGPIPE", "SIGALRM", "SIGTERM", "SIGURG", "SIGSTOP", "SIGTSTP", "SIGCONT", "SIGCHLD", "SIGTTIN", "SIGTTOU",
+        "SIGIO", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGINFO", "SIGUSR1", "SIGUSR2",
+    ];
+    usize::try_from(code).ok().and_then(|code| code.checked_sub(1)).and_then(|at| NAMES.get(at).copied())
+}
+
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A-065: the crashed page says what happened in words — "This page
+    /// crashed" — and names the signal in its detail line, never the raw
+    /// number twice ("the page crashed: 11 (11)").
+    #[test]
+    fn a_crash_reads_in_words_with_the_signal_named() {
+        assert_eq!(crash_words("the page crashed: 11 (11)"), ("This page crashed", Some("SIGSEGV (signal 11)".to_owned())));
+        assert_eq!(crash_words("the page crashed (11)"), ("This page crashed", Some("SIGSEGV (signal 11)".to_owned())));
+        assert_eq!(crash_words("the page crashed: 6 (6)"), ("This page crashed", Some("SIGABRT (signal 6)".to_owned())));
+        assert_eq!(crash_words("the page crashed (-1)"), ("This page crashed", None), "no signal to name");
+        assert_eq!(crash_words("the page ran out of memory (-2)"), ("This page ran out of memory", None));
+        assert_eq!(crash_words("the page was killed: 9 (9)"), ("This page was stopped", Some("SIGKILL (signal 9)".to_owned())));
+        assert_eq!(
+            crash_words("the page terminated abnormally: oops (3)"),
+            ("This page stopped", Some("oops".to_owned())),
+            "words from the engine stay"
+        );
+        assert_eq!(crash_words("something else"), ("This page stopped", None));
+    }
 
     /// Open, type, move, close: the strip tells the caller exactly when
     /// the backend must run.

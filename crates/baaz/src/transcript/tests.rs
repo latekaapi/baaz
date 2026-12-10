@@ -569,6 +569,7 @@ fn terminal_cards_are_detected_and_their_tabs_parsed() {
 fn quiet_folds() -> Folds {
     Folds {
         branchable: false,
+        first_message: None,
         branches: Rc::new(HashMap::new()),
         branches_share_folder: false,
         toggled: Rc::new(HashSet::new()),
@@ -644,7 +645,7 @@ fn a_message_the_person_did_not_write_draws_as_one_row_without_edit_or_branch(cx
         aui::data::arm_ax_probe(false);
         labels
     };
-    let mine = |labels: &[String]| labels.iter().any(|l| l == "Edit message") && labels.iter().any(|l| l == "Branch from here");
+    let mine = |labels: &[String]| labels.iter().any(|l| l == "Edit and resend from here") && labels.iter().any(|l| l == "Branch from here");
     let person = draw(user("u-0", "Build habit packs".into()), None);
     assert!(mine(&person), "the person's bubble keeps Edit and Branch: {person:?}");
     for (text, who) in [
@@ -653,7 +654,7 @@ fn a_message_the_person_did_not_write_draws_as_one_row_without_edit_or_branch(cx
         (baaz_core::origin::from_session("Deploy", "s-deploy", "The go-ahead arrived."), "Message from Deploy"),
     ] {
         let labels = draw(user("u-1", text.clone()), None);
-        assert!(!labels.iter().any(|l| l == "Edit message" || l == "Branch from here" || l == "Copy message"), "{who}: no bubble actions: {labels:?}");
+        assert!(!labels.iter().any(|l| l == "Edit and resend from here" || l == "Branch from here" || l == "Copy message"), "{who}: no bubble actions: {labels:?}");
         let first = baaz_core::origin::first_line(baaz_core::origin::words(&text)).to_owned();
         assert!(labels.contains(&format!("{who}: {first}. Show the whole message.")), "{who}: one row naming its sender: {labels:?}");
     }
@@ -883,6 +884,34 @@ fn fold_row_counts_and_summary_for_a_mixed_turn() {
     assert_eq!(turn_mapped_rows(&turn, true, &open, true), 8);
     // Off: every block keeps its row.
     assert_eq!(turn_mapped_rows(&turn, true, &empty_toggled(), false), 7);
+}
+
+/// A-041: Claude Code writes its accepted plan to a file in its own home,
+/// outside the session's folder; the fold row counted it ("edited 2").
+/// Only files in the session's folder count, and only their lines.
+#[test]
+fn the_fold_counts_only_edits_in_the_sessions_folder() {
+    let write = |id: &str, target: &str, added: u64| Block::ToolCall {
+        id: id.to_owned(),
+        kind: ToolKind::Write,
+        verb: "Wrote".to_owned(),
+        target: target.to_owned(),
+        status: ToolStatus::Success,
+        duration_ms: Some(4),
+        body: ToolBody::None,
+        diff_stat: Some(aui_protocol::DiffStat { added, removed: 0, files: 1 }),
+    };
+    let Turn::Assistant { id, mut blocks, meta, timestamp } = mixed_turn() else { unreachable!() };
+    let answer = blocks.pop().expect("the answer");
+    blocks.push(write("plan", "/Users/me/state/claude-home/plans/plan-adding-a-sub.md", 9));
+    blocks.push(write("inside", "/ws/src/lib.rs", 3));
+    blocks.push(write("neighbour", "/ws-other/notes.md", 2));
+    blocks.push(answer);
+    let turn = Turn::Assistant { id, blocks, meta, timestamp };
+    let plan = fold_plan(&turn).expect("folds");
+    assert_eq!(plan.work_in("/ws"), (2, 8, 0), "index.html (+5) and /ws/src/lib.rs (+3); the plan file and a sibling folder do not count");
+    assert_eq!(plan.work_in("/ws/"), (2, 8, 0), "a trailing slash on the folder changes nothing");
+    assert_eq!(plan.work_in(""), (plan.edits, plan.diff_added, plan.diff_removed), "no folder known: everything counts");
 }
 
 /// docs/90 the person's own `!` line shows what it printed, alone
@@ -1934,4 +1963,52 @@ fn the_cached_fold_plan_agrees_and_notices_updates() {
     let second = fold_plan_cached(&updated, true, &toggled).expect("folds");
     assert_eq!(second.visible, vec![0]);
     assert!(second.folded.is_empty());
+}
+
+/// A-003: "File: `tally-explainer.html`" links when the agent's file is in
+/// the session folder, and a name that is not there stays plain code.
+#[test]
+fn a_file_name_in_code_links_only_when_the_file_exists() {
+    let root = std::env::temp_dir().join(format!("baaz-code-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).expect("root");
+    std::fs::write(root.join("tally-explainer.html"), "<p>hi</p>").expect("file");
+    let probe = super::code_link_probe(&root.to_string_lossy()).expect("a probe for a session folder");
+    assert_eq!(probe("tally-explainer.html").as_deref(), Some("tally-explainer.html"));
+    assert_eq!(probe("missing.html"), None, "no dead links");
+    assert!(super::code_link_probe("").is_none(), "no folder, no probe");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A-033: a turn's text blocks held one span under the turn id, so a span
+/// over one block's `p0` tinted its sibling's `p0` too while ⌘C copied only
+/// the dragged block. Each block owns its span; the turn is recoverable.
+#[test]
+fn each_text_block_holds_its_own_span() {
+    let first = text_span_owner("t-1", &block_key("t-1", 0));
+    let second = text_span_owner("t-1", &block_key("t-1", 2));
+    assert_ne!(first, second, "sibling blocks never share a span");
+    assert_eq!(output_owner_turn(&first), "t-1");
+    assert_eq!(output_owner_turn(&second), "t-1");
+    assert_eq!(output_owner_turn("t-1"), "t-1");
+}
+
+/// A-049: "tell me the file names" was answered in a block before the last
+/// tool call; the reply closed on one short line, and the fold hid the
+/// names. A short answer keeps the substantive prose before it visible;
+/// one line of narration still folds.
+#[test]
+fn a_short_answer_keeps_the_prose_that_answered_beside_it() {
+    let text = |t: &str| Block::Text { text: t.to_owned(), streaming: false };
+    let turn = Turn::Assistant { id: "t-names".to_owned(), meta: TurnMeta::default(), timestamp: None, blocks: vec![
+        text("I'll create the two files."),
+        read_call("notes.md"),
+        text("Created **notes2.md** and **data2.csv** in the project folder: the notes file has three headings and the CSV has a header row and two data rows."),
+        read_call("git diff"),
+        text("Both files are untracked, nothing staged or committed."),
+    ] };
+    let plan = fold_plan(&turn).expect("folds");
+    assert_eq!(plan.answer, Some(4));
+    assert_eq!(plan.visible, vec![2], "the names stay on screen");
+    assert_eq!(plan.folded, vec![0, 1, 3], "the narration and the tools fold");
 }

@@ -98,6 +98,7 @@ pub(crate) const KEYMAP: &[KeymapEntry] = &[
     KeymapEntry { action: "PasteMaybeImage", keystroke: "cmd-v", context: Some(crate::app::COMPOSER_CONTEXT), category: "composer", label: "Paste, or attach an image" },
     KeymapEntry { action: "AttachFile", keystroke: "cmd-u", context: Some(crate::app::COMPOSER_CONTEXT), category: "composer", label: "Attach a file or photo" },
     KeymapEntry { action: "TogglePlan", keystroke: "shift-tab", context: Some(crate::app::COMPOSER_CONTEXT), category: "composer", label: "Toggle plan mode" },
+    KeymapEntry { action: "ToggleContextMeter", keystroke: "cmd-shift-u", context: Some(crate::app::COMPOSER_CONTEXT), category: "composer", label: "Show the context window's breakdown" },
     KeymapEntry { action: "Interrupt", keystroke: "ctrl-c", context: Some(aui::keys::ROOT_CONTEXT), category: "turn", label: "Stop the running turn" },
     KeymapEntry { action: "NewSession", keystroke: "cmd-n", context: Some(aui::keys::ROOT_CONTEXT), category: "session", label: "New session" },
     KeymapEntry { action: "AddProject", keystroke: "cmd-shift-o", context: Some(aui::keys::ROOT_CONTEXT), category: "project", label: "Add project" },
@@ -266,6 +267,7 @@ fn binding_for_action(action: &str, keystroke: &str, context: Option<&str>) -> O
         )),
         "AttachFile" => Some(gpui::KeyBinding::new(keystroke, crate::app::AttachFile, context)),
         "TogglePlan" => Some(gpui::KeyBinding::new(keystroke, crate::app::TogglePlan, context)),
+        "ToggleContextMeter" => Some(gpui::KeyBinding::new(keystroke, crate::app::ToggleContextMeter, context)),
         "Interrupt" => Some(gpui::KeyBinding::new(keystroke, crate::app::Interrupt, context)),
         "NewSession" => Some(gpui::KeyBinding::new(keystroke, crate::app::NewSession, context)),
         "AddProject" => Some(gpui::KeyBinding::new(keystroke, crate::app::AddProject, context)),
@@ -933,6 +935,13 @@ pub enum KeymapError {
     InvalidKeystroke(String),
     /// Reading, preserving or saving the user's file failed.
     File(String),
+    /// Another action already fires on the keystroke in the same context:
+    /// carries the keystroke and that action's label (A-059). Taking it
+    /// silently would leave two rows on one keycap.
+    Taken {
+        keystroke: String,
+        by: String,
+    },
 }
 
 impl std::fmt::Display for KeymapError {
@@ -945,6 +954,9 @@ impl std::fmt::Display for KeymapError {
             KeymapError::UnknownAction(action) => write!(f, "unknown action {action:?}"),
             KeymapError::InvalidContext(context) => write!(f, "invalid context {context:?}"),
             KeymapError::InvalidKeystroke(keystroke) => write!(f, "invalid keystroke {keystroke:?}"),
+            KeymapError::Taken { keystroke, by } => {
+                write!(f, "{} already does \u{201c}{by}\u{201d}. Rebind that one first.", crate::settings::keystroke_glyphs(keystroke))
+            }
         }
     }
 }
@@ -1038,9 +1050,27 @@ fn prune_blocks(blocks: &mut Vec<UserBlock>) {
 /// Replacing moves the action: entries that would shadow the new one (the
 /// same keystroke in the same context) or be shadowed by it (the action's
 /// old keystrokes in the same context) are removed first, so the file never
-/// holds a duplicate pair the loader would have to resolve.
+/// holds a duplicate pair the loader would have to resolve. The action's
+/// shipped keystrokes in the context are written as `null` (A-059): a
+/// rebind replaces the default, never adds a second keycap beside it.
+///
+/// A keystroke another action already fires on in the context is refused
+/// with [`KeymapError::Taken`], naming that action: taking it silently
+/// left two rows on one keycap and one of them dead.
 pub fn set_binding(action: &str, keystroke: &str, context: Option<&str>) -> Result<Option<String>, KeymapError> {
     let (action, key, context) = check_write(action, keystroke, context)?;
+    if let Some(other) = effective_bindings()
+        .into_iter()
+        .find(|row| row.keystroke == key && row.context == context && row.action != action)
+    {
+        return Err(KeymapError::Taken { keystroke: key, by: other.label });
+    }
+    let defaults: Vec<String> = KEYMAP
+        .iter()
+        .filter(|row| row.action == action && row.context == context.as_deref())
+        .map(|row| normalise_keystroke(row.keystroke))
+        .filter(|default| *default != key)
+        .collect();
     let path = path();
     let (mut blocks, warning) = read_for_edit(&path)?;
     let context_key = context.clone().unwrap_or_default();
@@ -1057,10 +1087,16 @@ pub fn set_binding(action: &str, keystroke: &str, context: Option<&str>) -> Resu
     }) {
         Some(block) => {
             block.bindings.insert(key, Some(action));
+            for default in defaults {
+                block.bindings.entry(default).or_insert(None);
+            }
         }
         None => {
             let mut bindings = std::collections::BTreeMap::new();
             bindings.insert(key, Some(action));
+            for default in defaults {
+                bindings.entry(default).or_insert(None);
+            }
             blocks.push(UserBlock { context, bindings });
         }
     }

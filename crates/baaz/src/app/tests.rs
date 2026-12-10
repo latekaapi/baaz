@@ -753,6 +753,9 @@ impl aui_webview::WebBackend for SharedPage {
     fn answer_permission(&mut self, id: u64, decision: aui_webview::PermissionDecision) {
         self.0.borrow_mut().answer_permission(id, decision);
     }
+    fn take_open_requests(&mut self) -> Vec<(String, bool)> {
+        self.0.borrow_mut().take_open_requests()
+    }
 }
 
 /// A Browse tab on a [`SharedPage`] at `url`: the harness, the test
@@ -1587,6 +1590,27 @@ fn sidebar_state_is_shared_across_modes(cx: &mut gpui::TestAppContext) {
     // The stored state follows the live one after a toggle.
     toggle!();
     vc.update(|_, cx| assert!(!crate::layout::Layout::get(cx).sidebar_open));
+    restore_state(state);
+}
+
+/// A-024: `/usage` promised usage and opened the `/status` sheet. It
+/// opens Settings › Usage, where the numbers are, from the composer and
+/// from ⌘K alike.
+#[gpui::test]
+fn usage_opens_settings_usage(cx: &mut gpui::TestAppContext) {
+    use crate::overlays::Command;
+    let state = hermetic_state("usage-command");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let ran = vc.update(|window, cx| baaz.update(cx, |h, cx| h.run_window_command(Command::Usage, window, cx)));
+    assert!(ran, "/usage is the window's to run");
+    vc.update(|_, cx| {
+        let h = baaz.read(cx);
+        assert!(h.settings_open(cx), "Settings opens");
+        assert_eq!(h.settings_section(cx), "usage");
+    });
+    assert!(!Command::Usage.description().contains("session usage"), "{}", Command::Usage.description());
     restore_state(state);
 }
 
@@ -2891,12 +2915,13 @@ fn right_render_performs_no_io(cx: &mut gpui::TestAppContext) {
                         &pane.cache,
                         project.clone(),
                         &Default::default(),
-                        crate::right::BrowserPane { state: None, window: &mut *window, offers: Default::default() },
+                        crate::right::BrowserPane { state: None, window: &mut *window, offers: Default::default(), others: &[], asked: false },
                         &terminal,
                         true,
                         400.0,
                         "Muse",
                         &pane.focus,
+                        &pane.screen_focus[crate::right::screen_index(kind)],
                         false,
                         false,
                         None,
@@ -3554,7 +3579,7 @@ fn shortcuts_edit_keeps_the_malformed_file_and_names_it_in_a_toast(cx: &mut gpui
             assert_eq!(std::fs::read(&path).ok().as_deref(), Some(bytes.as_slice()), "focus reload leaves the editor's file in place");
             page.reinstall_keymap(cx);
             assert_eq!(std::fs::read(&path).ok().as_deref(), Some(bytes.as_slice()));
-            page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-y".into()), cx);
+            page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("ctrl-alt-y".into()), cx);
         });
     }));
     let aside = std::fs::read_dir(&state.2).unwrap().flatten()
@@ -3564,7 +3589,7 @@ fn shortcuts_edit_keeps_the_malformed_file_and_names_it_in_a_toast(cx: &mut gpui
     let name = aside.file_name().into_string().unwrap();
     assert!(vc.update(|_, cx| baaz.read(cx).overlays.read(cx).toasts.iter()
         .any(|toast| toast.body.contains(&name))), "the toast names the saved file");
-    assert!(std::fs::read_to_string(path).unwrap().contains("cmd-y"));
+    assert!(std::fs::read_to_string(path).unwrap().contains("ctrl-alt-y"));
     restore_shortcut_state(state);
 }
 
@@ -3577,7 +3602,7 @@ fn shortcuts_edit_in_a_read_only_directory_shows_the_save_error(cx: &mut gpui::T
     let before = std::fs::metadata(&state.2).unwrap().permissions();
     std::fs::set_permissions(&state.2, std::fs::Permissions::from_mode(0o555)).unwrap();
     let error = vc.update(|_, cx| baaz.read(cx).settings_page.clone().update(cx, |page, cx| {
-        page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-y".into()), cx);
+        page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("ctrl-alt-y".into()), cx);
         page.shortcut_errors.get(id.as_ref()).cloned()
     }));
     std::fs::set_permissions(&state.2, before).unwrap();
@@ -3596,22 +3621,22 @@ fn settings_shortcut_set_rebinds_through_the_file_and_reloads(cx: &mut gpui::Tes
     let id = gpui::SharedString::from(crate::settings::shortcut_row_id("NewSession", Some("AuiRoot")));
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
-            harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-t".into()), cx));
+            harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("ctrl-alt-t".into()), cx));
         });
     });
     let file = std::fs::read_to_string(state.2.join("keymap.json")).expect("the handler writes the file");
     assert!(
-        file.contains("cmd-t") && file.contains("NewSession"),
+        file.contains("ctrl-alt-t") && file.contains("NewSession"),
         "the file holds the rebind: {file}"
     );
     let current = crate::keymap::effective_binding("NewSession", Some("AuiRoot")).expect("rebound");
-    assert_eq!(current.keystroke, "cmd-t", "the effective binding moved");
+    assert_eq!(current.keystroke, "ctrl-alt-t", "the effective binding moved");
     assert!(
         vc.update(|_, cx| baaz.read(cx).settings_page.read(cx).shortcut_errors.is_empty()),
         "a good write hangs no error on the row"
     );
     assert_eq!(
-        cx.update(|cx| live_action_for(cx, "cmd-t", "AuiRoot")),
+        cx.update(|cx| live_action_for(cx, "ctrl-alt-t", "AuiRoot")),
         Some("NewSession".to_string()),
         "the reloaded bindings fire the new key at once"
     );
@@ -3672,18 +3697,18 @@ fn settings_shortcut_clear_restores_the_default(cx: &mut gpui::TestAppContext) {
     );
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
-            harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("cmd-t".into()), cx));
+            harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Set("ctrl-alt-t".into()), cx));
         });
     });
     let rebound = crate::keymap::effective_binding("NewSession", Some("AuiRoot")).expect("rebound");
-    assert_eq!(rebound.keystroke, "cmd-t");
+    assert_eq!(rebound.keystroke, "ctrl-alt-t");
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             harness.settings_page.update(cx, |page, cx| page.handle_shortcut(&id, &aui::overlay::ShortcutEdit::Clear, cx));
         });
     });
     let file = std::fs::read_to_string(state.2.join("keymap.json")).unwrap_or_default();
-    assert!(!file.contains("cmd-t"), "Clear drops the rebind from the file: {file}");
+    assert!(!file.contains("ctrl-alt-t"), "Clear drops the rebind from the file: {file}");
     let current = crate::keymap::effective_binding("NewSession", Some("AuiRoot")).expect("still bound");
     assert_eq!(current.keystroke, "cmd-n", "Clear restores the default");
     restore_shortcut_state(state);
@@ -3879,5 +3904,30 @@ fn transcript_copy_is_reachable_with_the_root_holding_the_keyboard(cx: &mut gpui
             "a handler for the copy sits on the focused path"
         );
     });
+    restore_state(state);
+}
+
+/// A-004: a first run launched from a shell inside a checkout adopted that
+/// folder as a project beside the one the person chose. The launch folder
+/// is adopted only when `--workspace` names it (or a scripted capture runs).
+#[gpui::test]
+fn a_first_run_never_adopts_the_launch_folder_unasked(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("launch-unasked");
+    let launch = state.2.join("checkout");
+    std::fs::create_dir_all(launch.join(".git")).expect("a checkout");
+    let vc = cx.add_empty_window();
+    let mut args = crate::Args::test(&launch);
+    args.workspace_explicit = false;
+    args.offline = false;
+    let baaz = harness_with(vc, args);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.session_list.update(cx, |list, _| list.projects = Default::default());
+        h.boot_projects(cx);
+    }));
+    let (adopted, current) = vc.update(|_, cx| {
+        let list = baaz.read(cx).session_list.read(cx);
+        (list.projects.projects.len(), list.projects.current.clone())
+    });
+    assert_eq!((adopted, current), (0, None), "nothing adopted unasked");
     restore_state(state);
 }

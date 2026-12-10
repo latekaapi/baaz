@@ -152,11 +152,12 @@ impl SessionRuntime {
                             through,
                             folder: folder.to_path_buf(),
                             key: self.checkpoints.key().map(str::to_owned),
+                            edit: false,
                         });
                         return;
                     }
                 }
-                self.send_branch(message, through, None, cx);
+                self.send_branch(message, through, None, false, cx);
                 return;
             }
         }
@@ -224,6 +225,99 @@ impl SessionRuntime {
             self.set_banner(Some(Banner::plain("This message has no finished answer yet, so there is nothing to branch from.")), cx);
             return false;
         };
+        self.branch_through(message, through, false, cx);
+        true
+    }
+
+    /// A-038: a user message's Edit is "edit and resend from here": a
+    /// branch through the answer *before* that message, opened as its own
+    /// session with the message's words and attachments back in its
+    /// composer, so what is sent next replaces the message there and
+    /// nothing is added to this conversation. The transcript offers Edit
+    /// only where this can work ([`Self::first_message`]); the refusals here are
+    /// banners for a message that changed since it drew.
+    pub(crate) fn edit_from(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
+        if !self.provider_kind().has(provider::ProviderTrait::ForkAtTurn) {
+            self.set_banner(Some(Banner::plain(format!("{} cannot branch from a message yet.", self.provider_kind().label()))), cx);
+            return false;
+        }
+        let Some(session) = self.session() else { return false };
+        let running = self.running.as_ref().map(|r| r.turn_id.as_str());
+        let Some(through) = edit_point(&session.turns, message, running) else {
+            self.set_banner(Some(Banner::plain("There is no finished answer before this message to branch from, so it can't be edited.")), cx);
+            return false;
+        };
+        self.branch_through(message, through, true, cx);
+        true
+    }
+
+    /// The session's first user message: it has no answer before it, so
+    /// the transcript offers it no Edit (A-038).
+    pub(crate) fn first_message(&self) -> Option<String> {
+        self.session()?.turns.iter().find_map(|turn| match turn {
+            aui_protocol::Turn::User { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+    }
+
+    /// The words and attachments of user message `message`, as a draft for
+    /// the composer of the branch its Edit opened (A-038): the pictures and
+    /// files read back from where the sent turn keeps them — what Baaz kept
+    /// of the send (`crate::sent`, paired by `pair_from` as the transcript pairs it for the
+    /// turn's tiles) before the provider's echo, which for Codex carries a
+    /// picture as a `data:` URL with no path (seen live 10 Dec). A quote
+    /// goes back as the words the message carried.
+    pub(crate) fn edit_draft(&self, message: &str) -> Option<Draft> {
+        let session = self.session()?;
+        let (text, echoed) = session.turns.iter().find_map(|turn| match turn {
+            aui_protocol::Turn::User { id, text, attachments, .. } if id == message => Some((text.clone(), attachments.clone())),
+            _ => None,
+        })?;
+        let turns: Vec<std::rc::Rc<aui_protocol::Turn>> = session.turns.iter().cloned().map(std::rc::Rc::new).collect();
+        let mut paired = std::collections::HashMap::new();
+        crate::sent::pair_from(&turns, &self.attachments.sent_items, 0, &mut Vec::new(), &mut paired);
+        let kept = paired.remove(message).map(|item| item.attachments).filter(|kept| !kept.is_empty());
+        let attachments = kept.unwrap_or(echoed);
+        let mut draft = Draft { text, ..Draft::default() };
+        for attachment in attachments {
+            let Some(path) = attachment.path.as_deref().filter(|_| attachment.quote_of.is_none()) else { continue };
+            let path = std::path::Path::new(path);
+            let id = provider::new_request_id();
+            let read = match attachment.kind {
+                aui_protocol::AttachmentKind::Image => crate::images::from_path(id, path).map(|mut image| {
+                    image.name = attachment.name.clone();
+                    draft.images.push(image);
+                }),
+                _ if attachment.name == baaz_core::attachments::PASTED_TEXT => std::fs::read_to_string(path)
+                    .map(|words| draft.files.push(baaz_core::attachments::pasted_text(id, &words)))
+                    .map_err(|error| error.to_string()),
+                _ => baaz_core::attachments::from_path(id, path).map(|file| draft.files.push(file)),
+            };
+            if let Err(error) = read {
+                crate::baaz_log!("edit: {} not restored: {error}", attachment.name);
+            }
+        }
+        Some(draft)
+    }
+
+    /// Land `deltas` as this session's provider would (the window's tests).
+    #[cfg(test)]
+    pub(crate) fn land_for_test(&mut self, deltas: Vec<aui_protocol::Delta>, cx: &mut Context<Self>) {
+        let session_id = Some(self.session_id.clone());
+        self.on_provider_event(provider::ProviderEvent::Deltas { session_id, deltas }, cx);
+    }
+
+    /// The composer of a branch an Edit opened takes the edited message's
+    /// words and attachments (A-038).
+    pub(crate) fn restore_edit(&mut self, draft: Draft, cx: &mut Context<Self>) {
+        self.restore_refused_draft(draft, Vec::new(), cx);
+    }
+
+    /// Branch at `message` through `through`: its own worktree where the
+    /// provider's fork can move and the folder is a git checkout (the
+    /// window cuts it first), else in this session's folder. `edit` marks an
+    /// Edit's branch, whose composer takes the message back.
+    fn branch_through(&mut self, message: &str, through: String, edit: bool, cx: &mut Context<Self>) {
         if self.provider_kind().has(provider::ProviderTrait::ForkIntoFolder) {
             if let Some(folder) = self.checkpoints.folder() {
                 cx.emit(SessionEvent::BranchIntoWorktree {
@@ -231,12 +325,12 @@ impl SessionRuntime {
                     through,
                     folder: folder.to_path_buf(),
                     key: self.checkpoints.key().map(str::to_owned),
+                    edit,
                 });
-                return true;
+                return;
             }
         }
-        self.send_branch(message.to_owned(), through, None, cx);
-        true
+        self.send_branch(message.to_owned(), through, None, edit, cx);
     }
 
     /// Whether this session's branches share its folder (docs/87 18.9).
@@ -252,10 +346,12 @@ impl SessionRuntime {
 
     /// Fork through `through` for the branch at `message`, in `workspace`
     /// (its own worktree) or, with `None`, in this session's folder; the
-    /// branch is recorded and opened as its own session.
-    pub(crate) fn send_branch(&mut self, message: String, through: String, workspace: Option<String>, cx: &mut Context<Self>) {
+    /// branch is recorded and opened as its own session. `edit`: an Edit's
+    /// branch, whose composer takes the message back (A-038).
+    pub(crate) fn send_branch(&mut self, message: String, through: String, workspace: Option<String>, edit: bool, cx: &mut Context<Self>) {
         let request_id = provider::new_request_id();
         let mut origin = self.fork_origin(&request_id, Some(message.clone()), Some(&through));
+        origin.edit = edit;
         let command = ProviderCommand::ForkSession {
             request_id,
             session_id: self.session_id.clone(),
@@ -360,7 +456,7 @@ impl SessionRuntime {
         let provider = self.provider_kind();
         let model = Some(self.model_id())
             .filter(|model| !model.is_empty() && *model != self.provider_id && !crate::app::sessions::names_the_default(provider, model));
-        crate::session::ForkOrigin { prepared: None, source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label, model, effort: self.picks.effort }
+        crate::session::ForkOrigin { prepared: None, source: self.session_id.clone(), request_id: request_id.to_owned(), message, turn_label, model, effort: self.picks.effort, edit: false }
     }
 
     /// docs/90 10.8: a branch that just opened stands on its
@@ -480,4 +576,25 @@ fn local_shell_card(id: &str, command: &str, run: Option<&baaz_core::shell_line:
         },
         diff_stat: None,
     }
+}
+
+/// Where an Edit of user message `message` branches (A-038): the provider
+/// turn of the last finished answer before it. A lane's steer part
+/// (`<turn>~steer-<n>`) forks as its turn. `None` when there is no answer
+/// before the message, that answer still runs, or the message was steered
+/// into that turn (the turn holds it, so no fork stops before it).
+fn edit_point(turns: &[aui_protocol::Turn], message: &str, running: Option<&str>) -> Option<String> {
+    let at = turns.iter().position(|turn| matches!(turn, aui_protocol::Turn::User { id, .. } if id == message))?;
+    let answer = turns[..at].iter().rev().find_map(|turn| match turn {
+        aui_protocol::Turn::Assistant { id, .. }
+            if !id.starts_with("marker:") && !id.starts_with("plan-") && !id.starts_with(LOCAL_SHELL_PREFIX) =>
+        {
+            Some(id.split(super::lane::STEER_PART_MARK).next().unwrap_or(id).to_owned())
+        }
+        _ => None,
+    })?;
+    let steered = turns.get(at + 1).is_some_and(|next| {
+        next.id().strip_prefix(answer.as_str()).is_some_and(|rest| rest.starts_with(super::lane::STEER_PART_MARK))
+    });
+    (Some(answer.as_str()) != running && !steered).then_some(answer)
 }

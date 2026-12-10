@@ -73,9 +73,15 @@ impl RightPane {
         }
     }
 
-    /// A Recent pages row: the session's one page goes there; the menu closes.
+    /// A Recent pages row: one of the session's other pages shows on the
+    /// Page; an address of this page's own goes there. The menu closes.
     pub(crate) fn open_recent_page(&mut self, index: usize, cx: &mut Context<Self>) {
         self.set_page_menu(false, cx);
+        if let Some(other) = self.facts.other_pages.get(index) {
+            cx.emit(crate::right_pane::RightPaneEvent::ShowPage(other.tab));
+            return;
+        }
+        let index = index - self.facts.other_pages.len();
         let Some(state) = self.facts.page.clone() else { return };
         let url = state.read(cx).recent_pages().get(index).map(|p| p.url.to_string());
         if let Some(url) = url {
@@ -87,6 +93,12 @@ impl RightPane {
     /// list and the menu stays open for the next; the address on screen
     /// closes the page instead ([`Self::close_page`]).
     pub(crate) fn remove_recent_page(&mut self, index: usize, cx: &mut Context<Self>) {
+        // Another of the session's pages: its ✕ closes that page.
+        if let Some(other) = self.facts.other_pages.get(index) {
+            cx.emit(crate::right_pane::RightPaneEvent::ClosePageTab(other.tab));
+            return;
+        }
+        let index = index - self.facts.other_pages.len();
         let Some(state) = self.facts.page.clone() else { return };
         let Some(url) = state.read(cx).recent_pages().get(index).map(|p| p.url.to_string()) else { return };
         if url == state.read(cx).url().as_ref() {
@@ -111,6 +123,37 @@ impl RightPane {
 }
 
 impl Harness {
+    /// The open session's pages other than the one on the Page (A-017):
+    /// its own non-blank tabs, strip order. Empty outside Sessions' Page.
+    pub(crate) fn other_pages(&self, cx: &gpui::App) -> Vec<OtherPage> {
+        let browser = self.browser.read(cx);
+        if !browser.tabs_loaded {
+            return Vec::new();
+        }
+        let owner = self.shown_tab_owner(cx);
+        if !matches!(owner, crate::browser::Owner::Session(_)) {
+            return Vec::new();
+        }
+        let shown = self.pane_tab(cx);
+        browser
+            .tabs
+            .tabs_of(&owner)
+            .into_iter()
+            .filter(|tab| Some(tab.id) != shown && !crate::browser::tabs::is_blank_url(&tab.url))
+            .map(|tab| OtherPage { tab: tab.id, url: tab.url.clone(), title: tab.title.clone() })
+            .collect()
+    }
+
+    /// Show the session's page `tab` on the Page: it becomes the session's
+    /// active tab, which is what the Page draws.
+    pub(crate) fn show_session_page(&mut self, tab: crate::browser::TabId, cx: &mut Context<Self>) {
+        self.browser.update(cx, |browser, cx| {
+            browser.tabs.activate(tab);
+            browser.tabs_changed(cx);
+        });
+        self.select_right(crate::layout::RightKind::Browser, cx);
+    }
+
     /// Whether the Page screen draws its own state over the session's live
     /// page (no page yet, couldn't load, crashed, a pushed view) — the
     /// native view hides under it. Asked of the page as it stands now, for
@@ -136,10 +179,33 @@ pub(crate) fn page_covered(state: &WebviewState, cache: &crate::right::RightCach
         || state.open_note().is_some()
 }
 
-/// The Recent pages rows for `state`: newest first, the page on screen checked.
-pub(crate) fn recent_rows(state: &WebviewState) -> Vec<RecentRow> {
+/// Another page the session owns: a tab of its own that is not the one on
+/// the Page.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OtherPage {
+    pub tab: crate::browser::TabId,
+    pub url: String,
+    pub title: String,
+}
+
+/// The Recent pages rows: the session's other pages first (A-017, so the
+/// menu reaches every page "N pages" counts), then `state`'s own
+/// addresses, newest first, the page on screen checked. A row's index
+/// counts across both ([`RightPane::open_recent_page`]).
+pub(crate) fn recent_rows(state: &WebviewState, others: &[OtherPage]) -> Vec<RecentRow> {
     let current = state.url();
-    state.recent_pages().iter().map(|p| RecentRow::new(&p.url, &p.title, p.url == current)).collect()
+    others
+        .iter()
+        .map(|other| RecentRow::new(&other.url, &other.title, false))
+        .chain(state.recent_pages().iter().map(|p| RecentRow::new(&p.url, &p.title, p.url == current)))
+        .collect()
+}
+
+/// Whether the Page reads "Opening the page": its address is still blank
+/// while it loads, and its tab was asked for an address. A blank tab
+/// nobody asked anything of shows "No page yet" at once.
+pub(crate) fn page_opening(blank: bool, loading: bool, asked: bool) -> bool {
+    blank && loading && asked
 }
 
 /// Whether the Page screen shows a page (not the "No page yet" state): then
@@ -172,7 +238,8 @@ pub(crate) fn recent_menu_room(merged: bool, width: f32) -> f32 {
 /// The menu drawn inside the window, for a page that is not a native view
 /// (the scripted page captures and tests run); a native page gets it in its
 /// overlay window ([`crate::overlay`]), since it draws above gpui.
-pub(crate) fn page_menu_in_window(open: bool, state: Option<&Entity<WebviewState>>, offers: aui::workbench::PageNavExtras, cache: &crate::right::RightCache, width: f32, merged: bool, cx: &mut Context<RightPane>) -> Option<AnyElement> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn page_menu_in_window(open: bool, state: Option<&Entity<WebviewState>>, offers: aui::workbench::PageNavExtras, others: &[OtherPage], cache: &crate::right::RightCache, width: f32, merged: bool, cx: &mut Context<RightPane>) -> Option<AnyElement> {
     let state = state?;
     // In the window unless a live native page is showing (that one gets the
     // overlay window): a covered page — its error page, say — hides it.
@@ -181,7 +248,7 @@ pub(crate) fn page_menu_in_window(open: bool, state: Option<&Entity<WebviewState
         return None;
     }
     let tools = menu_tools(state, offers, merged, width, cx.weak_entity(), cx);
-    let menu = recent_menu(&recent_rows(state.read(cx)), recent_menu_room(merged, width), cx.weak_entity(), tools);
+    let menu = recent_menu(&recent_rows(state.read(cx), others), recent_menu_room(merged, width), cx.weak_entity(), tools);
     let close = cx.listener(|this: &mut RightPane, _: &gpui::MouseDownEvent, _, cx| this.set_page_menu(false, cx));
     let (left, top) = recent_menu_seat(merged, width);
     Some(div().absolute().left(px(left)).top(px(top)).on_mouse_down_out(close).child(menu).into_any_element())
@@ -255,8 +322,10 @@ pub(crate) fn page_body(
         let s = state.read(cx);
         (s.url().to_string(), s.load_failed(), s.crashed())
     };
-    // A first address that is slow to answer is not "No page yet".
-    if is_blank(&url) && state.read(cx).loading() {
+    // A first address that is slow to answer is not "No page yet" — but a
+    // fresh blank page (the one a closed last page leaves) starting up is
+    // (A-012: it read "Opening the page" for ~8 s).
+    if page_opening(is_blank(&url), state.read(cx).loading(), browser.asked) {
         return state_block("right-browser-loading", IconName::Globe, "Opening the page").into_any_element();
     }
     if is_blank(&url) {

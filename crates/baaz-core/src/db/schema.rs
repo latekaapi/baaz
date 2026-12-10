@@ -3,8 +3,13 @@
 use rusqlite::{params, Connection};
 
 /// The schema written by this build.
-pub const VERSION: i32 = 15;
+pub const VERSION: i32 = 16;
 
+/// 15 → 16 (A-018): a branch keeps the fork it opened as, so a reopen
+/// before its first turn can open as that fork again.
+const BRANCH_FORK: &str = "ALTER TABLE branch ADD COLUMN fork TEXT;";
+
+/// The whole update from `version` to [`VERSION`], one transaction.
 fn update_from(version: i32) -> Option<&'static str> {
     match version {
         14 => Some("CREATE TABLE acp_agent(
@@ -12,7 +17,9 @@ fn update_from(version: i32) -> Option<&'static str> {
                         position INTEGER NOT NULL UNIQUE,
                         config TEXT NOT NULL
                     );
-                    ALTER TABLE session ADD COLUMN acp_agent_id TEXT;"),
+                    ALTER TABLE session ADD COLUMN acp_agent_id TEXT;
+                    ALTER TABLE branch ADD COLUMN fork TEXT;"),
+        15 => Some(BRANCH_FORK),
         _ => None,
     }
 }

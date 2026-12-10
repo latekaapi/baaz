@@ -381,7 +381,7 @@ impl FailureKind {
             }
             FailureKind::Refused(provider::RefusalHint::RetryLater) => format!("{label} is busy. Try again in a moment."),
             FailureKind::Refused(provider::RefusalHint::HistoryMissing) => {
-                format!("This session's history is not on this Mac any more, so {label} can't reopen it.")
+                format!("{label} has no saved history for this session, so it can't reopen it.")
             }
             FailureKind::Refused(_) => format!("{label} refused to start this session."),
             FailureKind::FolderMissing => format!("This session's folder was moved or deleted, so {label} can't start in it."),

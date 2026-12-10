@@ -310,7 +310,16 @@ impl Harness {
             self.open_agent_card(window, cx);
         } else {
             self.browser.update(cx, |browser, cx| browser.set_agent_card(CardUi::Closed, cx));
+            self.sync_card_now(cx);
         }
+    }
+
+    /// The card's window follows a person's ⌘J, ⌘E or ✦ at the end of this
+    /// effect cycle, straight to the floats sync — not only through the
+    /// queued one, whose next frame can be lost (A-063). The queued sync
+    /// still follows a frame later, once the layout has moved.
+    fn sync_card_now(&mut self, cx: &mut Context<Self>) {
+        self.run_on_main(cx, |this, window, cx| this.sync_floats(window, cx));
     }
 
     /// The one Ask: ⌘J, ⌘E, the ✦ button
@@ -338,6 +347,8 @@ impl Harness {
         // (`sync_page_overlays`); one already open takes it here.
         if open {
             self.focus_agent_card(cx);
+        } else {
+            self.sync_card_now(cx);
         }
     }
 
@@ -657,7 +668,11 @@ pub(crate) fn done_sessions_due(
 impl Harness {
     /// Close the tabs of task folders done for [`DONE_CLOSES_AFTER_MS`]
     /// A tab the person dragged into their own list is
-    /// theirs and stays; the tab on screen stays until they leave it. Runs
+    /// theirs and stays; the tab on screen stays until they leave it. A
+    /// coding session's pages are its Page's (A-052): they go to sleep
+    /// instead — the live page is released, the tab stays, so "N pages",
+    /// Recent pages and the Page still reach it and showing it rebuilds it
+    /// at its address. Only a Browse chat's task folder closes. Runs
     /// on the Browse view's page reconcile, on every session event (which
     /// is where a session starts and stops working), and on the view's own
     /// timer when the next folder comes due ([`BrowserEvent::DoneTasksDue`](crate::browser::BrowserEvent)).
@@ -696,10 +711,17 @@ impl Harness {
             if ids.is_empty() {
                 continue;
             }
-            crate::baaz_log!("done task folder closes {} tab(s) session={session}", ids.len());
             self.browser.update(cx, |browser, _| browser.task_done_at.remove(&session));
             self.browser.update(cx, |browser, _| browser.task_seen_working.remove(&session));
-            closing.extend(ids);
+            if self.is_browser_chat(&session, cx) {
+                crate::baaz_log!("done task folder closes {} tab(s) session={session}", ids.len());
+                closing.extend(ids);
+            } else {
+                crate::baaz_log!("done session's pages sleep: {} tab(s) kept, session={session}", ids.len());
+                for id in ids {
+                    self.release_page(id, cx);
+                }
+            }
         }
         // Closing builds the next tab's page, which needs the window: close
         // on the next turn, through the window this root draws in.

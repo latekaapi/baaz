@@ -238,6 +238,9 @@ pub struct ForkOrigin {
     pub model: Option<String>,
     /// The source's effort; `None` is its Default, and the branch's too.
     pub effort: Option<aui_protocol::ReasoningEffort>,
+    /// An Edit's branch (A-038): it holds the conversation up to `message`,
+    /// and its composer takes that message's words and attachments back.
+    pub edit: bool,
 }
 mod composer;
 mod quote_flow;
@@ -626,6 +629,8 @@ pub enum SessionEvent {
         folder: std::path::PathBuf,
         /// Its checkpoints' key, when the runtime knows it already.
         key: Option<String>,
+        /// An Edit's branch (A-038): its composer takes the message back.
+        edit: bool,
     },
     /// A provider lane admitted a turn: the `SubmitInput` ack named its
     /// turn. The application reveals the row, titles it from the prompt,
@@ -750,7 +755,7 @@ pub enum SessionEvent {
     /// The new-session row's "Own worktree" toggle: the application moves
     /// this unsent draft into a worktree of its own, or back to the root.
     ToggleWorktree,
-    /// `/status` or `/usage`: the application owns the dialog stack.
+    /// `/status`: the application owns the dialog stack.
     Status {
         /// The lines of the dialog body, already formatted.
         detail: String,
@@ -943,11 +948,15 @@ enum OptimisticState {
 /// docs/90 7.3: a message the person sent while a turn ran on a provider
 /// whose steering is Emulated (Claude Code): Baaz holds it, labelled and
 /// removable in the queued strip, and sends it as its own turn when the
-/// running one ends ([`SessionRuntime::send_next_held`]).
+/// running one ends ([`SessionRuntime::send_next_held`]) — unless the person
+/// stopped that turn (A-051): Stop means stop everything, so it stays queued
+/// until they press Send ([`SessionRuntime::send_held_now`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HeldSend {
     pub(crate) id: String,
     pub(crate) text: String,
+    /// Held when the person pressed Stop: it waits for their Send.
+    pub(crate) stopped: bool,
 }
 
 /// The id prefix of a held send's row in the queued strip.
@@ -1468,13 +1477,15 @@ impl SessionView {
     ///
     /// Only with an empty draft: `1` in a half-typed sentence is a `1`, and a
     /// person mid-thought must never have a keystroke mean "allow". A parked
-    /// provider tap owns them the same way a muse card does (V1): either
-    /// surface pending is enough.
+    /// provider tap owns them the same way a muse card does (V1), and so
+    /// does a pending question, whose options wear the same digit badges
+    /// (A-040): any of them pending is enough.
     pub fn card_has_keys(&self, cx: &gpui::App) -> bool {
         self.draft_is_empty(cx)
             && !self.card_field_open()
             && (self.newest_pending_approval().is_some()
-                || !self.runtime.read(cx).external_approvals.pending().is_empty())
+                || !self.runtime.read(cx).external_approvals.pending().is_empty()
+                || self.runtime.read(cx).newest_pending_question().is_some())
     }
 }
 
@@ -1592,7 +1603,8 @@ impl SessionView {
         true
     }
 
-    /// Pick the n-th choice of the newest pending approval (`1`–`9`).
+    /// Pick the n-th choice of the newest pending approval, or the n-th
+    /// option of a pending question (`1`–`9`).
     pub fn choose_nth(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         // The same handler the `choose:<n>` step reaches, with the same
         // 1-based numbering the digits on the card carry. A digit past the

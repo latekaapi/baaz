@@ -17,6 +17,28 @@ pub fn record(conn: &Connection, session: &str, source: &str, message: &str, at:
     Ok(())
 }
 
+/// Keep the fork `session` opened as (A-018): the provider's own record of a
+/// branch can wait for its first turn (Claude Code writes the fork's
+/// transcript only then), and a reopen before it opens as this fork again.
+pub fn keep_fork(conn: &Connection, session: &str, fork: &provider::ForkSource) -> rusqlite::Result<()> {
+    super::check_writer("keep a branch's fork");
+    let note = serde_json::json!({"source": fork.source, "throughTurn": fork.through_turn, "workspace": fork.workspace});
+    conn.execute("UPDATE branch SET fork = ?2 WHERE session = ?1", params![session, note.to_string()])?;
+    Ok(())
+}
+
+/// The fork `session` opened as, when it is a branch that kept one.
+pub fn fork_of(conn: &Connection, session: &str) -> rusqlite::Result<Option<provider::ForkSource>> {
+    use rusqlite::OptionalExtension as _;
+    let note: Option<Option<String>> =
+        conn.query_row("SELECT fork FROM branch WHERE session = ?1", params![session], |row| row.get(0)).optional()?;
+    Ok(note.flatten().and_then(|note| {
+        let note: serde_json::Value = serde_json::from_str(&note).ok()?;
+        let text = |key: &str| note.get(key).and_then(serde_json::Value::as_str).map(str::to_owned);
+        Some(provider::ForkSource { source: text("source")?, through_turn: text("throughTurn"), workspace: text("workspace") })
+    }))
+}
+
 /// Every branch as `(branch, source)`.
 pub fn all(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut stmt = conn.prepare("SELECT session, source FROM branch ORDER BY created_at")?;

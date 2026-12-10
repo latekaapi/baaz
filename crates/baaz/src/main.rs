@@ -48,6 +48,7 @@ macro_rules! eprintln {
 
 mod account_usage;
 mod app;
+mod relaunch;
 mod attention;
 use baaz_core::attachments;
 use baaz_core::auth;
@@ -1049,6 +1050,21 @@ fn main() {
             }
         }
     };
+    // "Bring it back" on a generation an update set aside (A-069): the
+    // merge runs here, with the instance lock held and before the database
+    // writer or any store has opened this state.
+    if _instance.is_some() {
+        match baaz_core::restore::run_requested(&crate::store::support_dir()) {
+            Some(Ok(restored)) => crate::baaz_log!(
+                "brought back {} session(s), {} project(s) and {} file(s) from the kept state",
+                restored.sessions,
+                restored.projects,
+                restored.files
+            ),
+            Some(Err(error)) => crate::baaz_log!("bringing back the kept state failed: {error}"),
+            None => {}
+        }
+    }
     // The Chromium page engine, when the bundle carries it:
     // mapped before anything else allocates in earnest, initialised lazily on
     // the first page. Without it the browser pane stays on WKWebView.

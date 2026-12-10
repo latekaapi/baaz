@@ -216,8 +216,9 @@ impl SessionView {
         });
         self.quote.quote_anchor = None;
         self.clear_selection(cx);
-        // A tool output's span is held under its own owner; the quote's
-        // source is the turn it belongs to (what the click scrolls back to).
+        // A text block's or a tool output's span is held under its own
+        // owner; the quote's source is the turn it belongs to (what the
+        // click scrolls back to).
         let owner = turn_id.clone();
         let turn_id = crate::transcript::output_owner_turn(&turn_id).to_string();
         self.add_quote_with_span(text, Some(turn_id), code, Some((owner, span)), window, cx);

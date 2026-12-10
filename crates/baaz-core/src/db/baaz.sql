@@ -167,7 +167,8 @@ CREATE TABLE branch(
     session TEXT PRIMARY KEY,
     source TEXT NOT NULL,
     message TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    fork TEXT
 );
 CREATE INDEX branch_source ON branch(source);
 

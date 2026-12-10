@@ -1052,3 +1052,62 @@ fn an_agent_in_a_background_session_gets_its_page(cx: &mut TestAppContext) {
     );
     restore_state(state);
 }
+
+/// A-036, A-047, A-054: window shortcuts after the keyboard leaves a
+/// focusable. A click in the pane focused nothing in it, so ⌘[ (Back,
+/// bound in the pane's context) never reached the pane on a file
+/// preview; and with the keyboard on the window root (a click in the
+/// transcript, the pane, or an empty field's frame), the shortcuts whose
+/// handlers sat on the chat column (⌘⇧D, ⌃`, ⌘F) dispatched into the
+/// void. A click in the pane now focuses the pane, and those handlers sit
+/// on the root.
+#[gpui::test]
+fn window_shortcuts_reach_their_handlers_wherever_the_keyboard_rests(cx: &mut TestAppContext) {
+    let state = hermetic_state("focus-family");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    cx.update(|cx| {
+        crate::app::bind_keys(cx);
+    });
+    let (baaz, vc) = cx.add_window_view(|window, cx| {
+        Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+    });
+    std::fs::write(state.2.join("note.txt"), "hello\n").unwrap();
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.show_right(crate::layout::RightKind::Files, cx)));
+    vc.run_until_parked();
+    let root = vc.update(|_, cx| baaz.read(cx).right_project(cx).map(|(root, _)| root)).expect("the hermetic workspace is adopted at boot");
+    vc.update(|_, cx| baaz.read(cx).right_pane.clone().update(cx, |pane, cx| pane.begin_file_preview_for(&root, "note.txt", cx)));
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| baaz.read(cx).right_pane.read(cx).cache.preview_for(&root).is_some()), "the preview is open");
+    // The keyboard on the window root: ⌘⇧D still shows Changes.
+    vc.update(|window, cx| {
+        let focus = baaz.read(cx).window_sync.focus_root.clone();
+        window.focus(&focus, cx);
+    });
+    vc.simulate_keystrokes("cmd-shift-d");
+    vc.run_until_parked();
+    assert_eq!(vc.update(|_, cx| crate::layout::Layout::get(cx).right_kind), Some(crate::layout::RightKind::Changes), "⌘⇧D from the root");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.select_right(crate::layout::RightKind::Files, cx)));
+    vc.update(|_, cx| baaz.read(cx).right_pane.clone().update(cx, |pane, cx| pane.begin_file_preview_for(&root, "note.txt", cx)));
+    vc.run_until_parked();
+    // A click in the pane, then ⌘[: Back leaves the preview. The
+    // pane settles open first (a test clock never runs the open slide).
+    vc.update(|window, cx| {
+        let pane = baaz.read(cx).right_pane.clone();
+        pane.update(cx, |pane, _| pane.snap = true);
+        window.refresh();
+    });
+    vc.run_until_parked();
+    let bounds = vc.debug_bounds("right-screen-files").expect("the Files screen is drawn");
+    // On the title row's name, where nothing in the pane took the
+    // keyboard before (the preview body focuses itself on a press).
+    let on_title = gpui::point(bounds.center().x, bounds.origin.y + gpui::px(22.0));
+    vc.simulate_click(on_title, gpui::Modifiers::none());
+    assert!(
+        vc.update(|window, _| window.context_stack().iter().any(|context| context.contains("RightPane"))),
+        "a press in the pane gives it the keyboard"
+    );
+    vc.simulate_keystrokes("cmd-[");
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| baaz.read(cx).right_pane.read(cx).cache.preview_for(&root).is_none()), "⌘[ after a click in the pane goes back");
+    restore_state(state);
+}

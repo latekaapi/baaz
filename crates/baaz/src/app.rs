@@ -114,6 +114,8 @@ actions!(
         AddProject,
         /// Toggle plan mode (Shift+Tab).
         TogglePlan,
+        /// Pin the context meter's breakdown open, or unpin it (⌘⇧U).
+        ToggleContextMeter,
         /// Open the model picker (⌘⇧M).
         OpenModelMenu,
         /// Open the reasoning-effort picker (⌃⌘E; ⌘⇧E docks the agent column).
@@ -159,7 +161,7 @@ actions!(
         ToggleRightPane,
         /// Commit from the commit message (⌘⏎).
         CommitMessage,
-        /// Pop the pane's pushed view (Esc, ⌘[).
+        /// Back in the pane (⌘[): pop its pushed view, or close a file preview.
         RightBack,
         /// Show Changes in the right pane (⌘⇧D).
         ShowRightChanges,
@@ -886,10 +888,9 @@ impl Harness {
                 }
             });
         }
-        // Only when a project is current. With none — a first launch, or a
-        // bundle opened from Finder, where `boot_projects` declined to adopt
-        // `/` — `workspace()` falls back to the launch directory, which is not
-        // a workspace and holds nothing worth priming a picker with. Adopting
+        // Only when a project is current. With none — a first launch, or no
+        // adopted project available — `workspace()` falls back to the
+        // Unfiled workspace, which holds nothing worth priming a picker with. Adopting
         // a project, or starting a session in a folder, loads them then.
         if this.current_project.is_some() {
             this.load_menu_sources(std::path::PathBuf::from(this.workspace(cx)), cx);
@@ -899,6 +900,9 @@ impl Harness {
             harness.update(cx, |harness, cx| {
                 // Baaz quit unexpectedly last time: say so once (9.5).
                 harness.check_last_crash(cx);
+                // An update set the earlier state aside: say so once and
+                // offer it back (A-069).
+                harness.check_kept_state(cx);
             });
         });
         crate::log::boot_mark("harness-new-done");
@@ -906,11 +910,12 @@ impl Harness {
     }
 
     /// The workspace path as the wire and the header want it: the current
-    /// project's root, else the launch workspace.
+    /// project's root, else where an Unfiled session starts — never the
+    /// launch directory unasked (A-004).
     pub(crate) fn workspace(&self, cx: &gpui::App) -> String {
         self.current_project(cx)
             .map(|p| p.root.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.args.workspace.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.unfiled_workspace())
     }
 
     /// Where a session that belongs to no project starts, on every
@@ -994,9 +999,9 @@ impl Harness {
     /// an explicit `--workspace` wins and is adopted if new; a scripted run's
     /// launch directory keeps today's semantics by the same rule; else the
     /// stored current project if it still exists; else the most recently
-    /// opened adoption; else the launch directory, unless it is `/` or
-    /// `$HOME`, where the window opens with no project and the hero owns the
-    /// empty state. The file is written when anything above changed it.
+    /// opened adoption; else no project, and the hero and the first-run
+    /// sheet own the empty state. The launch directory is never adopted
+    /// unasked (A-004). The file is written when anything above changed it.
     pub(super) fn boot_projects(&mut self, cx: &mut gpui::App) {
         // `--no-project` boots the hero: nothing adopted, nothing current.
         if self.args.no_project {
@@ -1028,17 +1033,13 @@ impl Harness {
         } else if let Some(recent) = self.session_list.read(cx).projects.most_recent_available().map(|p| p.id.clone()) {
             self.session_list.update(cx, |list, _| list.projects.current = Some(recent));
             dirty = true;
-        } else {
-            let launch = self.args.workspace.clone();
-            if projects::is_workspace_root(&launch) {
-                let id = self.session_list.update(cx, |list, _| list.projects.add(&launch).id.clone());
-                self.session_list.update(cx, |list, _| list.projects.touch(&id));
-                self.session_list.update(cx, |list, _| list.projects.current = Some(id));
-                dirty = true;
-            } else if self.session_list.read(cx).projects.current.is_some() {
-                self.session_list.update(cx, |list, _| list.projects.current = None);
-                dirty = true;
-            }
+        } else if self.session_list.read(cx).projects.current.is_some() {
+            // Nothing adopted is available. The folder Baaz was launched
+            // from is never adopted unasked (A-004: a launch from a shell in
+            // a checkout added it beside the folder the person chose on
+            // "Where will you work?"); the first-run sheet asks instead.
+            self.session_list.update(cx, |list, _| list.projects.current = None);
+            dirty = true;
         }
         self.current_project = self.session_list.read(cx).projects.current.clone();
         if dirty {
@@ -1178,7 +1179,9 @@ impl Harness {
     /// tab clicks, where toggling would punish the active tab. A legacy
     /// `diff`/`git` kind is stored as-is and reads back as the merged
     /// Changes view through [`layout::right_kind`]. Works with no session
-    /// open and never touches [`Self::active`].
+    /// open and never touches [`Self::active`]. A view pushed over that
+    /// screen (a picture, an outside text copy) is popped (A-029): the pick
+    /// is for the screen, and a link reveal lands on it.
     pub(crate) fn select_right(&mut self, kind: layout::RightKind, cx: &mut Context<Self>) {
         // A user pick always animates (see `toggle_right`), and leaves a
         // worker open beside the session.
@@ -1186,6 +1189,8 @@ impl Harness {
             pane.snap = false;
             pane.worker = None;
         });
+        let screen = right::screen_index(kind);
+        self.with_right_pane(cx, |pane, cx| pane.pop_right_view(screen, cx));
         self.overlays.update(cx, |o, cx| { o.close(crate::overlay_stack::LayerKind::PageMenu, cx); });
         self.open_right_on(kind, cx);
         self.arm_browser_url_focus(cx);
@@ -1510,24 +1515,18 @@ impl Harness {
     /// the folder whose tabs it shows, the active session, and the durable
     /// provider records for the origins of those tabs.
     ///
-    /// The folder is the active session's terminal root when that is one of
-    /// Baaz's worktrees — where its agent's
-    /// tabs open ([`crate::terminal::TerminalService::session_root`]) — and
-    /// the current project's root otherwise.
-    /// A session in its own worktree has its agent's tabs
-    /// under the worktree, so a dock keyed by the project root drew "No
-    /// terminal yet" beside "Ran in terminal" and a row reading "2 running".
+    /// The folder is the open session's folder, read by the one resolver
+    /// the right pane's Files and Changes read ([`Self::right_project`]):
+    /// its worktree for a session in one of Baaz's worktrees (where its
+    /// agent's tabs open), its project's root for an adopted project's
+    /// session, and an Unfiled session's own folder; the current project
+    /// only with no session open. Keyed by the current project, an Unfiled
+    /// session's terminal drew nothing or opened where Baaz was launched
+    /// (A-015), and a worktree session's drew "No terminal yet" beside
+    /// "Ran in terminal".
     pub(crate) fn dock_facts(&self, cx: &App) -> terminal::DockFacts {
         let origin = self.active.as_ref().map(|view| view.read(cx).rt(cx).session_id.clone());
-        let project = origin
-            .as_deref()
-            .and_then(|id| self.terminal_service.session_root(id))
-            // Only a session in one of Baaz's worktrees has a folder of its
-            // own; every other session's dock is its project's (a browse
-            // chat's root is a temp folder, an unfiled one's is not where
-            // the person's tabs are).
-            .filter(|root| Self::in_worktree(&root.to_string_lossy()))
-            .or_else(|| self.current_project(cx).map(|project| project.root.clone()));
+        let project = self.right_project(cx).map(|(root, _)| root);
         let mut records = HashMap::new();
         if let Some(root) = &project {
             for tab in self.terminal_dock.read(cx).host().read(cx).tabs_for(root) {
@@ -1617,7 +1616,7 @@ impl Harness {
             (layout::RightKind::Browser, "hd-centre-pane-page"),
         ] {
             let (glyph, label) = (right::screen_glyph(kind), kind.label());
-            let lit = open && shown == kind;
+            let lit = open && shown == kind && !self.right_shows_pushed(cx);
             let click = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.pane_toggle_click(kind, cx);
                 if kind == layout::RightKind::Browser && crate::layout::Layout::get(cx).right_open {
@@ -1637,10 +1636,28 @@ impl Harness {
         self.right_pane.read(cx).worker.is_some()
     }
 
+    /// Whether a pushed view (a picture, a full output, an outside text
+    /// copy) stands over the screen the pane shows (A-029): no toggle is
+    /// lit then, since none of them names what is drawn, and a click on any
+    /// pops it and shows its screen.
+    fn right_shows_pushed(&self, cx: &App) -> bool {
+        let screen = right::screen_index(layout::right_kind(crate::layout::Layout::get(cx)));
+        self.right_pane.read(cx).cache.pushed.contains(screen)
+    }
+
+    /// Whether `kind`'s toggle is lit: the pane is open on that screen and
+    /// draws it — no worker and no pushed view stands over it.
+    pub(crate) fn pane_toggle_lit(&self, kind: layout::RightKind, cx: &App) -> bool {
+        crate::layout::Layout::get(cx).right_open
+            && layout::right_kind(crate::layout::Layout::get(cx)) == kind
+            && !self.right_shows_worker(cx)
+            && !self.right_shows_pushed(cx)
+    }
+
     /// A pane toggle's click: the lit one closes the pane; any other opens
-    /// the pane on its screen.
+    /// the pane on its screen (popping a view pushed over it).
     pub(crate) fn pane_toggle_click(&mut self, kind: layout::RightKind, cx: &mut Context<Self>) {
-        let lit = crate::layout::Layout::get(cx).right_open && layout::right_kind(crate::layout::Layout::get(cx)) == kind && !self.right_shows_worker(cx);
+        let lit = self.pane_toggle_lit(kind, cx);
         if lit {
             self.toggle_right(cx);
         } else {
@@ -2080,6 +2097,15 @@ impl Harness {
                 this.with_session(cx, |view, cx| view.send(window, cx));
             }))
             .on_action(cx.listener(|this, _: &SteerTurn, window, cx| {
+                // This context wraps the whole centre, Browse's page and its
+                // Peek included, so ⌘↩ typed in a Peek met Steer first and
+                // stopped there (A-060). Off the composer, with a Peek open,
+                // it travels on to the Browse context's Open Peek as a tab.
+                let in_composer = this.active.as_ref().is_some_and(|view| view.read(cx).composer_focused(window, cx));
+                if !in_composer && this.browser.read(cx).peek.is_some() {
+                    cx.propagate();
+                    return;
+                }
                 this.with_session(cx, |view, cx| view.steer(window, cx));
             }))
             .on_action(cx.listener(|this, _: &MenuConfirm, window, cx| {
@@ -2094,6 +2120,11 @@ impl Harness {
             }))
             .on_action(cx.listener(|this, _: &HistoryNext, window, cx| {
                 this.with_session(cx, |view, cx| view.history_next(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleContextMeter, _, cx| {
+                this.with_session(cx, |view, cx| {
+                    view.toggle_meter(cx);
+                });
             }))
             .on_action(cx.listener(|this, _: &TogglePlan, _, cx| {
                 this.with_session(cx, |view, cx| {
@@ -2115,56 +2146,9 @@ impl Harness {
                     }
                 });
             }))
-            .on_action(cx.listener(|this, _: &FindInTranscript, window, cx| {
-                // Sessions with a session open; Settings and
-                // Skills keep their own ⌘F (their contexts sit deeper), and
-                // Browse never reaches here (the binding excludes it).
-                if this.transcript_find_available(cx) {
-                    this.with_session(cx, |view, cx| view.open_find(window, cx));
-                } else {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &FindNextInTranscript, _, cx| {
-                let stepped = this.transcript_find_available(cx)
-                    && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.find_step(true, cx)));
-                if !stepped {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &FindPrevInTranscript, _, cx| {
-                let stepped = this.transcript_find_available(cx)
-                    && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.find_step(false, cx)));
-                if !stepped {
-                    cx.propagate();
-                }
-            }))
-            .on_action(cx.listener(|this, _: &JumpNextWaiting, window, cx| {
-                this.jump_to_next_waiting(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
-                this.toggle_terminal(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ToggleRightPane, window, cx| {
-                this.toggle_right(cx);
-                // B7fix2: the key builds the real webview itself, with the
-                // window — render never constructs first.
-                this.prewarm_browser_in(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowRightChanges, _, cx| {
-                this.select_right(layout::RightKind::Changes, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowRightFiles, _, cx| {
-                this.select_right(layout::RightKind::Files, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowRightBrowser, window, cx| {
-                this.select_right(layout::RightKind::Browser, cx);
-                // B7fix2: the key builds the real webview itself, with the
-                // window — render never constructs first.
-                this.prewarm_browser_in(window, cx);
-            }))
             // 1–9 on a pending approval: the n-th server-minted choice, in the
-            // order the server sent them.
+            // order the server sent them; on a pending question, its n-th
+            // option (A-040).
             .on_action(cx.listener(|this, _: &aui::keys::Cancel, window, cx| {
                 // ⎋ denies a pending approval while the composer is empty;
                 // otherwise the key belongs to whoever is above us — an open
@@ -2992,6 +2976,74 @@ impl Render for Harness {
                 .on_file_drop_exit(cx.listener(|this, _: &gpui::FileDropEvent, _, cx| this.end_file_drag(cx)))
                 .on_drop(cx.listener(|this, _: &ExternalPaths, _, cx| this.end_file_drag(cx)))
                 .on_action(cx.listener(|this, _: &OpenModelMenu, _, cx| this.open_picker(MenuKind::Model, cx)))
+                // The window's own shortcuts sit here, on the root, so they
+                // reach a handler wherever the keyboard rests (A-036, A-047,
+                // A-054): on the chat column they were skipped whenever focus
+                // sat on the root itself — after a click in the transcript,
+                // the right pane or an empty frame — and ⌘⇧D, ⌃`, ⌘F did
+                // nothing. The pane shortcuts do nothing while Settings stands
+                // open (it hides the pane without writing its state, B11b), as
+                // `toggle_terminal` already does.
+                .on_action(cx.listener(|this, _: &FindInTranscript, window, cx| {
+                    // Sessions with a session open; Settings and
+                    // Skills keep their own ⌘F (their contexts sit deeper), and
+                    // Browse never reaches here (the binding excludes it).
+                    if this.transcript_find_available(cx) {
+                        this.with_session(cx, |view, cx| view.open_find(window, cx));
+                    } else {
+                        cx.propagate();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &FindNextInTranscript, _, cx| {
+                    let stepped = this.transcript_find_available(cx)
+                        && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.find_step(true, cx)));
+                    if !stepped {
+                        cx.propagate();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &FindPrevInTranscript, _, cx| {
+                    let stepped = this.transcript_find_available(cx)
+                        && this.active.clone().is_some_and(|view| view.update(cx, |view, cx| view.find_step(false, cx)));
+                    if !stepped {
+                        cx.propagate();
+                    }
+                }))
+                .on_action(cx.listener(|this, _: &JumpNextWaiting, window, cx| {
+                    this.jump_to_next_waiting(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
+                    this.toggle_terminal(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ToggleRightPane, window, cx| {
+                    if this.settings_open(cx) {
+                        return;
+                    }
+                    this.toggle_right(cx);
+                    // B7fix2: the key builds the real webview itself, with the
+                    // window — render never constructs first.
+                    this.prewarm_browser_in(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowRightChanges, _, cx| {
+                    if this.settings_open(cx) {
+                        return;
+                    }
+                    this.select_right(layout::RightKind::Changes, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowRightFiles, _, cx| {
+                    if this.settings_open(cx) {
+                        return;
+                    }
+                    this.select_right(layout::RightKind::Files, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowRightBrowser, window, cx| {
+                    if this.settings_open(cx) {
+                        return;
+                    }
+                    this.select_right(layout::RightKind::Browser, cx);
+                    // B7fix2: the key builds the real webview itself, with the
+                    // window — render never constructs first.
+                    this.prewarm_browser_in(window, cx);
+                }))
                 // ⌘C over a transcript selection: the press leaves the keyboard
                 // with this root, so the handler sits here, on the focused
                 // path (on the composer column it was never reached).

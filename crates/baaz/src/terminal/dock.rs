@@ -510,8 +510,25 @@ impl TerminalDock {
             .min_w(px(0.0))
             .items_center()
             .gap(px(scale::SP_3))
-            .child(div().flex_1().min_w(px(0.0)).h_full().flex().items_center().child(tabs))
-            .child(div().flex_none().text_role(TextRole::Caption, cx).text_color(p.fg_muted).whitespace_nowrap().child(Self::hint_name(hint_provider)))
+            // The tabs keep their width and the hint gives way: in the
+            // narrow pane the hint and the buttons took the row and clipped
+            // every tab but the first (A-048).
+            .child(div().flex_shrink_0().max_w_full().h_full().flex().items_center().child(tabs))
+            .child({
+                let hint = Self::hint_name(hint_provider);
+                div()
+                    .id("terminal-agent-hint")
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_right()
+                    .text_role(TextRole::Caption, cx)
+                    .text_color(p.fg_muted)
+                    .whitespace_nowrap()
+                    .role(gpui::Role::Label)
+                    .aria_label(SharedString::from(hint.clone()))
+                    .child(hint)
+            })
             .child(mover)
             .into_any_element();
         let grid = active_tab.map(|(tab_id, session)| {

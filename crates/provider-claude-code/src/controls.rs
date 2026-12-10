@@ -634,12 +634,12 @@ impl ControlHub {
             let _fold = self.fold.lock().expect("fold mutex");
             panic!("a test fold panic");
         }
-        let answers = {
+        let (answers, usage_due) = {
             let mut fold = self.fold.lock().expect("fold mutex");
             step_line(&mut fold, line, &mut |event| {
                 let _ = self.tx.send(event);
             });
-            fold.take_answers()
+            (fold.take_answers(), fold.take_usage_due())
         };
         for answer in answers {
             // A child that cannot be written to is gone, and its end of
@@ -648,7 +648,27 @@ impl ControlHub {
                 let _ = stdin.enqueue(answer, None);
             }
         }
+        if usage_due {
+            self.query_usage();
+        }
         self.drain_confirmations();
+    }
+
+    /// Ask the child for the plan's limits (`get_usage`) after a turn that
+    /// sent no `rate_limit_event` (A-057), unless an ask is already in
+    /// flight. The spawn's own ask is `send_initialize`'s.
+    pub(crate) fn query_usage(&self) {
+        let in_flight = self
+            .pending
+            .lock()
+            .expect("pending mutex")
+            .values()
+            .any(|pending| pending.kind == PendingControlKind::GetUsage);
+        if in_flight {
+            return;
+        }
+        self.fold.lock().expect("fold mutex").note_usage_asked();
+        self.send_hub_control(serde_json::json!({"subtype": "get_usage", "skip_behaviors": true}), PendingControlKind::GetUsage);
     }
 
     /// [`Self::ingest_line`] for one line of the child of `epoch`: a

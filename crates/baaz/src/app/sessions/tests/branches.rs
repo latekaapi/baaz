@@ -210,6 +210,15 @@ fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     assert_eq!(meta.name.as_deref(), Some("Tally export (branch)"), "named from its source");
     assert_eq!(meta.project.as_deref(), Some("p-tally"), "in its source's project");
     assert_eq!(leads.get(&branch), Some(&source), "recorded under the id it opened as, nested under its source");
+    // A-018: the fork it opened as is kept, so a reopen before its first
+    // turn (Claude Code has saved nothing for it yet) opens as that fork.
+    let kept_for = branch.clone();
+    let kept = crate::db::call(crate::db::path(), move |opened| baaz_core::db::branches::fork_of(&opened.conn, &kept_for).unwrap()).flatten();
+    if matches!(provider_id, ProviderId::ClaudeCode | ProviderId::Codex) {
+        assert_eq!(kept.as_ref().map(|fork| fork.source.as_str()), Some(source.as_str()), "the branch keeps its fork: {kept:?}");
+    } else {
+        assert_eq!(kept, None, "a provider that forks at once has no fork to keep");
+    }
     let marks = vc.update(|_, cx| {
         let h = baaz.read(cx);
         let parked = h.registry.find_runtime(h.active.as_ref(), &source, cx).expect("the source is still open");

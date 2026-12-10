@@ -86,6 +86,11 @@ pub enum DialogAction {
     /// Show the crash report in `archive_target` (its path) in Finder: the
     /// one-time notice after Baaz quit unexpectedly.
     RevealCrash,
+    /// Bring back the generation an update set aside (A-069): its folder
+    /// rides `archive_target`; Baaz records the request and relaunches, and
+    /// the merge runs before any store opens. Dismissing any other way
+    /// changes nothing.
+    RestoreKept,
     /// Flip a space's own sign-ins (R4); the space id rides the dialog.
     SpaceSignIns,
     /// Move a forgotten session's transcript, still in Baaz's own home, to
@@ -176,8 +181,6 @@ pub struct Menu {
     /// group row, so the menu anchors under the crumb instead of the
     /// sidebar's content edge.
     pub project_header: bool,
-    /// The menu's submenu is open: the project menu's Colour submenu.
-    pub sub_open: bool,
     /// For [`MenuKind::SessionRow`]: whose row menu it is. Meaningless for
     /// every other kind.
     pub session: Option<String>,
@@ -213,17 +216,17 @@ impl Menu {
 
     /// A chip picker with the selection on `selected`.
     pub fn picker(kind: MenuKind, selected: usize) -> Self {
-        Self { kind, selected, filter: String::new(), at: 0, project: None, project_header: false, sub_open: false, session: None, point: None, composer: None }
+        Self { kind, selected, filter: String::new(), at: 0, project: None, project_header: false, session: None, point: None, composer: None }
     }
 
     /// A caret popover that started at byte `at` in the draft.
     pub fn caret(kind: MenuKind, at: usize) -> Self {
-        Self { kind, selected: 0, filter: String::new(), at, project: None, project_header: false, sub_open: false, session: None, point: None, composer: None }
+        Self { kind, selected: 0, filter: String::new(), at, project: None, project_header: false, session: None, point: None, composer: None }
     }
 
     /// A project menu for `project` (`None` is Unfiled).
     pub fn project(project: Option<String>, from_header: bool) -> Self {
-        Self { kind: MenuKind::Project, selected: 0, filter: String::new(), at: 0, project, project_header: from_header, sub_open: false, session: None, point: None, composer: None }
+        Self { kind: MenuKind::Project, selected: 0, filter: String::new(), at: 0, project, project_header: from_header, session: None, point: None, composer: None }
     }
 
     /// A sidebar session row's `⋯` menu for `session`.
@@ -320,9 +323,6 @@ pub struct Overlays {
 pub(crate) enum Anchor {
     /// The header overflow `…` button: the overflow menu's trigger.
     Overflow,
-    /// The open project menu's own rect: the Colour submenu's anchor is
-    /// computed off its right edge at the Colour row's height.
-    ProjectMenu,
 }
 
 impl Overlays {
@@ -665,7 +665,8 @@ pub enum Command {
     Empty,
     /// The session status dialog.
     Status,
-    /// The session usage dialog (the same dialog as `/status`).
+    /// Settings › Usage, where the usage numbers are (A-024: it opened
+    /// the `/status` sheet).
     Usage,
     /// Start a new session in this workspace.
     Clear,
@@ -831,7 +832,7 @@ impl Command {
             Command::Archive => "Archive this session",
             Command::Empty => "Show sessions with no turns in the sidebar",
             Command::Status => "Show current session status",
-            Command::Usage => "Show session usage",
+            Command::Usage => "Open Settings \u{203A} Usage",
             Command::Clear => "Start a new session in this workspace",
             Command::Handoff => "Continue in another provider…",
             Command::Project => "Add or switch project",

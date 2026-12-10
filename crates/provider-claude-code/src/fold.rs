@@ -810,10 +810,20 @@ impl ClaudeFold {
         &self.account
     }
 
-    /// A `get_usage` reading the adapter confirmed: kept
-    /// only while no `rate_limit_event` has arrived.
+    /// A `get_usage` reading the adapter confirmed: kept unless a
+    /// `rate_limit_event` arrived after it was asked.
     pub fn observe_polled_usage(&mut self, info: crate::account::RateLimitInfo) {
         self.account.observe_polled(info);
+    }
+
+    /// Take a due `get_usage` (a turn ended with no `rate_limit_event`).
+    pub fn take_usage_due(&mut self) -> bool {
+        self.account.take_usage_due()
+    }
+
+    /// A `get_usage` was sent.
+    pub fn note_usage_asked(&mut self) {
+        self.account.note_poll_asked();
     }
 
     /// The session id from the last `init` frame, when seen.
@@ -1247,6 +1257,9 @@ impl ClaudeFold {
                 says_why,
                 ..
             } => {
+                // A turn that brought no `rate_limit_event` leaves the
+                // adapter a `get_usage` to send (A-057).
+                self.account.turn_ended();
                 // `tokens_in` is the whole billed prompt: the wire splits
                 // it into bare input plus cache creation and cache read,
                 // and the muse lane's `promptTokens` arrives whole, so a

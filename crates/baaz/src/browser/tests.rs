@@ -969,3 +969,127 @@ fn closing_a_person_tab_from_another_space_follows_its_own_space(
     vc.run_until_parked();
     restore_state(state);
 }
+
+/// The Harness as the window's root with the keymap bound, in Browse on a
+/// scripted page at `url`.
+fn rooted_browse<'a>(cx: &'a mut gpui::TestAppContext, dir: &std::path::Path, url: &str) -> (gpui::Entity<crate::app::Harness>, &'a mut gpui::VisualTestContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    cx.update(|cx| cx.bind_keys(crate::keymap::build_bindings()));
+    let (baaz, vc) = cx.add_window_view(|window, cx| {
+        crate::app::Harness::new(
+            crate::Args { login: crate::LoginSample::SignedIn, ..crate::Args::test(dir) },
+            crate::runtime::CaptureToken::default(),
+            window,
+            cx,
+        )
+    });
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            h.set_mode(crate::layout::Mode::Browse, window, cx);
+            h.step_tab_new(url, window, cx).expect("a tab");
+        })
+    });
+    vc.run_until_parked();
+    (baaz, vc)
+}
+
+/// Plan 92 note: ⌘⇧C copies the shown page's link and says so, as the
+/// tab menu's Copy link does.
+#[gpui::test]
+fn cmd_shift_c_copies_the_link_and_says_so(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("copy-link-toast");
+    let (baaz, vc) = rooted_browse(cx, &state.2, "https://example.org/");
+    vc.simulate_keystrokes("cmd-shift-c");
+    vc.run_until_parked();
+    let copied = vc.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("https://example.org/"), "the link is on the clipboard");
+    let toast = vc.update(|_, cx| baaz.read(cx).overlays.read(cx).toasts.last().map(|toast| (toast.title.to_string(), toast.body.to_string())));
+    assert_eq!(toast, Some(("Link copied".to_owned(), "https://example.org/".to_owned())), "and a toast says so");
+    restore_state(state);
+}
+
+/// A-060: ⌘↩ and Esc inside Peek — through the window's keymap (gpui holds
+/// the keyboard on the Peek's page) and through the page's key router (the
+/// native page holds it): ⌘↩ makes it a tab, Esc closes it.
+#[gpui::test]
+fn peek_answers_cmd_enter_and_escape_from_inside(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("peek-keys");
+    let (baaz, vc) = rooted_browse(cx, &state.2, "https://example.org/");
+    let open_peek = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|window, cx| {
+            baaz.update(cx, |h, cx| {
+                let opener = h.browser.read(cx).browse_centre_shown(cx).expect("a tab in front");
+                h.open_peek(opener, "https://www.iana.org/", window, cx);
+            })
+        });
+        // The Peek takes the keyboard on the frame after it mounts.
+        vc.run_until_parked();
+        vc.update(|window, cx| window.simulate_next_frame(cx));
+        vc.run_until_parked();
+        assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_some()), "Peek stands open");
+    };
+    let tabs = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).tabs.tabs_of(&Owner::Person).len());
+    let before = tabs(vc);
+    open_peek(vc);
+    vc.simulate_keystrokes("cmd-enter");
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_none()), "⌘↩ ends the Peek");
+    assert_eq!(tabs(vc), before + 1, "as a tab");
+    open_peek(vc);
+    vc.simulate_keystrokes("escape");
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_none()), "Esc closes the Peek");
+    assert_eq!(tabs(vc), before + 1, "and opens nothing");
+    // The page's router: the native page held the keyboard.
+    open_peek(vc);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.deliver_cef_keystroke("cmd-enter", window, cx)));
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_none()), "a routed ⌘↩ ends the Peek");
+    assert_eq!(tabs(vc), before + 2, "as a tab");
+    restore_state(state);
+}
+
+/// A-062: a tab whose own navigation turned into a download is not left
+/// naming the file's address over a blank page: it reads as the page it
+/// never left (here a new tab's blank).
+#[gpui::test]
+fn a_download_leaves_its_tab_on_the_page_it_never_left(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("download-tab");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let file = "https://example.org/report.zip";
+    let id = vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            h.ensure_tabs_loaded(cx);
+            h.browser.update(cx, |b, _| b.tabs.open(None, Owner::Person, file, None))
+        })
+    });
+    let page = vc.update(|_, cx| {
+        gpui::AppContext::new(cx, |cx| {
+            let mut backend = FakeWebBackend::new();
+            backend.navigate("about:blank");
+            backend.script_download(aui_webview::DownloadState {
+                id: 1,
+                url: file.into(),
+                file_name: "report.zip".into(),
+                path: "/tmp/report.zip".into(),
+                received: 0,
+                total: None,
+                state: aui_webview::DownloadStatus::Downloading,
+            });
+            WebviewState::new(Box::new(backend), cx)
+        })
+    });
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, cx| b.adopt_page(id, page, cx))));
+    vc.run_until_parked();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, cx| b.reconcile_pages(cx))));
+    vc.run_until_parked();
+    let (url, title) = vc.update(|_, cx| {
+        let tab = baaz.read(cx).browser.read(cx).tabs.get(id).cloned().expect("the tab stays");
+        (tab.url, tab.title)
+    });
+    assert_eq!(url, "about:blank", "the tab is back on the page it never left");
+    assert_eq!(super::tabs::tab_label(&title, &url), "New tab");
+    restore_state(state);
+}

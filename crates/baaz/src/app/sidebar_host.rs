@@ -244,11 +244,15 @@ impl Harness {
     }
 
     /// Whose account the footer and `/status` name: the open
-    /// session's provider, else the person's default.
+    /// session's provider; with none open, the provider of the session
+    /// whose reopen failed (its failure view holds the centre — A-019: the
+    /// footer named the default's account beside another provider's
+    /// failure); else the person's default.
     pub(crate) fn account_provider(&self, cx: &gpui::App) -> Option<ProviderId> {
         self.active
             .as_ref()
             .map(|view| view.read(cx).rt(cx).provider_kind())
+            .or_else(|| self.open_state.provider_open_error.as_ref().map(|failure| failure.provider))
             .or_else(|| self.default_provider_id(cx))
     }
 
@@ -258,7 +262,8 @@ impl Harness {
     fn sidebar_account(&self, menu_open: bool, cx: &gpui::App) -> Account {
         // Every provider alike (owner, 2026-10-29: the footer read Muse's
         // sign-in as the app's): the account of the open session's
-        // provider, and with none open the person's default — when it is connected, else the first connected one in
+        // provider, with none open a failed reopen's provider
+        // ([`Self::account_provider`]), else the person's default — when it is connected, else the first connected one in
         // the one provider order. A billing-tier provider's plan label
         // comes from its tier probe.
         let tier_plan = || tier_plan_label(self.provider_model.read(cx).tier.as_ref()).unwrap_or_default();

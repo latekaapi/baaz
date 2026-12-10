@@ -191,7 +191,12 @@ pub struct Folds {
     pub user_action: Option<UserActionHandler>,
     /// user turns offer Branch (the provider forks), and how
     /// many branches start at each message, by its turn id.
+    /// Edit is "edit and resend from here", a branch through the answer
+    /// before the message (A-038), so it is offered with Branch only, and
+    /// never on the session's first message (`first_message`), which has
+    /// no answer before it.
     pub branchable: bool,
+    pub first_message: Option<String>,
     pub branches: Rc<HashMap<String, u32>>,
     /// docs/87 18.9: the session's folder is not a git repository, so its
     /// branches share it; the count says so.
@@ -867,7 +872,8 @@ pub fn live_key(turn_id: &str, start: usize) -> String {
 pub struct FoldPlan {
     /// Files read (read-family tool calls, group members included).
     pub reads: u32,
-    /// Files edited or written.
+    /// Files edited or written, wherever they are: the fold row shows
+    /// [`FoldPlan::work_in`], the session folder's share.
     pub edits: u32,
     /// Shell commands run.
     pub commands: u32,
@@ -877,6 +883,10 @@ pub struct FoldPlan {
     pub diff_added: u64,
     /// Summed `−` lines over the turn's diff stats.
     pub diff_removed: u64,
+    /// Each counted edit whose target is an absolute path, with its `+`
+    /// and `−` lines: [`FoldPlan::work_in`] takes away those outside the
+    /// session's folder (Claude Code's plan file, A-041).
+    pub absolute_edits: Vec<(String, u64, u64)>,
     /// Block indices hidden while the fold is closed, in turn order:
     /// tool cards, groups, thinking, and interim prose.
     pub folded: Vec<usize>,
@@ -885,6 +895,26 @@ pub struct FoldPlan {
     /// The final answer's block index: the last non-blank text block.
     /// Rendered after the fold, never inside it.
     pub answer: Option<usize>,
+}
+
+impl FoldPlan {
+    /// The fold row's edits and diff lines for a session in `folder`: only
+    /// files in it count. An empty `folder` (none known) counts them all.
+    pub fn work_in(&self, folder: &str) -> (u32, u64, u64) {
+        let mut work = (self.edits, self.diff_added, self.diff_removed);
+        if folder.is_empty() {
+            return work;
+        }
+        let folder = std::path::Path::new(folder);
+        for (target, added, removed) in &self.absolute_edits {
+            if !std::path::Path::new(target).starts_with(folder) {
+                work.0 = work.0.saturating_sub(1);
+                work.1 = work.1.saturating_sub(*added);
+                work.2 = work.2.saturating_sub(*removed);
+            }
+        }
+        work
+    }
 }
 
 /// B12: whether an approval card stays visible after settle: only a
@@ -907,18 +937,22 @@ fn count_call(plan: &mut FoldPlan, call: &ToolCall) {
     if !ran {
         return;
     }
+    let (added, removed) = call.diff_stat.as_ref().map_or((0, 0), |stat| (stat.added, stat.removed));
     match &call.kind {
         ToolKind::Read => plan.reads += 1,
-        ToolKind::Edit | ToolKind::Write => plan.edits += 1,
+        ToolKind::Edit | ToolKind::Write => {
+            plan.edits += 1;
+            if call.target.trim().starts_with('/') {
+                plan.absolute_edits.push((call.target.trim().to_owned(), added, removed));
+            }
+        }
         // Answering a prompt or reading a tab ran no command.
         ToolKind::Shell if transcript_core::Verbs::is_terminal_other(&call.verb) => {}
         ToolKind::Shell => plan.commands += 1,
         _ => {}
     }
-    if let Some(stat) = &call.diff_stat {
-        plan.diff_added += stat.added;
-        plan.diff_removed += stat.removed;
-    }
+    plan.diff_added += added;
+    plan.diff_removed += removed;
 }
 
 /// B12: whether a tool call keeps its own row even inside a settled turn:
@@ -1054,6 +1088,33 @@ fn reads_a_page(call: &ToolCall) -> bool {
     matches!(&call.kind, ToolKind::Mcp { server, tool } if server == "baaz" && matches!(tool.as_str(), "browser_fetch" | "browser_read" | "browser_navigate"))
 }
 
+/// A final reply this short leans on what was said before it.
+const SHORT_ANSWER_CHARS: usize = 160;
+/// Prose shorter than this before the answer is narration ("Let me
+/// check…"), which folds with the work.
+const LEAD_MIN_CHARS: usize = 80;
+
+/// The prose block that stays beside a short answer (A-049): the reply to
+/// "tell me the file names" said them in a block before its last tool call
+/// ("Created notes2.md and data2.csv…") and closed on "Both files are
+/// untracked…", so the fold hid the answer. When the final answer is short
+/// and the last earlier prose block says more than it (and more than a
+/// line of narration), that block stays visible too.
+fn answer_lead(blocks: &[Block], answer: Option<usize>) -> Option<usize> {
+    let answer = answer?;
+    let Some(Block::Text { text: last, .. }) = blocks.get(answer) else { return None };
+    let last = last.trim().chars().count();
+    if last > SHORT_ANSWER_CHARS {
+        return None;
+    }
+    blocks[..answer].iter().enumerate().rev().find_map(|(index, block)| match block {
+        Block::Text { text, .. } if !text.trim().is_empty() => Some((index, text.trim().chars().count())),
+        _ => None,
+    })
+    .filter(|(_, len)| *len > last && *len >= LEAD_MIN_CHARS)
+    .map(|(index, _)| index)
+}
+
 /// B12: the fold plan for one assistant turn, or `None` when the turn gets
 /// no fold row: user turns, and assistant turns with no tool activity
 /// (a fold must hide something).
@@ -1064,7 +1125,8 @@ fn reads_a_page(call: &ToolCall) -> bool {
 /// turn ending on a tool or an error has no separate answer — the last
 /// non-blank Text stays visible in its original position along with the
 /// ending failure. The old rule (last non-empty Text anywhere) put the
-/// answer before kept-visible blocks that came after it.
+/// answer before kept-visible blocks that came after it. A short answer
+/// keeps a substantive prose block before it visible too ([`answer_lead`]).
 pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
     let Turn::Assistant { blocks, meta, .. } = turn else { return None };
     if !blocks.iter().any(|block| match block {
@@ -1081,6 +1143,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
         elapsed_ms: meta.duration_ms,
         diff_added: 0,
         diff_removed: 0,
+        absolute_edits: Vec::new(),
         folded: Vec::new(),
         visible: Vec::new(),
         answer: None,
@@ -1101,6 +1164,7 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
         // all-blank tail is not an answer — it folds away with the work.
         plan.answer = last_text;
     }
+    let lead = answer_lead(blocks, plan.answer);
     // Q1c: one covered call per approval card, hidden in every turn
     // state — the approval card stands for it. The command still counts
     // (it ran or was attempted), so the header stays honest; it takes
@@ -1164,6 +1228,8 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
             Block::Text { text, .. } => {
                 if text.trim().is_empty() {
                     plan.folded.push(index);
+                } else if Some(index) == lead {
+                    plan.visible.push(index);
                 } else if ends_on_text {
                     // Trailing prose stays out with the answer; interim
                     // prose (before the tail's head) folds.
@@ -1914,9 +1980,13 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
             }
             // Branch from here, where the provider forks; the
             // count of branches started at this message under its bubble.
-            if folds.branchable {
-                turn = turn.actions(&[UserTurnAction::Edit, UserTurnAction::Copy, UserTurnAction::Branch]);
-            }
+            // Edit branches too (A-038): where the provider cannot, or
+            // before the first message, there is nothing to edit into.
+            turn = match (folds.branchable, folds.first_message.as_deref() == Some(id.as_str())) {
+                (true, false) => turn.actions(&[UserTurnAction::Edit, UserTurnAction::Copy, UserTurnAction::Branch]),
+                (true, true) => turn.actions(&[UserTurnAction::Copy, UserTurnAction::Branch]),
+                (false, _) => turn.actions(&[UserTurnAction::Copy]),
+            };
             if let Some(n) = folds.branches.get(id).copied().filter(|n| *n > 0) {
                 let count = if n == 1 { "1 branch".to_owned() } else { format!("{n} branches") };
                 let words = if folds.branches_share_folder { format!("{count} · same folder") } else { count };
@@ -1983,7 +2053,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
                 let body = match shown_report(blocks, index) {
                     Some(result) => {
                         let marks = folds.find_marks.get(&key).cloned();
-                        text_card(ElementId::from(SharedString::from(key.clone())), id, &result, false, last, library_meta, *timestamp, folds, marks)
+                        text_card(ElementId::from(SharedString::from(key.clone())), &key, id, &result, false, last, library_meta, *timestamp, folds, marks)
                     }
                     None => block(&key, id, b, last, words_follow(blocks, index), library_meta, *timestamp, folds, cx),
                 };
@@ -2023,18 +2093,16 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
 fn fold_header_row(turn_id: &str, plan: &FoldPlan, open: bool, folds: &Folds, cx: &App) -> AnyElement {
     use aui_protocol::DiffStat;
     let id = ElementId::from(SharedString::from(format!("{turn_id}:fold")));
-    let diff = (plan.diff_added + plan.diff_removed > 0).then_some(DiffStat {
-        added: plan.diff_added,
-        removed: plan.diff_removed,
-        files: 0,
-    });
+    // Only the session's folder's files count (A-041).
+    let (edits, added, removed) = plan.work_in(&folds.workspace_root);
+    let diff = (added + removed > 0).then_some(DiffStat { added, removed, files: 0 });
     let toggle = folds.toggle.clone();
     let key = fold_key(turn_id);
     let open_diff = folds.open_turn_diff.clone();
     let undo = folds.undo_turn.as_ref().filter(|(offered, _)| offered.contains(&crate::checkpoints::component(turn_id))).map(|(_, undo)| undo.clone());
     let fold = {
         let turn_id = turn_id.to_owned();
-        turn_fold(id, plan.elapsed_ms, plan.reads, plan.edits, plan.commands)
+        turn_fold(id, plan.elapsed_ms, plan.reads, edits, plan.commands)
             .diff_stat(diff)
             .open(open)
             .on_intent(move |intent, window, cx| match intent {
@@ -2198,7 +2266,7 @@ fn block(
     match block {
         Block::Text { text, streaming } => {
             let marks = folds.find_marks.get(key).cloned();
-            text_card(id, turn_id, text, *streaming, last, meta, timestamp, folds, marks)
+            text_card(id, key, turn_id, text, *streaming, last, meta, timestamp, folds, marks)
         }
         Block::Thinking { text, elapsed_ms, summary, state } => {
             thinking_card(id, key, text, *elapsed_ms, summary.as_deref(), *state, folds)
@@ -2358,6 +2426,7 @@ fn fold_toggle(key: &str, folds: &Folds) -> impl Fn(&gpui::ClickEvent, &mut Wind
 #[allow(clippy::too_many_arguments)]
 fn text_card(
     id: ElementId,
+    key: &str,
     turn_id: &str,
     text: &str,
     streaming: bool,
@@ -2374,7 +2443,8 @@ fn text_card(
         .streaming(streaming)
         .rail(last)
         .find_marks(find_marks)
-        .image_root((!folds.workspace_root.is_empty()).then(|| SharedString::from(folds.workspace_root.clone())));
+        .image_root((!folds.workspace_root.is_empty()).then(|| SharedString::from(folds.workspace_root.clone())))
+        .code_links(code_link_probe(&folds.workspace_root));
     if let Some(meta) = meta {
         if last && !streaming && meta != &TurnMeta::default() {
             // The library draws the footer from the meta as handed over,
@@ -2403,19 +2473,20 @@ fn text_card(
         let on_link = on_link.clone();
         turn = turn.on_link(move |target, window, cx| on_link(target, window, cx));
     }
-    // The turn's own held span, if any (C8b). Sibling text blocks share
-    // the turn id, so a span over one block's `p0` also tints the other's
-    // — the library scopes keys to the markdown view, and a turn holds
-    // several. The source that travels back with an event is still exactly
-    // this block's text, so ⌘C copies what was dragged.
+    // This block's own held span, if any (C8b). A turn holds several text
+    // blocks and the library's span keys (`p0`…) restart in each, so the
+    // span is held per block (A-033: keyed by the turn, a span over one
+    // block's `p0` tinted its sibling's too while ⌘C copied only the
+    // dragged block). The source that travels back is this block's text.
     // A sent quote's source flashes here once (docs/43 §0), fading.
-    turn = match (folds.span_held.get(turn_id), folds.span_flash.as_ref().filter(|(t, _, _)| t == turn_id)) {
+    let owner = text_span_owner(turn_id, key);
+    turn = match (folds.span_held.get(&owner), folds.span_flash.as_ref().filter(|(t, _, _)| *t == owner)) {
         (None, Some((_, span, strength))) => turn.span_selection(Some(span)).span_strength(*strength),
         (held, _) => turn.span_selection(held.map(|(_, held)| held)),
     };
     if let Some(on_event) = &folds.span_event {
         let on_event = on_event.clone();
-        let (owner, source) = (turn_id.to_owned(), text.to_owned());
+        let source = text.to_owned();
         turn = turn.on_span_event(move |event, window, cx| {
             on_event(owner.clone(), source.clone(), event, window, cx);
         });
@@ -2832,9 +2903,18 @@ pub fn output_owner(turn_id: &str, call_id: &str) -> String {
 
 const OUTPUT_OWNER: &str = "#output:";
 
-/// The turn a span owner belongs to: itself, or a tool output's turn.
+/// The span owner of one text block of `turn_id` (`key` is the block's own
+/// key): each block holds its own span, like a tool output.
+const TEXT_OWNER: &str = "#text:";
+
+pub fn text_span_owner(turn_id: &str, key: &str) -> String {
+    format!("{turn_id}{TEXT_OWNER}{key}")
+}
+
+/// The turn a span owner belongs to: itself, or the turn of a tool output
+/// or a text block.
 pub fn output_owner_turn(owner: &str) -> &str {
-    owner.split_once(OUTPUT_OWNER).map(|(turn, _)| turn).unwrap_or(owner)
+    owner.split_once(OUTPUT_OWNER).or_else(|| owner.split_once(TEXT_OWNER)).map(|(turn, _)| turn).unwrap_or(owner)
 }
 
 /// A tool's output as the Markdown source its span is read from: one fence
@@ -3265,6 +3345,44 @@ pub fn empty_state(provider: crate::providers::ProviderId, display: &str, hint: 
         .child(div().mt(px(12.0)).ui(TextRole::Title, cx).font_weight(gpui::FontWeight::SEMIBOLD).text_color(p.ink).child(display.to_owned()))
         .child(div().mt(px(6.0)).ui(TextRole::Body, cx).text_color(p.fg_muted).child(hint.to_owned()))
         .into_any_element()
+}
+
+/// A-003: the probe that links a file name in inline code (`report.md`, a
+/// path with spaces) only when that file exists in the session's folder,
+/// resolved as any link path is ([`crate::session::render::resolve_link_path`]).
+/// Answers are kept a few seconds, so a frame stats each name at most once
+/// in that time and a file the agent just wrote links soon after.
+pub(crate) fn code_link_probe(workspace_root: &str) -> Option<aui::transcript::CodeLinkProbe> {
+    if workspace_root.is_empty() {
+        return None;
+    }
+    let root = std::path::PathBuf::from(workspace_root);
+    Some(Rc::new(move |code: &str| {
+        let exists = code_link_exists(&root, code);
+        exists.then(|| code.to_owned())
+    }))
+}
+
+/// Whether `code` names an existing file under `root`, cached per
+/// (root, code) for [`CODE_LINK_TTL`].
+fn code_link_exists(root: &std::path::Path, code: &str) -> bool {
+    thread_local! {
+        static SEEN: std::cell::RefCell<HashMap<(std::path::PathBuf, String), (bool, std::time::Instant)>> = std::cell::RefCell::new(HashMap::new());
+    }
+    const CODE_LINK_TTL: std::time::Duration = std::time::Duration::from_secs(3);
+    let key = (root.to_path_buf(), code.to_owned());
+    if let Some(known) = SEEN.with(|seen| seen.borrow().get(&key).filter(|(_, at)| at.elapsed() < CODE_LINK_TTL).map(|(known, _)| *known)) {
+        return known;
+    }
+    let exists = crate::session::render::resolve_link_path(root, code).is_file();
+    SEEN.with(|seen| {
+        let mut seen = seen.borrow_mut();
+        if seen.len() > 512 {
+            seen.clear();
+        }
+        seen.insert(key, (exists, std::time::Instant::now()));
+    });
+    exists
 }
 
 #[cfg(feature = "probe")]

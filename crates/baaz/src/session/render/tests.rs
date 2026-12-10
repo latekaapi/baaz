@@ -1,5 +1,14 @@
 use super::*;
 
+/// A-027: with its layer closed the meter is left to the pointer — a
+/// hover opens the breakdown with no probe step — and only an open
+/// layer pins it.
+#[test]
+fn the_meter_follows_the_pointer_unless_its_layer_is_open() {
+    assert_eq!(meter_pin(false), None, "a pinned `false` turns off the library's hover");
+    assert_eq!(meter_pin(true), Some(true));
+}
+
 /// The pill clears whatever stands on the composer. Seated on the
 /// composer alone it covered the plan banner's words;
 /// with nothing there it stays where docs/41 §2.9 has it.
@@ -123,6 +132,34 @@ fn an_acp_recording_renders_its_blocks(cx: &mut gpui::TestAppContext) {
 
 fn workspace() -> PathBuf {
     PathBuf::from("/Users/someone/Projects/baaz")
+}
+
+/// A-002: `~/` is the person's home, as a shell would read it — a folder,
+/// a file and a `file:line` all expand before the workspace join.
+#[test]
+fn a_home_relative_link_expands_before_the_workspace_join() {
+    let home = Path::new("/Users/someone");
+    assert_eq!(
+        resolve_link_path_from(&workspace(), "~/Projects/c91-wt", Some(home)),
+        PathBuf::from("/Users/someone/Projects/c91-wt")
+    );
+    assert_eq!(
+        resolve_link_path_from(&workspace(), "~/notes/plan.md", Some(home)),
+        PathBuf::from("/Users/someone/notes/plan.md")
+    );
+    assert_eq!(
+        resolve_link_path_from(&workspace(), "~/src/main.rs:42", Some(home)),
+        PathBuf::from("/Users/someone/src/main.rs")
+    );
+    assert_eq!(
+        resolve_link_path_from(&workspace(), "file://~/a%20b.txt", Some(home)),
+        PathBuf::from("/Users/someone/a b.txt")
+    );
+    // No home known: the link is still not joined under the workspace as `~`.
+    assert_eq!(
+        resolve_link_path_from(&workspace(), "~/x", None),
+        PathBuf::from("/Users/someone/Projects/baaz/~/x")
+    );
 }
 
 #[test]
@@ -690,6 +727,10 @@ fn missing_linked_paths_toast_quietly(cx: &mut gpui::TestAppContext) {
         view.update(cx, |view, cx| view.reveal_workspace_path("/tmp/definitely-not-here-xyz", cx));
         view.update(cx, |view, cx| view.reveal_workspace_path("sub/gone.txt:12", cx));
         assert_eq!(toasts(cx), 3, "missing paths toast instead of opening");
+        // A-031: the toast names where Baaz looked, not the link text.
+        let looked = crate::layout::tilde_path(&root.join("sub/gone.txt"));
+        assert_eq!(overlays.read(cx).toasts[0].body.as_ref(), format!("No such file: {looked}"));
+        assert_eq!(overlays.read(cx).toasts[2].body.as_ref(), format!("No such file: {looked}"));
         for toast in overlays.read(cx).toasts.iter() {
             assert_eq!(toast.title.as_ref(), "Link");
             assert!(

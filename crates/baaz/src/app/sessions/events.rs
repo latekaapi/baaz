@@ -229,7 +229,7 @@ impl Harness {
             SessionEvent::ToggleWorktree => self.on_toggle_worktree(runtime, cx),
             SessionEvent::Status { detail } => {
                 // What the login is entitled to belongs at the top of
-                // `/status` and `/usage`: it is the first thing that decides
+                // `/status`: it is the first thing that decides
                 // what the next turn costs.
                 // The session's own provider: the
                 // billing tier is the Muse login's; every other provider
@@ -248,7 +248,7 @@ impl Harness {
                     action: DialogAction::Dismiss,
                     archive_target: None,
                 });
-                // `/usage` is a person asking; take the reading again behind
+                // `/status` is a person asking; take the reading again behind
                 // the dialog rather than serving a cache they just doubted.
                 // Only where the plan line is this provider's.
                 if provider.has(provider::ProviderTrait::BillingTier) {
@@ -496,8 +496,8 @@ impl Harness {
             // follows every goal change.
             SessionEvent::GoalTurnEnded => self.goal_turn_ended(runtime.clone(), cx),
             // a branch landed.
-            SessionEvent::BranchIntoWorktree { message, through, folder, key } => {
-                self.branch_into_worktree(runtime.clone(), message.clone(), through.clone(), folder.clone(), key.clone(), cx)
+            SessionEvent::BranchIntoWorktree { message, through, folder, key, edit } => {
+                self.branch_into_worktree(runtime.clone(), crate::branches::BranchAt { message: message.clone(), through: through.clone(), edit: *edit }, folder.clone(), key.clone(), cx)
             }
             SessionEvent::GoalChanged => self.update_keep_awake(cx),
         }

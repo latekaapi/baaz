@@ -539,7 +539,6 @@ dependencies = [
 [[package]]
 name = "aui"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "anyhow",
  "aui-icons",
@@ -555,7 +554,6 @@ dependencies = [
 [[package]]
 name = "aui-cef"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "aui",
  "aui-webview",
@@ -571,7 +569,6 @@ dependencies = [
 [[package]]
 name = "aui-icons"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "anyhow",
  "gpui-pre",
@@ -581,7 +578,6 @@ dependencies = [
 [[package]]
 name = "aui-motion"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "aui-tokens",
  "gpui-kit",
@@ -591,7 +587,6 @@ dependencies = [
 [[package]]
 name = "aui-protocol"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "serde",
  "serde_json",
@@ -600,7 +595,6 @@ dependencies = [
 [[package]]
 name = "aui-tokens"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -612,7 +606,6 @@ dependencies = [
 [[package]]
 name = "aui-webview"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.38#dd60358aa9dbf8efbbbbe186de5b91d85195f305"
 dependencies = [
  "aui",
  "aui-tokens",
@@ -9877,3 +9870,7 @@ dependencies = [
  "syn 3.0.6",
  "winnow 1.0.4",
 ]
+
+[[patch.unused]]
+name = "aui-terminal"
+version = "0.1.0"

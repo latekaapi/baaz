@@ -5,20 +5,17 @@
 //! for what it owns. The menu wears the Sessions view menu's shape (`view_menu`,
 //! 250 wide) and seats through `aui::overlay::anchored_menu` at the group
 //! row's tray `…` button (where the pointer stood when the `…` was pressed,
-//! recorded by the sidebar pane in `SidebarPane::group_menu_bounds`). The
-//! Colour submenu
-//! hangs off the menu's right edge at the Colour row's height through a
-//! second `anchored_menu`, so it flips left near the window edge.
+//! recorded by the sidebar pane in `SidebarPane::group_menu_bounds`).
 //!
 //! One [`MenuRow::Toggle`] per project in sidebar order, checked for the
 //! menu's project; picking one moves an unsent draft's content into that
 //! project's draft session (started there if needed) and otherwise starts a
-//! sibling session there. Then "New session here", "Rename project",
-//! a "Colour" submenu of eight swatches, pin, reveal, and removal.
+//! sibling session there. Then "New session here", "Rename project", pin,
+//! reveal, and removal. No Colour row (A-055): the flat design draws no
+//! project colour, and a control is shown only if it works.
 
-use aui::nav::{view_menu, view_submenu_rows, MenuRow};
+use aui::nav::{view_menu, MenuRow};
 use aui::overlay::{anchored_menu, MenuAlign, MenuSide};
-use aui_tokens::ActiveAui;
 use gpui::{div, prelude::*, AnyElement, Context, Focusable, Window};
 
 use crate::app::Harness;
@@ -27,10 +24,6 @@ use crate::projects;
 #[cfg(feature = "probe")]
 use crate::steps::StepResult;
 use crate::layout::LayoutGlobal as _;
-
-/// The eight label-ramp slots as the Colour submenu names them, in token
-/// order (`label-1` … `label-8`, red through pink).
-pub(crate) const COLOUR_NAMES: [&str; 8] = ["Red", "Orange", "Yellow", "Green", "Teal", "Blue", "Indigo", "Pink"];
 
 /// One row of the project menu, in row order.
 #[derive(Clone)]
@@ -42,9 +35,6 @@ enum ProjectMenuAction {
     NewHere,
     /// Rename the menu's project through the header's rename field.
     Rename,
-    /// Open or close the Colour submenu (the swatches hang off the menu
-    /// with their own handler).
-    Colour,
     /// Pin or unpin the menu's project.
     Pin,
     /// Reveal the menu project's root in Finder.
@@ -420,43 +410,6 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
-    /// `project-colour:<n>`: the current project's colour slot, 1–8.
-    /// Anything else is not a slot and fails the step, as does no current
-    /// project. With no payload, open the Colour submenu instead (opening
-    /// the current project's menu first when no project menu is open), so
-    /// the submenu has a scripted entry for its screenshots; with no
-    /// project menu open and no current project to open one on, that fails
-    /// the step too.
-    pub(crate) fn step_project_colour(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
-        if rest.trim().is_empty() {
-            if !self.overlays.read(cx).is_open(MenuKind::Project) {
-                let id = self.current_project_id().ok_or("no project menu is open and no current project")?;
-                self.open_project_menu(Some(id), true, cx);
-            }
-            self.overlays.update(cx, |overlays, cx| {
-                overlays.edit_menu(Some(MenuKind::Project), |menu| !std::mem::replace(&mut menu.sub_open, true), cx);
-            });
-            return Ok(());
-        }
-        let slot = rest.trim().parse::<u8>().ok().filter(|slot| (1..=8).contains(slot));
-        let slot = slot.ok_or_else(|| format!("`{rest}` is not a colour slot 1–8"))?;
-        let id = self.current_project_id().ok_or("no current project")?;
-        self.session_list.update(cx, |list, _| {
-            let project = list
-                .projects
-                .projects
-                .iter_mut()
-                .find(|p| p.id == id)
-                .ok_or_else(|| format!("current project `{id}` is not adopted"))?;
-            project.colour = slot;
-            projects::write(&list.projects);
-            Ok::<(), String>(())
-        })?;
-        self.invalidate_list(cx);
-        Ok(())
-    }
-
-    #[cfg(feature = "probe")]
     /// `group-by:<date|project>`: persist the sidebar grouping and regroup.
     /// Any other payload fails the step.
     pub(crate) fn step_group_by(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
@@ -535,17 +488,14 @@ impl Harness {
             }
             (menu.project.clone(), menu.project_header)
         };
-        let colour_open = self.overlays.read(cx).menu().is_some_and(|menu| menu.kind == MenuKind::Project && menu.sub_open);
         let mut rows: Vec<MenuRow> = Vec::new();
         let mut actions: Vec<Option<ProjectMenuAction>> = Vec::new();
         let mut push = |row: MenuRow, action: Option<ProjectMenuAction>| {
             rows.push(row);
             actions.push(action);
         };
-        // The project rows in sidebar order, hoisted: the Colour submenu's
-        // height inside the menu counts them.
+        // The project rows in sidebar order.
         let listed = self.ordered_projects(cx);
-        let listed_len = listed.len();
         match target.clone() {
             // The unfiled group carries one row: adopting starts in the
             // Projects palette.
@@ -563,8 +513,6 @@ impl Harness {
                     );
                 }
                 let pinned = self.session_list.read(cx).projects.find(&id).is_some_and(|p| p.pinned);
-                let colour = self.session_list.read(cx).projects.find(&id).map(|p| p.colour).unwrap_or(1);
-                let colour_name = COLOUR_NAMES.get(colour.saturating_sub(1) as usize).unwrap_or(&"?");
                 let worktree_default = self.worktree_default_offered(&id, cx);
                 push(MenuRow::Separator, None);
                 push(MenuRow::Toggle { label: "New session here".into(), checked: false }, Some(ProjectMenuAction::NewHere));
@@ -575,10 +523,6 @@ impl Harness {
                     );
                 }
                 push(MenuRow::Toggle { label: "Rename project".into(), checked: false }, Some(ProjectMenuAction::Rename));
-                push(
-                    MenuRow::Submenu { label: "Colour".into(), value: (*colour_name).into(), highlighted: colour_open },
-                    Some(ProjectMenuAction::Colour),
-                );
                 push(
                     MenuRow::Toggle {
                         label: (if pinned { "Unpin project" } else { "Pin project" }).into(),
@@ -597,12 +541,8 @@ impl Harness {
         let target_for = target.clone();
         let activate = cx.listener(move |this: &mut Self, index: &usize, window, cx| {
             let action = actions.get(*index).cloned().flatten();
-            // The Colour row only opens its submenu; every other row
-            // dismisses the menu before acting.
-            let keep = matches!(action, Some(ProjectMenuAction::Colour));
-            if !keep {
-                this.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
-            }
+            // Every row dismisses the menu before acting.
+            this.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
             match action {
                 Some(ProjectMenuAction::Pick(id)) => this.pick_project(id, window, cx),
                 Some(ProjectMenuAction::NewHere) => {
@@ -614,18 +554,6 @@ impl Harness {
                     if let Some(id) = target_for.clone() {
                         this.start_project_rename(id, window, cx);
                     }
-                }
-                Some(ProjectMenuAction::Colour) => {
-                    this.overlays.update(cx, |overlays, cx| {
-                        overlays.edit_menu(
-                            Some(MenuKind::Project),
-                            |menu| {
-                                menu.sub_open = !menu.sub_open;
-                                true
-                            },
-                            cx,
-                        );
-                    });
                 }
                 Some(ProjectMenuAction::Pin) => {
                     if let Some(id) = target_for.clone() {
@@ -680,7 +608,7 @@ impl Harness {
             }
             return None;
         };
-        // A click anywhere outside closes the menu and its colour submenu:
+        // A click anywhere outside closes the menu:
         // the catcher is a sibling of the menu inside the same deferred
         // draw, so it covers the window without covering the menu — the same
         // shape the composer's chip pickers use.
@@ -693,81 +621,12 @@ impl Harness {
             .absolute()
             .inset_0()
             .on_click(move |_, w, cx| dismiss(&(), w, cx));
-        // The menu reports its own rect (its only child): the Colour submenu
-        // anchors off the menu's right edge at the Colour row's height.
-        let menu_report = cx.entity().downgrade();
-        let menu = div()
-            .on_children_prepainted(move |bounds, _, cx| {
-                if let Some(first) = bounds.first() {
-                    let bounds = *first;
-                    let _ = menu_report.update(cx, |this, cx| {
-                        this.overlays.update(cx, |overlays, cx| overlays.note_anchor(crate::overlays::Anchor::ProjectMenu, bounds, cx));
-                    });
-                }
-            })
-            .child(view_menu("project-menu", rows).at_rest().on_activate(move |i, w, cx| {
-                activate(&i, w, cx)
-            }));
-        let mut overlay = div()
+        let menu = view_menu("project-menu", rows).at_rest().on_activate(move |i, w, cx| activate(&i, w, cx));
+        let overlay = div()
             .absolute()
             .inset_0()
             .child(catcher)
             .child(anchored_menu(trigger, MenuSide::Below, MenuAlign::Start, menu));
-        // The Colour submenu hangs off the menu's right edge at the Colour
-        // row's height: a zero-size trigger there seats the submenu's
-        // top-left corner one gap right and down, and `SwitchAnchor` flips it
-        // left near the window edge. The row offset is the menu's top padding
-        // plus every row above the Colour row — project toggles at the theme
-        // row height, the separator at its 1 px + 2 × 6 px margins, then New
-        // and Rename (the menu padding and separator metrics are
-        // `aui::nav::view_menu` privates, read off
-        // `crates/aui/src/nav/view_menu.rs`: `MENU_PAD`, `SEP_H`,
-        // `SEP_MARGIN_Y`).
-        if colour_open {
-            if let (Some(id), Some(menu_bounds)) = (target, self.overlays.read(cx).anchor(crate::overlays::Anchor::ProjectMenu)) {
-                if let Some(current) = self.session_list.read(cx).projects.find(&id).map(|p| p.colour) {
-                    let row_h = f32::from(cx.aui().metrics.row);
-                    let row_top = f32::from(menu_bounds.origin.y)
-                        + 6.0
-                        + listed_len as f32 * row_h
-                        + 13.0
-                        + 2.0 * row_h;
-                    let right =
-                        f32::from(menu_bounds.origin.x) + f32::from(menu_bounds.size.width);
-                    let sub_trigger = gpui::Bounds::new(
-                        gpui::point(gpui::px(right), gpui::px(row_top)),
-                        gpui::size(gpui::px(0.0), gpui::px(0.0)),
-                    );
-                    let p = cx.aui().colors;
-                    let swatches: Vec<MenuRow> = (1u8..=8)
-                        .map(|slot| MenuRow::Swatch {
-                            label: COLOUR_NAMES[(slot - 1) as usize].into(),
-                            colour: p.label(slot - 1),
-                            checked: slot == current,
-                        })
-                        .collect();
-                    let pick = cx.listener(move |this: &mut Self, index: &usize, _, cx| {
-                        if let Some(slot) = (1u8..=8).nth(*index) {
-                            this.session_list.update(cx, |list, _| {
-                                if let Some(project) = list.projects.projects.iter_mut().find(|p| p.id == id) {
-                                    project.colour = slot;
-                                }
-                            });
-                            projects::write(&this.session_list.read(cx).projects);
-                            this.invalidate_list(cx);
-                        }
-                    });
-                    overlay = overlay.child(anchored_menu(
-                        sub_trigger,
-                        MenuSide::Below,
-                        MenuAlign::Start,
-                        view_submenu_rows("project-colour", swatches)
-                            .at_rest()
-                            .on_activate(move |i, w, cx| pick(&i, w, cx)),
-                    ));
-                }
-            }
-        }
         Some(overlay.into_any_element())
     }
 }
@@ -775,14 +634,14 @@ impl Harness {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
-    use super::COLOUR_NAMES;
-
+    /// A-055: the project menu offers no Colour row — the flat design
+    /// draws no project colour, so the row changed nothing anyone could
+    /// see (standing rule 13).
     #[test]
-    fn the_colour_submenu_names_all_eight_slots() {
-        assert_eq!(COLOUR_NAMES.len(), 8);
-        let mut names = COLOUR_NAMES.to_vec();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), 8);
+    fn the_project_menu_offers_no_colour() {
+        let source = include_str!("project_menu.rs");
+        let rows = &source[..source.find("mod tests").expect("tests")];
+        assert!(!rows.contains(&["label: \"", "Colour\""].concat()), "no Colour row");
+        assert!(!rows.contains(&["MenuRow::", "Swatch"].concat()), "no swatches");
     }
 }

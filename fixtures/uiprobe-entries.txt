@@ -62,6 +62,7 @@ composer-menu-model
 composer-menu-model-light
 composer-menu-model-unlisted
 composer-menu-provider
+composer-meter-hover
 composer-model
 composer-model-catalog
 composer-new-row
@@ -101,6 +102,7 @@ import-sheet-light
 jump-pill
 jump-pill-plan-banner
 jump-pill-signed-out
+kept-notice
 lane-claude-code
 lane-codex
 launch-cached-shell
@@ -195,6 +197,7 @@ settings-card-details
 settings-card-import
 settings-data
 settings-data-crash
+settings-data-kept
 settings-default-menu
 settings-general
 settings-general-light

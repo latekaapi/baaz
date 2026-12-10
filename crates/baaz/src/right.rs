@@ -306,10 +306,13 @@ pub(crate) struct RightCache {
 impl RightCache {
     /// The pushed views that draw are `session`'s from now on (the open
     /// session; "" with none). A change forgets which screens last showed
-    /// one, so the switch does not read as a Back.
+    /// one, so the switch does not read as a Back, and drops the empty
+    /// Page's address field, so text typed in one session never shows in
+    /// another's (A-053); the next draw makes a fresh one.
     pub(crate) fn show_pushed_for(&mut self, session: &str) {
         if self.pushed.show(session) {
             self.popped.borrow_mut().clear();
+            self.page_address = None;
         }
     }
 
@@ -549,6 +552,10 @@ pub(crate) struct BrowserPane<'a> {
     /// What the Page's nav row offers for the tab it shows:
     /// Send page to session, Keep this tab — only where they work.
     pub offers: aui::workbench::PageNavExtras,
+    /// The session's other pages, listed first in Recent pages (A-017).
+    pub others: &'a [crate::right_page::OtherPage],
+    /// The shown tab was asked for an address (A-012).
+    pub asked: bool,
 }
 
 /// The screen's place on the strip (D6): Changes 0, Files 1, Page 2,
@@ -604,6 +611,7 @@ pub(crate) fn render_screen(
     width: f32,
     agent: &str,
     files_focus: &gpui::FocusHandle,
+    screen_focus: &gpui::FocusHandle,
     page_menu: bool,
     base_menu: bool,
     mut controls: Option<AnyElement>,
@@ -652,7 +660,7 @@ pub(crate) fn render_screen(
                 // anywhere else in this one closes it.
                 let overlay_menu = page_menu
                     && browser.state.is_some_and(|st| st.read(cx).is_native() && !crate::right_page::page_covered(st.read(cx), cache));
-                let menu = crate::right_page::page_menu_in_window(page_menu, browser.state, browser.offers, cache, width, merged, cx);
+                let menu = crate::right_page::page_menu_in_window(page_menu, browser.state, browser.offers, browser.others, cache, width, merged, cx);
                 let body = crate::right_page::page_body(browser, pane_open, agent, cache.page_address.clone(), page_menu, &mut controls, cx);
                 let body = match menu {
                     Some(menu) => div().relative().size_full().child(body).child(menu).into_any_element(),
@@ -695,13 +703,25 @@ pub(crate) fn render_screen(
     };
     v_flex()
         .id(SharedString::from(format!("right-screen-{slug}")))
+        .debug_selector(move || format!("right-screen-{slug}"))
         .relative()
         .size_full()
         .role(gpui::Role::Complementary)
         .aria_label(format!("Right pane: {}", kind.label()))
         .key_context("RightPane")
+        // The screen is focusable, so a press anywhere in it that no
+        // focusable inside takes (a field, the Files body) gives the
+        // keyboard to the screen and the pane's keys reach it (A-047).
+        .track_focus(screen_focus)
+        // ⌘[ goes back as the row's chevron does: a pushed view first, and
+        // on Files the file preview to the tree (A-047: only a pushed view
+        // ever popped, so ⌘[ on a preview did nothing).
         .on_action(cx.listener(move |this: &mut RightPane, _: &crate::app::RightBack, _, cx| {
-            this.pop_right_view(screen, cx);
+            if !this.pop_right_view(screen, cx) && kind == RightKind::Files {
+                if let Some((root, _)) = this.facts.project.clone() {
+                    this.close_file_preview_for(&root, cx);
+                }
+            }
         }))
         .children(title_bar(row, controls, kind, cx))
         .child(div().flex_1().min_h(px(0.0)).child(body))
@@ -947,8 +967,10 @@ impl Harness {
     /// behind [`SessionEvent::RevealPath`](crate::session::SessionEvent),
     /// after the lifecycle's background task settled existence. `is_dir`
     /// is `None` when nothing exists there (a quiet toast, like the old
-    /// link path); a folder selects and scrolls with no preview, a file
-    /// previews banded on `highlight`. A path outside the project falls
+    /// link path); a folder closes any open preview, then selects and
+    /// scrolls in the tree, a file previews banded on `highlight`. Either
+    /// lands through [`Self::select_right`], which pops a view pushed over
+    /// Files (a picture, an outside text copy: A-029). A path outside the project falls
     /// back to Finder with a toast — the tree cannot show it —
     /// except a small `.md`/`.txt` file (a memory note, a found session's
     /// copy), which reads in the pane as text.
@@ -961,13 +983,11 @@ impl Harness {
         highlight: Option<std::ops::Range<u32>>,
         cx: &mut Context<Self>,
     ) {
-        let name = abs
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
         let Some(is_dir) = is_dir else {
+            // A-031: name where Baaz looked, not the link's last part.
+            let looked = crate::layout::tilde_path(abs);
             self.overlays.update(cx, |overlays, cx| {
-                overlays.toast("Link", format!("No such file: {name}"), cx);
+                overlays.toast("Link", format!("No such file: {looked}"), cx);
             });
             return;
         };
@@ -987,6 +1007,10 @@ impl Harness {
             return;
         }
         let rel = rel.to_string_lossy().into_owned();
+        // A-030: a folder is shown in the tree, so an open preview gives way.
+        if is_dir {
+            self.with_right_pane(cx, |pane, cx| pane.close_file_preview_for(root, cx));
+        }
         if rel.is_empty() {
             self.select_right(RightKind::Files, cx);
             return;

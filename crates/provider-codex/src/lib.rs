@@ -322,6 +322,17 @@ impl CodexAdapter {
         self.terminal.lock().expect("terminal mutex").is_some().then(|| crate::terminal::bridge_env(session_id))
     }
 
+    /// A-009: Baaz's `open` first on the `PATH` of `session_id`'s child,
+    /// and its `BROWSER`, with the bridge session's variables
+    /// ([`provider::open_shim::child_env`]), when the relay rides the child.
+    /// The script lives in the state dir (a unit test that pinned none: a
+    /// temp folder, like the notes).
+    fn open_env(&self, session_id: &str) -> Vec<(String, String)> {
+        let Some(relay) = self.terminal.lock().expect("terminal mutex").clone() else { return Vec::new() };
+        let path = provider::env_path::child_path_for(std::path::Path::new(&self.program));
+        provider::open_shim::child_env(&self.note_state_dir(), &relay.bridge, &relay.socket, session_id, &path)
+    }
+
     /// The added servers' values as the child variables
     /// [`crate::terminal::added_overrides`] names (docs/90 4.6).
     fn added_mcp_env(&self) -> Vec<(String, String)> {
@@ -342,10 +353,12 @@ impl CodexAdapter {
             );
             env.extend(self.added_mcp_env());
             env.extend(self.bridge_env(session_id));
+            env.extend(self.open_env(session_id));
             env
         } else {
             let mut env = self.child_env();
             env.extend(self.bridge_env(session_id));
+            env.extend(self.open_env(session_id));
             env
         }
     }
@@ -526,6 +539,7 @@ impl CodexAdapter {
         let extra = self.spawn_args_for(open_id);
         let mut env = self.child_env();
         env.extend(self.bridge_env(open_id));
+        env.extend(self.open_env(open_id));
         let running = self.spawn_handshaken(&extra, &env)?;
         let rows = Self::fetch_catalog(&running).map_err(Self::unavailable)?;
         self.remember_defaults(Self::defaults_of(&rows));

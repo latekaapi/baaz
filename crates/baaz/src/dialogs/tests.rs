@@ -146,8 +146,8 @@ fn window_commands_land_with_no_session_open(cx: &mut gpui::TestAppContext) {
 
 /// The two dispatch paths are exhaustive and disjoint: every variant of
 /// [`Command::ALL`] is either a window command (`run_window_command`
-/// returns `true`) or a session command (`false`), the seven window
-/// ones are in the window set, and the other nineteen are not. A 27th
+/// returns `true`) or a session command (`false`), the eight window
+/// ones are in the window set, and the other eighteen are not. A 27th
 /// variant that lands in neither path fails here.
 #[gpui::test]
 fn every_command_is_on_exactly_one_dispatch_side(cx: &mut gpui::TestAppContext) {
@@ -169,11 +169,12 @@ fn every_command_is_on_exactly_one_dispatch_side(cx: &mut gpui::TestAppContext) 
                 | Command::Skills
                 | Command::NextWaiting
                 | Command::NewTerminalCmd
+                | Command::Usage
         );
         assert_eq!(handled, is_window, "{command:?} is classified on the wrong side");
         window_count += usize::from(handled);
     }
-    assert_eq!(window_count, 7, "exactly the seven window commands are window-level");
+    assert_eq!(window_count, 8, "exactly the eight window commands are window-level");
     restore_state(state);
 }
 
