@@ -451,6 +451,15 @@ pub(crate) fn page_wheel_event(wheel: &aui_cef::PageWheel) -> gpui::ScrollEvent 
     }
 }
 
+/// The gpui move a pointer's arrival on a native page replays as (A-039):
+/// at the arrival point in the host window, no button. Elements under the
+/// old position see the pointer leave, so their tooltips and hover states
+/// end there, not when the pointer next crosses host content.
+#[cfg(any(test, feature = "cef"))]
+pub(crate) fn page_pointer_event(x: f64, y: f64, modifiers: gpui::Modifiers) -> gpui::MouseMoveEvent {
+    gpui::MouseMoveEvent { position: gpui::point(gpui::px(x as f32), gpui::px(y as f32)), pressed_button: None, modifiers }
+}
+
 /// What a pick-up row opens: a tab selects, a session opens, and a
 /// closed tab reopens exactly the tab the row names.
 #[derive(Clone)]

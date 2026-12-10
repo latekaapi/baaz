@@ -1103,3 +1103,14 @@ fn a_download_leaves_its_tab_on_the_page_it_never_left(cx: &mut gpui::TestAppCon
     assert_eq!(super::tabs::tab_label(&title, &url), "New tab");
     restore_state(state);
 }
+
+/// A-039: a pointer arriving on a native page replays as a plain move at
+/// the arrival point, so the element it left sees it go.
+#[test]
+fn a_page_arrival_replays_as_a_move_at_its_point() {
+    let shift = gpui::Modifiers { shift: true, ..Default::default() };
+    let event = super::page_pointer_event(812.0, 233.5, shift);
+    assert_eq!(event.position, gpui::point(gpui::px(812.0), gpui::px(233.5)));
+    assert_eq!(event.pressed_button, None, "no drag: the page has the button if one is down");
+    assert_eq!(event.modifiers, shift);
+}
