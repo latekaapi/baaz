@@ -120,12 +120,23 @@ pub fn write_tail(
         .execute(params![provider, session_id, start as i64])?;
     {
         let mut insert = tx.prepare_cached("INSERT INTO turn(provider, session_id, seq, body) VALUES (?1, ?2, ?3, ?4)")?;
+        // A stopped reply is kept whole: every part a steer split it into
+        // (`<turn><STEER_PART_MARK><n>`), the answers before the steer
+        // included, as Codex keeps none of them.
+        let stopped: std::collections::HashSet<&str> = tail.iter().filter(|turn| was_stopped_midway(turn)).map(|turn| reply_of(turn.id())).collect();
         for (offset, turn) in tail.iter().enumerate() {
             let body = serde_json::to_string(turn).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
             insert.execute(params![provider, session_id, (start + offset) as i64, body])?;
-            if was_stopped_midway(turn) {
-                tx.prepare_cached("INSERT OR REPLACE INTO stopped(provider, session_id, turn_id, body) VALUES (?1, ?2, ?3, ?4)")?
-                    .execute(params![provider, session_id, turn.id(), body])?;
+            if stopped.contains(reply_of(turn.id())) {
+                let mut keep = tx.prepare_cached("INSERT OR REPLACE INTO stopped(provider, session_id, turn_id, body) VALUES (?1, ?2, ?3, ?4)")?;
+                keep.execute(params![provider, session_id, turn.id(), body])?;
+                // Where it stood: the turn before it, for a history
+                // that comes back without it at all.
+                let before = offset.checked_sub(1).map(|at| tail[at].id());
+                if let Some(before) = before {
+                    let anchor = serde_json::json!({ "after": before }).to_string();
+                    keep.execute(params![provider, session_id, format!("{}{ANCHOR_SUFFIX}", turn.id()), anchor])?;
+                }
             }
         }
     }
@@ -135,6 +146,31 @@ pub fn write_tail(
     )?
     .execute(params![provider, session_id, source, (start + tail.len()) as i64])?;
     tx.commit()
+}
+
+/// What a steer splits a running reply into: `<turn><STEER_PART_MARK><n>`,
+/// one part after each steer bubble.
+pub const STEER_PART_MARK: &str = "~steer-";
+
+/// The reply a turn id belongs to: the id itself, or the reply a steer
+/// part was split from.
+pub fn reply_of(id: &str) -> &str {
+    id.split(STEER_PART_MARK).next().unwrap_or(id)
+}
+
+/// A kept stopped turn's anchor row in `stopped`: keyed `<turn id>` and
+/// this suffix, its body `{"after": <id>}`. Not a turn, so a build that
+/// reads only turns skips it; every delete and rekey of `stopped` takes it
+/// with its turn.
+const ANCHOR_SUFFIX: &str = "#after";
+
+/// A stopped reply as Baaz showed it, and the turn it came after.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeptStop {
+    /// The turn as it stood when it stopped.
+    pub turn: aui_protocol::Turn,
+    /// The id of the turn before it, when Baaz knew it.
+    pub after: Option<String>,
 }
 
 /// A reply that had said or done something when it was stopped.
@@ -149,11 +185,23 @@ fn was_stopped_midway(turn: &aui_protocol::Turn) -> bool {
 /// Codex do not), so a history it sends back has the "Stopped" row and not
 /// the words. They outlive a row that went stale or was copied as text
 /// ([`LITE`]). Blocking.
-pub fn stopped_turns(state: &Path, provider: &str, session_id: &str) -> Vec<aui_protocol::Turn> {
-    with_store(state, |conn| -> rusqlite::Result<Vec<aui_protocol::Turn>> {
-        let mut statement = conn.prepare_cached("SELECT body FROM stopped WHERE provider = ?1 AND session_id = ?2")?;
-        let rows = statement.query_map(params![provider, session_id], |row| row.get::<_, String>(0))?;
-        Ok(rows.filter_map(|body| serde_json::from_str(&body.ok()?).ok()).collect())
+pub fn stopped_turns(state: &Path, provider: &str, session_id: &str) -> Vec<KeptStop> {
+    with_store(state, |conn| -> rusqlite::Result<Vec<KeptStop>> {
+        let mut statement = conn.prepare_cached("SELECT turn_id, body FROM stopped WHERE provider = ?1 AND session_id = ?2")?;
+        let rows: Vec<(String, String)> = statement.query_map(params![provider, session_id], |row| Ok((row.get(0)?, row.get(1)?)))?.filter_map(Result::ok).collect();
+        let anchors: std::collections::HashMap<&str, String> = rows
+            .iter()
+            .filter_map(|(id, body)| {
+                let turn = id.strip_suffix(ANCHOR_SUFFIX)?;
+                let after = serde_json::from_str::<serde_json::Value>(body).ok()?.get("after")?.as_str()?.to_owned();
+                Some((turn, after))
+            })
+            .collect();
+        Ok(rows
+            .iter()
+            .filter(|(id, _)| !id.ends_with(ANCHOR_SUFFIX))
+            .filter_map(|(id, body)| Some(KeptStop { turn: serde_json::from_str(body).ok()?, after: anchors.get(id.as_str()).cloned() }))
+            .collect())
     })
     .and_then(|turns| turns)
     .unwrap_or_default()
@@ -241,9 +289,10 @@ pub enum Words<'a> {
 }
 
 /// Make sure the store holds `(provider, session_id)`'s words (docs/87 18.7,
-/// 18.8): a real transcript as fresh as its source stands; anything else
-/// (no row, a lite copy of an older file, a real row the provider has moved
-/// past) is replaced by a text-only copy under a [`LITE`] fingerprint, which
+/// 18.8): a real transcript as fresh as its source stands, and so does one
+/// whose source only grew (no ask it lacks); anything else (no row, a lite
+/// copy of an older file, a real row the provider has moved past with a new
+/// ask) is replaced by a text-only copy under a [`LITE`] fingerprint, which
 /// a reopen never serves and which never heads a real transcript. With
 /// nothing to copy from (the file is gone, no Muse text), what is kept
 /// stays. Blocking.
@@ -286,6 +335,19 @@ pub fn fill(conn: &mut Connection, provider: &str, session_id: &str, words: Word
     };
     if turns.is_empty() {
         return Ok(());
+    }
+    // Baaz's own transcript of a session the provider's file only grew
+    // past — Codex writes the abort, the cut-off and its token counts after
+    // a Stop settles — stays: the text-only copy has no more asks and fewer
+    // words (seen 10 Dec: it replaced a steered, stopped reply's answers,
+    // and the next settle, finding no real transcript, forgot the session).
+    // A file with an ask the store lacks (continued in the terminal) is the
+    // provider moving past it, and is refolded.
+    if row.as_ref().is_some_and(|row| !row.source.starts_with(LITE) && row.turns > 0) {
+        let asks = |turns: &[aui_protocol::Turn]| turns.iter().filter(|turn| matches!(turn, aui_protocol::Turn::User { .. })).count();
+        if read(conn, provider, session_id)?.is_some_and(|kept| asks(&turns) <= asks(&kept)) {
+            return Ok(());
+        }
     }
     write_from(conn, provider, session_id, &lite, &turns, 0)
 }
@@ -739,7 +801,8 @@ mod tests {
     }
 
     /// A session Baaz keeps for real and as fresh as its file is read from
-    /// the store, never refolded; one the file has moved past is refolded
+    /// the store, never refolded; one the file has moved past with a new ask
+    /// is refolded
     /// (docs/87 18.8: a session continued in the terminal is found by its
     /// new words); a lite copy never becomes the head of a real transcript;
     /// no file and no row is no turns.
@@ -751,7 +814,7 @@ mod tests {
         let mut conn = open_at(&dir.join("transcript.db")).expect("store");
         write_from(&mut conn, "codex", "kept", &file_fingerprint(&file), &[turn(0), turn(1)], 0).expect("write");
         assert_eq!(read_or_fold(&mut conn, "codex", "kept", Some(&file)).expect("read"), Some(vec![turn(0), turn(1)]));
-        write_from(&mut conn, "codex", "stale", "an-older-file", &[turn(0), turn(1)], 0).expect("write");
+        write_from(&mut conn, "codex", "stale", "an-older-file", &[turn(1)], 0).expect("write");
         let refolded = read_or_fold(&mut conn, "codex", "stale", Some(&file)).expect("read").expect("turns");
         assert!(texts(&refolded)[1].contains("All tests pass: 2/2."), "the file's newer words: {:?}", texts(&refolded));
         assert!(stored(&conn, "codex", "stale").expect("row").expect("kept").source.starts_with(LITE));
@@ -766,6 +829,53 @@ mod tests {
         assert_eq!(lite.map(|turns| turns.len()), Some(2), "a two-turn lite copy");
         record_settled(&dir, "codex", "lite", None, 2, &[turn(2)]);
         assert_eq!(with_store(&dir, |conn| stored(conn, "codex", "lite")).expect("store").expect("row"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Seen live 10 Dec: Codex writes after a Stop settles (the abort, Baaz's
+    /// cut-off, token counts), so its rollout outgrows Baaz's transcript at
+    /// once. The text-only copy must not replace it (its asks are the same,
+    /// its stopped answers gone), and the next settle must still find it.
+    #[test]
+    fn a_rollout_that_only_grew_leaves_baazs_transcript() {
+        let dir = temp("only-grew");
+        let file = dir.join("rollout.jsonl");
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/codex/rollout-stored.ndjson"), &file).expect("fixture");
+        let mut conn = open_at(&dir.join("transcript.db")).expect("store");
+        write_from(&mut conn, "codex", "kept", "before-the-stop", &[turn(0), turn(1)], 0).expect("write");
+        let read_back = read_or_fold(&mut conn, "codex", "kept", Some(&file)).expect("read");
+        assert_eq!(read_back, Some(vec![turn(0), turn(1)]), "Baaz's words stay");
+        assert!(!stored(&conn, "codex", "kept").expect("row").expect("kept").source.starts_with(LITE), "still a real transcript");
+        drop(conn);
+        record_settled(&dir, "codex", "kept", None, 2, &[turn(2), turn(3)]);
+        let kept = with_store(&dir, |conn| read(conn, "codex", "kept")).expect("store").expect("read");
+        assert_eq!(kept.map(|turns| turns.len()), Some(4), "the next settle adds to it, not forgets it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A reply a steer split and Stop ended is kept whole, each part with
+    /// the turn it came after: Codex's history keeps none of it.
+    #[test]
+    fn a_steered_stopped_reply_is_kept_whole_with_its_anchors() {
+        let dir = temp("steer-stop");
+        let mut conn = open_at(&dir.join("transcript.db")).expect("store");
+        let reply = |id: &str, blocks: Vec<Block>| Turn::Assistant { id: id.into(), blocks, meta: TurnMeta::default(), timestamp: None };
+        let ask = |id: &str| Turn::User { id: id.into(), text: id.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None };
+        let marker = Block::Marker { kind: aui_protocol::MarkerKind::TurnCancelled, text: "Stopped".into() };
+        let tail = vec![
+            ask("u1"),
+            reply("t", vec![Block::text("1 2 3 read")]),
+            ask("s"),
+            reply("t~steer-1", vec![Block::text("1 2"), marker]),
+            ask("u3"),
+            reply("a3", vec![Block::text("Blue")]),
+        ];
+        write_tail(&mut conn, "codex", "x", "src", 0, &tail).expect("write");
+        drop(conn);
+        let mut kept = stopped_turns(&dir, "codex", "x");
+        kept.sort_by(|a, b| a.turn.id().cmp(b.turn.id()));
+        let got: Vec<(&str, Option<&str>)> = kept.iter().map(|k| (k.turn.id(), k.after.as_deref())).collect();
+        assert_eq!(got, vec![("t", Some("u1")), ("t~steer-1", Some("s"))]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -902,7 +1012,7 @@ mod tests {
         let said = reply(vec![Block::text("Ink was first"), marker.clone()]);
         record_settled(&dir, "muse", "m-1", Some(1), 0, &[turn(0), said.clone()]);
         record_settled(&dir, "muse", "m-1", Some(2), 0, &[turn(0), reply(vec![marker])]);
-        assert_eq!(stopped_turns(&dir, "muse", "m-1"), vec![said]);
+        assert_eq!(stopped_turns(&dir, "muse", "m-1"), vec![KeptStop { turn: said, after: Some("u0".into()) }]);
         assert!(stopped_turns(&dir, "muse", "m-2").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

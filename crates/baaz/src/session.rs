@@ -1147,6 +1147,12 @@ impl WireCall for SessionView {
 }
 
 impl SessionRuntime {
+    /// Tests: the turn Baaz sent and is waiting on, as a live send leaves it.
+    #[cfg(test)]
+    pub(crate) fn mark_running_for_test(&mut self, turn_id: &str) {
+        self.running = Some(Running { turn_id: turn_id.to_owned(), started: crate::clock::now_instant() });
+    }
+
     /// A runtime over `session_id` with nothing live behind it: a replayed
     /// capture, an offline row, a test. It rides a read-only lane that
     /// answers the catalog and pending pulls with nothing and refuses every

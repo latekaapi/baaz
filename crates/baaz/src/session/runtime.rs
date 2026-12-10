@@ -136,9 +136,10 @@ pub struct SessionRuntime {
     /// held by this runtime only; a turn that ends takes its own with it.
     pub(super) unread_steers: Vec<UnreadSteer>,
     /// docs/90 the stopped replies Baaz kept, for a reopened history
-    /// that comes back without their words
+    /// that comes back without their words, or without them at all, each
+    /// with the turn it came after
     /// ([`SessionRuntime::restore_stopped_turns`]). Emptied as they are used.
-    pub(crate) stopped_turns: Vec<aui_protocol::Turn>,
+    pub(crate) stopped_turns: Vec<crate::transcripts::KeptStop>,
     /// docs/90 11.8, 12.1: Baaz's own cards (a terminal command, a push)
     /// and what the person allowed for the session ([`super::own_ask`]).
     pub(super) own_asks: super::own_ask::OwnAsks,

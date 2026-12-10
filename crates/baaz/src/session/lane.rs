@@ -374,7 +374,7 @@ impl SessionRuntime {
 /// What joins a provider turn's id to the number of a later part a
 /// mid-turn steer split off it (docs/90 1.4). Not a character any
 /// provider's turn ids carry.
-pub(crate) const STEER_PART_MARK: &str = "~steer-";
+pub(crate) const STEER_PART_MARK: &str = crate::transcripts::STEER_PART_MARK;
 
 impl SessionRuntime {
     /// A runtime over a provider session: the caller hands over an
@@ -614,7 +614,7 @@ impl SessionRuntime {
                 }
                 let landed = self.store.apply_deltas(deltas);
                 if !landed.is_empty() {
-                    self.restore_stopped_turns(cx);
+                    self.restore_stopped_turns(replaying, cx);
                     self.announce_landed(&landed, cx);
                     self.note_provider_deltas(&landed, replaying, cx);
                     // A block that opens after the reply (a tool call the
@@ -1554,7 +1554,13 @@ impl SessionRuntime {
 
     /// docs/90 a history that comes back with a stopped reply's
     /// "Stopped" row but not all it had said gets the reply Baaz showed.
-    fn restore_stopped_turns(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// A replayed history that has no turn for it at all (Codex keeps
+    /// nothing of an aborted reply: not the answer a steer cut short, not
+    /// the one Stop ended) gets it back after the turn it came after, in
+    /// the order Baaz showed: seen 10 Dec, a reopened session lost both
+    /// answers to a steered, stopped ask.
+    fn restore_stopped_turns(&mut self, replaying: bool, cx: &mut Context<Self>) {
         if self.stopped_turns.is_empty() {
             return;
         }
@@ -1563,17 +1569,61 @@ impl SessionRuntime {
         let thinner: HashSet<String> = session
             .turns
             .iter()
-            .filter(|turn| self.stopped_turns.iter().any(|kept| kept.id() == turn.id() && stopped(turn) && kept.blocks().len() > turn.blocks().len()))
+            .filter(|turn| self.stopped_turns.iter().any(|kept| kept.turn.id() == turn.id() && stopped(turn) && kept.turn.blocks().len() > turn.blocks().len()))
             .map(|turn| turn.id().to_owned())
             .collect();
-        if thinner.is_empty() {
+        let present: HashSet<&str> = session.turns.iter().map(|turn| turn.id()).collect();
+        let missing: HashSet<String> = if replaying {
+            self.stopped_turns
+                .iter()
+                .filter(|kept| !present.contains(kept.turn.id()) && kept.after.is_some())
+                .map(|kept| kept.turn.id().to_owned())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        if thinner.is_empty() && missing.is_empty() {
             return;
         }
-        let (mut back, rest): (Vec<Turn>, Vec<Turn>) = std::mem::take(&mut self.stopped_turns).into_iter().partition(|kept| thinner.contains(kept.id()));
+        let (back, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.stopped_turns).into_iter().partition(|kept| thinner.contains(kept.turn.id()));
+        let (mut absent, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|kept| missing.contains(kept.turn.id()));
         self.stopped_turns = rest;
-        // Kept as it stood when it stopped, its open card too.
-        super::settle_history(&mut back);
-        let landed = self.store.apply_deltas(back.into_iter().map(|turn| Delta::TurnReplaced { turn }).collect());
+        let mut deltas = Vec::new();
+        if !back.is_empty() {
+            // Kept as it stood when it stopped, its open card too.
+            let mut back: Vec<Turn> = back.into_iter().map(|kept| kept.turn).collect();
+            super::settle_history(&mut back);
+            deltas.extend(back.into_iter().map(|turn| Delta::TurnReplaced { turn }));
+        }
+        if !absent.is_empty() {
+            let mut order: Vec<Turn> = session.turns.clone();
+            let mut first = order.len();
+            // Each goes after its anchor; an anchor may itself be a kept
+            // turn put back in this pass, so place until nothing moves.
+            loop {
+                let before = absent.len();
+                absent.retain(|kept| {
+                    let Some(at) = order.iter().position(|turn| Some(turn.id()) == kept.after.as_deref()) else { return true };
+                    let mut turn = vec![kept.turn.clone()];
+                    super::settle_history(&mut turn);
+                    order.insert(at + 1, turn.remove(0));
+                    first = first.min(at + 1);
+                    false
+                });
+                if absent.is_empty() || absent.len() == before {
+                    break;
+                }
+            }
+            // An anchor the history lacks: kept for a later history.
+            self.stopped_turns.extend(absent);
+            if first < order.len() {
+                // No delta inserts mid-transcript: the turns from the first
+                // put back on leave and land again in the new order.
+                deltas.extend(session.turns[first.min(session.turns.len())..].iter().map(|turn| Delta::TurnRemoved { turn_id: turn.id().to_owned() }));
+                deltas.extend(order.drain(first..).map(|turn| Delta::TurnStarted { turn }));
+            }
+        }
+        let landed = self.store.apply_deltas(deltas);
         self.announce_landed(&landed, cx);
     }
 

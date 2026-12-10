@@ -1595,6 +1595,83 @@ fn queued_settlement_cannot_recreate_a_deleted_transcript(cx: &mut gpui::TestApp
     restore_state(state);
 }
 
+/// Seen live 10 Dec: a Codex answer that a steer split in two and Stop then
+/// ended was on screen, but after a restart the session came back with
+/// neither part. Baaz's transcript store must keep both parts and the
+/// stopped row, and the next turn's settle must not find the store short
+/// and forget the session (a reopen then rebuilds from the provider, whose
+/// history has no answer for an aborted turn).
+#[gpui::test]
+fn a_steered_then_stopped_answer_is_kept_for_a_reopen(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::Block;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("steer-stop-kept");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|_, cx| baaz.update(cx, |h, _| {
+        h.providers = h.providers.with_opens_of(&scripted_factory());
+        mark_muse_up(h);
+    }));
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let workspace = h.workspace(cx);
+        h.open_on_provider(ProviderId::Codex, None, workspace, window, cx);
+    }));
+    vc.run_until_parked();
+    let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().expect("the lane opened").read(cx).runtime().clone());
+    let id = vc.update(|_, cx| runtime.read(cx).session_id.clone());
+    let feed = |vc: &mut gpui::VisualTestContext, lines: Vec<String>| {
+        let mut fold = provider_codex::fold::CodexFold::new();
+        for line in &lines {
+            let mut events = Vec::new();
+            provider_codex::fold::step_line(&mut fold, line, &mut |event| events.push(event));
+            for event in events {
+                if let provider::ProviderEvent::Deltas { deltas, .. } = event {
+                    let id = id.clone();
+                    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(id), deltas }], cx)));
+                }
+            }
+            vc.run_until_parked();
+        }
+    };
+    let delta = |turn: &str, item: &str, text: &str| {
+        serde_json::json!({"method":"item/agentMessage/delta","params":{"threadId":"th-1","turnId":turn,"itemId":item,"delta":text}}).to_string()
+    };
+    let user = |turn: &str, item: &str, text: &str| {
+        serde_json::json!({"method":"item/completed","params":{"threadId":"th-1","turnId":turn,"item":{"type":"userMessage","id":item,"content":[{"type":"text","text":text}]}}}).to_string()
+    };
+    let started = |turn: &str| serde_json::json!({"method":"turn/started","params":{"threadId":"th-1","turn":{"id":turn,"items":[],"status":"inProgress"}}}).to_string();
+    let done = |turn: &str, status: &str| serde_json::json!({"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":turn,"items":[],"status":status}}}).to_string();
+    let agent_done = |turn: &str, item: &str, text: &str| {
+        serde_json::json!({"method":"item/completed","params":{"threadId":"th-1","turnId":turn,"item":{"type":"agentMessage","id":item,"text":text}}}).to_string()
+    };
+    // A finished first turn, then the steered one Stop ends, then a third.
+    feed(vc, vec![
+        r#"{"method":"thread/started","params":{"thread":{"id":"th-1","sessionId":"th-1"}}}"#.to_owned(),
+        started("T0"), user("T0", "U0", "hello"), delta("T0", "A0", "Hello"), agent_done("T0", "A0", "Hello"), done("T0", "completed"),
+    ]);
+    // Live, the turn runs: Baaz sent it and is waiting on it.
+    vc.update(|_, cx| runtime.update(cx, |rt, _| rt.mark_running_for_test("T")));
+    feed(vc, vec![
+        started("T"), user("T", "U1", "count to 400"), delta("T", "A", "1 2 3 the answer the person read"),
+        user("T", "S", "stop at 2"), delta("T", "B", "1 2 restarted"), done("T", "interrupted"),
+    ]);
+    feed(vc, vec![
+        started("T3"), user("T3", "U3", "colour?"), delta("T3", "C", "Blue"), agent_done("T3", "C", "Blue"), done("T3", "completed"),
+    ]);
+    crate::db::flush();
+    let provider = vc.update(|_, cx| runtime.read(cx).provider_kind().as_str().to_owned());
+    let shown: Vec<String> = vc.update(|_, cx| runtime.read(cx).session().map(|s| s.turns.iter().map(|t| t.id().to_owned()).collect()).unwrap_or_default());
+    assert!(shown.iter().any(|t| t.contains("~steer-")), "the steer split the turn: {shown:?}");
+    let kept = baaz_core::transcripts::with_store(&state.2, |conn| baaz_core::transcripts::read(conn, &provider, &id)).unwrap().unwrap();
+    let kept = kept.expect("the session's transcript is kept, not forgotten");
+    let kept_ids: Vec<String> = kept.iter().map(|t| t.id().to_owned()).collect();
+    assert_eq!(kept_ids, shown, "the store holds every turn the session shows");
+    let text: String = kept.iter().flat_map(|t| t.blocks().iter()).filter_map(|b| match b { Block::Text { text, .. } => Some(text.clone()), _ => None }).collect::<Vec<_>>().join("|");
+    assert!(text.contains("the answer the person read") && text.contains("restarted"), "both parts are kept: {text}");
+    assert!(!baaz_core::transcripts::stopped_turns(&state.2, &provider, &id).is_empty(), "the stopped part is kept for a provider history without it");
+    restore_state(state);
+}
+
 /// a reopen's replay of N finished turns is one
 /// `HistoryReplayed`, and the root's settle runs once for it — one seed
 /// read, one batch of ledger rows, one row rejoin — where it used to run

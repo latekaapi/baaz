@@ -41,7 +41,7 @@ struct ProviderOpen {
     stored_turns: Option<Vec<aui_protocol::Turn>>,
     /// The stopped replies Baaz kept, when the provider
     /// sends the history itself: it may not have their words.
-    stopped_turns: Vec<aui_protocol::Turn>,
+    stopped_turns: Vec<crate::transcripts::KeptStop>,
     /// The model a fresh open started its thread on, for a provider whose
     /// thread takes its model at its start
     /// ([`provider::ProviderTrait::ModelAtThreadStart`]): the landing notes

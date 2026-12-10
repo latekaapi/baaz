@@ -5725,7 +5725,7 @@ fn a_reopened_stopped_reply_gets_its_words_back(cx: &mut gpui::TestAppContext) {
     // Kept as it stood, with a card nobody had answered.
     let card = |state| Block::approval("ask-1", "Bash", "cat ink.txt", "", "/tmp", Vec::new(), aui_protocol::ApprovalScope::ThisSession, state, None);
     let kept = reply("a-1", vec![Block::text("Ink was first"), card(aui_protocol::ApprovalState::Pending), marker()]);
-    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, _| rt.stopped_turns = vec![kept.clone()])));
+    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, _| rt.stopped_turns = vec![crate::transcripts::KeptStop { turn: kept.clone(), after: None }])));
     let history = vec![
         Delta::TurnStarted { turn: reply("a-1", vec![marker()]) },
         Delta::TurnStarted { turn: reply("a-2", vec![Block::text("Done")]) },
@@ -5738,6 +5738,36 @@ fn a_reopened_stopped_reply_gets_its_words_back(cx: &mut gpui::TestAppContext) {
         let back = reply("a-1", vec![Block::text("Ink was first"), card(over), marker()]);
         assert_eq!(rt.session().expect("session").turns, vec![back, reply("a-2", vec![Block::text("Done")])]);
         assert!(rt.stopped_turns.is_empty(), "used once");
+    });
+}
+
+/// Seen live 10 Dec: Codex's history keeps nothing of a reply a steer
+/// split and Stop ended, so a reopen replays the two asks and no answer.
+/// Both parts Baaz kept go back after the turns they came after.
+#[gpui::test]
+fn a_reopen_puts_back_a_stopped_reply_the_history_lacks(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, MarkerKind, Turn, TurnMeta};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let reply = |id: &str, blocks: Vec<Block>| Turn::Assistant { id: id.into(), blocks, meta: TurnMeta::default(), timestamp: None };
+    let ask = |id: &str| Turn::User { id: id.into(), text: id.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None };
+    let marker = || Block::Marker { kind: MarkerKind::TurnCancelled, text: "Stopped".into() };
+    let kept = |turn: Turn, after: &str| crate::transcripts::KeptStop { turn, after: Some(after.into()) };
+    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, _| rt.stopped_turns = vec![
+        kept(reply("t~steer-1", vec![Block::text("1 2"), marker()]), "s"),
+        kept(reply("t", vec![Block::text("1 2 3 read")]), "u1"),
+        kept(reply("gone", vec![Block::text("x"), marker()]), "not-in-history"),
+    ])));
+    let history = [ask("u0"), reply("a0", vec![Block::text("Hello")]), ask("u1"), ask("s"), ask("u3"), reply("a3", vec![Block::text("Blue")])];
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: history.into_iter().map(|turn| Delta::TurnStarted { turn }).collect() }).expect("lane open");
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let rt = view.read(cx).rt(cx);
+        let order: Vec<&str> = rt.session().expect("session").turns.iter().map(|turn| turn.id()).collect();
+        assert_eq!(order, ["u0", "a0", "u1", "t", "s", "t~steer-1", "u3", "a3"]);
+        assert_eq!(rt.stopped_turns.iter().map(|kept| kept.turn.id()).collect::<Vec<_>>(), ["gone"], "an anchor the history lacks waits");
     });
 }
 
