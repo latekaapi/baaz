@@ -158,6 +158,48 @@ fn draw_shell(vc: &mut gpui::VisualTestContext, baaz: &gpui::Entity<Harness>) {
     );
 }
 
+/// A-013 (9 Dec audit): the header's pane toggles, terminal and session
+/// menu jumped by the pane's width each time the pane opened or closed, so
+/// a second click where a toggle was landed on the pane's title bar. They
+/// stand at the window's right edge now: the same x closed, open on each
+/// screen, and closed again.
+#[gpui::test]
+fn the_header_toggles_hold_still_as_the_pane_opens_and_closes(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("header-end-still");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_signed_in(vc, &state.2);
+    open_test_session(&mut *vc, &baaz, &state.2);
+    let mut seen = Vec::new();
+    let mut look = |vc: &mut gpui::VisualTestContext, what: &str| {
+        // The pane's column springs to its width: let it come to rest.
+        for _ in 0..12 {
+            draw_shell(&mut *vc, &baaz);
+            vc.executor().advance_clock(std::time::Duration::from_millis(100));
+            vc.run_until_parked();
+        }
+        draw_shell(&mut *vc, &baaz);
+        let ids = ["hd-centre-pane-changes", "hd-centre-terminal", "hd-centre-overflow"];
+        let xs: Vec<f32> = ids.iter().map(|id| vc.debug_bounds(id).map(|b| f32::from(b.origin.x)).unwrap_or_else(|| panic!("{what}: {id} drawn"))).collect();
+        seen.push((what.to_owned(), xs[0], xs[1], xs[2]));
+    };
+    look(vc, "closed");
+    for kind in [crate::layout::RightKind::Changes, crate::layout::RightKind::Files] {
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(kind, cx)));
+        look(vc, kind.label());
+    }
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.toggle_right(cx)));
+    look(vc, "closed again");
+    // The pane really opened: its own controls are drawn.
+    assert!(vc.debug_bounds("hd-centre-pane-files").is_some());
+    let first = seen[0].clone();
+    for row in &seen {
+        assert!((row.1 - first.1).abs() < 0.5 && (row.2 - first.2).abs() < 0.5 && (row.3 - first.3).abs() < 0.5, "{seen:?}");
+    }
+    assert!(first.3 > 1440.0 - 60.0, "the menu ends the row at the window's edge: {seen:?}");
+    restore_state(state);
+}
+
 /// Z7a2: no webview exists until the pane shows Browser — neither boot
 /// nor a session switch with no Browser state creates one.
 #[gpui::test]
@@ -2936,7 +2978,7 @@ fn right_render_performs_no_io(cx: &mut gpui::TestAppContext) {
                         &pane.cache,
                         project.clone(),
                         &Default::default(),
-                        crate::right::BrowserPane { state: None, window: &mut *window, offers: Default::default(), others: &[], asked: false },
+                        crate::right::BrowserPane { state: None, window: &mut *window, offers: Default::default(), others: &[], asked: false, end_room: 0.0 },
                         &terminal,
                         true,
                         400.0,
