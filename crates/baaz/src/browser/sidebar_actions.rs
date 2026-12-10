@@ -135,7 +135,7 @@ impl Harness {
             PageAction::OpenInSafari => self.open_browse_in_safari(cx),
             PageAction::Annotate => self.toggle_browse_annotate(cx),
             PageAction::Screenshot => self.capture_browse_screenshot(window, cx),
-            PageAction::DevTools => self.open_browse_devtools(cx),
+            PageAction::DevTools => self.open_browse_devtools(window, cx),
             PageAction::Settings => self.open_browse_settings(cx),
             PageAction::SendPage | PageAction::SendSelection => {
                 if let Some(tab) = self.browser.read(cx).browse_centre_shown(cx) {

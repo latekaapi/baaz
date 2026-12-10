@@ -19,8 +19,11 @@ impl Harness {
         }
     }
 
-    pub(crate) fn open_browse_devtools(&mut self, cx: &mut Context<Self>) {
-        self.browser.update(cx, |browser, cx| browser.open_browse_devtools(cx));
+    /// ⌥⌘I or ⋯ → Developer tools: open the shown page's tools beside it
+    /// in their own window, or close them (A-061).
+    pub(crate) fn open_browse_devtools(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = devtools_place(window.bounds());
+        self.browser.update(cx, |browser, cx| browser.open_browse_devtools(Some(at), cx));
     }
 
     /// Toggle annotate mode on the shown tab (the ⋯ menu): Browse hides
@@ -411,12 +414,13 @@ impl BrowserView {
         url
     }
 
-    /// Open the shown tab's developer tools (⌥⌘I in Browse, the ⋯ menu).
-    /// A no-op with no shown page, or where the backend cannot host them.
-    pub(crate) fn open_browse_devtools(&mut self, cx: &mut Context<Self>) {
+    /// Open the shown tab's developer tools at `at` (screen coordinates),
+    /// or close them when open (⌥⌘I in Browse, the ⋯ menu). A no-op with no
+    /// shown page, or where the backend cannot host them.
+    pub(crate) fn open_browse_devtools(&mut self, at: Option<gpui::Bounds<gpui::Pixels>>, cx: &mut Context<Self>) {
         if let Some(state) = self.browse_centre_state(cx) {
             if state.read(cx).supports(aui_webview::BackendFeature::DevTools) {
-                state.update(cx, |state, _| state.show_devtools());
+                state.update(cx, |state, _| state.toggle_devtools(at));
             }
         }
         self.dismiss_browse_popovers(cx);
@@ -431,4 +435,32 @@ impl BrowserView {
             && self.library.as_ref().is_some_and(|page| page.read(cx).is_open())
     }
 
+}
+
+/// A-061: where the developer tools open — the right part of the Baaz
+/// window, over the page's side, the way a docked inspector sits: 45 % of
+/// the window's width (at least 480 pt), its full height. They opened at the
+/// screen's corner over the sidebar.
+pub(crate) fn devtools_place(window: gpui::Bounds<gpui::Pixels>) -> gpui::Bounds<gpui::Pixels> {
+    let width = (window.size.width * 0.45).max(gpui::px(480.)).min(window.size.width);
+    gpui::Bounds {
+        origin: gpui::point(window.origin.x + window.size.width - width, window.origin.y),
+        size: gpui::size(width, window.size.height),
+    }
+}
+
+#[cfg(test)]
+mod devtools_tests {
+    /// A-061: the tools sit on the window's right, inside it, full height.
+    #[test]
+    fn the_tools_open_on_the_windows_right() {
+        let window = gpui::Bounds { origin: gpui::point(gpui::px(100.), gpui::px(50.)), size: gpui::size(gpui::px(1440.), gpui::px(900.)) };
+        let at = super::devtools_place(window);
+        assert_eq!(at.origin.y, window.origin.y);
+        assert_eq!(at.size.height, window.size.height);
+        assert_eq!(at.origin.x + at.size.width, window.origin.x + window.size.width);
+        assert_eq!(at.size.width, gpui::px(648.));
+        let narrow = gpui::Bounds { size: gpui::size(gpui::px(400.), gpui::px(600.)), ..window };
+        assert_eq!(super::devtools_place(narrow).size.width, gpui::px(400.), "never wider than the window");
+    }
 }

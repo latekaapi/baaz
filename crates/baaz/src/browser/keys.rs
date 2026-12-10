@@ -271,13 +271,17 @@ impl Harness {
     /// resolves the window per keystroke (the active shell window), so the
     /// installing window closing never strands the rest.
     #[cfg(feature = "cef")]
-    pub(crate) fn install_cef_key_router(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn install_cef_key_router(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static INSTALLED: AtomicBool = AtomicBool::new(false);
         if INSTALLED.swap(true, Ordering::SeqCst) {
             return;
         }
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<String>();
+        // A-061: with a window of Chromium's key (DevTools, say) gpui has
+        // no active window, and ⌥⌘I pressed there was dropped: the keys go
+        // to the window the router was installed from.
+        let home = window.window_handle();
         adblock::start(&crate::layout::Layout::get(cx).adblock);
         aui_cef::set_key_router(|k| crate::keymap::claims_keystroke(k) || peek_split::peek_claims(k), move |keystroke| {
             let _ = tx.unbounded_send(keystroke);
@@ -295,17 +299,17 @@ impl Harness {
                     break;
                 };
                 cx.update(|cx| {
-                    let Some(target) = cx.active_window() else {
-                        crate::baaz_log!(
-                            "browser: routed {keystroke} with no live window; dropping"
-                        );
-                        return;
-                    };
-                    let _ = target.update(cx, |_, window, cx| {
+                    let target = cx.active_window().unwrap_or(home);
+                    let delivered = target.update(cx, |_, window, cx| {
                         harness.update(cx, |this, cx| {
                             this.deliver_cef_keystroke(&keystroke, window, cx);
                         });
                     });
+                    if delivered.is_err() {
+                        crate::baaz_log!(
+                            "browser: routed {keystroke} with no live window; dropping"
+                        );
+                    }
                 });
             }
         });
@@ -419,11 +423,11 @@ impl BrowserView {
                         copy_link(action, window, cx);
                     }
                 })
-                .on_action(cx.listener(move |this, _: &DevTools, _, cx| {
+                .on_action(cx.listener(move |this, _: &DevTools, window, cx| {
                     if in_browse(cx)
                         && this.browse_centre_state(cx).is_some_and(|state| state.read(cx).supports(aui_webview::BackendFeature::DevTools))
                     {
-                        this.open_browse_devtools(cx);
+                        this.open_browse_devtools(Some(super::page_actions::devtools_place(window.bounds())), cx);
                     }
                 }))
                 .on_action(this.host_listener(|_: &aui_webview::FocusAddress| BrowseIntent::FocusAddress))
