@@ -3994,3 +3994,38 @@ fn a_first_run_never_adopts_the_launch_folder_unasked(cx: &mut gpui::TestAppCont
     assert_eq!((adopted, current), (0, None), "nothing adopted unasked");
     restore_state(state);
 }
+
+/// A-070 (9 Dec audit; KB-02): Tab from the composer cycled the window's
+/// chrome only — the composer's chips and the session rows were no tab
+/// stops (9 stops in all, here). With the app's Root over the shell, Tab
+/// now goes round through them and back to the composer (13). Which stop
+/// a key presses is the library's to test (aui `tab_reaches_*`).
+#[gpui::test]
+fn tab_goes_round_the_main_screen_and_back_to_the_composer(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("tab-walk");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_signed_in(vc, &state.2);
+    open_test_session(&mut *vc, &baaz, &state.2);
+    let shown = baaz.clone();
+    let (_root, rc) = cx.add_window_view(move |window, cx| gpui_kit::component::Root::new(shown, window, cx));
+    rc.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    rc.run_until_parked();
+    let view = rc.update(|_, cx| baaz.read(cx).active.clone().expect("open"));
+    let composer = rc.update(|_, cx| view.update(cx, |v, cx| v.composer_focus_handle(cx)));
+    rc.update(|window, cx| composer.focus(window, cx));
+    rc.run_until_parked();
+    let mut seen = Vec::new();
+    for _ in 0..80 {
+        rc.simulate_keystrokes("tab");
+        rc.run_until_parked();
+        let back = rc.update(|window, _| composer.is_focused(window));
+        seen.push(back);
+        if back {
+            break;
+        }
+    }
+    assert_eq!(seen.last(), Some(&true), "Tab comes back to the composer");
+    assert!(seen.len() >= 12, "the chips and the session row are stops: {} stops", seen.len());
+    restore_state(state);
+}
