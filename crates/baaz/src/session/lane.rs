@@ -834,7 +834,7 @@ impl SessionRuntime {
                     self.checkpoint_running_ended(cx);
                     self.clear_running();
                 }
-                self.plan_completed(&turn_id, cx);
+                self.plan_completed(&turn_id, &outcome, cx);
                 self.record_created_files(cx);
                 if let provider::facts::TurnOutcome::Failed { signed_out: true, .. } = outcome {
                     cx.emit(super::SessionEvent::SignedOut);

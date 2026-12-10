@@ -82,6 +82,51 @@ fn provider_lane_folds_scripted_deltas(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// Seen live 10 Dec (Muse, plan mode): a stopped plan turn proposed a plan
+/// built from its cut-off first sentence, and the next one, stopped after
+/// only thinking, proposed the same sentence again: the card read the
+/// session's newest text, not the turn's. A stopped turn proposes nothing;
+/// a finished one proposes only what it wrote after the last ask.
+#[gpui::test]
+fn only_a_finished_plan_turn_proposes_and_only_its_own_words(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, Turn, TurnMeta};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "muse", adapter);
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    let ask = |id: &str| Delta::TurnStarted { turn: Turn::User { id: id.into(), text: id.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } };
+    let reply = |id: &str, blocks: Vec<Block>| Delta::TurnStarted { turn: Turn::Assistant { id: id.into(), blocks, meta: TurnMeta::default(), timestamp: None } };
+    let plans = |vc: &mut gpui::VisualTestContext| -> Vec<String> {
+        vc.update(|_, cx| view.read(cx).rt(cx).store.session().map(|s| s.turns.iter().flat_map(|t| t.blocks().iter()).filter_map(|b| match b {
+            Block::Plan { items, .. } => Some(items.join("|")),
+            _ => None,
+        }).collect()).unwrap_or_default())
+    };
+    let settle = |vc: &mut gpui::VisualTestContext, turn: &str, outcome: provider::facts::TurnOutcome| {
+        let turn = turn.to_owned();
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            rt.plan_turns.insert(turn.clone());
+            rt.on_provider_event(provider::ProviderEvent::TurnSettled { session_id: "s-1".into(), turn_id: turn, outcome }, cx);
+        }));
+        vc.run_until_parked();
+    };
+    let feed = |vc: &mut gpui::VisualTestContext, deltas: Vec<Delta>| {
+        tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".into()), deltas }).expect("open");
+        vc.run_until_parked();
+    };
+    feed(vc, vec![ask("u1"), reply("a1", vec![Block::text("1. Skill loaded, now scanning")])]);
+    settle(vc, "a1", provider::facts::TurnOutcome::Interrupted);
+    assert!(plans(vc).is_empty(), "a stopped plan turn proposes nothing: {:?}", plans(vc));
+    feed(vc, vec![ask("u2"), reply("a2", vec![Block::Thinking { text: "thinking".into(), elapsed_ms: 0, summary: None, state: aui_protocol::ThinkingState::Done }])]);
+    settle(vc, "a2", provider::facts::TurnOutcome::Completed);
+    assert!(plans(vc).is_empty(), "no words of its own, no plan: {:?}", plans(vc));
+    feed(vc, vec![ask("u3"), reply("a3", vec![Block::text("1. Read the README\n2. Add the section")])]);
+    settle(vc, "a3", provider::facts::TurnOutcome::Completed);
+    assert_eq!(plans(vc).len(), 1, "a finished plan turn still proposes: {:?}", plans(vc));
+    assert!(plans(vc)[0].contains("Read the README"), "{:?}", plans(vc));
+}
+
 /// Claude Code acks a submit before the CLI names the turn: the ack's
 /// id is the adapter's handle, the turn streams under its first API
 /// message id. `TurnIdentified` maps one onto the other, so everything

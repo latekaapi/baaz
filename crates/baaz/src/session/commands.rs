@@ -1485,11 +1485,16 @@ impl SessionRuntime {
     }
 
     /// The plan turn finished: append the plan card built from its reply.
-    pub(super) fn plan_completed(&mut self, turn_id: &str, cx: &mut Context<Self>) {
-        if !self.plan_turns.remove(turn_id) {
+    ///
+    /// Only a turn that finished proposes, and only from what was written
+    /// since the last ask: seen 10 Dec (Muse), a stopped plan turn proposed
+    /// its cut-off first sentence, and the next, stopped after thinking
+    /// alone, proposed that sentence again, read from the turn before.
+    pub(super) fn plan_completed(&mut self, turn_id: &str, outcome: &provider::facts::TurnOutcome, cx: &mut Context<Self>) {
+        if !self.plan_turns.remove(turn_id) || !matches!(outcome, provider::facts::TurnOutcome::Completed) {
             return;
         }
-        let Some(reply) = self.last_assistant_text() else { return };
+        let Some(reply) = self.text_since_last_ask() else { return };
         let (items, sections) = plan::steps(&reply);
         if items.is_empty() {
             return;
@@ -1529,6 +1534,27 @@ impl SessionRuntime {
     }
 
     /// The text of the newest assistant text block, which is the plan reply.
+    /// The newest assistant text written after the last ask: the reply
+    /// to it, never an earlier turn's.
+    fn text_since_last_ask(&self) -> Option<String> {
+        let session = self.session()?;
+        for turn in session.turns.iter().rev() {
+            match turn {
+                aui_protocol::Turn::User { .. } => return None,
+                aui_protocol::Turn::Assistant { blocks, .. } => {
+                    let text = blocks.iter().rev().find_map(|block| match block {
+                        Block::Text { text, .. } if !text.trim().is_empty() => Some(text.clone()),
+                        _ => None,
+                    });
+                    if text.is_some() {
+                        return text;
+                    }
+                }
+            }
+        }
+        None
+    }
+
     pub(crate) fn last_assistant_text(&self) -> Option<String> {
         let session = self.session()?;
         for turn in session.turns.iter().rev() {
