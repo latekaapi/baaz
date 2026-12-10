@@ -681,13 +681,23 @@ fn routed_page_keystrokes_dispatch_after_the_harness_lease(cx: &mut gpui::TestAp
     vc.executor()
         .advance_clock(std::time::Duration::from_millis(300));
     vc.run_until_parked();
-    let editing = vc.update(|_, cx| {
-        baaz.read(cx)
-            .existing_browser(cx)
-            .map(|page| page.read(cx).is_editing())
-            .unwrap_or(false)
+    // The prewarmed page is blank, so the Page shows "No page yet" and ⌘L
+    // lands in that screen's own address field (A-054); a shown page's
+    // address would begin editing instead. Either way the routed key
+    // reached the shell.
+    let editing = vc.update(|window, cx| {
+        let page_editing = baaz.read(cx).existing_browser(cx).is_some_and(|page| page.read(cx).is_editing());
+        let empty_field = baaz
+            .read(cx)
+            .right_pane
+            .read(cx)
+            .cache
+            .page_address
+            .clone()
+            .is_some_and(|field| gpui::Focusable::focus_handle(field.read(cx), cx).is_focused(window));
+        page_editing || empty_field
     });
-    assert!(editing, "⌘L from the page begins editing the address");
+    assert!(editing, "⌘L from the page reaches the address");
     vc.update(|window, cx| {
         baaz.update(cx, |harness, cx| {
             harness.deliver_cef_keystroke("cmd-,", window, cx);
