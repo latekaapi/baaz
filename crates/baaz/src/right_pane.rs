@@ -297,11 +297,6 @@ pub(crate) struct RightPane {
     /// an agent's push waiting on the person's approval.
     pub(crate) agent_push: Option<crate::pane_tools::AgentPush>,
     /// The layout observer: drops the watch when the pane closes.
-    /// A-013: the room the window's header end (the pane toggles, the
-    /// terminal, the session menu) takes at the right of the pane's row,
-    /// as the shell reports it; 0 where no header end stands (Browse).
-    /// Window-level, not per session.
-    pub(crate) header_end_room: f32,
     _layout: gpui::Subscription,
 }
 
@@ -350,7 +345,6 @@ impl RightPane {
             pending_shows: Default::default(),
             agent_push: None,
             worker: None,
-            header_end_room: 0.0,
             _layout: layout,
         }
     }
@@ -1093,7 +1087,7 @@ impl RightPane {
             &self.cache,
             self.facts.project.clone(),
             &own,
-            right::BrowserPane { state: page, window, offers: self.facts.page_offers, others: &self.facts.other_pages, asked: self.facts.page_asked, end_room: self.header_end_room },
+            right::BrowserPane { state: page, window, offers: self.facts.page_offers, others: &self.facts.other_pages, asked: self.facts.page_asked },
             &self.terminal,
             right_open,
             width,
