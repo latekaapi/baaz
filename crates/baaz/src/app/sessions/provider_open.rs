@@ -41,7 +41,7 @@ struct ProviderOpen {
     stored_turns: Option<Vec<aui_protocol::Turn>>,
     /// The stopped replies Baaz kept, when the provider
     /// sends the history itself: it may not have their words.
-    stopped_turns: Vec<aui_protocol::Turn>,
+    stopped_turns: Vec<baaz_core::transcripts::Kept>,
     /// The model a fresh open started its thread on, for a provider whose
     /// thread takes its model at its start
     /// ([`provider::ProviderTrait::ModelAtThreadStart`]): the landing notes
@@ -1728,7 +1728,12 @@ impl Harness {
                     title,
                     epoch,
                     lease_held: false, continuation_notice: None,
-                    stored_turns: None, stopped_turns: Vec::new(),
+                    // The answers its source showed that the provider's
+                    // fork leaves out (an interrupted or steered turn's):
+                    // the branch's history takes them back where its cut
+                    // still holds what each followed.
+                    stopped_turns: crate::transcripts::stopped_turns(&crate::store::support_dir(), provider_id.as_str(), &landing.source),
+                    stored_turns: None,
                     fresh_thread_model: None,
                     origin: Some(landing),
                     resumed_in: Some(mode),

@@ -116,6 +116,7 @@ pub fn write_tail(
     tail: &[aui_protocol::Turn],
 ) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
+    keep_answers(&tx, provider, session_id, start, tail)?;
     tx.prepare_cached("DELETE FROM turn WHERE provider = ?1 AND session_id = ?2 AND seq >= ?3")?
         .execute(params![provider, session_id, start as i64])?;
     {
@@ -123,10 +124,6 @@ pub fn write_tail(
         for (offset, turn) in tail.iter().enumerate() {
             let body = serde_json::to_string(turn).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
             insert.execute(params![provider, session_id, (start + offset) as i64, body])?;
-            if was_stopped_midway(turn) {
-                tx.prepare_cached("INSERT OR REPLACE INTO stopped(provider, session_id, turn_id, body) VALUES (?1, ?2, ?3, ?4)")?
-                    .execute(params![provider, session_id, turn.id(), body])?;
-            }
         }
     }
     tx.prepare_cached(
@@ -137,6 +134,41 @@ pub fn write_tail(
     tx.commit()
 }
 
+/// Keep `tail`'s answers its provider may not give back ([`Kept`]): a
+/// reply stopped midway and every answer of a steered turn, each with the
+/// turn it followed (the tail's previous turn, or the stored turn before
+/// `start`). Independent of the session's row: a settle whose row is not
+/// whole (a [`LITE`] copy) still keeps them.
+fn keep_answers(conn: &Connection, provider: &str, session_id: &str, start: usize, tail: &[aui_protocol::Turn]) -> rusqlite::Result<()> {
+    let mut before: Option<String> = None;
+    for (offset, turn) in tail.iter().enumerate() {
+        if !(was_stopped_midway(turn) || in_steered_turn(turn, tail)) {
+            continue;
+        }
+        let after = match offset.checked_sub(1) {
+            Some(at) => tail.get(at).map(|turn| turn.id().to_owned()),
+            None => {
+                if before.is_none() {
+                    before = match start.checked_sub(1) {
+                        Some(seq) => conn
+                            .prepare_cached("SELECT body FROM turn WHERE provider = ?1 AND session_id = ?2 AND seq = ?3")?
+                            .query_row(params![provider, session_id, seq as i64], |row| row.get::<_, String>(0))
+                            .optional()?
+                            .and_then(|body| serde_json::from_str::<aui_protocol::Turn>(&body).ok())
+                            .map(|turn| turn.id().to_owned()),
+                        None => None,
+                    };
+                }
+                before.clone()
+            }
+        };
+        let body = serde_json::to_string(&Kept { after, turn: turn.clone() }).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        conn.prepare_cached("INSERT OR REPLACE INTO stopped(provider, session_id, turn_id, body) VALUES (?1, ?2, ?3, ?4)")?
+            .execute(params![provider, session_id, turn.id(), body])?;
+    }
+    Ok(())
+}
+
 /// A reply that had said or done something when it was stopped.
 fn was_stopped_midway(turn: &aui_protocol::Turn) -> bool {
     use aui_protocol::{Block, MarkerKind};
@@ -144,16 +176,51 @@ fn was_stopped_midway(turn: &aui_protocol::Turn) -> bool {
     blocks.len() > 1 && blocks.iter().any(|block| matches!(block, Block::Marker { kind: MarkerKind::TurnCancelled, .. }))
 }
 
-/// docs/90 the session's stopped replies as Baaz showed them. A
-/// provider need not keep what had streamed when it was stopped (Muse and
-/// Codex do not), so a history it sends back has the "Stopped" row and not
-/// the words. They outlive a row that went stale or was copied as text
+/// What marks the later parts of a steered turn: a turn a steer cut is
+/// shown as `<turn>`, the steer, then `<turn><STEER_PART_MARK><n>`.
+pub const STEER_PART_MARK: &str = "~steer-";
+
+/// One of a steered turn's answer parts (`<turn>` or a later part), when
+/// `tail` also holds a later part of the same turn.
+fn in_steered_turn(turn: &aui_protocol::Turn, tail: &[aui_protocol::Turn]) -> bool {
+    let aui_protocol::Turn::Assistant { id, .. } = turn else { return false };
+    let base = id.split_once(STEER_PART_MARK).map_or(id.as_str(), |(base, _)| base);
+    let mark = format!("{base}{STEER_PART_MARK}");
+    tail.iter().any(|other| other.id().starts_with(&mark))
+}
+
+/// An answer Baaz showed that the provider may not give back, with the id
+/// of the turn it followed (`after`), so a history without it can take it
+/// back in place.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Kept {
+    /// The turn it followed when it was kept; `None` for a row kept before
+    /// this was recorded (it can only replace a thinner turn of its id).
+    pub after: Option<String>,
+    /// The answer as Baaz showed it.
+    pub turn: aui_protocol::Turn,
+}
+
+/// docs/90 the session's answers as Baaz showed them that its provider
+/// may not give back: a reply stopped midway, and every answer of a
+/// steered turn. A provider need not keep what had streamed when it was
+/// stopped (Muse and Codex do not), so a history it sends back has the
+/// "Stopped" row and not the words — or, for an interrupted Codex turn,
+/// only the person's messages; and Codex keeps only the last answer of a
+/// steered turn. They outlive a row that went stale or was copied as text
 /// ([`LITE`]). Blocking.
-pub fn stopped_turns(state: &Path, provider: &str, session_id: &str) -> Vec<aui_protocol::Turn> {
-    with_store(state, |conn| -> rusqlite::Result<Vec<aui_protocol::Turn>> {
+pub fn stopped_turns(state: &Path, provider: &str, session_id: &str) -> Vec<Kept> {
+    with_store(state, |conn| -> rusqlite::Result<Vec<Kept>> {
         let mut statement = conn.prepare_cached("SELECT body FROM stopped WHERE provider = ?1 AND session_id = ?2")?;
         let rows = statement.query_map(params![provider, session_id], |row| row.get::<_, String>(0))?;
-        Ok(rows.filter_map(|body| serde_json::from_str(&body.ok()?).ok()).collect())
+        Ok(rows
+            .filter_map(|body| {
+                let body = body.ok()?;
+                serde_json::from_str::<Kept>(&body)
+                    .ok()
+                    .or_else(|| serde_json::from_str::<aui_protocol::Turn>(&body).ok().map(|turn| Kept { after: None, turn }))
+            })
+            .collect())
     })
     .and_then(|turns| turns)
     .unwrap_or_default()
@@ -163,7 +230,9 @@ pub fn stopped_turns(state: &Path, provider: &str, session_id: &str) -> Vec<aui_
 /// session's turns from `start` on (`tail`), with the provider's fingerprint
 /// taken now. When the store does not already hold every turn before
 /// `start`, the row is forgotten instead — a partial transcript is never
-/// served, and the next reopen rebuilds it from the provider. Blocking.
+/// served, and the next reopen rebuilds it from the provider — but the
+/// answers the provider may not give back are kept either way
+/// ([`keep_answers`]): that rebuild needs them. Blocking.
 pub fn record_settled(state: &Path, provider: &str, session_id: &str, muse_stamp: Option<i64>, start: usize, tail: &[aui_protocol::Turn]) {
     let source = source_now(provider, session_id, muse_stamp);
     let written = with_store(state, |conn| -> rusqlite::Result<()> {
@@ -173,6 +242,7 @@ pub fn record_settled(state: &Path, provider: &str, session_id: &str, muse_stamp
         if start == 0 || held >= start {
             write_tail(conn, provider, session_id, &source, start, tail)
         } else {
+            keep_answers(conn, provider, session_id, start, tail)?;
             forget(conn, provider, session_id)
         }
     });
@@ -902,8 +972,58 @@ mod tests {
         let said = reply(vec![Block::text("Ink was first"), marker.clone()]);
         record_settled(&dir, "muse", "m-1", Some(1), 0, &[turn(0), said.clone()]);
         record_settled(&dir, "muse", "m-1", Some(2), 0, &[turn(0), reply(vec![marker])]);
-        assert_eq!(stopped_turns(&dir, "muse", "m-1"), vec![said]);
+        assert_eq!(stopped_turns(&dir, "muse", "m-1"), vec![Kept { after: Some("u0".into()), turn: said }]);
         assert!(stopped_turns(&dir, "muse", "m-2").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 10 Dec live (Codex): a steered turn's answers and a stopped
+    /// reply that Codex's own history never gives back (an interrupted
+    /// turn comes back as its user messages alone) are kept with the turn
+    /// each followed, so a reopen or a branch can put them back in place.
+    /// A plain finished answer is not kept twice.
+    #[test]
+    fn a_steered_or_stopped_answer_is_kept_with_what_it_followed() {
+        let dir = temp("steered");
+        let marker = Block::Marker { kind: aui_protocol::MarkerKind::TurnCancelled, text: "Stopped".into() };
+        let reply = |id: &str, blocks: Vec<Block>| Turn::Assistant { id: id.into(), blocks, meta: TurnMeta::default(), timestamp: None };
+        let user = |id: &str| Turn::User { id: id.into(), text: id.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None };
+        let cut = reply("T", vec![Block::text("1\n2\n3")]);
+        let rest = reply(&format!("T{STEER_PART_MARK}1"), vec![Block::text("1\n2"), marker.clone()]);
+        record_settled(&dir, "codex", "c-1", None, 0, &[turn(0), turn(1)]);
+        record_settled(&dir, "codex", "c-1", None, 2, &[user("U1"), cut.clone(), user("S"), rest.clone()]);
+        // A steered turn that finished: Codex keeps only its last answer.
+        let early = reply("V", vec![Block::text("half an essay")]);
+        let done = reply(&format!("V{STEER_PART_MARK}1"), vec![Block::text("the whole answer")]);
+        record_settled(&dir, "codex", "c-1", None, 6, &[user("U2"), early.clone(), user("S2"), done.clone()]);
+        let mut kept = stopped_turns(&dir, "codex", "c-1");
+        kept.sort_by(|a, b| a.turn.id().cmp(b.turn.id()));
+        assert_eq!(
+            kept,
+            vec![
+                Kept { after: Some("U1".into()), turn: cut },
+                Kept { after: Some("S".into()), turn: rest },
+                Kept { after: Some("U2".into()), turn: early },
+                Kept { after: Some("S2".into()), turn: done },
+            ]
+        );
+        // A settle over a search-only copy forgets the row (it is not
+        // whole), and still keeps the answers the rebuild will need.
+        with_store(&dir, |conn| write_from(conn, "codex", "c-3", &format!("{LITE}1:1"), &[turn(0), turn(1)], 0).unwrap()).unwrap();
+        let lost = reply("X", vec![Block::text("1\n2"), marker.clone()]);
+        record_settled(&dir, "codex", "c-3", None, 2, &[user("U3"), lost.clone()]);
+        with_store(&dir, |conn| assert!(stored(conn, "codex", "c-3").unwrap().is_none(), "not whole: forgotten")).unwrap();
+        assert_eq!(stopped_turns(&dir, "codex", "c-3"), vec![Kept { after: Some("U3".into()), turn: lost }]);
+        // A row written before the anchor was kept still reads.
+        with_store(&dir, |conn| {
+            conn.execute(
+                "INSERT INTO stopped(provider, session_id, turn_id, body) VALUES ('codex', 'c-2', 'a1', ?1)",
+                [serde_json::to_string(&turn(1)).unwrap()],
+            )
+            .unwrap();
+        })
+        .unwrap();
+        assert_eq!(stopped_turns(&dir, "codex", "c-2"), vec![Kept { after: None, turn: turn(1) }]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

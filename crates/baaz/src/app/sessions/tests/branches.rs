@@ -260,3 +260,64 @@ fn a_second_branch_of_a_session_is_numbered() {
     assert_eq!(branch_name("Tally", |_| false), "Tally (branch)");
     assert_eq!(branch_name("Tally", |name| name == "Tally (branch)" || name == "Tally (branch 2)"), "Tally (branch 3)");
 }
+
+/// 10 Dec live (Codex): a turn the person steered and then stopped keeps
+/// both its answers on screen; Codex's fork returns that turn as the two
+/// messages alone. The settle keeps the answers in Baaz's store, and a
+/// branch cut after the turn takes them back where they stood.
+#[gpui::test]
+fn a_branch_shows_the_answers_of_a_steered_and_stopped_turn(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, MarkerKind, Turn, TurnMeta};
+    let state = hermetic_state("branch-steered");
+    let root = folder(&state.2, false);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, source) = session_on(cx, &root, factory, ProviderId::Codex);
+    let rt = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone());
+    let user = |id: &str| Delta::TurnStarted { turn: Turn::User { id: id.into(), text: id.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } };
+    let fold = |vc: &mut gpui::VisualTestContext, deltas: Vec<Delta>| {
+        let sid = source.clone();
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(sid), deltas }], cx)));
+        vc.run_until_parked();
+    };
+    // Answering, the steer's echo, the restarted answer, then Stop.
+    fold(vc, vec![
+        user("U1"),
+        Delta::TurnStarted { turn: Turn::Assistant { id: "T".into(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+        Delta::BlockAdded { turn_id: "T".into(), block: Block::Text { text: "1\n2\n3".into(), streaming: false } },
+    ]);
+    fold(vc, vec![user("S")]);
+    fold(vc, vec![
+        Delta::BlockAdded { turn_id: "T".into(), block: Block::Text { text: "1\n2".into(), streaming: false } },
+        Delta::BlockAdded { turn_id: "T".into(), block: Block::Marker { kind: MarkerKind::TurnCancelled, text: "Stopped".into() } },
+        Delta::TurnFinished { turn_id: "T".into(), meta: TurnMeta::default() },
+    ]);
+    let shown = vc.update(|_, cx| rt.read(cx).session().expect("session").turns.clone());
+    let part = crate::session::SessionRuntime::steer_part_id("T", 1);
+    assert_eq!(shown.iter().map(|turn| turn.id()).collect::<Vec<_>>(), vec!["U1", "T", "S", part.as_str()], "as on screen");
+    // The settle's write lands before the branch reads it.
+    let _ = crate::db::call(crate::db::path(), |_| ());
+    sent.lock().unwrap().clear();
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fork(Some("T".into()), cx)));
+    for _ in 0..50 {
+        vc.run_until_parked();
+        if sent.lock().unwrap().iter().any(|s| s.0.starts_with("resumed:")) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    vc.run_until_parked();
+    let branch = vc.update(|_, cx| baaz.read(cx).active.clone().expect("the branch is open").read(cx).runtime().clone());
+    let branch_id = vc.update(|_, cx| branch.read(cx).session_id.clone());
+    assert_ne!(branch_id, source);
+    // Codex's fork: the interrupted turn as its two messages, no answer.
+    let sid = branch_id.clone();
+    vc.update(|_, cx| branch.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(sid), deltas: vec![user("U1"), user("S")] }], cx)));
+    vc.run_until_parked();
+    let turns = vc.update(|_, cx| branch.read(cx).session().expect("session").turns.clone());
+    let ids: Vec<&str> = turns.iter().map(|turn| turn.id()).collect();
+    let answers: Vec<&str> = ids.iter().copied().filter(|id| *id == "T" || *id == part.as_str()).collect();
+    assert_eq!(answers, vec!["T", part.as_str()], "both answers back in the branch: {ids:?}");
+    let at = |id: &str| ids.iter().position(|turn| *turn == id).unwrap_or_else(|| panic!("{id} in {ids:?}"));
+    assert!(at("U1") < at("T") && at("T") < at("S") && at("S") < at(&part), "in place: {ids:?}");
+    cleanup(&root, state);
+}

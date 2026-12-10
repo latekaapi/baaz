@@ -5725,7 +5725,7 @@ fn a_reopened_stopped_reply_gets_its_words_back(cx: &mut gpui::TestAppContext) {
     // Kept as it stood, with a card nobody had answered.
     let card = |state| Block::approval("ask-1", "Bash", "cat ink.txt", "", "/tmp", Vec::new(), aui_protocol::ApprovalScope::ThisSession, state, None);
     let kept = reply("a-1", vec![Block::text("Ink was first"), card(aui_protocol::ApprovalState::Pending), marker()]);
-    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, _| rt.stopped_turns = vec![kept.clone()])));
+    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, _| rt.stopped_turns = vec![baaz_core::transcripts::Kept { after: None, turn: kept.clone() }])));
     let history = vec![
         Delta::TurnStarted { turn: reply("a-1", vec![marker()]) },
         Delta::TurnStarted { turn: reply("a-2", vec![Block::text("Done")]) },
@@ -5738,6 +5738,75 @@ fn a_reopened_stopped_reply_gets_its_words_back(cx: &mut gpui::TestAppContext) {
         let back = reply("a-1", vec![Block::text("Ink was first"), card(over), marker()]);
         assert_eq!(rt.session().expect("session").turns, vec![back, reply("a-2", vec![Block::text("Done")])]);
         assert!(rt.stopped_turns.is_empty(), "used once");
+    });
+}
+
+/// 10 Dec live (Codex): a reopen or a branch whose history comes from
+/// Codex gets back the answers Baaz showed and Codex left out. An
+/// interrupted turn comes back as the person's two messages alone (the
+/// answer the steer cut and the stopped one after it are gone); a steered
+/// turn that finished comes back as its last answer only. Each kept answer
+/// goes back after the turn it followed, and a kept answer whose anchor the
+/// history does not hold (a branch cut before it) stays out.
+#[gpui::test]
+fn a_replayed_history_takes_back_the_answers_codex_left_out(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, MarkerKind, Turn, TurnMeta};
+    use baaz_core::transcripts::Kept;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, _handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let marker = || Block::Marker { kind: MarkerKind::TurnCancelled, text: "Stopped".into() };
+    let reply = |id: &str, blocks: Vec<Block>| Turn::Assistant { id: id.into(), blocks, meta: TurnMeta::default(), timestamp: None };
+    let user = |id: &str| Turn::User { id: id.into(), text: id.into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None };
+    let part = |base: &str| SessionRuntime::steer_part_id(base, 1);
+    let kept = |after: &str, turn: Turn| Kept { after: Some(after.into()), turn };
+    let cut = reply("T", vec![Block::text("1\n2\n3")]);
+    let stopped = reply(&part("T"), vec![Block::text("1\n2"), marker()]);
+    let early = reply("V", vec![Block::text("half an essay")]);
+    let last = reply(&part("V"), vec![Block::text("the whole answer")]);
+    let lost = reply("W", vec![Block::text("after the cut")]);
+    vc.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.runtime.update(cx, |rt, _| {
+                rt.stopped_turns = vec![
+                    kept("S", stopped.clone()),
+                    kept("U1", cut.clone()),
+                    kept("U2", early.clone()),
+                    kept("S2", last.clone()),
+                    kept("U9", lost.clone()),
+                ]
+            })
+        })
+    });
+    let history = vec![
+        Delta::TurnStarted { turn: user("U0") },
+        Delta::TurnStarted { turn: reply("A0", vec![Block::text("hi")]) },
+        Delta::TurnFinished { turn_id: "A0".into(), meta: TurnMeta::default() },
+        // The interrupted turn: its messages, no answer, no finish.
+        Delta::TurnStarted { turn: user("U1") },
+        Delta::TurnStarted { turn: user("S") },
+        // The steered turn that finished: its last answer under its own id.
+        Delta::TurnStarted { turn: user("U2") },
+        Delta::TurnStarted { turn: user("S2") },
+        Delta::TurnStarted { turn: reply("V", vec![Block::text("the whole answer")]) },
+        Delta::TurnFinished { turn_id: "V".into(), meta: TurnMeta::default() },
+    ];
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: history }).expect("lane open");
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let rt = view.read(cx).rt(cx);
+        let session = rt.session().expect("session");
+        let order: Vec<&str> = session.turns.iter().map(|turn| turn.id()).collect();
+        let (t1, v1) = (part("T"), part("V"));
+        assert_eq!(order, vec!["U0", "A0", "U1", "T", "S", t1.as_str(), "U2", "V", "S2", v1.as_str()]);
+        let find = |id: &str| session.turns.iter().find(|turn| turn.id() == id).expect("turn").blocks().to_vec();
+        assert_eq!(find("T"), cut.blocks().to_vec());
+        assert_eq!(find(&t1), stopped.blocks().to_vec());
+        assert_eq!(find("V"), early.blocks().to_vec(), "the answer the steer cut, as it was shown");
+        assert_eq!(find(&v1), last.blocks().to_vec());
+        assert!(rt.running.is_none(), "history, not a running turn");
+        assert_eq!(rt.stopped_turns, vec![kept("U9", lost.clone())], "only what this history cannot place waits");
     });
 }
 
