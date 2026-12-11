@@ -220,7 +220,9 @@ impl Harness {
         }
         self.browser.update(cx, |browser, cx| browser.close_peek(cx));
         let super::pages::BuiltPage { state, signins, webkit } = self.new_page(url, signins, Some(window), &[], cx);
-        state.update(cx, |state, _| state.set_corner_radius(aui_tokens::scale::R_XL));
+        // The page sits inside the card's 1 px edge, so it takes the edge's
+        // inner radius: R_XL less the line (docs/95 3.5).
+        state.update(cx, |state, _| state.set_corner_radius(aui_tokens::scale::R_XL - 1.0));
         let peek = Peek {
             url: url.to_owned(), state, opener, signins, webkit,
             #[cfg(target_os = "macos")]
@@ -299,13 +301,15 @@ impl Harness {
 
     #[cfg(feature = "probe")]
     /// `peek:<url>` / `split:<url>`: the ⇧/⌥-click on the shown tab's link,
-    /// without a page to click (captures). A URL that is not a web page,
-    /// or no tab shown in the Browse centre, is an `Err`. Free.
+    /// without a page to click (captures). The verb takes what a link click
+    /// can carry — a web page or a local `file://` page (the link gesture
+    /// itself has no scheme check; J9 Peeks a local page) — and anything
+    /// else, or no tab shown in the Browse centre, is an `Err`. Free.
     pub(crate) fn step_link_gesture(&mut self, rest: &str, gesture: LinkGesture, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
         self.set_mode(crate::layout::Mode::Browse, window, cx);
         self.ensure_tabs_loaded(cx);
         let url = rest.trim();
-        if !super::history::recordable(url) {
+        if !(super::history::recordable(url) || url.to_ascii_lowercase().starts_with("file://")) {
             return Err(format!("`{url}` is not a web page to open"));
         }
         let opener = self.browser.read(cx).browse_centre_shown(cx).ok_or("no tab is shown in Browse")?;
