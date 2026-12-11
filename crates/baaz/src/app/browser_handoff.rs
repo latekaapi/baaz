@@ -428,8 +428,8 @@ impl Harness {
     /// The card's title for chat `session` (see the overlay's own).
     pub(crate) fn browser_chat_title_for(&self, session: &str, cx: &gpui::App) -> String {
         if let Some(meta) = self.session_list.read(cx).overrides.get(session) {
-            if let Some(title) = meta.name.clone().or_else(|| meta.generated_title.clone()) {
-                return title;
+            if let Some(title) = crate::titles::given_title(meta) {
+                return title.to_owned();
             }
         }
         self.find_view(session, cx)

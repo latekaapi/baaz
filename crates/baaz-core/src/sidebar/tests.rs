@@ -1474,3 +1474,21 @@ fn sort_rows_orders_by_the_chosen_key_with_pinned_first() {
     // Case-insensitive name; the "apple" tie breaks by recency (c is newer than b).
     assert_eq!(sorted_ids(&mut rows, SortBy::Name), ["old-pinned", "c", "b", "a"]);
 }
+
+/// docs/95 5.4: the ladder is the one precedence, so search (which reads
+/// it) finds a row by the title the sidebar shows — a generated or chain
+/// title over the index's copy — and a rename always outranks the chain.
+#[test]
+fn the_ladder_ranks_given_titles_over_the_index_and_a_rename_over_the_chain() {
+    let index = old_index();
+    let mut meta = crate::sessions::SessionMeta { generated_title: Some("Generated".into()), ..Default::default() };
+    assert_eq!(label_ladder(Some(&meta), None, Some(&index)), Some("Generated"));
+    meta.handoff_title = Some("Chain".into());
+    assert_eq!(label_ladder(Some(&meta), None, Some(&index)), Some("Chain"));
+    meta.name = Some("Renamed".into());
+    assert_eq!(label_ladder(Some(&meta), None, Some(&index)), Some("Renamed"));
+    assert_eq!(meta.title(), Some("Renamed"));
+    // With no reader saying anything, the stored row's own words still name it.
+    let stored = crate::sessions::SessionMeta { first_prompt: Some("Stored prompt".into()), ..Default::default() };
+    assert_eq!(label_ladder(Some(&stored), None, None), Some("Stored prompt"));
+}

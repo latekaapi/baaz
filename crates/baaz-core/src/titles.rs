@@ -278,9 +278,129 @@ pub fn clean_summary(reply: &str) -> Option<String> {
     Some(trimmed.chars().take(SUMMARY_REPLY_CHARS).collect())
 }
 
+/// Where a session's shown title came from, best first: the one order
+/// every reader ranks a session's title sources by (docs/95 5.4). The
+/// sources stay separate columns so each keeps its provenance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TitleSource {
+    /// The name the person gave it.
+    Rename,
+    /// The hand-off chain's title, written on the destination.
+    Handoff,
+    /// The title Baaz generated.
+    Generated,
+    /// The provider's own title.
+    Provider,
+    /// The first prompt sent.
+    FirstPrompt,
+    /// The title derived from the transcript.
+    Derived,
+}
+
+/// A session's title sources, each `None` where it has none. A source with
+/// several readers (the provider's title from the wire list, Muse's index
+/// or the stored row) is the first of them that has one.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TitleSources<'a> {
+    pub rename: Option<&'a str>,
+    pub handoff: Option<&'a str>,
+    pub generated: Option<&'a str>,
+    pub provider: Option<&'a str>,
+    pub first_prompt: Option<&'a str>,
+    pub derived: Option<&'a str>,
+}
+
+impl<'a> TitleSources<'a> {
+    /// The sources a session's stored row holds.
+    pub fn of(meta: &'a crate::sessions::SessionMeta) -> Self {
+        TitleSources {
+            rename: meta.name.as_deref(),
+            handoff: meta.handoff_title.as_deref(),
+            generated: meta.generated_title.as_deref(),
+            provider: meta.provider_title.as_deref(),
+            first_prompt: meta.first_prompt.as_deref(),
+            derived: meta.derived_title.as_deref(),
+        }
+    }
+
+    /// The sources in [`TitleSource`] order.
+    fn ranked(&self) -> [(TitleSource, Option<&'a str>); 6] {
+        [
+            (TitleSource::Rename, self.rename),
+            (TitleSource::Handoff, self.handoff),
+            (TitleSource::Generated, self.generated),
+            (TitleSource::Provider, self.provider),
+            (TitleSource::FirstPrompt, self.first_prompt),
+            (TitleSource::Derived, self.derived),
+        ]
+    }
+}
+
+/// The title a session shows, and where it came from: the best source
+/// that is not blank, trimmed. `None`: nothing to call it by.
+pub fn shown_title<'a>(sources: &TitleSources<'a>) -> Option<(TitleSource, &'a str)> {
+    sources.ranked().into_iter().find_map(|(source, value)| Some((source, value.map(str::trim).filter(|s| !s.is_empty())?)))
+}
+
+/// The title the person or Baaz chose, when there is one: a rename, the
+/// hand-off chain's title or the generated title, the sources ranked above
+/// anything the provider or the prompt says. What a row that predates the
+/// provider's list, and a browser chat's card, show over their own first ask.
+pub fn given_title(meta: &crate::sessions::SessionMeta) -> Option<&str> {
+    shown_title(&TitleSources { provider: None, first_prompt: None, derived: None, ..TitleSources::of(meta) }).map(|(_, title)| title)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// docs/95 5.4: the precedence, written once. Each row is a set of
+    /// sources and the one that shows; blanks never show.
+    #[test]
+    fn the_title_precedence_table() {
+        use TitleSource::*;
+        let all = TitleSources {
+            rename: Some("R"),
+            handoff: Some("H"),
+            generated: Some("G"),
+            provider: Some("P"),
+            first_prompt: Some("F"),
+            derived: Some("D"),
+        };
+        let table: [(TitleSources, Option<(TitleSource, &str)>); 9] = [
+            (all, Some((Rename, "R"))),
+            (TitleSources { rename: Some("  "), ..all }, Some((Handoff, "H"))),
+            (TitleSources { rename: None, handoff: None, ..all }, Some((Generated, "G"))),
+            (TitleSources { rename: None, handoff: None, generated: None, ..all }, Some((Provider, "P"))),
+            (TitleSources { provider: Some(" Provider "), first_prompt: None, derived: None, ..TitleSources::default() }, Some((Provider, "Provider"))),
+            (TitleSources { first_prompt: Some("F"), derived: Some("D"), ..TitleSources::default() }, Some((FirstPrompt, "F"))),
+            (TitleSources { derived: Some("D"), ..TitleSources::default() }, Some((Derived, "D"))),
+            (TitleSources { rename: Some(""), derived: Some("\n"), ..TitleSources::default() }, None),
+            (TitleSources::default(), None),
+        ];
+        for (row, (sources, shown)) in table.iter().enumerate() {
+            assert_eq!(shown_title(sources), *shown, "row {row}");
+        }
+    }
+
+    /// A given title is a rename, the chain's title or a generated one;
+    /// what the provider or the prompt says is not.
+    #[test]
+    fn a_given_title_is_chosen_not_said() {
+        let mut meta = crate::sessions::SessionMeta {
+            provider_title: Some("Provider".into()),
+            first_prompt: Some("First".into()),
+            derived_title: Some("Derived".into()),
+            ..Default::default()
+        };
+        assert_eq!(given_title(&meta), None);
+        meta.generated_title = Some("Generated".into());
+        assert_eq!(given_title(&meta), Some("Generated"));
+        meta.handoff_title = Some("Chain".into());
+        assert_eq!(given_title(&meta), Some("Chain"));
+        meta.name = Some("Name".into());
+        assert_eq!(given_title(&meta), Some("Name"));
+    }
 
     fn meta_with(name: Option<&str>, generated: Option<&str>, attempted: bool) -> SessionMeta {
         SessionMeta {

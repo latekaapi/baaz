@@ -90,14 +90,14 @@ impl Harness {
         }
     }
 
-    /// The chat's title for the card: its name or generated title, else its
-    /// first ask, short.
+    /// The chat's title for the card: the title given it
+    /// ([`crate::titles::given_title`]), else its first ask, short.
     fn browser_chat_title(&self, cx: &App) -> String {
         let Some(view) = self.registry.browser_chat() else { return "New chat".into() };
         let view = view.read(cx);
         if let Some(meta) = self.session_list.read(cx).overrides.get(&view.rt(cx).session_id) {
-            if let Some(title) = meta.name.clone().or_else(|| meta.generated_title.clone()) {
-                return title;
+            if let Some(title) = crate::titles::given_title(meta) {
+                return title.to_owned();
             }
         }
         let first = view.rt(cx).transcript_session().and_then(|s| {
