@@ -1337,8 +1337,11 @@ fn a_draft_switch_draws_the_new_provider_before_its_child_answers(cx: &mut gpui:
         assert_eq!(view.rt(cx).banner_text(), None, "no old-provider banner");
         assert!(harness.registry.parked_len() == 0, "the old draft closed");
     });
-    assert_eq!(shared.inner.lock().expect("y2b2").shutdowns, vec![old], "its child hung up");
+    // The hang-up is a background step of its own: when the switch open
+    // has started it may not have run yet (activate also reads the lead's
+    // task rows since 11 Dec), so it is checked once the run settles.
     vc.run_until_parked();
+    assert_eq!(shared.inner.lock().expect("y2b2").shutdowns, vec![old], "its child hung up");
     restore_state(state);
 }
 

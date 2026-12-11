@@ -155,8 +155,10 @@ mod tests {
         list.iter().map(|arg| (*arg).to_owned()).collect()
     }
 
-    fn scratch() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("bridge-open-route-{}", std::process::id()));
+    /// A folder of its own per test (`name`): two tests sharing one raced,
+    /// each removing the other's files mid-assert (seen 11 Dec).
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("bridge-open-route-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("site dir")).expect("scratch");
         for file in ["page.html", "OLD.HTM", "notes.txt", "site dir/index.html"] {
@@ -169,7 +171,7 @@ mod tests {
     /// system's, unchanged.
     #[test]
     fn one_page_goes_to_the_page_and_everything_else_to_the_system() {
-        let cwd = scratch();
+        let cwd = scratch("one_page_goes_to_the_page_and_everything_else_to_the_system");
         let page = |list: &[&str]| route(&args(list), &cwd);
         let file = |name: &str| Route::Page(file_url(&cwd.join(name)));
         assert_eq!(page(&["https://example.com/a?b=1"]), Route::Page("https://example.com/a?b=1".into()));
@@ -217,7 +219,7 @@ mod tests {
 
     #[test]
     fn with_no_baaz_the_page_falls_through_to_the_system() {
-        let cwd = scratch();
+        let cwd = scratch("with_no_baaz_the_page_falls_through_to_the_system");
         let gone = OpenTarget { socket: cwd.join("no.sock"), session: "s".into(), ticket: "t".into() };
         assert!(!shown_in_page(&args(&["https://example.com"]), &cwd, Some(&gone), Duration::from_millis(200)));
         assert!(!shown_in_page(&args(&["https://example.com"]), &cwd, None, Duration::from_millis(200)), "outside a session");
