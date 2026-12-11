@@ -246,6 +246,7 @@ skills-import-preview
 skills-new
 skills-page
 skills-page-light
+skills-skill-md
 steer-mid-turn
 terminal-dock
 terminal-dock-light

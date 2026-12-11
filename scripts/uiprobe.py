@@ -732,6 +732,10 @@ ENTRIES = {
     # --no-connect` runs it with no session open.
     "skills-page":          {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "skills:page"]},
+    # docs/95 3.7: a disk skill's SKILL.md as Markdown under its
+    # frontmatter header (fixture body).
+    "skills-skill-md":      {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "skills:skill-md"]},
     "skills-empty":         {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "skills:empty"]},
     # the shared skill folders across providers (fixture

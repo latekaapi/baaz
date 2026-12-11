@@ -47,7 +47,7 @@ use aui::skills::{
 };
 use aui_icons::IconName;
 use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
-use aui::transcript::{prose, ProseStyle};
+use aui::transcript::{markdown, ProseStyle};
 use aui::composer::composer_state_rows;
 use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, EventEmitter, Focusable, SharedString, Task, Window};
 use gpui_kit::base::input::TextareaState;
@@ -1658,7 +1658,7 @@ impl SkillsPage {
     }
 
     #[cfg(feature = "probe")]
-    /// `skills[:page|empty|add-menu|import-preview|new]`: open the page on
+    /// `skills[:page|empty|add-menu|import-preview|new|skill-md]`: open the page on
     /// a fixture catalog — no CLI, deterministic, offline (S3). The K3
     /// fixtures open the Add menu, the import preview and the New dialog
     /// over the page fixture, idempotently: they set the state rather than
@@ -1673,6 +1673,7 @@ impl SkillsPage {
             && which != "import-preview"
             && which != "link"
             && which != "new"
+            && which != "skill-md"
         {
             crate::baaz_log!("unknown skills fixture `{rest}`; the page fixtures open the Skills page");
             return Err(format!("unknown skills fixture `{which}`"));
@@ -1742,6 +1743,16 @@ impl SkillsPage {
                     self.detail_body = Some((first.id.clone(), body));
                 }
             }
+        }
+        // `skill-md`: a disk skill's SKILL.md rendered as Markdown under its
+        // frontmatter header (docs/95 3.7); the body is a fixture, as no
+        // project here carries the skill's folder.
+        if rest.trim() == "skill-md" {
+            let Some(demo) = self.catalog.rows.iter().find(|s| s.id == "demo-skill").cloned() else {
+                return Err("the page fixture has no demo-skill row".to_owned());
+            };
+            self.selected = Some(demo.id.clone());
+            self.detail_body = Some((demo.id.clone(), include_str!("../tests/fixtures/skills/demo-skill.md").to_owned()));
         }
         cx.notify();
         Ok(())
@@ -2729,26 +2740,33 @@ impl SkillsPage {
         if !description.trim().is_empty() {
             detail = detail.section(
                 "What the model sees",
-                div().w_full().ui(TextRole::Body, cx).line_height(gpui::relative(1.5)).text_color(p.ink).child(description),
+                div().w_full().ui(TextRole::Body, cx).line_height(gpui::relative(1.5)).text_color(p.ink).child(description.clone()),
             );
         }
 
-        // SKILL.md rendered with the library markdown, frontmatter stripped.
+        // SKILL.md rendered with the transcript's Markdown renderer (docs/95
+        // 3.7): headings, lists, code and tables as in an answer. Its
+        // frontmatter is stripped from the body and stands above it as a
+        // small Caption header (name, description). A virtual skill has no
+        // file: its preview is the inspected description, with no header.
         let body = self.detail_body.clone().filter(|(id, _)| *id == skill.id).map(|(_, text)| text);
         let body_element: AnyElement = match body {
-            Some(text) if !text.trim().is_empty() => prose(
-                format!("skill-body-{}", skill.id),
-                &text,
-                ProseStyle {
-                    ink: p.ink,
-                    code_ink: p.ink,
-                    code_bg: p.surface_2,
-                    role: TextRole::Body,
-                    paragraph_gap: 8.0,
-                },
-                cx,
-            )
-            .into_any_element(),
+            Some(text) if !text.trim().is_empty() => v_flex()
+                .w_full()
+                .gap(px(scale::SP_3))
+                .when(!skill.is_virtual(), |d| d.child(skill_md_header(&skill.name, &description, cx)))
+                .child(markdown(
+                    format!("skill-body-{}", skill.id),
+                    text,
+                    ProseStyle {
+                        ink: p.ink,
+                        code_ink: p.ink,
+                        code_bg: p.surface_2,
+                        role: TextRole::Body,
+                        paragraph_gap: 8.0,
+                    },
+                ))
+                .into_any_element(),
             _ if self.detail_loading => {
                 div().w_full().ui(TextRole::Body, cx).text_color(p.fg_muted).child("Loading…").into_any_element()
             }
@@ -3338,4 +3356,34 @@ mod tests {
         assert_eq!(TargetScope::Project.label(), "This project");
         assert_eq!(TargetScope::Personal.label(), "Personal");
     }
+}
+
+/// The SKILL.md frontmatter as a small header over the rendered body
+/// (docs/95 3.7): `name` and `description`, Caption, in a 1 px well.
+fn skill_md_header(name: &str, description: &str, cx: &App) -> AnyElement {
+    let p = cx.aui().colors;
+    let line = |key: &'static str, value: String| {
+        h_flex()
+            .w_full()
+            .items_start()
+            .gap(px(scale::SP_2))
+            .child(div().flex_none().w(px(scale::SP_6 * 4.0)).mono(TextRole::Caption, cx).text_color(p.fg_muted).child(key))
+            .child(div().flex_1().min_w(px(0.0)).ui(TextRole::Caption, cx).text_color(p.fg).child(value))
+    };
+    let mut header = v_flex()
+        .id("skill-md-frontmatter")
+        .role(gpui::Role::Group)
+        .aria_label("SKILL.md frontmatter")
+        .w_full()
+        .gap(px(scale::SP_1))
+        .px(px(scale::SP_3))
+        .py(px(scale::SP_2))
+        .rounded(px(scale::R_MD))
+        .border_1()
+        .border_color(p.line)
+        .child(line("name", name.to_owned()));
+    if !description.trim().is_empty() {
+        header = header.child(line("description", description.to_owned()));
+    }
+    header.into_any_element()
 }
