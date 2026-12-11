@@ -264,7 +264,32 @@ def act(action, pid):
     if kind == "sleep":
         time.sleep(float(arg))
         return f"slept {arg}s"
+    if kind == "rss":
+        mb, n = tree_rss_mb(pid)
+        return f"{arg or 'rss'}: {mb:.0f} MB resident over {n} processes"
     return f"unknown action {action!r}"
+
+
+def tree_rss_mb(pid):
+    """Resident memory of `pid` and every process under it (CEF's GPU,
+    network and renderer helpers are the app's children), in MB, and how
+    many processes that is. Shared pages count once per process, so this
+    over-counts what the tree costs the machine; it is the number `ps`
+    and Activity Monitor's "Real Memory" column agree on."""
+    rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,rss="], capture_output=True, text=True).stdout.split("\n")
+    kids, rss = {}, {}
+    for row in rows:
+        parts = row.split()
+        if len(parts) == 3:
+            p, pp, r = map(int, parts)
+            kids.setdefault(pp, []).append(p)
+            rss[p] = r
+    tree, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        tree.append(p)
+        todo.extend(kids.get(p, []))
+    return sum(rss.get(p, 0) for p in tree) / 1024.0, len(tree)
 
 
 def run_one(stage, jid, journey, variant, args):
