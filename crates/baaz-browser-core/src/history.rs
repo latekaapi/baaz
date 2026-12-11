@@ -611,7 +611,7 @@ mod tests {
         let days = by_day(rows, now, 0, |_| String::from("7 Jan"));
         let headings: Vec<&str> = days.iter().map(|(h, _)| h.as_str()).collect();
         assert_eq!(headings, ["Today", "Yesterday", "7 Jan"]);
-        db.remove("https://b.example/");
+        db.remove("https://b.example/").unwrap();
         assert_eq!(db.history_page("", 50).len(), 2, "one entry deleted");
     }
 
