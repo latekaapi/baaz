@@ -60,7 +60,7 @@
                 "kind": "read"
               },
               "verb": "Read",
-              "target": "/tmp/synthetic/notes.txt",
+              "target": "notes.txt",
               "status": "success",
               "duration_ms": null,
               "body": {
@@ -167,10 +167,10 @@
     "20:ad5ccfa708a16531",
     "21:204a54fc54a77fe0",
     "23:140d8d7837204e08",
-    "24:2e922235ad4a2e5a",
-    "25:df089f50740c62ef",
-    "26:1d78abade6c0d7ea",
-    "27:fb2da4c1bc39f745"
+    "24:ad014b10bb131e73",
+    "25:30b0a1db75fd8524",
+    "26:fd246b83b30367a1",
+    "27:029234e5db11d9bc"
   ],
   "abandon": [
     "1:08f44b07b5901a25",
@@ -196,9 +196,9 @@
     "21:7b52b53c2671e1ab",
     "22:7b52b53c2671e1ab",
     "23:ae960eda4603b603",
-    "24:fcd6ac2361523615",
-    "25:5a9cbfee6b97c86a",
-    "26:fb2da4c1bc39f745",
-    "27:fb2da4c1bc39f745"
+    "24:1f86cf9c8226c0d6",
+    "25:a9bab280368246a7",
+    "26:029234e5db11d9bc",
+    "27:029234e5db11d9bc"
   ]
 }
