@@ -896,11 +896,15 @@ impl Service {
         for id in ids {
             let probes = probes.clone();
             let muse_auth = muse_auth.clone();
-            handles.push(std::thread::spawn(move || probe_provider(id, &probes, muse_auth)));
+            handles.push((id, std::thread::spawn(move || probe_provider(id, &probes, muse_auth))));
         }
-        for handle in handles {
-            let status = handle.join().expect("a probe thread panicked");
-            self.install_probed(status);
+        // A probe reads a CLI's output; one that panics on it leaves that
+        // provider's status as it was, not the whole refresh (docs/95 1.6).
+        for (id, handle) in handles {
+            match handle.join() {
+                Ok(status) => self.install_probed(status),
+                Err(_) => crate::baaz_log!("provider status: the {id:?} probe panicked; its status is unchanged"),
+            }
         }
     }
 

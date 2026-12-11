@@ -23,6 +23,7 @@
 //! otherwise), and the model comes from [`model_ids`] over the `model/list`
 //! response — note the key is `data`, not `models`.
 
+use provider::runtime::LockOrRecover;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1384,7 +1385,7 @@ impl RunningChild {
             match frame {
                 Frame::Response { id, result } => {
                     let key = id.to_string();
-                    if let Some(start) = pump_shared.lock().expect("child state")
+                    if let Some(start) = pump_shared.lock_or_recover()
                         .start.as_mut().filter(|start| start.request == key)
                     {
                         if let Some(turn) = turn_id_from(&result) {
@@ -1445,7 +1446,7 @@ impl RunningChild {
                     let mut events = Vec::new();
                     step_line(&mut fold, &line, &mut |event| events.push(event));
                     {
-                        let mut shared = pump_shared.lock().expect("child state");
+                        let mut shared = pump_shared.lock_or_recover();
                         if let Some(start) = shared.start.as_mut() {
                             match &notification {
                                 Notification::TurnStarted { thread_id, turn_id, .. } if thread_id == &start.thread => {
@@ -1678,12 +1679,12 @@ impl RunningChild {
         let key = id.to_string();
         if method != "turn/start" { return self.deliver(key, &method, request); }
         let thread = request["params"]["threadId"].as_str().unwrap_or_default().to_owned();
-        self.shared.lock().expect("child state").start = Some(StartingTurn {
+        self.shared.lock_or_recover().start = Some(StartingTurn {
             request: key.clone(), thread, turn: None, waiting: Vec::new(),
         });
         let answer = self.deliver(key.clone(), &method, request);
         if answer.as_ref().ok().and_then(turn_id_from).is_none() {
-            let mut shared = self.shared.lock().expect("child state");
+            let mut shared = self.shared.lock_or_recover();
             if shared.start.as_ref().is_some_and(|start| start.request == key && start.turn.is_none()) {
                 shared.start = None;
             }
@@ -1694,7 +1695,7 @@ impl RunningChild {
     /// The turn being submitted on this child, including a start still in flight.
     pub(crate) fn starting_turn(&self, thread: &str) -> Result<Option<String>, RequestError> {
         let waiting = {
-            let mut shared = self.shared.lock().expect("child state");
+            let mut shared = self.shared.lock_or_recover();
             let Some(start) = shared.start.as_mut().filter(|start| start.thread == thread) else { return Ok(None) };
             if let Some(turn) = &start.turn { return Ok(Some(turn.clone())); }
             let (tx, rx) = crossbeam_channel::bounded(1);

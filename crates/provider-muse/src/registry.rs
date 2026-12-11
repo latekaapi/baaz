@@ -210,7 +210,7 @@ impl ProviderFactory for MuseFactory {
         let slot = lock.lock_or_recover();
         let (slot, _) = ready
             .wait_timeout_while(slot, MUSE_START_WAIT, |slot| slot.state.is_starting())
-            .expect("muse slot");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match (&slot.state, &slot.hub) {
             (SharedChildState::Ready, Some(hub)) => {
                 let hub = hub.clone();

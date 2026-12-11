@@ -31,6 +31,7 @@
 //! check build always sets) the folder is `<state>/claude-memory/<slug>/`
 //! instead, so a scratch run never touches the owner's files.
 
+use provider::runtime::LockOrRecover;
 use std::path::{Path, PathBuf};
 use crate::ClaudeCodeAdapter;
 
@@ -417,7 +418,7 @@ impl ClaudeCodeAdapter {
     /// resolve through it even when this process's own env names
     /// another config dir.
     pub fn set_config_dir(&self, dir: PathBuf) {
-        *self.config_override.lock().expect("config mutex") = Some(dir);
+        *self.config_override.lock_or_recover() = Some(dir);
     }
 
     /// Override the session workspace cwd for stored-history lookup
@@ -425,7 +426,7 @@ impl ClaudeCodeAdapter {
     /// [`Self::spawn_launch`]; it is what [`crate::history::stored_transcript_path`]
     /// resolves and slugs.
     pub fn with_workspace(self, workspace: PathBuf) -> Self {
-        *self.workspace.lock().expect("workspace mutex") = Some(workspace);
+        *self.workspace.lock_or_recover() = Some(workspace);
         self
     }
 
@@ -436,7 +437,7 @@ impl ClaudeCodeAdapter {
     /// (which honours `BAAZ_STATE_DIR`). Infallible: every branch names
     /// a dir, even when `HOME` is unset.
     pub(super) fn resolved_config_dir(&self) -> PathBuf {
-        if let Some(dir) = self.config_override.lock().expect("config mutex").clone() {
+        if let Some(dir) = self.config_override.lock_or_recover().clone() {
             return dir;
         }
         if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) {

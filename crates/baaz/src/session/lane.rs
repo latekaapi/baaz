@@ -12,6 +12,7 @@
 //! The runtime owns the `Provider` handle and the drain task; dropping the
 //! runtime (never a view) hangs the child up.
 
+use provider::runtime::LockOrRecover;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -494,7 +495,7 @@ impl SessionRuntime {
             }
         }
         let requested = self.opening_mode();
-        let agent = provider.lock().expect("opening provider").id();
+        let agent = provider.lock_or_recover().id();
         self.install_connection(agent, provider, events, cx);
         if let Lane::Provider(lane) = &mut self.lane {
             lane.unreported_mode = requested;

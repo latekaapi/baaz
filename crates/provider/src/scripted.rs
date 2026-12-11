@@ -17,6 +17,7 @@
 //! `crates/baaz-core/src/conn.rs`'s connection-path test today — can drive the
 //! same double instead of each inventing their own.
 
+use crate::runtime::LockOrRecover;
 use std::sync::{Arc, Mutex};
 
 use aui_protocol::{Block, Delta, Turn, TurnMeta, Provider as Backend};
@@ -92,7 +93,7 @@ impl ScriptedProvider {
     /// The canned reply to one submitted text: the person's turn, one
     /// assistant turn with one text block, and its footer.
     fn script_for(&self, session_id: &str, text: &str) -> Vec<ProviderEvent> {
-        let mut state = self.inner.state.lock().expect("scripted mutex");
+        let mut state = self.inner.state.lock_or_recover();
         state.next_turn += 1;
         let n = state.next_turn;
         drop(state);
@@ -182,7 +183,7 @@ impl ProviderAdapter for ScriptedProvider {
     }
 
     fn connect(&mut self, _client: &ConnectInfo) -> Result<Handshake, ProviderError> {
-        let mut state = self.inner.state.lock().expect("scripted mutex");
+        let mut state = self.inner.state.lock_or_recover();
         if state.connected {
             return Err(ProviderError::Rejected { reason: "already connected".into() });
         }
@@ -225,7 +226,7 @@ impl ProviderAdapter for ScriptedProvider {
     }
 
     fn dispatch(&self, command: Command) -> Result<Ack, ProviderError> {
-        let state = self.inner.state.lock().expect("scripted mutex");
+        let state = self.inner.state.lock_or_recover();
         if !state.connected {
             return Err(ProviderError::Unavailable { reason: "not connected".into() });
         }
@@ -279,7 +280,7 @@ impl ProviderAdapter for ScriptedProvider {
             // A fork is a new session id ('s branches); nothing
             // is copied — the stand-in keeps no history.
             Command::ForkSession { session_id, .. } => {
-                let mut state = self.inner.state.lock().expect("scripted mutex");
+                let mut state = self.inner.state.lock_or_recover();
                 state.next_turn += 1;
                 Ok(Ack::Session { session_id: format!("{session_id}-fork-{}", state.next_turn), title: None })
             }
@@ -300,6 +301,6 @@ impl ProviderAdapter for ScriptedProvider {
     }
 
     fn shutdown(&self) {
-        self.inner.state.lock().expect("scripted mutex").shutdown = true;
+        self.inner.state.lock_or_recover().shutdown = true;
     }
 }

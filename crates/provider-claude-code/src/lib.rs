@@ -29,6 +29,7 @@ pub mod model_menu;
 pub mod registry;
 pub mod terminal;
 
+use provider::runtime::LockOrRecover;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
@@ -227,7 +228,7 @@ impl ClaudeCodeAdapter {
     /// Whether the account bills by API key, as the app's last sign-in
     /// probe read it.
     pub fn set_bills_by_key(&self, bills_by_key: bool) {
-        *self.bills_by_key.lock().expect("bills mutex") = bills_by_key;
+        *self.bills_by_key.lock_or_recover() = bills_by_key;
     }
 
     /// Let the session inherit the owner's own MCP servers and
@@ -236,20 +237,20 @@ impl ClaudeCodeAdapter {
     /// config still rides when a relay is set) and carry the person's own
     /// servers ([`Self::set_owner_mcp_source`]). Off by default.
     pub fn set_use_own_mcp(&self, use_own: bool) {
-        *self.use_own_mcp.lock().expect("use-own-mcp mutex") = use_own;
+        *self.use_own_mcp.lock_or_recover() = use_own;
     }
 
     /// Where the person's own servers are read from while the opt-in is
     /// on: their `~/.claude.json` (the factory passes it; read only, never
     /// written). `None` reads nothing.
     pub fn set_owner_mcp_source(&self, path: Option<PathBuf>) {
-        *self.owner_mcp_source.lock().expect("owner-mcp mutex") = path;
+        *self.owner_mcp_source.lock_or_recover() = path;
     }
 
     /// The servers the person added in Baaz (docs/90 4.6): every spawn
     /// after this carries them ([`Self::with_added_mcp`]).
     pub fn set_added_mcp(&self, added: provider::added_mcp::AddedMcp) {
-        *self.added_mcp.lock().expect("added-mcp mutex") = added;
+        *self.added_mcp.lock_or_recover() = added;
     }
 
     /// Carry the added servers onto `launch` (docs/90 4.6): their file,
@@ -259,7 +260,7 @@ impl ClaudeCodeAdapter {
     /// the provider reads this launch's resolved configuration from a private
     /// descriptor, so its tool shells inherit no credential carriers.
     fn with_added_mcp(&self, mut launch: SessionLaunch) -> SessionLaunch {
-        let added = self.added_mcp.lock().expect("added-mcp mutex").clone();
+        let added = self.added_mcp.lock_or_recover().clone();
         if let Some((old_path, _)) = launch.added_mcp.take() {
             if let Some(at) = launch.argv.windows(2).position(|pair| pair[0] == "--mcp-config" && pair[1] == old_path) {
                 launch.argv.drain(at..at + 2);
@@ -268,7 +269,7 @@ impl ClaudeCodeAdapter {
         if added.is_empty() {
             return launch;
         }
-        let dir = match self.terminal.lock().expect("terminal mutex").as_ref() {
+        let dir = match self.terminal.lock_or_recover().as_ref() {
             Some(relay) => relay.config_dir.clone(),
             None => self.resolved_config_dir().join("mcp"),
         };
@@ -295,7 +296,7 @@ impl ClaudeCodeAdapter {
     /// ([`Self::with_own_mcp`]); else leave the launch as built (strict on
     /// every launch — see [`argv`]).
     fn apply_use_own_mcp(&self, launch: SessionLaunch) -> SessionLaunch {
-        if *self.use_own_mcp.lock().expect("use-own-mcp mutex") {
+        if *self.use_own_mcp.lock_or_recover() {
             self.with_own_mcp(argv::without_strict_mcp(launch))
         } else {
             launch
@@ -312,12 +313,12 @@ impl ClaudeCodeAdapter {
     /// the file keeps it once. Best-effort: a failed write is said on
     /// stderr and the session still starts.
     fn with_own_mcp(&self, mut launch: SessionLaunch) -> SessionLaunch {
-        let Some(source) = self.owner_mcp_source.lock().expect("owner-mcp mutex").clone() else {
+        let Some(source) = self.owner_mcp_source.lock_or_recover().clone() else {
             return launch;
         };
-        let dir = match self.terminal.lock().expect("terminal mutex").as_ref() {
+        let dir = match self.terminal.lock_or_recover().as_ref() {
             Some(relay) => Some(relay.config_dir.clone()),
-            None => self.config_override.lock().expect("config mutex").as_ref().map(|home| home.join("mcp")),
+            None => self.config_override.lock_or_recover().as_ref().map(|home| home.join("mcp")),
         };
         let Some(dir) = dir else { return launch };
         let path = terminal::own_mcp_config_path(&dir, &launch.session_id);
@@ -329,7 +330,7 @@ impl ClaudeCodeAdapter {
         let workspace = launch
             .cwd
             .clone()
-            .or_else(|| self.workspace.lock().expect("workspace mutex").as_ref().map(|path| path.to_string_lossy().into_owned()));
+            .or_else(|| self.workspace.lock_or_recover().as_ref().map(|path| path.to_string_lossy().into_owned()));
         let servers = terminal::own_mcp_servers(&text, workspace.as_deref());
         if servers.is_empty() {
             return launch;
@@ -348,7 +349,7 @@ impl ClaudeCodeAdapter {
     /// or `None` when no relay is set. A session without a relay spawns
     /// exactly today's argv.
     fn mcp_config_for(&self, session_id: &str) -> Result<Option<String>, ProviderError> {
-        let Some(relay) = self.terminal.lock().expect("terminal mutex").clone() else {
+        let Some(relay) = self.terminal.lock_or_recover().clone() else {
             return Ok(None);
         };
         let path = terminal::write_mcp_config(&relay.config_dir, session_id, &relay.bridge, &relay.socket)
@@ -410,7 +411,7 @@ impl ClaudeCodeAdapter {
     /// narrows what the session may see. The person's file is not the
     /// bridge's: a launch carrying only it still gains the bridge.
     fn with_mcp_config(&self, mut launch: SessionLaunch) -> Result<SessionLaunch, ProviderError> {
-        let use_own = *self.use_own_mcp.lock().expect("use-own-mcp mutex");
+        let use_own = *self.use_own_mcp.lock_or_recover();
         let has_bridge = launch.argv.windows(2).any(|pair| {
             pair[0] == "--mcp-config" && !pair[1].ends_with("-own.json") && !pair[1].ends_with(terminal::ADDED_SUFFIX)
         });
@@ -435,7 +436,7 @@ impl ClaudeCodeAdapter {
     /// Mint a host→child control `request_id`. One sequence for every
     /// subtype — the child joins answers by id, never by kind.
     fn next_control_id(&self) -> String {
-        let mut seq = self.control_seq.lock().expect("control sequence mutex");
+        let mut seq = self.control_seq.lock_or_recover();
         let id = format!("baaz-ctl-{}", *seq);
         *seq += 1;
         id
@@ -495,7 +496,7 @@ impl ClaudeCodeAdapter {
         // `rate_limit_event` only comes with a turn.
         let usage_id = self.next_control_id();
         let line = controls::control_request(&usage_id, serde_json::json!({"subtype": "get_usage", "skip_behaviors": true}));
-        self.fold.lock().expect("fold mutex").note_usage_asked();
+        self.fold.lock_or_recover().note_usage_asked();
         let _ = self.send_control(&line, PendingControl::new(PendingControlKind::GetUsage, usage_id));
         // The owner's MCP servers, for the Read-only layer's MCP denies.
         self.hub.query_mcp_status();
@@ -505,7 +506,7 @@ impl ClaudeCodeAdapter {
         self.check_session(session_id)?;
         let previous = self.hub.settings().model.replace(model.clone());
         let previous_fold = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             let previous = fold.model().map(str::to_owned);
             fold.set_model(&model);
             previous
@@ -550,7 +551,7 @@ impl ClaudeCodeAdapter {
             return;
         }
         let (in_auto, row) = {
-            let fold = self.fold.lock().expect("fold mutex");
+            let fold = self.fold.lock_or_recover();
             (fold.permission_mode() == Some(PermissionMode::OnRequest), fold.catalog_row(model).cloned())
         };
         if !in_auto || !argv::model_lacks_auto(model, row.as_ref()) {
@@ -567,7 +568,7 @@ impl ClaudeCodeAdapter {
         };
         if converted {
             let session_id = self.hub.settings().session_id.clone();
-            let moved = self.fold.lock().expect("fold mutex").note_permission_mode(PermissionMode::PromptUnmatched);
+            let moved = self.fold.lock_or_recover().note_permission_mode(PermissionMode::PromptUnmatched);
             if let (Some(session_id), true) = (session_id, moved) {
                 let _ = self.tx.send(ProviderEvent::ApprovalModeChanged {
                     session_id,
@@ -597,7 +598,7 @@ impl ClaudeCodeAdapter {
             return (launch, None);
         };
         let text = {
-            let fold = self.fold.lock().expect("fold mutex");
+            let fold = self.fold.lock_or_recover();
             let row = fold.catalog_row(&model);
             argv::model_lacks_auto(&model, row).then(|| auto_fallback_text(&model, row))
         };
@@ -631,7 +632,7 @@ impl ClaudeCodeAdapter {
             (layer, relaunch)
         };
         if relaunch {
-            if self.fold.lock().expect("fold mutex").note_permission_mode(mode) {
+            if self.fold.lock_or_recover().note_permission_mode(mode) {
                 let _ = self.tx.send(ProviderEvent::ApprovalModeChanged { session_id, mode });
             }
             return Ok(Ack::FromNextTurn);
@@ -708,7 +709,7 @@ impl ClaudeCodeAdapter {
         let owner_mcp = !launch.argv.iter().any(|arg| arg == "--strict-mcp-config");
         self.hub.note_launched_mode(launch.permission_mode, launched, owner_mcp);
         let moved = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             fold.set_session_id(&launch.session_id);
             launch.permission_mode.map(|mode| (mode, fold.note_permission_mode(mode)))
         };
@@ -776,7 +777,7 @@ impl ClaudeCodeAdapter {
     fn revive_launch(&self, session_id: &str) -> Option<SessionLaunch> {
         self.check_session(session_id).ok()?;
         let lost = self.hub.child_lost.load(std::sync::atomic::Ordering::SeqCst);
-        let exited = self.child.lock().expect("child mutex").as_mut().is_some_and(|running| running.has_exited());
+        let exited = self.child.lock_or_recover().as_mut().is_some_and(|running| running.has_exited());
         if !lost && !exited {
             return None;
         }
@@ -820,7 +821,7 @@ impl ClaudeCodeAdapter {
     /// an imported child at the real `HOME` keeps it (no override, the scrub
     /// still applies); every other child names its config dir.
     fn spawn_child(&self, launch: &SessionLaunch) -> std::io::Result<RunningChild> {
-        let session_env = self.session_env.lock().expect("session env mutex").clone();
+        let session_env = self.session_env.lock_or_recover().clone();
         let with_env;
         let launch = if session_env.is_empty() || !launch.env.is_empty() {
             launch
@@ -857,7 +858,7 @@ impl ClaudeCodeAdapter {
     /// `--append-system-prompt` with the session's stored note ([`Self::note_for`]).
     fn with_session_settings(&self, launch: SessionLaunch) -> SessionLaunch {
         let launch = self.with_added_mcp(launch);
-        let known = self.workspace.lock().expect("workspace mutex").clone();
+        let known = self.workspace.lock_or_recover().clone();
         let cwd = launch.cwd.as_ref().map(PathBuf::from).or(known);
         let reads_agents_md = self.reads_agents_md();
         let mut extra = serde_json::Map::new();
@@ -873,7 +874,7 @@ impl ClaudeCodeAdapter {
         }
         // a claude that compacts idle sessions itself does
         // it on the 1 h cache; Baaz runs no timer of its own for it.
-        let version = self.version.lock().expect("version mutex").clone();
+        let version = self.version.lock_or_recover().clone();
         if argv::compacts_idle_itself(version.as_deref()) {
             extra.extend(argv::idle_compaction_settings());
         }
@@ -895,7 +896,7 @@ impl ClaudeCodeAdapter {
         // A-009: and, with the bridge, Baaz's `open` before all of it.
         let path = provider::env_path::child_path_for(std::path::Path::new(&self.program));
         let launch = self.with_open_shim(launch, &path);
-        let path = match self.terminal.lock().expect("terminal mutex").is_some() {
+        let path = match self.terminal.lock_or_recover().is_some() {
             true => provider::open_shim::path_first(&self.note_state_dir(), &path),
             false => path,
         };
@@ -936,7 +937,7 @@ impl ClaudeCodeAdapter {
             launch.env.retain(|(name, _)| *name != key);
             launch.env.push((key, value));
         }
-        if *self.bills_by_key.lock().expect("bills mutex") {
+        if *self.bills_by_key.lock_or_recover() {
             launch.env.retain(|(key, _)| key != argv::PROMPT_CACHE_TTL_ENV);
             launch.env.push((argv::PROMPT_CACHE_TTL_ENV.to_owned(), "1h".to_owned()));
         }
@@ -950,7 +951,7 @@ impl ClaudeCodeAdapter {
     /// ([`provider::open_shim::child_env`]); each replaces an earlier value,
     /// so building twice adds nothing. The script lives beside the notes.
     fn with_open_shim(&self, mut launch: SessionLaunch, path: &std::ffi::OsStr) -> SessionLaunch {
-        let Some(relay) = self.terminal.lock().expect("terminal mutex").clone() else { return launch };
+        let Some(relay) = self.terminal.lock_or_recover().clone() else { return launch };
         for (key, value) in provider::open_shim::child_env(&self.note_state_dir(), &relay.bridge, &relay.socket, &launch.session_id, path) {
             launch.env.retain(|(name, _)| *name != key);
             launch.env.push((key, value));
@@ -973,7 +974,7 @@ impl ClaudeCodeAdapter {
     /// Baaz's appended note as this build composes it: the
     /// bridge's tools are named only when the bridge rides the session.
     fn compose_note(&self, agents_md_from: Option<&std::path::Path>) -> String {
-        let bridge = self.terminal.lock().expect("terminal mutex").is_some();
+        let bridge = self.terminal.lock_or_recover().is_some();
         let note = provider::note::compose(provider::note::NoteTools { bridge });
         match agents_md_from.and_then(crate::home::agents_md_only) {
             Some(agents) => format!("{note}\n\n{}", argv::agents_md_section(&agents)),
@@ -1050,7 +1051,7 @@ impl ClaudeCodeAdapter {
         let (deltas, model) = self.fold_stored_text(&kept);
         if let Some(model) = model {
             self.hub.settings().model = Some(model.clone());
-            self.fold.lock().expect("fold mutex").set_model(&model);
+            self.fold.lock_or_recover().set_model(&model);
         }
         if !deltas.is_empty() {
             let _ = self.tx.send(provider::ProviderEvent::Deltas { session_id: Some(branch.to_owned()), deltas });
@@ -1069,7 +1070,7 @@ impl ClaudeCodeAdapter {
         if launch.cwd.is_some() {
             return launch;
         }
-        let known = self.workspace.lock().expect("workspace mutex").as_ref().map(|path| path.to_string_lossy().into_owned());
+        let known = self.workspace.lock_or_recover().as_ref().map(|path| path.to_string_lossy().into_owned());
         let cwd = known.or_else(|| self.stored_anywhere(&launch.session_id).and_then(|path| history::transcript_cwd(&path)));
         match cwd {
             Some(cwd) if std::path::Path::new(&cwd).is_dir() => SessionLaunch { cwd: Some(cwd), ..launch },
@@ -1104,7 +1105,7 @@ impl ClaudeCodeAdapter {
     fn spawn_launch(&self, launch: &SessionLaunch) -> Result<Ack, ProviderError> {
         let (launch, fallback) = self.launch_off_unsupported_auto(launch.clone());
         let launch = &launch;
-        let mut child = self.child.lock().expect("child mutex");
+        let mut child = self.child.lock_or_recover();
         if child.is_some() {
             return Err(ProviderError::Rejected {
                 reason: "this adapter already holds a session child; fork or resume instead"
@@ -1128,13 +1129,13 @@ impl ClaudeCodeAdapter {
         // none, and an unknown cwd stays unknown (honest unavailable)
         // rather than guessed.
         if let Some(cwd) = &launch.cwd {
-            *self.workspace.lock().expect("workspace mutex") = Some(PathBuf::from(cwd));
+            *self.workspace.lock_or_recover() = Some(PathBuf::from(cwd));
         }
         Ok(Ack::Session { session_id: launch.session_id.clone(), title: None })
     }
 
     fn require_child(&self) -> Result<(), ProviderError> {
-        if self.child.lock().expect("child mutex").is_some() {
+        if self.child.lock_or_recover().is_some() {
             Ok(())
         } else {
             Err(ProviderError::Unavailable { reason: "no session child is running".into() })
@@ -1149,7 +1150,7 @@ impl ClaudeCodeAdapter {
         self.check_session(session_id)?;
         let request_id = self.next_control_id();
         let (epoch, sequence, queued) = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             let Some(sequence) = fold.request_stop(turn) else { return Ok(Ack::Accepted) };
             let epoch = self.hub.child_epoch.load(std::sync::atomic::Ordering::SeqCst);
             let queued = self.queue_control(&interrupt_control_request(&request_id),
@@ -1162,7 +1163,7 @@ impl ClaudeCodeAdapter {
             let deadline = std::time::Instant::now() + self.interrupt_grace;
             while std::time::Instant::now() < deadline {
                 self.hub.drain_confirmations();
-                if !self.fold.lock().expect("fold mutex").stopping_at(sequence) {
+                if !self.fold.lock_or_recover().stopping_at(sequence) {
                     self.hub.untrack(&request_id);
                     return Ok(Ack::Accepted);
                 }
@@ -1179,9 +1180,9 @@ impl ClaudeCodeAdapter {
     /// and leave the session to `--resume` on the next send.
     fn end_child_interrupted(&self, epoch: u64, sequence: u64) {
         use std::sync::atomic::Ordering;
-        let mut slot = self.child.lock().expect("child mutex");
+        let mut slot = self.child.lock_or_recover();
         let (session_id, deltas, stopped) = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             if self.hub.child_epoch.load(Ordering::SeqCst) != epoch || !fold.stopping_at(sequence) { return; }
             // Claim this fallback while the result that settles its target is
             // excluded. A queued submit can then only revive on a new child.
@@ -1257,7 +1258,7 @@ impl ClaudeCodeAdapter {
         let delivered = self.write_session_line(claimed.line());
         match delivered {
             Ok(()) => {
-                let deltas = self.fold.lock().expect("fold mutex").pressed(approval, choice);
+                let deltas = self.fold.lock_or_recover().pressed(approval, choice);
                 if !deltas.is_empty() {
                     let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
                 }
@@ -1266,7 +1267,7 @@ impl ClaudeCodeAdapter {
             Err(error) => {
                 // Undeliverable, so unanswered: put the claim back rather
                 // than dropping a decision the child never saw.
-                let mut fold = self.fold.lock().expect("fold mutex");
+                let mut fold = self.fold.lock_or_recover();
                 match claimed {
                     ClaimedApproval::Known(request, _) => fold.requeue_approval(request),
                     ClaimedApproval::Unknown(request, _) => fold.requeue_unknown(request),
@@ -1287,7 +1288,7 @@ impl ClaudeCodeAdapter {
     ) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
         let step = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             act(&mut fold).ok_or_else(|| ProviderError::Rejected {
                 reason: format!("no question is waiting on {question}"),
             })?
@@ -1303,7 +1304,7 @@ impl ClaudeCodeAdapter {
 
     /// Whether any queue holds `approval`: known or unknown-subtype.
     fn has_pending(&self, approval: &str) -> bool {
-        let fold = self.fold.lock().expect("fold mutex");
+        let fold = self.fold.lock_or_recover();
         fold.pending_approvals().iter().any(|queued| queued.request_id == approval)
             || fold.pending_unknown().iter().any(|queued| queued.request_id == approval)
     }
@@ -1319,7 +1320,7 @@ impl ClaudeCodeAdapter {
         choice: &str,
         feedback: Option<&str>,
     ) -> Result<ClaimedApproval, ProviderError> {
-        let mut fold = self.fold.lock().expect("fold mutex");
+        let mut fold = self.fold.lock_or_recover();
         let known = fold.pending_approvals().iter().any(|queued| queued.request_id == approval);
         let unknown = fold.pending_unknown().iter().any(|queued| queued.request_id == approval);
         if !known && !unknown {
@@ -1418,7 +1419,7 @@ impl ClaudeCodeAdapter {
         match launch.permission_mode {
             Some(_) => launch,
             None => {
-                let reported = self.fold.lock().expect("fold mutex").permission_mode();
+                let reported = self.fold.lock_or_recover().permission_mode();
                 let mode = reported.or(self.hub.settings().requested_mode);
                 argv::with_permission_mode(launch, mode)
             }
@@ -1432,7 +1433,7 @@ impl ClaudeCodeAdapter {
     /// read Read-only over that. Runs at each dispatch, so before any turn
     /// goes out; a refused layer banners and owes a relaunch carrying it.
     fn ensure_read_only_layer(&self) {
-        let read_only = self.fold.lock().expect("fold mutex").permission_mode() == Some(PermissionMode::DenyUnmatched);
+        let read_only = self.fold.lock_or_recover().permission_mode() == Some(PermissionMode::DenyUnmatched);
         if !read_only {
             return;
         }
@@ -1468,13 +1469,13 @@ impl ClaudeCodeAdapter {
         let launch = self.with_session_mode(self.with_mcp_config(launch.clone())?);
         let (launch, fallback) = self.launch_off_unsupported_auto(launch);
         let workspace =
-            self.workspace.lock().expect("workspace mutex").as_ref().map(|path| path.to_string_lossy().into_owned());
+            self.workspace.lock_or_recover().as_ref().map(|path| path.to_string_lossy().into_owned());
         let launch = if self.find_stored(&launch.session_id).is_none() {
             // docs/90 10.5: a branch that has saved nothing yet (no
             // turn reached it, or its first one failed) starts as the fork
             // again — opened fresh it was a new, empty conversation under the
             // branch's name, its history on screen only decoration.
-            match self.branch_source.lock().expect("branch source mutex").as_ref() {
+            match self.branch_source.lock_or_recover().as_ref() {
                 Some(fork) => argv::as_fork_again(launch, &fork.source, fork.through_turn.as_deref(), workspace.as_deref()),
                 None => argv::as_fresh_open(launch, workspace.as_deref()),
             }
@@ -1485,10 +1486,10 @@ impl ClaudeCodeAdapter {
     }
 
     fn relaunch(&self, launch: &SessionLaunch) -> Result<(), ProviderError> {
-        if let Some(running) = self.child.lock().expect("child mutex").as_mut() {
+        if let Some(running) = self.child.lock_or_recover().as_mut() {
             running.shutdown();
         }
-        *self.child.lock().expect("child mutex") = None;
+        *self.child.lock_or_recover() = None;
         // Requests the old child never answered die with it (Y1b review).
         self.hub.forget_pending();
         // So do the lines it never answered: its end of stream is
@@ -1497,7 +1498,7 @@ impl ClaudeCodeAdapter {
         // child's next turn with an old ack. And so do its asks: an answer
         // under its request id must never reach the new child.
         let (session_id, dropped) = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             fold.forget_submissions();
             (fold.session_id().map(str::to_owned), fold.drop_pending_asks())
         };
@@ -1509,10 +1510,10 @@ impl ClaudeCodeAdapter {
         let running = self.spawn_child(&launch).map_err(|error| {
             ProviderError::Unavailable { reason: format!("could not respawn claude: {error}") }
         })?;
-        *self.child.lock().expect("child mutex") = Some(Arc::new(running));
+        *self.child.lock_or_recover() = Some(Arc::new(running));
         self.initialize_child(&launch, fallback);
         if let Some(cwd) = &launch.cwd {
-            *self.workspace.lock().expect("workspace mutex") = Some(PathBuf::from(cwd));
+            *self.workspace.lock_or_recover() = Some(PathBuf::from(cwd));
         }
         Ok(())
     }
@@ -1556,7 +1557,7 @@ impl ClaudeCodeAdapter {
         // before the line goes out: the pump may fold the turn's first
         // message before this thread locks the fold again.
         let (drew_bubble, queued) = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             if fold.last_idle_stop() != last_idle_stop {
                 return Err(ProviderError::Rejected { reason: "The prompt was stopped before it was sent.".into() });
             }
@@ -1583,7 +1584,7 @@ impl ClaudeCodeAdapter {
         if let Err(error) = queued.wait() {
             let error = ProviderError::Unavailable { reason: format!("the session child is unreachable: {error}") };
             let retracted = {
-                let mut fold = self.fold.lock().expect("fold mutex");
+                let mut fold = self.fold.lock_or_recover();
                 fold.forget_submission(&turn_id);
                 if drew_bubble { fold.retract_submitted_user_turn(&uuid) } else { Vec::new() }
             };
@@ -1618,12 +1619,12 @@ impl ProviderAdapter for ClaudeCodeAdapter {
     }
 
     fn connect(&mut self, _client: &ConnectInfo) -> Result<Handshake, ProviderError> {
-        if *self.connected.lock().expect("connected mutex") {
+        if *self.connected.lock_or_recover() {
             return Err(ProviderError::Rejected { reason: "already connected".into() });
         }
         let version = provider::version::checked(&self.program, "claude", "Claude Code", "", CLAUDE_VERSION_FLOOR)?;
-        *self.connected.lock().expect("connected mutex") = true;
-        *self.version.lock().expect("version mutex") = Some(version.clone());
+        *self.connected.lock_or_recover() = true;
+        *self.version.lock_or_recover() = Some(version.clone());
         Ok(Handshake {
             provider: aui_protocol::Provider::Claude,
             agent_name: "claude-code".into(),
@@ -1637,7 +1638,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
 
     fn dispatch(&self, command: Command) -> Result<Ack, ProviderError> {
         let last_idle_stop = matches!(command, Command::SubmitInput { .. })
-            .then(|| self.fold.lock().expect("fold mutex").last_idle_stop());
+            .then(|| self.fold.lock_or_recover().last_idle_stop());
         if !matches!(command, Command::InterruptTurn { .. }) {
             // Settle whatever the pump folded since the last command: a refusal
             // the child already answered must roll back before this command
@@ -1656,7 +1657,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
         }
         match command {
             Command::OpenSession { request_id, workspace, model, mode, env, .. } => {
-                *self.session_env.lock().expect("session env mutex") = env;
+                *self.session_env.lock_or_recover() = env;
                 let launch =
                     self.launch_for_open(&request_id, workspace.as_deref(), model.as_deref())?;
                 self.spawn_launch(&argv::with_permission_mode(launch, mode))
@@ -1664,7 +1665,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             Command::ResumeSession { session_id, fork, mode, env, metadata_only, workspace, .. } => {
                 // The resumed lane's children carry the session's variables
                 // as an opened one's do.
-                *self.session_env.lock().expect("session env mutex") = env;
+                *self.session_env.lock_or_recover() = env;
                 // The folder the host keeps the session in, over the one its
                 // transcript began in: a branch's own
                 // worktree, the project folder after a landing. The CLI finds
@@ -1679,7 +1680,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 if let Some(fork) = fork {
                     let folder = here.or_else(|| fork.workspace.clone().filter(|path| std::path::Path::new(path).is_dir()));
                     let ack = self.start_branch(&session_id, &fork.source, fork.through_turn.as_deref(), mode, metadata_only, folder)?;
-                    *self.branch_source.lock().expect("branch source mutex") = Some(fork);
+                    *self.branch_source.lock_or_recover() = Some(fork);
                     return Ok(ack);
                 }
                 if !self.transcript_exists_anywhere(&session_id) {
@@ -1710,7 +1711,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 if let Ok((deltas, model)) = self.stored_history(&session_id) {
                     if let Some(model) = model {
                         self.hub.settings().model = Some(model.clone());
-                        self.fold.lock().expect("fold mutex").set_model(&model);
+                        self.fold.lock_or_recover().set_model(&model);
                     }
                     if !deltas.is_empty() {
                         let _ = self.tx.send(provider::ProviderEvent::Deltas {
@@ -1777,12 +1778,12 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             Command::CompactSession { session_id, focus, .. } => {
                 self.check_session(&session_id)?;
                 self.revive(&session_id)?;
-                if self.fold.lock().expect("fold mutex").turn_open() {
+                if self.fold.lock_or_recover().turn_open() {
                     return Err(ProviderError::Rejected { reason: "a turn is running; compact when it finishes".into() });
                 }
                 let uuid = argv::line_uuid();
                 let line = argv::user_content_line(&argv::compact_text(focus.as_deref()), &[], Some(&uuid));
-                let opened = self.fold.lock().expect("fold mutex").begin_compaction(&uuid);
+                let opened = self.fold.lock_or_recover().begin_compaction(&uuid);
                 if !opened.is_empty() {
                     let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.clone()), deltas: opened });
                 }
@@ -1805,7 +1806,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             )),
             Command::SetPlanMode { session_id, on, .. } => {
                 self.check_session(&session_id)?;
-                let back = self.fold.lock().expect("fold mutex").permission_mode().unwrap_or_default();
+                let back = self.fold.lock_or_recover().permission_mode().unwrap_or_default();
                 self.send_set_plan_mode(on, back)?;
                 Ok(Ack::Accepted)
             }
@@ -1862,10 +1863,10 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 // submission.
                 let uuid = argv::line_uuid();
                 let line = argv::user_content_line(&text, &images, Some(&uuid));
-                self.fold.lock().expect("fold mutex").note_steer(&uuid);
+                self.fold.lock_or_recover().note_steer(&uuid);
                 let sent = self.write_session_line(&line);
                 if let Err(error) = sent {
-                    self.fold.lock().expect("fold mutex").forget_line(&uuid);
+                    self.fold.lock_or_recover().forget_line(&uuid);
                     return Err(error);
                 }
                 Ok(Ack::Accepted)
@@ -1890,7 +1891,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 // supplied alias list, rather than serving that fallback as
                 // the child's own.
                 let rows =
-                    self.fold.lock().expect("fold mutex").catalog_models().to_vec();
+                    self.fold.lock_or_recover().catalog_models().to_vec();
                 if rows.is_empty() {
                     return Err(ProviderError::Unavailable {
                         reason: "no initialize answer has landed yet; the catalog is unknown"
@@ -1947,7 +1948,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             Command::ListPending { session_id } => {
                 self.require_child()?;
                 self.check_session(&session_id)?;
-                let fold = self.fold.lock().expect("fold mutex");
+                let fold = self.fold.lock_or_recover();
                 Ok(Ack::PendingWork {
                     approvals: fold
                         .pending_approvals()
@@ -2013,7 +2014,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
             // The reading the fold holds, the same peek `read_usage` makes.
             Command::ReadUsage => Ok(Ack::Usage { report: self.read_usage() }),
             Command::ReadAccount => {
-                let fold = self.fold.lock().expect("fold mutex");
+                let fold = self.fold.lock_or_recover();
                 let label = fold.account().label();
                 // `claude --version` succeeds whether or not the CLI is
                 // authenticated, so `connect()` proves nothing about auth,
