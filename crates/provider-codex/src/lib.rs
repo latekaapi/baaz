@@ -1541,8 +1541,17 @@ impl ProviderAdapter for CodexAdapter {
                 // "Not run"), not from the error text the wire reports back.
                 // Taken back if the answer never reached the child.
                 self.fold.lock().expect("fold mutex").record_decision(&approval, &choice);
-                let answered = running.answer_approval(&approval, &answer).map_err(|error| ProviderError::Unavailable {
-                    reason: format!("the session child is unreachable: {error}"),
+                // An answer that never reached the agent says so (N-03):
+                // the card keeps its buttons (the decision is forgotten
+                // below and the request kept), and the banner says why.
+                let answered = running.answer_approval(&approval, &answer).map_err(|error| {
+                    ProviderError::Refused(provider::Refusal {
+                        hint: provider::RefusalHint::None,
+                        title: "The agent did not receive your answer".into(),
+                        reason: format!("Its process stopped reading ({error}). Open the session again to answer"),
+                        severity: provider::Severity::Banner,
+                        session_scoped: true,
+                    })
                 });
                 if !matches!(answered, Ok(true)) {
                     self.fold.lock().expect("fold mutex").forget_decision(&approval);

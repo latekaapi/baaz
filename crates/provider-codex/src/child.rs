@@ -1277,6 +1277,24 @@ pub const CHILD_EXITED_REASON: &str = "the agent process exited";
 /// the session then ends as Baaz's own internal error with the poison
 /// cleared, never as the agent exiting, and never by quietly skipping the
 /// line.
+/// The write tag of an answer the pump gives on its own (an MCP tool call
+/// its mode answers, a request this client cannot serve, an approval it
+/// cannot read): its failure is a [`ProviderEvent::Notice`], see
+/// [`unsent_notice`].
+const UNSENT_ANSWER: &str = "baaz-unsent:answer";
+/// The write tag of the request carrying a cut-off answer's last words.
+const UNSENT_CUT_OFF: &str = "baaz-unsent:cut-off";
+
+/// The banner words for a pump write that never reached the agent, by its
+/// tag; `None` for a request's tag (its waiter hears the failure).
+fn unsent_notice(tag: &str) -> Option<&'static str> {
+    match tag {
+        UNSENT_ANSWER => Some("The agent did not receive Baaz's answer to its request. It may wait until the session is opened again."),
+        UNSENT_CUT_OFF => Some("The agent did not receive where its last answer was cut off."),
+        _ => None,
+    }
+}
+
 fn fold_or_fail(fold: &Mutex<CodexFold>) -> std::sync::MutexGuard<'_, CodexFold> {
     fold.lock().unwrap_or_else(|_| panic!("the Codex fold was poisoned by an earlier panic"))
 }
@@ -1333,8 +1351,23 @@ impl RunningChild {
         for (key, value) in env {
             command.env(key, value);
         }
+        // A failed write of a line the pump sent on its own (tagged
+        // [`UNSENT_ANSWER`] / [`UNSENT_CUT_OFF`]) is said on the session's
+        // banner: the agent never got it and may wait (N-03). Every other
+        // tag is a request waiting for its reply.
+        let (notice_events, notice_fold) = (events.clone(), Arc::clone(&fold));
         let (rpc, stdout) = RpcChild::spawn_for(owner, &command, "provider-codex", stderr.clone(), Some("codex"),
-            |requests, key, error| { requests.complete(&key.to_owned(), Err(format!("the session child is unreachable: {error}"))); })?;
+            move |requests, key, error| {
+                if let Some(text) = unsent_notice(key) {
+                    eprintln!("[Codex] a line the agent never received ({key}): {error}");
+                    let session = fold_or_fail(&notice_fold).session_id().map(str::to_owned);
+                    if let Some(session_id) = session {
+                        let _ = notice_events.send(ProviderEvent::Notice { session_id, text: text.to_owned() });
+                    }
+                    return;
+                }
+                requests.complete(&key.to_owned(), Err(format!("the session child is unreachable: {error}")));
+            })?;
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (pump_stdin, pump_shared, pump_requests) = (rpc.writer().clone(), shared.clone(), rpc.requests().clone());
         let (pump_fold, pump_events) = (Arc::clone(&fold), events.clone());
@@ -1372,7 +1405,7 @@ impl RunningChild {
                     let wire = pump_shared.lock().map(|shared| shared.modes).unwrap_or_default();
                     let mode = mcp_gate_mode(chip, wire);
                     if let Some(answer) = mcp_tool_answer(&id, &method, &params, mode) {
-                        let _ = pump_stdin.enqueue(answer.to_string(), None);
+                        let _ = pump_stdin.enqueue(answer.to_string(), Some(UNSENT_ANSWER.to_owned()));
                         return Flow::Continue;
                     }
                     // Approval requests card their pending approval on the
@@ -1393,7 +1426,7 @@ impl RunningChild {
                     // Queued, never written here: the pump never waits on
                     // the child's stdin.
                     let write = |value: Value| {
-                        let _ = pump_stdin.enqueue(value.to_string(), None);
+                        let _ = pump_stdin.enqueue(value.to_string(), Some(UNSENT_ANSWER.to_owned()));
                     };
                     Self::serve_server_request(&write, &pump_shared, &pump_events, &id, &method, &params);
                 }
@@ -1429,7 +1462,7 @@ impl RunningChild {
                     // Before the app hears the turn ended: whatever it sends
                     // next comes after these words.
                     if let Some((thread_id, words)) = fold.take_cut_off() {
-                        let _ = pump_stdin.enqueue(cut_off_request(&thread_id, &words).to_string(), None);
+                        let _ = pump_stdin.enqueue(cut_off_request(&thread_id, &words).to_string(), Some(UNSENT_CUT_OFF.to_owned()));
                     }
                     for event in events {
                         let _ = pump_events.send(event);
@@ -1806,7 +1839,15 @@ impl RunningChild {
             .approvals
             .remove(item_id);
         let Some(pending) = pending else { return Ok(false) };
-        self.rpc.notify(json!({"id": pending.request_id, "result": result}).to_string())?;
+        // Waited, not queued: a queued answer whose write fails is lost in
+        // the writer thread and the person is told it went (N-03). On a
+        // failure the request is kept, so the card can be answered again.
+        if let Err(error) = self.rpc.notify_written(&json!({"id": pending.request_id, "result": result}).to_string()) {
+            if let Ok(mut shared) = self.shared.lock() {
+                shared.approvals.insert(item_id.to_owned(), pending);
+            }
+            return Err(error);
+        }
         Ok(true)
     }
 
