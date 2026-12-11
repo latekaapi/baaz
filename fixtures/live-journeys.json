@@ -5,7 +5,8 @@
       "title": "First run: connect screen, Codex connected, Where will you work?, a folder, an empty session",
       "kind": "real", "turns": 0, "seed": "audit-first-run", "repo": true, "timeout_s": 150,
       "steps": ["wait:9000", "shot:connect", "connect-continue", "wait:2500", "shot:where",
-                "first-run-folder:{repo}", "wait:5000", "shot:session", "setprovider:codex", "wait:3000", "shot:session-codex"]
+                "first-run-folder:{repo}", "wait:5000", "shot:session"],
+      "note": "window verbs only: a session verb holds the whole script until a session opens, and the connect screen opens none (stage0 run 1)"
     },
     "J2": {
       "title": "Edit with approval: approval card, Once, reply, Changes shows the file, Files",
