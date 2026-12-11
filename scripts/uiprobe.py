@@ -914,7 +914,11 @@ ENTRIES.update({
     # menu flag both share). Two Connected, so the menu lists two.
     "settings-default-menu":   _d5("settings:providers;connect-menu", D5_TWO_CONNECTED, login="signed-in"),
     # B5 · the signed-out banner above the composer
-    "signed-out-banner":       _d5("new;signed-out", login="signed-in"),
+    # The scripted statuses tell the banner's story too (docs/95 3.9):
+    # every provider signed out, so the footer says no provider is
+    # connected beside Claude Code's signed-out banner.
+    "signed-out-banner":       _d5("new;signed-out", script=json.dumps([
+        {**status, "auth": "SignedOut"} for status in json.loads(_p6_statuses("SignedOut"))]), login="signed-in"),
 })
 
 # P7 import (docs/72, the approved P7Import board): a fixture owner home
@@ -1651,6 +1655,26 @@ ENTRIES.update({
 # assumed. Populated twins go through `_populated(theme=...)`; the rest take
 # the same `--theme light` the populated ones do, on a fresh state dir so no
 # dark run's store leaks in. Offline, nothing sends a turn.
+def entry_environment(name):
+    """The probe's environment with the entry's own on top.
+
+    A `--login signed-in` entry that scripts no provider statuses gets the
+    signed-in sample (`_p6_statuses`, the populated entries' own): with
+    nothing scripted every provider stays Checking for good offline (the
+    capture never probes), and the footer read "Checking providers…" on
+    nearly every capture (docs/95 3.9). Live probes end in 8 s, so this is
+    the capture's own artefact. `connect-checking` (login connect) keeps
+    its deliberate all-Checking.
+    """
+    spec = ENTRIES[name]
+    env = {**PROBE_ENV, **spec.get("env", {})}
+    shot = spec.get("shot", [])
+    signed_in = any(shot[i] == "--login" and shot[i + 1] == "signed-in" for i in range(len(shot) - 1))
+    if signed_in and "BAAZ_PROVIDER_STATUS_SCRIPT" not in env:
+        env["BAAZ_PROVIDER_STATUS_SCRIPT"] = _p6_statuses(_P6_CLAUDE)
+    return env
+
+
 def _light(entry):
     spec = dict(ENTRIES[entry])
     spec["shot"] = ["--theme", "light"] + list(spec["shot"])
@@ -1809,7 +1833,7 @@ def main():
     # cannot KeyError.
     def merged_env(verb):
         boot(a.entry, verb)
-        return {**PROBE_ENV, **ENTRIES[a.entry].get("env", {})}
+        return entry_environment(a.entry)
 
     if (a.probe_shot or a.probe_idle) and test_build():
         sys.stderr.write("uiprobe: target/debug/baaz is a test build (cargo test leaves one); "
@@ -1827,7 +1851,7 @@ def main():
         cmd = boot(a.entry, "shot") + extra
         # Per-entry scripted environment (provider statuses for the connect
         # entries): merged over the deterministic base, entry only.
-        env = {**PROBE_ENV, **ENTRIES[a.entry].get("env", {})}
+        env = entry_environment(a.entry)
         # Capture twice and require the two to agree. With BAAZ_DETERMINISTIC
         # set they always should, so this is cheap; when they do not, the screen
         # is genuinely still animating and reporting that beats baselining an
@@ -1870,7 +1894,7 @@ def main():
         # `--bench` already measures frames drawn at rest and writes
         # `idle_frames_2s`. Translate it onto the contract's shape.
         out = os.path.join(tempfile.mkdtemp(), "bench.json")
-        entry_env = {**PROBE_ENV, **ENTRIES[a.entry].get("env", {})}
+        entry_env = entry_environment(a.entry)
         p = subprocess.run(cmd + ["--bench-frames", "60", "--bench-out", out],
                            cwd=REPO, capture_output=True, text=True, timeout=180,
                            env=entry_env)
