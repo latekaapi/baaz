@@ -104,7 +104,7 @@ impl Question {
 /// for the rest of it. per session, held by its runtime only, under
 /// the lane's current id; gone with the runtime, never copied to a fork or a
 /// hand-off, so a reopened session asks again. A worker's ask reads its
-/// lead's [`SessionRuntime::allows_terminal`]; nothing is copied to it. An
+/// lead's [`Asks::allows_terminal`](super::runtime_parts::Asks::allows_terminal); nothing is copied to it. An
 /// [`Allowed::Message`] names its receiver; one that is gone is never asked
 /// about.
 #[derive(Default)]
@@ -130,10 +130,6 @@ struct Waiting {
 }
 
 impl SessionRuntime {
-    /// Whether the person allowed this session's terminal commands.
-    pub(crate) fn allows_terminal(&self) -> bool {
-        self.own_asks.allowed.contains(&Allowed::Command)
-    }
 
     /// The mode, as a provider's notification would set it.
     #[cfg(test)]
@@ -159,9 +155,9 @@ impl SessionRuntime {
             choice.id == choice_id && matches!(choice.decision, Once | Always | ApprovedForSession | PolicyAmendment)
         }) else { return };
         let stands = choice.scope != aui_protocol::ApprovalScope::ThisCommand;
-        self.own_asks.said_yes.push(command.trim().to_owned());
+        self.asks.own_asks.said_yes.push(command.trim().to_owned());
         if stands {
-            self.own_asks.allowed.insert(Allowed::Command);
+            self.asks.own_asks.allowed.insert(Allowed::Command);
         }
     }
 
@@ -182,8 +178,8 @@ impl SessionRuntime {
         if !asks || !has_modes {
             return reply(Ok(()));
         }
-        if let Some(at) = self.own_asks.said_yes.iter().position(|said| said == command.trim()) {
-            self.own_asks.said_yes.swap_remove(at);
+        if let Some(at) = self.asks.own_asks.said_yes.iter().position(|said| said == command.trim()) {
+            self.asks.own_asks.said_yes.swap_remove(at);
             return reply(Ok(()));
         }
         self.ask_person(kind.question(command, runs), reply, cx);
@@ -230,7 +226,7 @@ impl SessionRuntime {
     /// Put `question` to the person, unless an earlier "This session"
     /// answers it.
     fn ask_person(&mut self, question: Question, reply: AskReply, cx: &mut Context<Self>) {
-        if question.allows.as_ref().is_some_and(|allows| self.own_asks.allowed.contains(allows)) {
+        if question.allows.as_ref().is_some_and(|allows| self.asks.own_asks.allowed.contains(allows)) {
             return reply(Ok(()));
         }
         let id = format!("{OWN_PREFIX}{}", provider::new_request_id());
@@ -269,7 +265,7 @@ impl SessionRuntime {
         };
         let landed = self.append_client_block(&id, card);
         self.announce_landed(&landed, cx);
-        self.own_asks.waiting.insert(id.clone(), Waiting { allows: question.allows, undone: question.undone, reply });
+        self.asks.own_asks.waiting.insert(id.clone(), Waiting { allows: question.allows, undone: question.undone, reply });
         self.inject_external_approval(
             ExternalApproval {
                 id,
@@ -292,8 +288,8 @@ impl SessionRuntime {
             return false;
         }
         // A second press finds nothing waiting and changes nothing.
-        let Some(Waiting { allows, undone, reply }) = self.own_asks.waiting.remove(approval_id) else { return true };
-        self.external_approvals.resolve(approval_id);
+        let Some(Waiting { allows, undone, reply }) = self.asks.own_asks.waiting.remove(approval_id) else { return true };
+        self.asks.external_approvals.resolve(approval_id);
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.to_owned()));
         self.remove_own_card(approval_id, cx);
         if choice == "deny" {
@@ -301,14 +297,14 @@ impl SessionRuntime {
         } else {
             let stands = (choice == "session" && allows.is_some()) || allows.as_ref().is_some_and(Allowed::by_one_yes);
             if stands {
-                self.own_asks.allowed.extend(allows.clone());
+                self.asks.own_asks.allowed.extend(allows.clone());
             }
             reply(Ok(()));
         }
         cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         // "This session" answers the same question already waiting beside it.
         if allows.as_ref().is_some_and(|allows| choice == "session" || (allows.by_one_yes() && choice != "deny")) {
-            let same: Vec<String> = self.own_asks.waiting.iter().filter(|(_, other)| other.allows == allows).map(|(id, _)| id.clone()).collect();
+            let same: Vec<String> = self.asks.own_asks.waiting.iter().filter(|(_, other)| other.allows == allows).map(|(id, _)| id.clone()).collect();
             for id in same {
                 self.decide_own(&id, choice, cx);
             }
@@ -316,13 +312,6 @@ impl SessionRuntime {
         true
     }
 
-    /// The ask left without an answer (its turn ended, its task was
-    /// stopped): the agent waiting on it hears that nothing was typed.
-    pub(super) fn drop_own(&mut self, approval_id: &str) {
-        if let Some(Waiting { undone, reply, .. }) = self.own_asks.waiting.remove(approval_id) {
-            reply(Err(format!("the turn ended before the person answered: {undone}")));
-        }
-    }
 
     /// Take an answered card down. It is a turn of its own, after the one
     /// that asked, so what it settled to stood under that turn's final answer; the agent's own tool row says what ran, or that it was refused.
@@ -342,7 +331,22 @@ impl crate::app::Harness {
             return (ask.reply)(Err("this session is not open in Baaz, so nobody can be asked about the command".to_owned()));
         };
         let leads = std::iter::successors(self.terminal_service.page_tools.worker_lead(&ask.session), |lead| self.terminal_service.page_tools.worker_lead(lead));
-        let lead_allows = leads.take(baaz_core::tasks::MAX_DEPTH as usize).any(|lead| runtime(&lead, cx).is_some_and(|rt| rt.read(cx).allows_terminal()));
+        let lead_allows = leads.take(baaz_core::tasks::MAX_DEPTH as usize).any(|lead| runtime(&lead, cx).is_some_and(|rt| rt.read(cx).asks.allows_terminal()));
         caller.update(cx, |rt, cx| rt.ask_terminal(ask.kind, &ask.command, ask.runs, lead_allows, ask.reply, cx));
+    }
+}
+
+impl super::runtime_parts::Asks {
+    /// Whether the person allowed this session's terminal commands.
+    pub(crate) fn allows_terminal(&self) -> bool {
+        self.own_asks.allowed.contains(&Allowed::Command)
+    }
+
+    /// The ask left without an answer (its turn ended, its task was
+    /// stopped): the agent waiting on it hears that nothing was typed.
+    pub(super) fn drop_own(&mut self, approval_id: &str) {
+        if let Some(Waiting { undone, reply, .. }) = self.own_asks.waiting.remove(approval_id) {
+            reply(Err(format!("the turn ended before the person answered: {undone}")));
+        }
     }
 }

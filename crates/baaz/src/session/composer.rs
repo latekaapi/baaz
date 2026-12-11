@@ -18,8 +18,8 @@ impl SessionView {
         self.note_draft(cx);
         self.draft_changed(cx);
         self.runtime.as_mut(cx).auto_compact_typed();
-        if self.runtime.read(cx).history.walking() {
-            self.runtime.as_mut(cx).history.reset();
+        if self.runtime.read(cx).recall.history.walking() {
+            self.runtime.as_mut(cx).recall.history.reset();
         }
         let (draft, caret) = self.draft_and_caret(cx);
         let token = caret_token(&draft, caret);
@@ -500,7 +500,7 @@ impl SessionRuntime {
     /// back to for want of Auto. Its own next open reads
     /// [`Self::standing_mode`] instead.
     pub(crate) fn chosen_mode(&self) -> Option<PermissionMode> {
-        if let Some(before) = self.plan_previous_mode {
+        if let Some(before) = self.plan_mode.plan_previous_mode {
             return Some(before);
         }
         let fell_back = self.mode() == PermissionMode::PromptUnmatched && self.mode_unavailable(PermissionMode::OnRequest).is_some();
@@ -514,7 +514,7 @@ impl SessionRuntime {
     /// the session itself reopens in: a session standing in Ask on a model
     /// with no Auto read Auto after a relaunch when its row kept nothing.
     pub(crate) fn standing_mode(&self) -> PermissionMode {
-        self.plan_previous_mode.unwrap_or_else(|| self.mode())
+        self.plan_mode.plan_previous_mode.unwrap_or_else(|| self.mode())
     }
 
     /// Why `mode` cannot be picked on the chip's model — "Not available
@@ -756,7 +756,7 @@ impl SessionView {
             Command::Effort => self.toggle_picker(MenuKind::Effort, cx),
             Command::Mode => self.toggle_picker(MenuKind::Mode, cx),
             Command::Plan => {
-                let on = !self.runtime.read(cx).plan;
+                let on = !self.runtime.read(cx).plan_mode.plan;
                 self.runtime.update(cx, |rt, cx| rt.set_plan(on, cx));
             }
             Command::Compact => self.runtime.update(cx, |rt, cx| rt.compact(cx)),
@@ -862,7 +862,7 @@ impl SessionRuntime {
         // Only where the provider has a plan mode.
         let plan = match self.plan_support() {
             provider::PlanMode::None => "",
-            _ if self.plan => "\nPlan mode: on",
+            _ if self.plan_mode.plan => "\nPlan mode: on",
             _ => "\nPlan mode: off",
         };
         format!(
@@ -904,14 +904,14 @@ impl SessionView {
     /// ↑ on the first line of the draft.
     pub fn history_prev(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.composer.read(cx).value().to_string();
-        if let Some(text) = self.runtime.update(cx, |rt, _| rt.history.prev(&draft)) {
+        if let Some(text) = self.runtime.update(cx, |rt, _| rt.recall.history.prev(&draft)) {
             self.set_history_value(text, window, cx);
         }
     }
 
     /// ↓ on the last line of the draft.
     pub fn history_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = self.runtime.update(cx, |rt, _| rt.history.next()) {
+        if let Some(text) = self.runtime.update(cx, |rt, _| rt.recall.history.next()) {
             self.set_history_value(text, window, cx);
         }
     }

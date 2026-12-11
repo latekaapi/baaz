@@ -10,7 +10,7 @@ use super::*;
 use baaz_core::goals::GoalState;
 
 fn goal_of(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext) -> baaz_core::goals::Goal {
-    vc.update(|_, cx| rt.read(cx).goal.clone().expect("a goal"))
+    vc.update(|_, cx| rt.read(cx).delegation.goal.clone().expect("a goal"))
 }
 
 /// A turn of the session finishes, as the provider would fold it (the
@@ -173,7 +173,7 @@ fn the_ceiling_pauses_the_goal_and_the_progress_note_is_replaced(cx: &mut gpui::
             rt.update(cx, |rt, _| {
                 let mut g = baaz_core::goals::Goal::new(&session, "codex", "all 15 imported", Some("true".into()), true, baaz_core::goals::Limits { minutes: 0, tokens: 1 }, 0);
                 g.turns = round;
-                rt.goal = Some(g);
+                rt.delegation.goal = Some(g);
             })
         });
         vc.update(|_, cx| baaz.update(cx, |h, cx| h.goal_turn_ended(rt.clone(), cx)));
@@ -189,7 +189,7 @@ fn the_ceiling_pauses_the_goal_and_the_progress_note_is_replaced(cx: &mut gpui::
     // Resume starts the ceiling over; the provider's own goal, active
     // again, starts its next turn.
     vc.update(|_, cx| rt.update(cx, |rt, cx| {
-        if let Some(g) = rt.goal.as_mut() {
+        if let Some(g) = rt.delegation.goal.as_mut() {
             g.limits = baaz_core::goals::Limits { minutes: 60, tokens: 1_000_000 };
         }
         rt.resume_goal(cx)
@@ -215,12 +215,12 @@ fn a_possible_goal_offers_a_chip_and_a_typed_goal_clears(cx: &mut gpui::TestAppC
     let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Make the login test pass".into(), cx)));
     vc.run_until_parked();
-    let (goal, offer) = vc.update(|_, cx| (rt.read(cx).goal.clone(), rt.read(cx).goal_offer.clone()));
+    let (goal, offer) = vc.update(|_, cx| (rt.read(cx).delegation.goal.clone(), rt.read(cx).delegation.goal_offer.clone()));
     assert!(goal.is_none(), "an offer sets nothing by itself");
     assert_eq!(offer.as_deref(), Some("Make the login test pass"));
     // The chip's dismiss: nothing is set.
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.dismiss_goal_offer(cx)));
-    assert!(vc.update(|_, cx| rt.read(cx).goal_offer.is_none()));
+    assert!(vc.update(|_, cx| rt.read(cx).delegation.goal_offer.is_none()));
     // Offered again and accepted: the goal is set, and its first turn is
     // the work toward it.
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Make the login test pass".into(), cx)));
@@ -251,7 +251,7 @@ fn a_usage_limit_waits_and_resumes_by_itself(cx: &mut gpui::TestAppContext) {
     let (baaz, vc, session) = session_with(cx, &root, factory);
     let rt = runtime_of(&baaz, vc);
     vc.update(|_, cx| rt.update(cx, |rt, _| {
-        rt.goal = Some(baaz_core::goals::Goal::new(&session, "codex", "all 15 imported", Some("true".into()), true, baaz_core::goals::limits_for(provider::BillingMode::Subscription), baaz_core::clock::now_ms() as i64));
+        rt.delegation.goal = Some(baaz_core::goals::Goal::new(&session, "codex", "all 15 imported", Some("true".into()), true, baaz_core::goals::limits_for(provider::BillingMode::Subscription), baaz_core::clock::now_ms() as i64));
     }));
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.goal_turn_failed(rt.clone(), Some("You've hit your usage limit."), cx)));
     let goal = goal_of(&rt, vc);
@@ -311,7 +311,7 @@ fn start_turn(rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContex
     let deltas = vec![provider::Delta::TurnStarted { turn: Turn::Assistant { id: format!("goal-turn-{n}"), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } }];
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(session), deltas }], cx)));
     vc.run_until_parked();
-    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "the turn runs");
+    assert!(vc.update(|_, cx| rt.read(cx).turn.turn_running()), "the turn runs");
 }
 
 /// The ACP provider: a goal of its own it has not, nor a side model.
@@ -356,7 +356,7 @@ fn stop_on_the_pill_ends_the_goal_and_never_the_turn(cx: &mut gpui::TestAppConte
     vc.run_until_parked();
     let seen = sent_texts(&sent);
     assert!(!seen.iter().any(|s| s.starts_with("interrupt:")), "the person's turn runs on: {seen:#?}");
-    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "still running");
+    assert!(vc.update(|_, cx| rt.read(cx).turn.turn_running()), "still running");
     assert!(seen.iter().any(|s| s == "goal:clear"), "Codex's own goal is cleared: {seen:#?}");
     assert_eq!(goal_of(&rt, vc).state, GoalState::Stopped);
     assert!(has_stopped_row(&rt, vc), "a row says the goal stopped");
@@ -396,7 +396,7 @@ fn stopping_a_claude_goal_never_stops_the_persons_own_turn(cx: &mut gpui::TestAp
     vc.run_until_parked();
     let seen = sent_texts(&sent);
     assert!(!seen.iter().any(|s| s.starts_with("interrupt:")), "the person's turn runs on: {seen:#?}");
-    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "still running");
+    assert!(vc.update(|_, cx| rt.read(cx).turn.turn_running()), "still running");
     assert_eq!(seen.iter().filter(|s| *s == "/goal clear").count(), 1, "and the provider's goal is cleared: {seen:#?}");
     assert_eq!(goal_of(&rt, vc).state, GoalState::Stopped);
     cleanup(&root, state);
@@ -653,7 +653,7 @@ fn a_goal_nothing_can_judge_works_on_until_the_person_stops_it(cx: &mut gpui::Te
     assert_eq!(pill.check.as_deref(), Some("Stop it when you are satisfied"));
     assert_eq!(sent_texts(&sent).iter().filter(|s| baaz_core::origin::words(s).starts_with("Keep going until the goal is met")).count(), 1);
     // Its ceiling still stops it.
-    vc.update(|_, cx| rt.update(cx, |rt, _| rt.goal.as_mut().unwrap().limits = baaz_core::goals::Limits { minutes: 600, tokens: 1 }));
+    vc.update(|_, cx| rt.update(cx, |rt, _| rt.delegation.goal.as_mut().unwrap().limits = baaz_core::goals::Limits { minutes: 600, tokens: 1 }));
     finish_turn(&rt, vc, 2, "Six terms in.");
     assert_eq!(goal_of(&rt, vc).state, GoalState::BudgetReached);
     cleanup(&root, state);
@@ -708,7 +708,7 @@ fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
     let pill = |vc: &mut gpui::VisualTestContext, minutes: i64| {
         vc.update(|_, cx| {
             let rt = rt.read(cx);
-            let goal = rt.goal.clone().expect("a goal");
+            let goal = rt.delegation.goal.clone().expect("a goal");
             let model = crate::session::goals::pill_model(&goal, goal.started_at + minutes * 60_000, rt.store_totals()).expect("a pill");
             (model.elapsed.to_string(), model.tokens.to_string())
         })
@@ -721,7 +721,7 @@ fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
         assert_eq!(shown, words, "the tick shows at once, before the turn ends");
         assert_eq!(elapsed, if minutes < 60 { format!("{minutes}m") } else { "1h 15m".to_owned() });
     }
-    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "all inside one turn");
+    assert!(vc.update(|_, cx| rt.read(cx).turn.turn_running()), "all inside one turn");
     // This window lives on beside the next one, which opens a session of
     // the same scripted id: a save of this goal landing later must not
     // read there as a goal to restore.
@@ -745,7 +745,7 @@ fn the_goal_pill_moves_while_the_goal_works(cx: &mut gpui::TestAppContext) {
     let shown = |vc: &mut gpui::VisualTestContext| {
         vc.update(|_, cx| {
             let rt = rt.read(cx);
-            let goal = rt.goal.clone().expect("a goal");
+            let goal = rt.delegation.goal.clone().expect("a goal");
             goal.shown_tokens(rt.store_totals())
         })
     };
@@ -794,7 +794,7 @@ fn a_runtime_opens_without_waiting_on_the_database(cx: &mut gpui::TestAppContext
     assert_eq!(waits, 0, "opening and reading the first replayed bubble never wait for the writer");
     vc.run_until_parked();
     baaz_core::db::set_wait_check(None);
-    let goal = vc.update(|_, cx| reopened.read(cx).goal.clone()).expect("the paused goal landed");
+    let goal = vc.update(|_, cx| reopened.read(cx).delegation.goal.clone()).expect("the paused goal landed");
     assert_eq!(goal.state, GoalState::Paused);
     assert_eq!(vc.update(|_, cx| reopened.read(cx).sent_items().to_vec()), vec![item], "and what the session sent");
     cleanup(&root, state);
@@ -841,7 +841,7 @@ fn a_paused_goal_comes_back_with_its_session_and_goal_verbs_act_on_it(cx: &mut g
     // A runtime opening over the session (what a relaunch builds).
     let reopened = vc.update(|_, cx| cx.new(|cx| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone(), cx)));
     vc.run_until_parked();
-    let goal = vc.update(|_, cx| reopened.read(cx).goal.clone()).expect("the paused goal came back");
+    let goal = vc.update(|_, cx| reopened.read(cx).delegation.goal.clone()).expect("the paused goal came back");
     assert_eq!(goal.state, GoalState::Paused);
     let pill = crate::session::goals::pill_model(&goal, 2, 0).expect("its pill");
     assert_eq!(pill.state, aui::transcript::GoalPillState::Paused, "the pill offers Resume and Stop");
@@ -851,10 +851,10 @@ fn a_paused_goal_comes_back_with_its_session_and_goal_verbs_act_on_it(cx: &mut g
     crate::db::call(crate::db::path(), move |opened| baaz_core::db::goals::save(&opened.conn, &stopped).unwrap());
     let again = vc.update(|_, cx| cx.new(|cx| SessionRuntime::new(session.clone(), "codex".into(), workspace.clone(), cx)));
     vc.run_until_parked();
-    assert!(vc.update(|_, cx| again.read(cx).goal.is_none()));
+    assert!(vc.update(|_, cx| again.read(cx).delegation.goal.is_none()));
     // The open session's runtime, with the paused goal: `/goal resume`.
     let rt = runtime_of(&baaz, vc);
-    vc.update(|_, cx| rt.update(cx, |rt, _| rt.goal = Some(paused.clone())));
+    vc.update(|_, cx| rt.update(cx, |rt, _| rt.delegation.goal = Some(paused.clone())));
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("/goal resume".into(), cx)));
     vc.run_until_parked();
     let goal = goal_of(&rt, vc);
@@ -932,7 +932,7 @@ fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: 
     assert_eq!(submitted(&sent), 1, "the person's message goes once, as its own turn");
     assert!(goal_lines(&sent).is_empty(), "Muse's goal waits for that turn: set now, it would run first and queue the message");
     muse_turn(&rt, vc, &session, "t-msg-1", None);
-    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "the message's turn runs");
+    assert!(vc.update(|_, cx| rt.read(cx).turn.turn_running()), "the message's turn runs");
     muse_turn(&rt, vc, &session, "t-msg-1", Some("Two files have their header."));
     assert_eq!(goal_lines(&sent), vec![format!("goal:{condition}")], "set once the message finished");
     // Muse's goal turn, as the probe saw it.
@@ -941,14 +941,14 @@ fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: 
         vc.update(|_, cx| rt.update(cx, |rt, cx| rt.apply(frame, cx)));
     }
     vc.run_until_parked();
-    assert!(vc.update(|_, cx| rt.read(cx).turn_running()), "Muse's goal turn runs");
+    assert!(vc.update(|_, cx| rt.read(cx).turn.turn_running()), "Muse's goal turn runs");
     assert_eq!(submitted(&sent), 1, "no second copy of the message");
     // 20 minutes into the goal.
-    vc.update(|_, cx| rt.update(cx, |rt, _| rt.goal.as_mut().unwrap().started_at -= 20 * 60_000));
+    vc.update(|_, cx| rt.update(cx, |rt, _| rt.delegation.goal.as_mut().unwrap().started_at -= 20 * 60_000));
     let pill = |vc: &mut gpui::VisualTestContext| {
         vc.update(|_, cx| {
             let rt = rt.read(cx);
-            let goal = rt.goal.clone().expect("a goal");
+            let goal = rt.delegation.goal.clone().expect("a goal");
             let model = crate::session::goals::pill_model(&goal, baaz_core::clock::now_ms() as i64, rt.store_totals()).expect("a pill");
             (model.turns, model.tokens.to_string(), model.elapsed.to_string())
         })
@@ -972,7 +972,7 @@ fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: 
     let workspace = vc.update(|_, cx| baaz.read(cx).session_workspace(&session, cx));
     let reopened = vc.update(|_, cx| cx.new(|cx| SessionRuntime::new(session.clone(), "muse".into(), workspace.clone(), cx)));
     vc.run_until_parked();
-    let restored = vc.update(|_, cx| reopened.read(cx).goal.clone()).expect("the paused goal came back");
+    let restored = vc.update(|_, cx| reopened.read(cx).delegation.goal.clone()).expect("the paused goal came back");
     let model = crate::session::goals::pill_model(&restored, baaz_core::clock::now_ms() as i64, 0).expect("its pill");
     assert_eq!((model.turns, model.tokens.to_string(), model.elapsed.to_string()), paused, "a relaunch keeps what was spent");
     // Resume: Muse's goal again; the ceilings start over, the pill does not.
@@ -1078,7 +1078,7 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
         let shown = |rt: &gpui::Entity<SessionRuntime>, vc: &mut gpui::VisualTestContext| {
             vc.update(|_, cx| {
                 let rt = rt.read(cx);
-                let goal = rt.goal.clone().expect("a goal");
+                let goal = rt.delegation.goal.clone().expect("a goal");
                 crate::session::goals::pill_model(&goal, baaz_core::clock::now_ms() as i64, rt.store_totals()).expect("a pill").tokens.to_string()
             })
         };
@@ -1113,7 +1113,7 @@ fn a_muse_goal_survives_a_quit(cx: &mut gpui::TestAppContext) {
             turn: aui_protocol::Turn::Assistant { id: "t-msg-1".into(), blocks: Vec::new(), meta: aui_protocol::TurnMeta::default(), timestamp: None },
         }];
         vc.update(|_, cx| reopened.update(cx, |rt, cx| rt.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(session.clone()), deltas: cut }], cx)));
-        assert!(!vc.update(|_, cx| reopened.read(cx).turn_running()), "a turn that ended while Baaz was closed is not drawn running");
+        assert!(!vc.update(|_, cx| reopened.read(cx).turn.turn_running()), "a turn that ended while Baaz was closed is not drawn running");
         assert_eq!(shown(&reopened, vc), "37k", "the pill keeps what was spent before Muse's total is back (F-119: 0)");
         if muse_woke_a_turn {
             // Muse's resume woke a turn of its own.
@@ -1168,7 +1168,7 @@ fn a_goal_asks_about_a_declared_check_and_never_about_the_persons_own(cx: &mut g
     let rt = runtime_of(&baaz, vc);
     // Changed since.
     std::fs::write(root.join(".baaz/project.toml"), "check = \"touch ran.txt\"\n").unwrap();
-    let waiting = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| rt.read(cx).pending_external_approvals().iter().map(|ask| ask.0.clone()).collect::<Vec<_>>());
+    let waiting = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| rt.read(cx).asks.pending_external_approvals().iter().map(|ask| ask.0.clone()).collect::<Vec<_>>());
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.send_with_goal("Keep going until the tests pass.".into(), cx)));
     vc.run_until_parked();
     finish_turn(&rt, vc, 1, "Done.");

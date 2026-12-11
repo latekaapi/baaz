@@ -31,7 +31,7 @@ fn a_lane_lost_twice_keeps_its_transcript_and_grows_the_banner(cx: &mut gpui::Te
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.step_child_lost(cx)))).expect("the child loss lands");
     vc.run_until_parked();
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).child_failure().is_none(), "one loss is the quiet banner only");
+        assert!(view.read(cx).rt(cx).notices.child_failure().is_none(), "one loss is the quiet banner only");
     });
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.step_child_lost(cx)))).expect("the child loss lands");
     vc.run_until_parked();
@@ -43,14 +43,14 @@ fn a_lane_lost_twice_keeps_its_transcript_and_grows_the_banner(cx: &mut gpui::Te
             !harness.registry.is_view_parked(&view),
             "the view is not parked"
         );
-        let failure = view.read(cx).rt(cx).child_failure().cloned().expect("the banner grew into the failure");
+        let failure = view.read(cx).rt(cx).notices.child_failure().cloned().expect("the banner grew into the failure");
         assert_eq!(failure.kind, crate::provider_status::FailureKind::Crashed);
         assert_eq!(failure.stderr_excerpt.len(), 3, "the step's sample well");
     });
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.run_banner_action(cx))));
     vc.run_until_parked();
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).child_failure().is_none(), "Retry revives and stands the failure down");
+        assert!(view.read(cx).rt(cx).notices.child_failure().is_none(), "Retry revives and stands the failure down");
         assert!(baaz.read(cx).active.as_ref() == Some(&view), "the same view throughout");
     });
     restore_state(state);
@@ -1172,7 +1172,7 @@ fn an_earlier_turns_finish_leaves_the_running_turn_busy(cx: &mut gpui::TestAppCo
         .expect("the lane channel is open");
     });
     vc.run_until_parked();
-    vc.update(|_, cx| assert!(view.read(cx).rt(cx).busy(), "the open turn reads busy"));
+    vc.update(|_, cx| assert!(view.read(cx).rt(cx).turn.busy(), "the open turn reads busy"));
     vc.update(|_, _| {
         tx.unbounded_send(provider::ProviderEvent::Deltas {
             session_id: Some("s-b3b-1".into()),
@@ -1184,7 +1184,7 @@ fn an_earlier_turns_finish_leaves_the_running_turn_busy(cx: &mut gpui::TestAppCo
         .expect("the lane channel is open");
     });
     vc.run_until_parked();
-    vc.update(|_, cx| assert!(view.read(cx).rt(cx).busy(), "a-2 is still in flight after a-1's finish"));
+    vc.update(|_, cx| assert!(view.read(cx).rt(cx).turn.busy(), "a-2 is still in flight after a-1's finish"));
     vc.update(|_, _| {
         tx.unbounded_send(provider::ProviderEvent::Deltas {
             session_id: Some("s-b3b-1".into()),
@@ -1196,7 +1196,7 @@ fn an_earlier_turns_finish_leaves_the_running_turn_busy(cx: &mut gpui::TestAppCo
         .expect("the lane channel is open");
     });
     vc.run_until_parked();
-    vc.update(|_, cx| assert!(!view.read(cx).rt(cx).busy(), "the running turn's own finish stands the lane down"));
+    vc.update(|_, cx| assert!(!view.read(cx).rt(cx).turn.busy(), "the running turn's own finish stands the lane down"));
 }
 
 /// A finished turn's still-Pending card settles for row purposes.
@@ -1513,7 +1513,7 @@ fn a_session_runs_to_completion_with_no_view(cx: &mut gpui::TestAppContext) {
                 cx,
             )
         });
-        assert!(runtime.read(cx).is_sending(), "setup: the turn runs");
+        assert!(runtime.read(cx).turn.busy(), "setup: the turn runs");
     });
     // Another session opens: the first parks. Then the cap drops its view.
     let _second = open_quiet_lane(vc, &baaz);
@@ -1544,7 +1544,7 @@ fn a_session_runs_to_completion_with_no_view(cx: &mut gpui::TestAppContext) {
         assert!(!row.running, "the view-less finish stands the row down");
         assert_eq!(row.row_status(crate::clock::now_local()).kind, aui::nav::RowStatusKind::Settled);
         let rt = runtime.read(cx);
-        assert!(!rt.is_sending(), "the runtime settled");
+        assert!(!rt.turn.busy(), "the runtime settled");
         assert!(rt.provider_turn_finished("a-1"), "the runtime saw the turn finish");
         assert!(
             rt.session().is_some_and(|session| session.turns.iter().any(|turn| turn.id() == "a-1")),

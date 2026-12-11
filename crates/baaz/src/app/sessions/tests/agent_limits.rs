@@ -31,7 +31,7 @@ fn a_workers_terminal_command_follows_its_leads_answer(cx: &mut gpui::TestAppCon
     };
     let pending = |vc: &mut gpui::VisualTestContext, id: &str| {
         let runtime = runtime_by_id(&baaz, vc, id);
-        vc.update(|_, cx| runtime.read(cx).pending_external_approvals().iter().map(|ask| ask.0.clone()).collect::<Vec<_>>())
+        vc.update(|_, cx| runtime.read(cx).asks.pending_external_approvals().iter().map(|ask| ask.0.clone()).collect::<Vec<_>>())
     };
     let waits = ask(vc, &worker, AskKind::Command);
     assert!(waits.try_recv().is_err(), "the worker's own card");
@@ -63,7 +63,7 @@ fn a_lead_is_not_archived_or_deleted_while_its_worker_works(cx: &mut gpui::TestA
     vc.run_until_parked();
     let worker = vc.update(|_, cx| baaz.read(cx).registry.orchestra.workers.keys().next().cloned()).expect("a worker");
     let runtime = runtime_by_id(&baaz, vc, &worker);
-    assert!(vc.update(|_, cx| runtime.read(cx).is_sending()), "its brief runs");
+    assert!(vc.update(|_, cx| runtime.read(cx).turn.busy()), "its brief runs");
     let archived = |vc: &mut gpui::VisualTestContext| {
         vc.update(|_, cx| {
             baaz.update(cx, |h, cx| h.archive_session(lead.clone(), None, cx));
@@ -204,7 +204,7 @@ fn a_more_permitted_session_or_another_projects_is_the_persons_to_wake(cx: &mut 
     };
     let card = |vc: &mut gpui::VisualTestContext| {
         let runtime = runtime_by_id(&baaz, vc, &lead);
-        vc.update(|_, cx| runtime.read(cx).pending_external_approvals().first().map(|ask| ask.0.clone()))
+        vc.update(|_, cx| runtime.read(cx).asks.pending_external_approvals().first().map(|ask| ask.0.clone()))
     };
     let press = |vc: &mut gpui::VisualTestContext, choice: &str| {
         let id = card(vc).expect("a card in the sending session");
@@ -302,7 +302,7 @@ fn an_hour_moves_with_the_clock() {
 
 pub(super) fn cards(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str) -> Vec<(String, String)> {
     let runtime = runtime_by_id(baaz, vc, id);
-    vc.update(|_, cx| runtime.read(cx).pending_external_approvals().iter().map(|ask| (ask.0.clone(), ask.1.clone())).collect())
+    vc.update(|_, cx| runtime.read(cx).asks.pending_external_approvals().iter().map(|ask| (ask.0.clone(), ask.1.clone())).collect())
 }
 
 pub(super) fn answer(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, id: &str, choice: &str) {
@@ -378,7 +378,7 @@ fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestApp
     answer(&baaz, vc, &lead, "session");
     assert_eq!(reply(&waits)["ok"], true);
     let runtime = runtime_by_id(&baaz, vc, &lead);
-    assert!(vc.update(|_, cx| runtime.read(cx).allows_terminal()));
+    assert!(vc.update(|_, cx| runtime.read(cx).asks.allows_terminal()));
     let waits = watch(vc, "make check && git push --force");
     assert!(cards(&baaz, vc, &lead)[0].1.contains("remote"), "a push's card: {:?}", cards(&baaz, vc, &lead));
     answer(&baaz, vc, &lead, "deny");
@@ -419,7 +419,7 @@ fn a_declared_check_is_agreed_to_once_and_again_when_it_changes(cx: &mut gpui::T
     let first = work(vc, "one");
     assert_eq!(cards(&baaz, vc, &lead).len(), 1, "asked in the lead, in Full access too");
     let runtime = runtime_by_id(&baaz, vc, &lead);
-    let answers = vc.update(|_, cx| runtime.read(cx).pending_answers());
+    let answers = vc.update(|_, cx| runtime.read(cx).asks.pending_answers());
     assert_eq!(answers, [provider::ApprovalAnswer::AlwaysHere, provider::ApprovalAnswer::Deny], "a yes that is kept is not called Once");
     answer(&baaz, vc, &lead, "deny");
     super::orchestra::settle(vc);

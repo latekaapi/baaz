@@ -139,15 +139,15 @@ impl SessionRuntime {
             let _ = this.update(cx, |this, cx| {
                 // Only if nothing else has happened to the banner since: a
                 // person who dismissed it, or a newer error, wins.
-                if this.banner_action() == Some(&action) {
+                if this.notices.banner_action() == Some(&action) {
                     if matches!(&action, BannerAction::RetryTurn { text, .. } if baaz_core::origin::parse(text).is_none()) {
-                        if this.retry_view.as_ref().and_then(gpui::WeakEntity::upgrade).is_some() {
+                        if this.recall.retry_view.as_ref().and_then(gpui::WeakEntity::upgrade).is_some() {
                             cx.emit(RuntimeEvent::RetryDraft { automatic: true });
                         } else if let BannerAction::RetryTurn { text, chips } = &action {
-                            let unchanged = matches!(&this.pending_prompt, Some(RestoredPrompt::Refused(words)) if words == text)
+                            let unchanged = matches!(&this.recall.pending_prompt, Some(RestoredPrompt::Refused(words)) if words == text)
                                 && *chips == draft_chip_ids(&this.attachments.images, &this.attachments.files, &this.attachments.quotes);
-                            if unchanged && !this.is_input_locked() && !this.attachments_pending() {
-                                this.pending_prompt.take();
+                            if unchanged && !this.handoff.is_input_locked() && !this.attachments_pending() {
+                                this.recall.pending_prompt.take();
                                 this.dismiss_banner(cx);
                                 this.submit(text.clone(), cx);
                                 cx.emit(SessionEvent::DraftChanged);
@@ -163,13 +163,13 @@ impl SessionRuntime {
 
     /// Press the banner's action.
     pub fn run_banner_action(&mut self, cx: &mut Context<Self>) {
-        if let Some(BannerAction::RetryTurn { text, .. }) = self.banner_action() {
+        if let Some(BannerAction::RetryTurn { text, .. }) = self.notices.banner_action() {
             if baaz_core::origin::parse(text).is_none() {
                 cx.emit(RuntimeEvent::RetryDraft { automatic: false });
                 return;
             }
         }
-        let action = self.banner_action().cloned();
+        let action = self.notices.banner_action().cloned();
         if !matches!(&action, Some(BannerAction::Locate)) {
             self.set_banner(None, cx);
         }
@@ -208,19 +208,13 @@ impl SessionRuntime {
     #[cfg(test)]
     /// The banner's action, for the window's tests.
     pub(crate) fn banner_action_for_test(&self) -> Option<BannerAction> {
-        self.banner_action().cloned()
+        self.notices.banner_action().cloned()
     }
 
-    #[cfg(feature = "probe")]
-    #[cfg(test)]
-    /// Let the shared-folder warning show again (a test re-raises it).
-    pub(crate) fn forget_shared_folder_warning(&mut self) {
-        self.shared_folder_warned = false;
-    }
 
     /// Whether the shared-folder warning is the banner up now.
     pub(crate) fn shows_shared_folder(&self) -> bool {
-        matches!(self.banner_action(), Some(BannerAction::SharedFolder { .. }))
+        matches!(self.notices.banner_action(), Some(BannerAction::SharedFolder { .. }))
     }
 
     /// Take the banner down without running its action (a banner's
@@ -234,10 +228,10 @@ impl SessionRuntime {
     /// worktree". It is a fact, not an error: a banner already up (an
     /// error the person has not read) is left alone.
     pub(crate) fn warn_shared_folder(&mut self, worktree: bool, cx: &mut Context<Self>) -> bool {
-        if self.shared_folder_warned || self.banner_text().is_some() {
+        if self.notices.shared_folder_warned || self.notices.banner_text().is_some() {
             return false;
         }
-        self.shared_folder_warned = true;
+        self.notices.shared_folder_warned = true;
         self.set_banner(Some(Banner::new(crate::session::SHARED_FOLDER_TEXT, Some(BannerAction::SharedFolder { worktree }))), cx);
         true
     }
@@ -246,7 +240,7 @@ impl SessionRuntime {
     /// Locate…, holding sends ([`Self::folder_hold`]). A banner already up
     /// is replaced: nothing sent from here would work.
     pub(crate) fn show_folder_missing(&mut self, cx: &mut Context<Self>) {
-        if self.banner_action() != Some(&BannerAction::Locate) {
+        if self.notices.banner_action() != Some(&BannerAction::Locate) {
             self.set_banner(Some(Banner::new(crate::session::FOLDER_MISSING_TEXT, Some(BannerAction::Locate))), cx);
         }
     }
@@ -254,7 +248,7 @@ impl SessionRuntime {
     /// docs/90 5.8: the session's worktree was removed after
     /// landing; it now belongs to the project folder. Said once, quietly.
     pub(crate) fn show_landed(&mut self, cx: &mut Context<Self>) {
-        self.folder_seen.landed = true;
+        self.folder.folder_seen.landed = true;
         self.set_banner(Some(Banner::new(crate::session::LANDED_TEXT, Some(BannerAction::Landed))), cx);
     }
 
@@ -266,18 +260,12 @@ impl SessionRuntime {
             return false;
         }
         if std::path::Path::new(&self.workspace).is_dir() {
-            self.folder_seen.present = true;
+            self.folder.folder_seen.present = true;
             return false;
         }
-        self.folder_seen.present && !self.folder_seen.landed && self.banner_action() != Some(&BannerAction::Locate)
+        self.folder.folder_seen.present && !self.folder.folder_seen.landed && self.notices.banner_action() != Some(&BannerAction::Locate)
     }
 
-    /// The window looked and the folder is there (at each open and after each
-    /// turn): its going is told at the very next send, also when nothing was
-    /// sent since the session opened.
-    pub(crate) fn note_folder_present(&mut self) {
-        self.folder_seen.present = true;
-    }
 
     /// docs/90 5.10: the folder was found gone at a send or at a
     /// failed turn: the missing-folder banner goes up at once (replacing a
@@ -293,7 +281,7 @@ impl SessionRuntime {
     /// docs/90 5.8: the folder is back (found again, or located): the
     /// missing-folder banner goes. `false` when it was not up.
     pub(crate) fn clear_folder_missing(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.banner_action() != Some(&BannerAction::Locate) {
+        if self.notices.banner_action() != Some(&BannerAction::Locate) {
             return false;
         }
         self.dismiss_banner(cx);
@@ -304,7 +292,7 @@ impl SessionRuntime {
     /// The banner's words and action and the words handed back to the
     /// composer, for the window's tests (docs/90 5.8).
     pub(crate) fn banner_for_test(&self) -> (Option<String>, Option<BannerAction>, Option<String>) {
-        (self.banner_text().map(str::to_owned), self.banner_action().cloned(), self.pending_prompt.as_deref().map(str::to_owned))
+        (self.notices.banner_text().map(str::to_owned), self.notices.banner_action().cloned(), self.recall.pending_prompt.as_deref().map(str::to_owned))
     }
 
     /// docs/90 5.8: whether a send is held because the session's folder is
@@ -316,7 +304,7 @@ impl SessionRuntime {
         if self.folder_newly_gone() {
             self.note_folder_gone(cx);
         }
-        if self.banner_action() != Some(&BannerAction::Locate) {
+        if self.notices.banner_action() != Some(&BannerAction::Locate) {
             return Some(text);
         }
         self.restore_prompt(text, cx);
@@ -349,7 +337,7 @@ impl SessionRuntime {
     /// missing folder) stays: the agent still hears of it
     /// ([`crate::download_notes`]).
     pub(crate) fn show_download(&mut self, download: &aui_webview::DownloadState, cx: &mut Context<Self>) {
-        if matches!(self.banner_action(), Some(BannerAction::RetryNow) | Some(BannerAction::Locate)) {
+        if matches!(self.notices.banner_action(), Some(BannerAction::RetryNow) | Some(BannerAction::Locate)) {
             return;
         }
         let action = (download.state == aui_webview::DownloadStatus::Complete).then(|| BannerAction::RevealDownload(std::path::PathBuf::from(&download.path)));
@@ -370,7 +358,7 @@ impl SessionRuntime {
 
     /// Take down the mode notice, if that is what shows.
     pub(super) fn dismiss_mode_notice(&mut self, cx: &mut Context<Self>) {
-        if self.mode_notice().is_some() {
+        if self.notices.mode_notice().is_some() {
             self.dismiss_banner(cx);
         }
     }
@@ -380,12 +368,12 @@ impl SessionRuntime {
     /// (it went with the next message, seconds after the pick), and
     /// "from the next turn" while the turn it speaks of runs on.
     pub(super) fn clear_banner_on_send(&mut self, cx: &mut Context<Self>) {
-        let holds = match self.mode_notice() {
+        let holds = match self.notices.mode_notice() {
             Some(ModeNotice::LeftAuto) => true,
-            Some(ModeNotice::NextTurn) => self.turn_running(),
+            Some(ModeNotice::NextTurn) => self.turn.turn_running(),
             None => false,
         };
-        if !holds && self.banner_text().is_some() {
+        if !holds && self.notices.banner_text().is_some() {
             self.set_banner(None, cx);
         }
     }
@@ -404,7 +392,7 @@ impl SessionRuntime {
     /// Park the provider's request as soon as its tap arrives, even if
     /// the transcript has yet to receive the corresponding inline card.
     pub fn inject_external_approval(&mut self, approval: ExternalApproval, cx: &mut Context<Self>) {
-        self.external_approvals.inject(approval);
+        self.asks.external_approvals.inject(approval);
         cx.emit(RuntimeEvent::ApprovalRequested);
         // docs/90 1.6: a tap with no card yet still moves the row and, for a
         // worker, its lead's Workers row.
@@ -424,10 +412,10 @@ impl SessionRuntime {
         if self.decide_own(&approval_id, &choice_id, cx) {
             return;
         }
-        let arrival = self.external_approvals.arrival(&approval_id);
+        let arrival = self.asks.external_approvals.arrival(&approval_id);
         // An unattached lane cannot send the choice. Keep the tap retryable.
         let stage_token = if arrival.is_some() && self.lane_attached() {
-            let Some(tap) = self.external_approvals.mark_sent(&approval_id, &choice_id) else {
+            let Some(tap) = self.asks.external_approvals.mark_sent(&approval_id, &choice_id) else {
                 return;
             };
             tap.stage_token.clone()
@@ -448,7 +436,7 @@ impl SessionRuntime {
         self.provider_send(command, cx, move |this, result, cx| {
             let Err(error) = result else { return };
             // A delayed refusal belongs to the request that sent the choice.
-            if this.external_approvals.arrival(&approval_id) != arrival {
+            if this.asks.external_approvals.arrival(&approval_id) != arrival {
                 return;
             }
             if error.is_unknown_approval() {
@@ -456,7 +444,7 @@ impl SessionRuntime {
                 return;
             }
             if arrival.is_some() {
-                this.external_approvals.repark(&approval_id);
+                this.asks.external_approvals.repark(&approval_id);
                 cx.notify();
             }
             match error.hint() {
@@ -507,14 +495,14 @@ impl SessionRuntime {
     /// no longer counts as Needs you. What a background sub-agent asked
     /// stays: it still waits for the answer.
     pub(crate) fn withdraw_turn_taps(&mut self, cx: &mut Context<Self>) {
-        for id in self.external_approvals.ids_of_turn() {
+        for id in self.asks.external_approvals.ids_of_turn() {
             crate::baaz_log!("provider approval {id}: its turn ended unanswered; withdrawing it");
             self.withdraw_approval(&id, cx);
         }
         // docs/90 6.9: a question tap is the turn's too. Kept past
         // its turn, it stood the row on "Needs you" after the answer, for
         // good.
-        if self.external_questions.clear() {
+        if self.asks.external_questions.clear() {
             cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         }
     }
@@ -526,13 +514,13 @@ impl SessionRuntime {
     /// and its lead's Workers row and its own row stop reading Needs you.
     /// How many there were.
     pub(crate) fn withdraw_taps_of_stopped_task(&mut self, cx: &mut Context<Self>) -> usize {
-        let ids = self.external_approvals.ids();
+        let ids = self.asks.external_approvals.ids();
         for id in &ids {
             crate::baaz_log!("provider approval {id}: its task was stopped; withdrawing it");
             self.withdraw_approval_as(id, "Not needed: the task was stopped.".to_owned(), cx);
         }
         // docs/90 6.9: its question taps too.
-        if self.external_questions.clear() {
+        if self.asks.external_questions.clear() {
             cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         }
         ids.len()
@@ -548,8 +536,8 @@ impl SessionRuntime {
     /// [`Self::withdraw_approval`], its card settled with `reason`.
     fn withdraw_approval_as(&mut self, approval_id: &str, reason: String, cx: &mut Context<Self>) {
         use aui_protocol::{ApprovalState, Block, Delta};
-        self.external_approvals.resolve(approval_id);
-        self.drop_own(approval_id);
+        self.asks.external_approvals.resolve(approval_id);
+        self.asks.drop_own(approval_id);
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.to_owned()));
         let pending = self.store.session().and_then(|session| {
             session.turns.iter().find_map(|turn| {
@@ -576,7 +564,7 @@ impl SessionRuntime {
     /// The provider lane calls this when a landed delta settles the
     /// approval block, and tests call it to stand in for that delta.
     pub fn resolve_external_approval(&mut self, approval_id: &str, cx: &mut Context<Self>) -> bool {
-        let settled = self.external_approvals.resolve(approval_id);
+        let settled = self.asks.external_approvals.resolve(approval_id);
         if settled {
             cx.emit(RuntimeEvent::EntriesAppended);
         }
@@ -679,7 +667,7 @@ impl SessionView {
             self.runtime.update(cx, |rt, cx| rt.decide(approval_id, choice.id.clone(), feedback, cx));
             return Ok(());
         }
-        let pending = self.runtime.read(cx).external_approvals.pending();
+        let pending = self.runtime.read(cx).asks.external_approvals.pending();
         let Some(tap) = pending.last() else {
             // A-040: a question's options wear the same digit badges; the
             // digit picks as a click on the option does.
@@ -695,5 +683,23 @@ impl SessionView {
         let (id, choice) = (tap.id.clone(), option.choice.clone());
         self.runtime.update(cx, |rt, cx| rt.decide(id, choice, None, cx));
         Ok(())
+    }
+}
+
+impl super::runtime_parts::FolderState {
+    /// The window looked and the folder is there (at each open and after each
+    /// turn): its going is told at the very next send, also when nothing was
+    /// sent since the session opened.
+    pub(crate) fn note_folder_present(&mut self) {
+        self.folder_seen.present = true;
+    }
+}
+
+impl super::runtime_parts::Notices {
+    #[cfg(feature = "probe")]
+    #[cfg(test)]
+    /// Let the shared-folder warning show again (a test re-raises it).
+    pub(crate) fn forget_shared_folder_warning(&mut self) {
+        self.shared_folder_warned = false;
     }
 }

@@ -189,7 +189,7 @@ impl Harness {
         self.terminal_service.page_tools.revoke_grants(&chat);
         self.browser.update(cx, |browser, _| browser.agent_tabs.remove(&chat));
         if let Some(view) = self.find_view(&chat, cx) {
-            if view.read(cx).rt(cx).busy() {
+            if view.read(cx).rt(cx).turn.busy() {
                 view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
             }
         }

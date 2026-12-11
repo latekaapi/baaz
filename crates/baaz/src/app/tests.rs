@@ -2402,7 +2402,7 @@ fn menu_quit_leaves_shutdown_to_the_hook(cx: &mut gpui::TestAppContext) {
             crate::clock::now_ms() as i64,
         );
         goal.count_turn(1200);
-        rt.goal = Some(goal);
+        rt.delegation.goal = Some(goal);
     }));
 
     // The test platform's quit is a no-op, so any cancellation here

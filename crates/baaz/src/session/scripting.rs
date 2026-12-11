@@ -59,12 +59,12 @@ impl SessionRuntime {
             return Err("no text to send".into());
         }
         let lane = self.step_lane_refusal();
-        let before = self.pending_optimistic.len();
+        let before = self.turn.pending_optimistic.len();
         self.send_text(rest.to_owned(), cx);
         // Only a send handed to the provider folds its optimistic bubble;
         // every hold in `submit` returns before that, restoring the words.
-        if self.pending_optimistic.len() <= before {
-            return Err(self.banner_text().map(str::to_owned).unwrap_or_else(|| "the send was held back".into()));
+        if self.turn.pending_optimistic.len() <= before {
+            return Err(self.notices.banner_text().map(str::to_owned).unwrap_or_else(|| "the send was held back".into()));
         }
         match lane {
             Some(reason) => Err(reason),
@@ -135,7 +135,7 @@ impl SessionRuntime {
     /// is sent. `Err` when the turn did not split at the steer.
     pub(crate) fn step_steer_mid_turn(&mut self, cx: &mut Context<Self>) -> StepResult {
         use aui_protocol::{Block, Delta, Turn, TurnMeta};
-        if self.turn_running() {
+        if self.turn.turn_running() {
             return Err("steer-mid-turn: a turn runs already".into());
         }
         let (session, turn, steer) = (self.session_id.clone(), "steer-fixture-turn", "steer-fixture-echo");
@@ -178,7 +178,7 @@ impl SessionRuntime {
         }
         let part = Self::steer_part_id(turn, 1);
         let last: Vec<String> = self.session().map(|s| s.turns.iter().rev().take(3).rev().map(|t| t.id().to_owned()).collect()).unwrap_or_default();
-        if last != [turn, steer, part.as_str()] || self.live_turn_id().as_deref() != Some(part.as_str()) {
+        if last != [turn, steer, part.as_str()] || self.turn.live_turn_id().as_deref() != Some(part.as_str()) {
             return Err(format!("steer-mid-turn: the turn did not go on below the steer: {last:?}"));
         }
         Ok(())
@@ -190,10 +190,10 @@ impl SessionRuntime {
             return Err("no text to send".into());
         }
         self.send_text(rest.to_owned(), cx);
-        if self.billing_hold.is_some() {
+        if self.notices.billing_hold.is_some() {
             Ok(())
         } else {
-            Err(format!("send-held: not held by billing ({})", self.banner_text().map(str::to_owned).unwrap_or_else(|| "it left".into())))
+            Err(format!("send-held: not held by billing ({})", self.notices.banner_text().map(str::to_owned).unwrap_or_else(|| "it left".into())))
         }
     }
 }
@@ -203,7 +203,7 @@ impl SessionView {
     /// guard held back (the restored prompt, or the composer's draft and
     /// attachments). Fails, changing nothing, when nothing is held to send.
     pub(crate) fn step_send_anyway(&mut self, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
-        let held = self.runtime.read(cx).pending_prompt.is_some()
+        let held = self.runtime.read(cx).recall.pending_prompt.is_some()
             || !self.draft_is_empty(cx)
             || !self.runtime.read(cx).attachments.images.is_empty()
             || !self.runtime.read(cx).attachments.files.is_empty();
@@ -228,7 +228,7 @@ impl SessionRuntime {
             .allows_attempt()
         {
             Some(self.steer_gate().unwrap_or_else(|| "steering is not available on this provider".into()))
-        } else if self.running.is_none() {
+        } else if self.turn.running.is_none() {
             Some("no running turn to steer".to_owned())
         } else {
             self.step_lane_refusal()
@@ -316,7 +316,7 @@ impl SessionRuntime {
             let reason = self.attachments.failed_chips.last().map(|(_, _, reason)| reason.to_string()).unwrap_or_default();
             return Err(format!("`{path}` could not be attached: {reason}"));
         }
-        Err(self.banner_text().map(str::to_owned).unwrap_or_else(|| format!("`{path}` was not attached")))
+        Err(self.notices.banner_text().map(str::to_owned).unwrap_or_else(|| format!("`{path}` was not attached")))
     }
 
     /// `shell:<command>`: run `command` out of turn (`session/userShell`).
@@ -335,7 +335,7 @@ impl SessionRuntime {
                 crate::providers::gate(self.provider_kind(), provider::Capability::SessionShell)
                     .unwrap_or_else(|| "shell commands are not available on this provider".into()),
             )
-        } else if let Some(notice) = self.lease_notice.clone() {
+        } else if let Some(notice) = self.notices.lease_notice.clone() {
             Some(notice)
         } else {
             self.step_lane_refusal()
@@ -657,8 +657,8 @@ impl SessionView {
         self.send(window, cx);
         self.runtime.update(cx, |rt, _| {
             if rt.probe.submit_reply.take().is_some() {
-                let reason = rt.billing_hold.as_ref().map(|hold| hold.text.as_str())
-                    .or_else(|| rt.banner_text()).unwrap_or("the send was held back");
+                let reason = rt.notices.billing_hold.as_ref().map(|hold| hold.text.as_str())
+                    .or_else(|| rt.notices.banner_text()).unwrap_or("the send was held back");
                 return Err(reason.to_owned());
             }
             rt.probe.submit_completion = Some(completion);

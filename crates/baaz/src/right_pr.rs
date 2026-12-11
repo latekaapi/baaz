@@ -439,7 +439,7 @@ impl Harness {
         let mut waiting = false;
         for id in self.merge_targets(root, folder, branch, cx) {
             let running = self.session_list.read(cx).sessions.iter().any(|e| e.id == id && e.running)
-                || self.registry.find_runtime(self.active.as_ref(), &id, cx).is_some_and(|rt| rt.read(cx).is_sending());
+                || self.registry.find_runtime(self.active.as_ref(), &id, cx).is_some_and(|rt| rt.read(cx).turn.busy());
             if running {
                 crate::baaz_log!("pr: #{number} merged; {id} is mid-turn, archived at the next read");
                 waiting = true;

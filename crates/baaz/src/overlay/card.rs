@@ -65,7 +65,7 @@ impl Harness {
         }
         // The box says what Enter does now (a finished chat's still
         // read "Steer").
-        let busy = self.registry.browser_chat().is_some_and(|view| view.read(cx).rt(cx).busy());
+        let busy = self.registry.browser_chat().is_some_and(|view| view.read(cx).rt(cx).turn.busy());
         if self.browser.read(cx).agent_window.card_says_steer.replace(busy) != busy {
             if let Some(input) = self.browser.read(cx).agent_window.agent_card_input.clone() {
                 input.update(cx, |input, cx| input.set_placeholder(if busy { CARD_STEER } else { CARD_IDLE }, window, cx));
@@ -124,7 +124,7 @@ impl Harness {
         let (transcript, model) = match self.registry.browser_chat() {
             Some(view) => {
                 let view = view.read(cx);
-                let busy = view.rt(cx).busy() || view.rt(cx).is_starting();
+                let busy = view.rt(cx).turn.busy() || view.rt(cx).is_starting();
                 let model = model_label(&view.rt(cx).model());
                 let transcript = match view.rt(cx).transcript_session() {
                     Some(session) => crate::app::agent_window::agent_transcript(session, &title, &model, busy),
@@ -144,7 +144,7 @@ impl Harness {
         let asking = self.registry.browser_chat().and_then(|view| {
             let view = view.read(cx);
             // Its own browser tools are accepted for it (`auto_accept_browser_tools`).
-            match view.rt(cx).pending_external_approvals().last() {
+            match view.rt(cx).asks.pending_external_approvals().last() {
                 Some((_, headline)) if headline.contains("mcp__baaz__browser_") => None,
                 Some((_, headline)) => {
                     let line = view.rt(cx).pending_approval_line().unwrap_or_else(|| headline.clone());

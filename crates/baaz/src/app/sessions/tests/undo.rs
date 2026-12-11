@@ -192,7 +192,7 @@ fn send(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, text: &s
     vc.run_until_parked();
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.test_drain_provider(cx)));
     vc.run_until_parked();
-    let settled = vc.update(|_, cx| !runtime.read(cx).working() && runtime.read(cx).checkpoints_idle());
+    let settled = vc.update(|_, cx| !runtime.read(cx).working() && runtime.read(cx).folder.checkpoints_idle());
     assert!(settled, "the reply to {text:?} finished");
 }
 
@@ -238,7 +238,7 @@ fn undo_this_turn_through_the_confirm_restores_its_files_and_tells_the_provider(
     assert_eq!(newest_toast(&baaz, vc), ("Turn undone".into(), "2 files restored".into(), true));
     vc.update(|_, cx| {
         let rt = rt.read(cx);
-        assert_eq!(rt.undone_notes().get("h-1").map(String::as_str), Some("Turn undone · 2 files restored"), "the note under the turn");
+        assert_eq!(rt.folder.undone_notes().get("h-1").map(String::as_str), Some("Turn undone · 2 files restored"), "the note under the turn");
         assert!(!rt.turn_undoable("h-1"), "an undone turn offers no second Undo");
     });
     let uuid = session_uuid(&id);
@@ -269,7 +269,7 @@ fn undo_this_turn_through_the_confirm_restores_its_files_and_tells_the_provider(
     assert_eq!(read(&root, "a.txt"), "one\nTWO\n");
     assert_eq!(read(&root, "new.txt"), "agent\n", "the removed file comes back");
     assert_eq!(newest_toast(&baaz, vc).0, "Undo taken back");
-    vc.update(|_, cx| assert!(rt.read(cx).undone_notes().is_empty(), "the note goes"));
+    vc.update(|_, cx| assert!(rt.read(cx).folder.undone_notes().is_empty(), "the note goes"));
     send(&baaz, vc, "third");
     let last = sent.lock().expect("sent").last().cloned().expect("a send");
     assert!(last.0.contains("<baaz-notice>\nNote: before this message, the person restored changes they had undone earlier (files: a.txt and new.txt)."), "{}", last.0);

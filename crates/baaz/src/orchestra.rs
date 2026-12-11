@@ -1398,7 +1398,7 @@ impl Harness {
         }
         let (running, busy, steers) = {
             let rt = runtime.read(cx);
-            (rt.turn_running(), rt.is_sending(), baaz_core::providers::capability_state(rt.provider_kind(), provider::Capability::SteerTurn).allows_attempt())
+            (rt.turn.turn_running(), rt.turn.busy(), baaz_core::providers::capability_state(rt.provider_kind(), provider::Capability::SteerTurn).allows_attempt())
         };
         // A steer needs a turn the server has accepted; one still being
         // submitted (or a provider that does not steer) queues behind.
@@ -2022,7 +2022,7 @@ impl Harness {
     }
 
     pub(crate) fn worker_in_turn(&self, worker: &str, cx: &Context<Self>) -> bool {
-        self.registry.find_runtime(self.active.as_ref(), worker, cx).is_some_and(|rt| rt.read(cx).is_sending())
+        self.registry.find_runtime(self.active.as_ref(), worker, cx).is_some_and(|rt| rt.read(cx).turn.busy())
     }
 
     fn release_ended_worker(&mut self, task: &Task, cx: &mut Context<Self>) {
@@ -2318,7 +2318,7 @@ impl Harness {
                 let rt = self.registry.find_runtime(self.active.as_ref(), w, cx)?;
                 let rt = rt.read(cx);
                 // `Some` when no turn is in flight: the turn ended.
-                let idle = (!rt.is_sending()).then(|| Ended {
+                let idle = (!rt.turn.busy()).then(|| Ended {
                     reply: rt.last_assistant_text(),
                     failed: self.session_list.read(cx).overrides.get(w).and_then(|meta| meta.last_error.clone()),
                 });
@@ -2578,7 +2578,7 @@ impl Harness {
         let from_block = self
             .active
             .as_ref()
-            .and_then(|lead| lead.read(cx).rt(cx).workers.iter().find(|row| row.id.as_ref() == worker).map(|row| row.title.to_string()));
+            .and_then(|lead| lead.read(cx).rt(cx).delegation.workers.iter().find(|row| row.id.as_ref() == worker).map(|row| row.title.to_string()));
         let title = from_block
             .or_else(|| self.session_list.read(cx).sessions.iter().find(|row| row.id == worker).map(|row| row.label.clone()))
             .unwrap_or_else(|| "Worker".into());
@@ -2652,7 +2652,7 @@ impl Harness {
             .runtimes(self.active.as_ref(), cx)
             .into_iter()
             .map(|rt| rt.read(cx))
-            .filter(|rt| rt.workers.iter().any(|row| !row.state.settled()))
+            .filter(|rt| rt.delegation.workers.iter().any(|row| !row.state.settled()))
             .map(|rt| rt.session_id.clone())
             .collect();
         for lead in leads {
@@ -2723,7 +2723,7 @@ impl Harness {
             .registry
             .runtimes(self.active.as_ref(), cx)
             .into_iter()
-            .find(|rt| rt.read(cx).workers.iter().any(|row| row.id.as_ref() == worker))
+            .find(|rt| rt.read(cx).delegation.workers.iter().any(|row| row.id.as_ref() == worker))
             .map(|rt| rt.read(cx).session_id.clone());
         if let Some(lead) = lead {
             self.refresh_workers(&lead, cx);
@@ -3037,7 +3037,7 @@ impl Harness {
         let runtime = lead_view.read(cx).runtime().clone();
         runtime.update(cx, |rt, cx| {
             rt.set_workers(rows, summary, cx);
-            rt.workers_open = Some(true);
+            rt.delegation.workers_open = Some(true);
         });
         Ok(())
     }
@@ -3060,7 +3060,7 @@ impl Harness {
                 if let Some(lead) = this.active.clone() {
                     let runtime = lead.read(cx).runtime().clone();
                     runtime.update(cx, |rt, _| {
-                        if let Some(row) = rt.workers.iter_mut().find(|row| row.title.as_ref() == "Review them") {
+                        if let Some(row) = rt.delegation.workers.iter_mut().find(|row| row.title.as_ref() == "Review them") {
                             row.id = id.clone().into();
                         }
                     });

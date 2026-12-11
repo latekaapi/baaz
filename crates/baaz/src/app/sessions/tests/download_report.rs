@@ -49,14 +49,14 @@ fn a_download_in_a_session_page_is_reported_to_the_session_and_its_agent(cx: &mu
 
     page_with_downloads(&baaz, vc, &id, vec![landed(3, DownloadStatus::Complete)]);
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.report_session_downloads(cx)));
-    let (banner, action) = vc.update(|_, cx| (runtime.read(cx).banner_text().map(str::to_owned), runtime.read(cx).banner_action_for_test()));
+    let (banner, action) = vc.update(|_, cx| (runtime.read(cx).notices.banner_text().map(str::to_owned), runtime.read(cx).banner_action_for_test()));
     assert_eq!(banner.as_deref(), Some("Downloaded habits.csv to /tmp/baaz-dl-report."), "the session's row says where it landed");
     assert_eq!(action, Some(crate::session::BannerAction::RevealDownload("/tmp/baaz-dl-report/habits.csv".into())), "Show in Finder reveals it");
 
     // Reported once: a second pass finds nothing new.
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.dismiss_banner(cx)));
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.report_session_downloads(cx)));
-    assert_eq!(vc.update(|_, cx| runtime.read(cx).banner_text().map(str::to_owned)), None, "an ended download is told once");
+    assert_eq!(vc.update(|_, cx| runtime.read(cx).notices.banner_text().map(str::to_owned)), None, "an ended download is told once");
 
     // No tool call came first: the next message carries it, once.
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_or_queue("did it download?".to_owned(), cx)));
@@ -68,7 +68,7 @@ fn a_download_in_a_session_page_is_reported_to_the_session_and_its_agent(cx: &mu
     // A failed one says so, with no Show in Finder.
     page_with_downloads(&baaz, vc, &id, vec![landed(4, DownloadStatus::Cancelled)]);
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.report_session_downloads(cx)));
-    let (banner, action) = vc.update(|_, cx| (runtime.read(cx).banner_text().map(str::to_owned), runtime.read(cx).banner_action_for_test()));
+    let (banner, action) = vc.update(|_, cx| (runtime.read(cx).notices.banner_text().map(str::to_owned), runtime.read(cx).banner_action_for_test()));
     assert!(banner.as_deref().is_some_and(|b| b.contains("failed") && b.contains("No file was saved")), "{banner:?}");
     assert_eq!(action, None);
     let notes = crate::download_notes::take(&id);

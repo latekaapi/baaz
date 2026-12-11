@@ -1444,7 +1444,7 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                     this.active.as_ref().map(|view| {
                         let rt = view.read(cx).rt(cx);
                         let answers = rt.session().map(|s| s.turns.iter().filter(|t| matches!(t, aui_protocol::Turn::Assistant { .. })).count()).unwrap_or(0);
-                        (answers, rt.is_sending())
+                        (answers, rt.turn.busy())
                     })
                 };
                 let before = this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten().map(|(n, _)| n).unwrap_or(0);

@@ -433,13 +433,13 @@ fn a_muse_history_turn_that_never_finished_is_not_working(cx: &mut gpui::TestApp
                 }],
                 cx,
             ));
-            assert!(!view.rt(cx).busy(), "a history turn with no end is not work in progress");
+            assert!(!view.rt(cx).turn.busy(), "a history turn with no end is not work in progress");
             // A live start still is.
             view.runtime().clone().update(cx, |rt, cx| rt.fold_provider_events(
                 vec![provider::ProviderEvent::TurnRunning { session_id: "s-1".into(), turn_id: "a-new".into() }],
                 cx,
             ));
-            assert!(view.rt(cx).busy(), "the announced turn runs");
+            assert!(view.rt(cx).turn.busy(), "the announced turn runs");
         })
     });
 }

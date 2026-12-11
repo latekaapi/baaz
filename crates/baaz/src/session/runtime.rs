@@ -6,6 +6,9 @@
 //! the turn state (sending, running, the queue, the optimistic bubbles), the
 //! approvals and questions waiting on the person, the model / effort / mode
 //! picks, plan mode, the outgoing attachments, the banners and the clocks.
+//! Most of that sits in owners grouped by lifetime and reader
+//! ([`runtime_parts`](super::runtime_parts)): the runtime holds them, and
+//! behaviour that reads one owner alone is a method on that owner.
 //! It draws nothing — there is no `Render` here — and it lives in the
 //! [`SessionRegistry`](crate::app) whether or not a [`SessionView`] shows it,
 //! so a turn runs to its end, settles its row and lands its ledger row with
@@ -84,167 +87,23 @@ pub struct SessionRuntime {
     /// start in [`lane::Lane::Opening`] before its provider attaches.
     pub(super) lane: lane::Lane,
     pub(super) lane_reaper: crate::wire::LaneReaper,
-    /// Provider approval taps and their in-flight choices for this session.
-    pub(super) external_approvals: ExternalApprovalStore,
-    /// Questions the provider raised, waiting on the person. The full
-    /// prompt arrived as a delta; this is the tap on the shoulder, kept so
-    /// the question surface can answer it.
-    pub(super) external_questions: lane::ExternalQuestions,
-    /// docs/90 6.11: the project's memory folder as the last tool
-    /// call left it, so a change there by any tool is a memory event.
-    pub(super) memory_watch: lane::MemoryWatch,
     /// The workspace the session runs in, for the header and the empty
     /// state, and the key its prompt history is written under. Never
     /// reassigned.
     pub(super) workspace: String,
     pub(super) attachments: outgoing_attachments::Attachments,
-    /// Last elapsed second the turn ticker painted, so the 1 Hz clock
-    /// notifies only when the displayed number changes (P2).
-    pub(super) last_tick_secs: Option<u64>,
-    pub(super) running: Option<Running>,
-    /// Turn ids this view already saw complete. A `turn/started` for one of
-    /// them is the re-attach replay, not new work, and never marks running.
-    pub(super) completed_turns: RecentTurns<()>,
-    /// docs/90 1.4: a provider turn a mid-turn steer split,
-    /// by the provider's turn id: each later part's block offset in that
-    /// turn and the id it draws under. See `lane::split_steers`.
-    pub(super) steer_splits: HashMap<String, Vec<(usize, String)>>,
-    /// Provider lane: submit-ack turn id → the id that turn streams under,
-    /// from the adapter's `TurnIdentified` (Claude Code acks before the
-    /// CLI names the turn). Everything keyed by an ack's id resolves
-    /// through [`SessionRuntime::streamed_turn_id`]. Bounded like
-    /// `completed_turns`.
-    pub(super) turn_aliases: RecentTurns<String>,
-    /// A `turn/start` is in flight and no `turn/started` has arrived yet.
-    pub(super) submitting: bool,
-    /// Optimistic user turns folded at send, oldest first, waiting on the
-    /// provider's own user turn to replace them (X1). A refused submit or
-    /// a dead connection removes them; each echo consumes the earliest
-    /// still pending (X1b). An early stop drains them and hands the newest
-    /// text back to the composer.
-    pub(super) pending_optimistic: Vec<PendingOptimistic>,
-    /// docs/90 7.3: what the person sent while a turn ran where steering is
-    /// Emulated, oldest first: drawn in the queued strip (Edit, Remove),
-    /// sent one turn at a time as each turn ends — except what the person's
-    /// Stop left queued, which waits for their Send (A-051). per session,
-    /// held by this runtime only — dropped with it (delete, archive), never
-    /// copied to a fork, emptied when the session is handed off.
-    pub(super) held: Vec<super::HeldSend>,
-    /// docs/90 messages steered into the running turn the provider has
-    /// not read yet. It echoes one only when it next pauses, so until then the
-    /// strip above the composer is the only sign of it. per session,
-    /// held by this runtime only; a turn that ends takes its own with it.
-    pub(super) unread_steers: Vec<UnreadSteer>,
     /// docs/90 the stopped replies Baaz kept, for a reopened history
     /// that comes back without their words, or without them at all, each
     /// with the turn it came after
     /// ([`SessionRuntime::restore_stopped_turns`]). Emptied as they are used.
     pub(crate) stopped_turns: Vec<crate::transcripts::KeptStop>,
-    /// docs/90 11.8, 12.1: Baaz's own cards (a terminal command, a push)
-    /// and what the person allowed for the session ([`super::own_ask`]).
-    pub(super) own_asks: super::own_ask::OwnAsks,
-    /// The running turn whose last model call ended on a whole reply: a
-    /// token-usage reading landed while its reply stood complete. What
-    /// [`Self::on_reminder_tail`] stands on, so a reply that completes
-    /// while the model is still composing its next tool call never reads
-    /// as finished. Cleared when the turn moves on or ends.
-    pub(super) reply_done: Option<String>,
     #[cfg(feature = "probe")]
     pub(super) probe: probe_state::Probe,
-    /// Sends made during the reminder tail that the provider queued, by
-    /// request id → their optimistic bubble: the bubble stands for the
-    /// queued words (no queue-strip row) until the turn starts and its
-    /// echo replaces it.
-    pub(super) tail_queued: HashMap<String, String>,
     pub(super) picks: picks::Picks,
     pub(super) backfill: events::Backfill,
-    /// The lease is gone — the session is open in another window (or the
-    /// child that held it exited) — so nothing is sent until a later resume
-    /// succeeds. `Some` is the banner text, re-shown on
-    /// every refused send so a dismissal cannot strand a silent refusal.
-    pub(super) lease_notice: Option<String>,
-    pub(super) banner_slot: super::banner::BannerSlot,
-    /// docs/90 5.10: what this session saw of its folder, for the
-    /// look before each send ([`Self::folder_newly_gone`]): whether it was
-    /// ever there (a folder never seen is not "gone"), and whether Baaz
-    /// re-homed the session after its worktree landed ([`Self::show_landed`]),
-    /// so its own folder being gone is known and holds nothing.
-    pub(super) folder_seen: FolderSeen,
-    /// The turn checkpoints of this session's folder: which
-    /// turns started and ended, the last snapshot, one job at a time.
-    pub(super) checkpoints: crate::checkpoints::Recorder,
-    /// Undo's state for this session: what can be undone,
-    /// the confirm waiting, what was done, the notes, the provider's preface.
-    pub(super) undo: super::undo::UndoBook,
-    /// The shared-folder warning was shown on this session:
-    /// it shows once, never again however often the session lands.
-    pub(super) shared_folder_warned: bool,
-    /// When the lane's child last died with no turn finished since: a
-    /// second death inside [`LOST_TWICE_WINDOW`] turns the banner into the
-    /// failure view. A finished turn clears it.
-    pub(super) lost_at: Option<std::time::Instant>,
-    /// The billing hold over the composer: a send the rule kept back.
-    pub(super) billing_hold: Option<BillingHold>,
-    /// Answers gathered so far for a multi-question request, keyed by
-    /// `userInputId` then `questionId`. MSP settles the whole prompt at once, so
-    /// the app holds the earlier answers until the last question is answered.
-    pub(super) answers: HashMap<String, HashMap<String, provider::QuestionAnswer>>,
-    /// Unfinished card answers while the session has no view under the cap.
-    pub(super) parked_card_drafts: Option<Box<ParkedCardDrafts>>,
-    /// escalation cards Baaz put up (card id → task id and
-    /// the offered options): answered here, never sent to the provider.
-    pub(super) escalations: HashMap<String, (String, Vec<String>)>,
     /// when the provider last said anything (ms, Baaz's
     /// clock): what the stall rules measure quiet from.
     pub(crate) last_event_ms: i64,
-    /// this session's delegated tasks as its Workers block
-    /// shows them, and (once they settle) their per-criterion summary.
-    /// Pushed by orchestration; empty for a session that delegated nothing.
-    pub(crate) workers: Vec<aui::transcript::WorkerRow>,
-    pub(crate) delegated: Vec<aui::transcript::CriteriaTask>,
-    /// The person folded or unfolded the block (`None`: it folds itself
-    /// once every worker has settled).
-    pub(crate) workers_open: Option<bool>,
-    /// the session's goal, when it has one (the pill), and a
-    /// possible one offered as a chip under the composer.
-    pub(crate) goal: Option<baaz_core::goals::Goal>,
-    pub(crate) goal_offer: Option<String>,
-    /// how many branches start at each of this session's
-    /// messages, by the user turn's id (loaded with the session, counted
-    /// up as branches land).
-    pub(crate) branch_counts: HashMap<String, u32>,
-    /// docs/87 18.9: this session's folder is not in a git repository, so
-    /// its branches run in the same folder (no worktree to cut); the count
-    /// under a message says so. Read once from the folder at construction
-    /// (no `.git` at or above it); a capture says git unless a fixture verb
-    /// sets it.
-    pub(super) branches_share_folder: bool,
-    /// When each pending question's auto-resolution clock started, keyed by
-    /// `userInputId`. MSP sends a duration, never a deadline.
-    pub(super) question_started: HashMap<String, Instant>,
-    /// When the live `turn/retryScheduled` was observed, for the same reason.
-    pub(super) retry_started: Option<(String, Instant)>,
-    /// A 1 s clock, held only while a countdown is on screen.
-    pub(super) countdown: Option<Task<()>>,
-    /// A prompt handed back by a refusal or retraction, waiting for a
-    /// `Window` in it to reach the composer.
-    pub(super) pending_prompt: Option<RestoredPrompt>,
-    /// The composer currently listening for retries. An evicted view leaves the draft here.
-    pub(super) retry_view: Option<gpui::WeakEntity<SessionView>>,
-    /// Plan mode, a client-side overlay (spec §3.1).
-    pub(super) plan: bool,
-    /// The approval mode plan mode displaced, restored on Accept or Reject.
-    pub(super) plan_previous_mode: Option<PermissionMode>,
-    /// The turns sent in plan mode, whose replies become a `Block::Plan`
-    /// each: one may wait behind another's tail.
-    pub(super) plan_turns: HashSet<String>,
-    /// Monotonic id source for the client-authored plan turns.
-    pub(super) plan_seq: u64,
-    /// Where the composer is in this workspace's prompt history.
-    pub(super) history: history::Cursor,
-    /// Queued turns whose unqueue is in flight, with the intent and the text
-    /// captured when the row's button was clicked.
-    pub(super) unqueueing: HashMap<String, PendingUnqueue>,
     /// "Show full output" fetches by tool block id: what the server's stored
     /// bytes came back as. The fold keeps the fetch handle (`outputRef`); this
     /// keeps the result, so the card renders fetched lines without the fold
@@ -252,18 +111,6 @@ pub struct SessionRuntime {
     pub(super) full_outputs: HashMap<String, full_output::Fetch>,
     /// Automatic compaction's state and its one timer.
     pub(super) auto_compact: super::auto_compact::AutoCompact,
-    /// Held only while a turn runs, so the elapsed time advances.
-    pub(super) ticker: Option<Task<()>>,
-    /// The handoff card's render state on this (source) session: the run's
-    /// card, refreshed on every transition. `None` when no handoff ever
-    /// started here (see [`crate::handoff`]).
-    pub(super) handoff_card: Option<Block>,
-    /// This session was retired by a handoff: the destination provider and
-    /// session id. The composer refuses sends and names the new session.
-    pub(super) handed_off_to: Option<(ProviderId, String)>,
-    /// A provider switch is replacing this view (Y2b): sends are refused
-    /// while the replacement opens, keeping the old view drawable.
-    pub(super) input_locked: bool,
     /// Where this view's own `session/start` stands. A new muse session
     /// opens its view on the click, before the server answers, so sends
     /// made meanwhile wait for the start instead of reaching a session the
@@ -273,20 +120,26 @@ pub struct SessionRuntime {
     /// this session activates as an unsent draft, `None` otherwise. The
     /// row hides on its own once a turn starts.
     pub(super) new_row: Option<crate::session::pickers::NewRow>,
-    pub(super) handoff_destination: Option<handoff::HandoffDestination>,
-    /// The bubble texts submits that carried `display_text` showed, by the
-    /// user turn and by the echoed text, read from the session's turns in
-    /// `baaz.db` on first use. `None` until a provider submit records one
-    /// or a replayed delta needs a lookup: the lazy load keeps sessions
-    /// that never submit with a display text off the database entirely.
-    pub(super) display_overrides: crate::db::turns::Displays,
     pub(super) restore: Restore,
-    /// Submits whose bubble text waits for the provider's echo to name the
-    /// user turn it is kept under: (model-visible text, bubble text).
-    pub(super) pending_displays: Vec<(String, String)>,
     /// Foreground tasks that die with the runtime: the lane's event loop,
     /// command acks, the clocks.
     pub(super) tasks: Vec<Task<()>>,
+    /// The turn stream ([`TurnFlow`](runtime_parts::TurnFlow)).
+    pub(crate) turn: runtime_parts::TurnFlow,
+    /// What waits on the person ([`Asks`](runtime_parts::Asks)).
+    pub(crate) asks: runtime_parts::Asks,
+    /// Plan mode, a client-side overlay (spec §3.1) ([`PlanMode`](runtime_parts::PlanMode)).
+    pub(crate) plan_mode: runtime_parts::PlanMode,
+    /// The session's folder ([`FolderState`](runtime_parts::FolderState)).
+    pub(crate) folder: runtime_parts::FolderState,
+    /// Work this session handed out ([`Delegation`](runtime_parts::Delegation)).
+    pub(crate) delegation: runtime_parts::Delegation,
+    /// A hand-off from or to this session ([`HandoffState`](runtime_parts::HandoffState)).
+    pub(crate) handoff: runtime_parts::HandoffState,
+    /// What the session tells the person over its transcript ([`Notices`](runtime_parts::Notices)).
+    pub(crate) notices: runtime_parts::Notices,
+    /// Words on their way back to the composer ([`Recall`](runtime_parts::Recall)).
+    pub(crate) recall: runtime_parts::Recall,
 }
 
 /// What a session saw of its folder (docs/90 5.10).
@@ -420,74 +273,49 @@ impl SessionRuntime {
             provider_id,
             lane: lane::Lane::unattached(),
             lane_reaper: crate::wire::LaneReaper::for_app(cx),
-            external_approvals: ExternalApprovalStore::empty(),
-            external_questions: lane::ExternalQuestions::default(),
-            memory_watch: lane::MemoryWatch::default(),
             workspace,
             attachments: Default::default(),
-            last_tick_secs: None,
-            running: None,
-            completed_turns: RecentTurns::default(),
-            steer_splits: HashMap::new(),
-            turn_aliases: RecentTurns::default(),
-            submitting: false,
-            pending_optimistic: Vec::new(),
-            held: Vec::new(),
-            unread_steers: Vec::new(),
             stopped_turns: Vec::new(),
-            own_asks: Default::default(),
-            reply_done: None,
             #[cfg(feature = "probe")]
             probe: Default::default(),
-            tail_queued: HashMap::new(),
             picks: Default::default(),
             backfill: events::Backfill::default(),
-            lease_notice: None,
-            banner_slot: Default::default(),
-            shared_folder_warned: false,
-            checkpoints,
-            undo: super::undo::UndoBook::default(),
-            lost_at: None,
-            folder_seen: FolderSeen::default(),
-            billing_hold: None,
-            answers: HashMap::new(),
-            parked_card_drafts: None,
-            escalations: HashMap::new(),
             last_event_ms: baaz_core::clock::now_ms() as i64,
-            workers: Vec::new(),
-            delegated: Vec::new(),
-            workers_open: None,
-            // docs/90 3.7: the session's goal comes back with it
-            // (open, reopen, a cached view landing), unless stopped or met:
-            // it lands with the rest of the stored state ([`Self::load_stored`]).
-            goal: None,
-            goal_offer: None,
-            branch_counts: HashMap::new(),
-            branches_share_folder,
-            question_started: HashMap::new(),
-            retry_started: None,
-            countdown: None,
-            pending_prompt: None,
-            retry_view: None,
-            plan: false,
-            plan_previous_mode: None,
-            plan_turns: HashSet::new(),
-            plan_seq: 0,
-            history: history::Cursor::new(Vec::new()),
-            unqueueing: HashMap::new(),
             full_outputs: HashMap::new(),
             auto_compact: Default::default(),
-            ticker: None,
-            handoff_card: None,
-            handed_off_to: None,
-            input_locked: false,
             start: StartState::Started,
             new_row: None,
-            handoff_destination: None,
-            display_overrides: Default::default(),
             restore: Default::default(),
-            pending_displays: Vec::new(),
             tasks: Vec::new(),
+            turn: Default::default(),
+            asks: runtime_parts::Asks {
+                external_approvals: ExternalApprovalStore::empty(),
+                external_questions: lane::ExternalQuestions::default(),
+                own_asks: Default::default(),
+                answers: HashMap::new(),
+                parked_card_drafts: None,
+                escalations: HashMap::new(),
+                question_started: HashMap::new(),
+                retry_started: None,
+                countdown: None,
+            },
+            plan_mode: Default::default(),
+            folder: runtime_parts::FolderState {
+                memory_watch: lane::MemoryWatch::default(),
+                folder_seen: FolderSeen::default(),
+                checkpoints,
+                undo: super::undo::UndoBook::default(),
+                branches_share_folder,
+                branch_counts: HashMap::new(),
+            },
+            delegation: Default::default(),
+            handoff: Default::default(),
+            notices: Default::default(),
+            recall: runtime_parts::Recall {
+                pending_prompt: None,
+                retry_view: None,
+                history: history::Cursor::new(Vec::new()),
+            },
         };
         this.load_stored(cx);
         this.start_memory_watch(cx);
@@ -529,21 +357,21 @@ impl SessionRuntime {
             self.attachments.sent_items = sent;
             cx.emit(RuntimeEvent::SentItemsChanged);
         }
-        if self.goal.is_none() {
-            self.goal = goal;
+        if self.delegation.goal.is_none() {
+            self.delegation.goal = goal;
         }
         for (turn, shown) in displays.by_turn {
-            self.display_overrides.by_turn.entry(turn).or_insert(shown);
+            self.turn.display_overrides.by_turn.entry(turn).or_insert(shown);
         }
-        self.display_overrides.branch_inputs.extend(displays.branch_inputs);
+        self.turn.display_overrides.branch_inputs.extend(displays.branch_inputs);
 
         // Replay may already have folded the expanded input. Update the
         // existing turn in place, preserving its id, position and metadata.
         let mut corrections = Vec::new();
-        if !self.display_overrides.by_turn.is_empty() || !self.display_overrides.branch_inputs.is_empty() {
+        if !self.turn.display_overrides.by_turn.is_empty() || !self.turn.display_overrides.branch_inputs.is_empty() {
             for turn in self.session().into_iter().flat_map(|s| &s.turns) {
                 if let Turn::User { id, text, .. } = turn {
-                    if let Some(shown) = self.stored_display(id, text).filter(|shown| *shown != text) {
+                    if let Some(shown) = self.turn.stored_display(id, text).filter(|shown| *shown != text) {
                         let mut turn = turn.clone();
                         if let Turn::User { text, .. } = &mut turn { text.clone_from(shown); }
                         corrections.push(Delta::TurnReplaced { turn });

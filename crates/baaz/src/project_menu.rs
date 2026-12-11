@@ -197,7 +197,7 @@ impl Harness {
             // flight already left, and a replayed capture is not ours.
             let registered = self.open_state.names_draft(&active);
             let sending =
-                self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == active && view.read(cx).rt(cx).is_sending());
+                self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == active && view.read(cx).rt(cx).turn.busy());
             let project_of = self
                 .session_list.read(cx).sessions
                 .iter()

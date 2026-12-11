@@ -42,7 +42,7 @@ impl SessionRuntime {
 
     /// Whether this view is still running a turn the handoff must quiet.
     pub(crate) fn handoff_turn_running(&self) -> bool {
-        self.running.is_some()
+        self.turn.running.is_some()
     }
 
     /// Why a handoff cannot start here right now: a pending question or
@@ -52,45 +52,24 @@ impl SessionRuntime {
     /// authoritative — this is the early read for the confirm dialog.
     pub(crate) fn handoff_blockers(&self) -> Option<HandoffRefusal> {
         let (approvals, questions) = self.waiting_on_you().unwrap_or((0, 0));
-        if questions > 0 || !self.external_questions.is_empty() {
+        if questions > 0 || !self.asks.external_questions.is_empty() {
             return Some(HandoffRefusal::QuestionPending);
         }
         if approvals > 0 {
             return Some(HandoffRefusal::ApprovalPending);
         }
-        if self.running.is_some() && self.turn_gate().is_some() {
+        if self.turn.running.is_some() && self.turn_gate().is_some() {
             return Some(HandoffRefusal::TurnUninterruptible);
         }
         None
     }
 
-    /// Whether this view is mid-handoff and takes no sends: a card in
-    /// Quiescing, Checkpointed or Prepared. Requested just opened the card
-    /// and still sends; terminal states never block again.
-    pub(crate) fn handoff_quiescing(&self) -> bool {
-        match &self.handoff_card {
-            Some(Block::Handoff { state, .. }) => matches!(
-                state,
-                aui_protocol::HandoffState::Quiescing
-                    | aui_protocol::HandoffState::Checkpointed
-                    | aui_protocol::HandoffState::Prepared
-            ),
-            _ => false,
-        }
-    }
 
-    /// The composer's read-only notice once this session retired into a
-    /// handoff's destination: "Continued in <Provider> — open the new
-    /// session". `None` while the session takes sends.
-    pub(crate) fn handoff_readonly_notice(&self) -> Option<String> {
-        let (to, _) = self.handed_off_to.as_ref()?;
-        Some(format!("Continued in {} — open the new session", to.label()))
-    }
 
     /// Append the run's card to the transcript, in a turn of its own — the
     /// same client-authored write the plan card uses.
     pub(crate) fn append_handoff_card(&mut self, card_id: &str, card: Block, cx: &mut Context<Self>) {
-        self.handoff_card = Some(card.clone());
+        self.handoff.handoff_card = Some(card.clone());
         self.append_client_block(card_id, card);
         cx.emit(RuntimeEvent::EntriesAppended);
     }
@@ -98,10 +77,10 @@ impl SessionRuntime {
     /// Refresh the card on a transition. A no-op when the card never
     /// landed (a refused request appends nothing).
     pub(crate) fn replace_handoff_card(&mut self, card_id: &str, card: Block, cx: &mut Context<Self>) {
-        if self.handoff_card.is_none() {
+        if self.handoff.handoff_card.is_none() {
             return;
         }
-        self.handoff_card = Some(card.clone());
+        self.handoff.handoff_card = Some(card.clone());
         let landed = self.replace_client_block(card_id, card);
         self.announce_landed(&landed, cx);
     }
@@ -109,10 +88,10 @@ impl SessionRuntime {
     /// Retire the composer: sends refuse with the read-only notice from
     /// now on, and the sidebar row keeps the destination.
     pub(crate) fn retire_for_handoff(&mut self, to: ProviderId, destination: String, cx: &mut Context<Self>) {
-        self.handed_off_to = Some((to, destination));
+        self.handoff.handed_off_to = Some((to, destination));
         // docs/90 7.3: held messages do not follow a hand-off.
-        self.drop_held();
-        self.set_banner(self.handoff_readonly_notice().map(Banner::plain), cx);
+        self.turn.drop_held();
+        self.set_banner(self.handoff.handoff_readonly_notice().map(Banner::plain), cx);
     }
 
     /// Remember the pack's texts when it submits, so the view can hide the
@@ -121,7 +100,7 @@ impl SessionRuntime {
     #[cfg(feature = "probe")]
     #[cfg(test)]
     pub(crate) fn note_handoff_pack(&mut self, pack: String, display: String, cx: &mut Context<Self>) {
-        self.handoff_destination.get_or_insert_default().set_pack(Some(pack), Some(display));
+        self.handoff.handoff_destination.get_or_insert_default().set_pack(Some(pack), Some(display));
         cx.emit(RuntimeEvent::CardsChanged);
     }
 
@@ -130,31 +109,13 @@ impl SessionRuntime {
     /// acknowledgement never redraws the transcript to add it — the user
     /// perceives only the divider joining turns that were already there.
     pub(crate) fn has_handoff_prefix(&self) -> bool {
-        !self.handoff_prefix().is_empty()
+        !self.handoff.handoff_prefix().is_empty()
     }
 
-    pub(super) fn handoff_prefix(&self) -> &[Rc<Turn>] {
-        self.handoff_destination.as_ref().map_or(&[], |destination| destination.prefix.as_slice())
-    }
 
-    pub(super) fn handoff_divider(&self) -> Option<&Turn> {
-        self.handoff_destination.as_ref()?.divider.as_deref()
-    }
 
-    pub(super) fn handoff_back_origin(&self) -> Option<&crate::handoff::HandoffOrigin> {
-        let destination = self.handoff_destination.as_ref()?;
-        destination.origin.as_ref().filter(|_| destination.prefix.is_empty())
-    }
 
-    pub(super) fn handoff_pack_texts(&self) -> (Option<&str>, Option<&str>) {
-        self.handoff_destination.as_ref().map_or((None, None), |destination| {
-            (destination.pack_full.as_deref(), destination.pack_display.as_deref())
-        })
-    }
 
-    pub(super) fn set_branch_divider(&mut self, divider: Turn) {
-        self.handoff_destination.get_or_insert_default().divider = Some(Rc::new(divider));
-    }
 
     /// The pack turn's terminal on this destination: when the first user
     /// turn matching the submitted pack is followed by an assistant turn
@@ -171,7 +132,7 @@ impl SessionRuntime {
     /// `Some(None)` when it answered and `Some(Some(reason))` when it
     /// failed (see [`Self::pack_turn_failed_reason`]).
     pub(crate) fn pack_turn_outcome(&self) -> Option<Option<String>> {
-        if self.busy() || !self.pack_turn_has_reply() {
+        if self.turn.busy() || !self.pack_turn_has_reply() {
             return None;
         }
         Some(self.pack_turn_failed_reason())
@@ -179,7 +140,7 @@ impl SessionRuntime {
 
     /// Whether the pack's user turn exists and an assistant turn follows it.
     fn pack_turn_has_reply(&self) -> bool {
-        let (Some(full), display) = self.handoff_pack_texts() else { return false };
+        let (Some(full), display) = self.handoff.handoff_pack_texts() else { return false };
         let Some(session) = self.store.session() else { return false };
         let mut turns = session.turns.iter();
         for turn in turns.by_ref() {
@@ -195,7 +156,7 @@ impl SessionRuntime {
     }
 
     pub(crate) fn pack_turn_failed_reason(&self) -> Option<String> {
-        let (full, display) = self.handoff_pack_texts();
+        let (full, display) = self.handoff.handoff_pack_texts();
         let full = full?;
         let session = self.store.session()?;
         let mut turns = session.turns.iter();
@@ -241,7 +202,7 @@ impl SessionRuntime {
             to,
             divider_text,
         );
-        let destination = self.handoff_destination.get_or_insert_default();
+        let destination = self.handoff.handoff_destination.get_or_insert_default();
         destination.origin = Some(origin);
         destination.prefix = prefix.into_iter().map(Rc::new).collect();
         destination.divider = Some(Rc::new(divider));
@@ -282,13 +243,13 @@ impl SessionRuntime {
     /// construction (see [`crate::handoff`]).
     fn submit_pack_on_provider(&mut self, pack: String, display: String, cx: &mut Context<Self>) {
         self.set_banner(None, cx);
-        self.submitting = true;
+        self.turn.submitting = true;
         let request_id = provider::new_request_id();
         self.remember_command(&request_id, &display);
         // The provider echoes the whole pack; the bubble shows the short
         // summary, including across a restart (kept under the echoed user
         // turn in `baaz.db` for the replayed history).
-        self.remember_display_text(pack.clone(), display.clone());
+        self.turn.remember_display_text(pack.clone(), display.clone());
         let command = ProviderCommand::SubmitInput {
             request_id,
             session_id: self.session_id.clone(),
@@ -312,7 +273,7 @@ impl SessionRuntime {
                 Ok(_) => {
                     // No turn carries the pack, so nothing will ever speak:
                     // idle here rather than sticking busy.
-                    this.submitting = false;
+                    this.turn.submitting = false;
                     cx.emit(crate::session::SessionEvent::HandoffPackFailed {
                         session_id,
                         reason: "the provider answered the pack with no turn".to_owned(),
@@ -320,7 +281,7 @@ impl SessionRuntime {
                 }
                 Err(error) => {
                     // The pack never left: idle, and say why.
-                    this.submitting = false;
+                    this.turn.submitting = false;
                     cx.emit(crate::session::SessionEvent::HandoffPackFailed {
                         session_id,
                         reason: error.to_string(),
@@ -380,4 +341,52 @@ fn pack_reply_failure(blocks: &[Block]) -> Option<String> {
         let reason = detail.trim();
         if reason.is_empty() { title } else { reason.to_owned() }
     })
+}
+
+impl super::runtime_parts::HandoffState {
+    /// Whether this view is mid-handoff and takes no sends: a card in
+    /// Quiescing, Checkpointed or Prepared. Requested just opened the card
+    /// and still sends; terminal states never block again.
+    pub(crate) fn handoff_quiescing(&self) -> bool {
+        match &self.handoff_card {
+            Some(Block::Handoff { state, .. }) => matches!(
+                state,
+                aui_protocol::HandoffState::Quiescing
+                    | aui_protocol::HandoffState::Checkpointed
+                    | aui_protocol::HandoffState::Prepared
+            ),
+            _ => false,
+        }
+    }
+
+    /// The composer's read-only notice once this session retired into a
+    /// handoff's destination: "Continued in <Provider> — open the new
+    /// session". `None` while the session takes sends.
+    pub(crate) fn handoff_readonly_notice(&self) -> Option<String> {
+        let (to, _) = self.handed_off_to.as_ref()?;
+        Some(format!("Continued in {} — open the new session", to.label()))
+    }
+
+    pub(super) fn handoff_prefix(&self) -> &[Rc<Turn>] {
+        self.handoff_destination.as_ref().map_or(&[], |destination| destination.prefix.as_slice())
+    }
+
+    pub(super) fn handoff_divider(&self) -> Option<&Turn> {
+        self.handoff_destination.as_ref()?.divider.as_deref()
+    }
+
+    pub(super) fn handoff_back_origin(&self) -> Option<&crate::handoff::HandoffOrigin> {
+        let destination = self.handoff_destination.as_ref()?;
+        destination.origin.as_ref().filter(|_| destination.prefix.is_empty())
+    }
+
+    pub(super) fn handoff_pack_texts(&self) -> (Option<&str>, Option<&str>) {
+        self.handoff_destination.as_ref().map_or((None, None), |destination| {
+            (destination.pack_full.as_deref(), destination.pack_display.as_deref())
+        })
+    }
+
+    pub(super) fn set_branch_divider(&mut self, divider: Turn) {
+        self.handoff_destination.get_or_insert_default().divider = Some(Rc::new(divider));
+    }
 }

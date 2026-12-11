@@ -19,21 +19,21 @@ impl SessionRuntime {
         let pending: Vec<String> = side.pending_prompts.keys().cloned().collect();
         let retry = side.retry.as_ref().map(|r| format!("{}:{}", r.turn_id, r.attempt));
         for id in &pending {
-            self.question_started.entry(id.clone()).or_insert_with(crate::clock::now_instant);
+            self.asks.question_started.entry(id.clone()).or_insert_with(crate::clock::now_instant);
         }
-        self.question_started.retain(|id, _| pending.contains(id));
+        self.asks.question_started.retain(|id, _| pending.contains(id));
         match retry {
             Some(key) => {
-                if self.retry_started.as_ref().map(|(k, _)| k.as_str()) != Some(key.as_str()) {
-                    self.retry_started = Some((key, crate::clock::now_instant()));
+                if self.asks.retry_started.as_ref().map(|(k, _)| k.as_str()) != Some(key.as_str()) {
+                    self.asks.retry_started = Some((key, crate::clock::now_instant()));
                 }
             }
-            None => self.retry_started = None,
+            None => self.asks.retry_started = None,
         }
-        let wanted = !self.question_started.is_empty() || self.retry_started.is_some();
-        match (wanted, self.countdown.is_some()) {
+        let wanted = !self.asks.question_started.is_empty() || self.asks.retry_started.is_some();
+        match (wanted, self.asks.countdown.is_some()) {
             (true, false) => self.start_countdown(cx),
-            (false, true) => self.countdown = None,
+            (false, true) => self.asks.countdown = None,
             _ => {}
         }
     }
@@ -42,11 +42,11 @@ impl SessionRuntime {
     /// 250 ms turn ticker: a countdown that changes once a second has no
     /// business waking the window four times as often.
     pub(super) fn start_countdown(&mut self, cx: &mut Context<Self>) {
-        self.countdown = Some(cx.spawn(async move |this, cx| loop {
+        self.asks.countdown = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(COUNTDOWN_TICK).await;
             let alive = this.update(cx, |this, cx| {
                 cx.emit(RuntimeEvent::Changed);
-                !this.question_started.is_empty() || this.retry_started.is_some()
+                !this.asks.question_started.is_empty() || this.asks.retry_started.is_some()
             });
             if !matches!(alive, Ok(true)) {
                 return;
@@ -60,7 +60,7 @@ impl SessionRuntime {
         let mut out = HashMap::new();
         for (input_id, request) in &side.pending_prompts {
             let Some(total) = request.auto_resolve_ms else { continue };
-            let Some(started) = self.question_started.get(input_id) else { continue };
+            let Some(started) = self.asks.question_started.get(input_id) else { continue };
             let remaining = total.saturating_sub(crate::clock::elapsed_since(*started).as_millis() as u64);
             for question in &request.questions {
                 out.insert(format!("{input_id}:{}", question.id), (remaining, total));
@@ -80,7 +80,7 @@ impl SessionRuntime {
         // Cards that are the whole prompt count as the one prompt they are.
         let questions = side.pending_prompts.len() + usize::from(!self.carded_questions().is_empty());
         let mut ids: HashSet<&str> = side.pending_approvals.keys().map(String::as_str).collect();
-        let external = self.external_approvals.pending();
+        let external = self.asks.external_approvals.pending();
         ids.extend(external.iter().map(|approval| approval.id.as_str()));
         let approvals = ids.len();
         (approvals + questions > 0).then_some((approvals, questions))
@@ -90,7 +90,7 @@ impl SessionRuntime {
     /// and the reason the provider gave.
     pub(super) fn retry_countdown(&self) -> Option<(u32, u32, u64, String)> {
         let retry = self.store.side().retry.clone()?;
-        let started = self.retry_started.as_ref()?.1;
+        let started = self.asks.retry_started.as_ref()?.1;
         let remaining = retry.delay_ms.saturating_sub(crate::clock::elapsed_since(started).as_millis() as u64);
         Some((retry.attempt, retry.max_attempts, remaining, retry.reason))
     }

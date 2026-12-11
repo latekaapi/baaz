@@ -42,7 +42,7 @@ impl SessionRuntime {
     /// Replace the entire banner so its message, action and presentation
     /// always change together.
     pub(super) fn set_banner(&mut self, banner: Option<Banner>, cx: &mut Context<Self>) {
-        self.banner_slot.current = banner;
+        self.notices.banner_slot.current = banner;
         cx.emit(RuntimeEvent::Changed);
     }
 
@@ -51,6 +51,12 @@ impl SessionRuntime {
         self.set_banner(Some(Banner::plain(message)), cx);
     }
 
+
+
+
+}
+
+impl super::runtime_parts::Notices {
     pub(crate) fn banner_text(&self) -> Option<&str> {
         self.banner_slot.current.as_ref().map(|banner| banner.text.as_str())
     }

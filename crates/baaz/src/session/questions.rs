@@ -55,7 +55,7 @@ impl SessionRuntime {
             if total < 2 {
                 continue;
             }
-            let gathered = self.answers.get(input_id);
+            let gathered = self.asks.answers.get(input_id);
             let current = request.questions.iter().position(|q| !gathered.is_some_and(|g| g.contains_key(&q.id)));
             // The wire names no topic for a prompt, and each question shows
             // its own header under this title.
@@ -72,7 +72,7 @@ impl SessionRuntime {
         if total > 1 {
             // Any prompt's gathered answers: as the sent ones settle one by
             // one the first card, their key, is already gone.
-            let current = cards.iter().position(|(id, _)| !self.answers.values().any(|gathered| gathered.contains_key(*id)));
+            let current = cards.iter().position(|(id, _)| !self.asks.answers.values().any(|gathered| gathered.contains_key(*id)));
             let why = format!("{agent} needs {total} answers");
             for (index, (id, _)) in cards.iter().enumerate() {
                 let wizard = aui::transcript::Wizard { topic: QUESTIONS_TITLE.into(), why: why.clone().into(), index, total };
@@ -89,7 +89,7 @@ impl SessionRuntime {
     /// an older one waits for nothing.
     pub(super) fn carded_questions(&self) -> Vec<(&str, &str)> {
         let Some(session) = self.session() else { return Vec::new() };
-        if self.running.is_none() && !session.turns.last().is_some_and(|turn| self.ended_on_questions(turn)) {
+        if self.turn.running.is_none() && !session.turns.last().is_some_and(|turn| self.ended_on_questions(turn)) {
             return Vec::new();
         }
         let mut found = Vec::new();
@@ -97,7 +97,7 @@ impl SessionRuntime {
             let Turn::Assistant { blocks, .. } = turn else { continue };
             for block in blocks {
                 if let Block::Question { id, header, answer: None, .. } = block {
-                    if self.question(id).is_none() && self.escalation_of(id).is_none() {
+                    if self.question(id).is_none() && self.asks.escalation_of(id).is_none() {
                         found.push((id.as_str(), header.as_str()));
                     }
                 }
@@ -110,7 +110,7 @@ impl SessionRuntime {
     /// text field from the start.
     fn typed_question(&self) -> Option<String> {
         let cards = self.carded_questions();
-        let (current, _) = cards.iter().find(|(id, _)| !self.answers.values().any(|gathered| gathered.contains_key(*id)))?;
+        let (current, _) = cards.iter().find(|(id, _)| !self.asks.answers.values().any(|gathered| gathered.contains_key(*id)))?;
         self.provider_question(current).filter(|pending| pending.labels.is_empty()).map(|_| (*current).to_owned())
     }
 
@@ -134,7 +134,7 @@ impl SessionView {
         let Some(previous) = at.checked_sub(1).and_then(|i| questions.get(i)) else { return };
         // The borrow notifies the runtime as it drops, which this view
         // observes: the card redraws with the pick shown again.
-        if let Some(gathered) = self.runtime.as_mut(cx).answers.get_mut(&input_id) {
+        if let Some(gathered) = self.runtime.as_mut(cx).asks.answers.get_mut(&input_id) {
             gathered.remove(previous);
         }
     }
@@ -227,7 +227,7 @@ impl SessionView {
     /// **labels**, so a request with several questions gathers its answers here
     /// and sends one `userInput/answer` when the last one is answered.
     pub fn answer_question(&mut self, block_id: String, cx: &mut Context<Self>) {
-        if self.runtime.read(cx).escalation_of(&block_id).is_some() {
+        if self.runtime.read(cx).asks.escalation_of(&block_id).is_some() {
             let selected = self.selections.get(&block_id).cloned().unwrap_or_default();
             if selected.is_empty() {
                 return;
@@ -269,7 +269,7 @@ impl SessionRuntime {
     /// questions (a wizard) settles once: answers wait here until its last
     /// question is answered, then go as one `AnswerQuestion`.
     fn gather_answer(&mut self, input_id: String, questions: usize, answer: provider::QuestionAnswer, cx: &mut Context<Self>) {
-        let gathered = self.answers.entry(input_id.clone()).or_default();
+        let gathered = self.asks.answers.entry(input_id.clone()).or_default();
         gathered.insert(answer.question_id.clone(), answer);
         if gathered.len() < questions {
             cx.emit(RuntimeEvent::Changed);
@@ -311,30 +311,19 @@ impl SessionRuntime {
             answer: None,
             timeout_ms: None,
         };
-        self.escalations.insert(card_id.to_owned(), (task_id.to_owned(), options));
+        self.asks.escalations.insert(card_id.to_owned(), (task_id.to_owned(), options));
         self.append_client_block(card_id, block);
         cx.emit(RuntimeEvent::EntriesAppended);
         // docs/90 6.9: the row stands on the card while it waits.
         cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
     }
 
-    /// The task and options of the escalation card `block_id`, if it is one
-    /// still waiting.
-    pub(crate) fn escalation_of(&self, block_id: &str) -> Option<&(String, Vec<String>)> {
-        self.escalations.get(block_id)
-    }
 
-    /// The escalation card still waiting here, if any (tests).
-    #[cfg(feature = "probe")]
-    #[cfg(test)]
-    pub(crate) fn escalation_of_any(&self) -> Option<String> {
-        self.escalations.keys().next().cloned()
-    }
 
     /// The person answered the escalation card: it settles here, and the
     /// window hears it ([`SessionEvent::EscalationAnswered`]).
     pub(crate) fn answer_escalation(&mut self, card_id: &str, answer: aui_protocol::Answer, cx: &mut Context<Self>) {
-        let Some((task_id, options)) = self.escalations.remove(card_id) else { return };
+        let Some((task_id, options)) = self.asks.escalations.remove(card_id) else { return };
         let words = match (&answer.other, answer.selected.first()) {
             (Some(text), _) => text.clone(),
             (None, Some(i)) => options.get(*i).cloned().unwrap_or_default(),
@@ -350,7 +339,7 @@ impl SessionRuntime {
     /// escalation cards here wait for nothing: each settles as not needed.
     /// How many there were.
     pub(crate) fn withdraw_escalations_of(&mut self, task_id: &str, cx: &mut Context<Self>) -> usize {
-        let cards: Vec<String> = self.escalations.iter().filter(|(_, (task, _))| task == task_id).map(|(card, _)| card.clone()).collect();
+        let cards: Vec<String> = self.asks.escalations.iter().filter(|(_, (task, _))| task == task_id).map(|(card, _)| card.clone()).collect();
         for card in &cards {
             self.settle_escalation_card(card, aui_protocol::Answer { selected: Vec::new(), other: Some("Not needed: the task was stopped.".to_owned()) });
         }
@@ -364,7 +353,7 @@ impl SessionRuntime {
     /// Show the escalation card `card_id` answered (here, or in the other
     /// transcript that carries the same card).
     pub(crate) fn settle_escalation_card(&mut self, card_id: &str, answer: aui_protocol::Answer) {
-        self.escalations.remove(card_id);
+        self.asks.escalations.remove(card_id);
         let Some(Block::Question { header, prompt, subtitle, options, multi, allow_other, .. }) = self.client_block(card_id) else { return };
         let block = Block::Question { id: card_id.to_owned(), header, prompt, subtitle, options, multi, allow_other, answer: Some(answer), timeout_ms: None };
         self.replace_client_block(card_id, block);
@@ -385,7 +374,7 @@ impl SessionRuntime {
             question,
             reason: Some("The person declined to answer.".to_owned()),
         };
-        self.answers.remove(&pending.input_id);
+        self.asks.answers.remove(&pending.input_id);
         let input_id = pending.input_id.clone();
         self.provider_send(command, cx, move |this, result, cx| {
             if let Err(error) = result {
@@ -417,7 +406,7 @@ impl SessionView {
 
     pub(super) fn send_clarification(&mut self, block_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         // An escalation's typed answer is the answer.
-        if self.runtime.read(cx).escalation_of(block_id).is_some() {
+        if self.runtime.read(cx).asks.escalation_of(block_id).is_some() {
             let content = self.clarify.read(cx).value().trim().to_string();
             if content.is_empty() {
                 return;
@@ -472,13 +461,13 @@ impl SessionRuntime {
         match error.hint() {
             provider::RefusalHint::AlreadySettled => {}
             provider::RefusalHint::InvalidChoice => {
-                self.answers.remove(input_id);
+                self.asks.answers.remove(input_id);
                 let agent = self.provider_kind().label();
                 self.set_banner(Some(Banner::plain(format!("{agent} refused that answer; pick again."))), cx);
             }
             _ => {
                 // The answers never arrived: the cards ask again.
-                self.answers.remove(input_id);
+                self.asks.answers.remove(input_id);
                 self.report_provider_error(error, cx);
             }
         }
@@ -489,15 +478,15 @@ impl SessionRuntime {
     /// the Workers block's rows and the delegated work's
     /// summary, from orchestration. A changed list redraws the band.
     pub(crate) fn set_workers(&mut self, rows: Vec<aui::transcript::WorkerRow>, delegated: Vec<aui::transcript::CriteriaTask>, cx: &mut Context<Self>) {
-        if self.workers == rows && self.delegated == delegated {
+        if self.delegation.workers == rows && self.delegation.delegated == delegated {
             return;
         }
         // A new worker unfolds the block again.
-        if rows.len() > self.workers.len() {
-            self.workers_open = None;
+        if rows.len() > self.delegation.workers.len() {
+            self.delegation.workers_open = None;
         }
-        self.workers = rows;
-        self.delegated = delegated;
+        self.delegation.workers = rows;
+        self.delegation.delegated = delegated;
         cx.emit(RuntimeEvent::Changed);
     }
 
@@ -505,8 +494,8 @@ impl SessionRuntime {
     /// into the block's one line, which opens both again (it took a
     /// fifth of the chat for the rest of the session).
     pub(super) fn fold_settled_workers(&mut self, cx: &mut Context<Self>) {
-        if !self.workers.is_empty() && self.workers_open.is_none() && self.workers.iter().all(|w| w.state.settled()) {
-            self.workers_open = Some(false);
+        if !self.delegation.workers.is_empty() && self.delegation.workers_open.is_none() && self.delegation.workers.iter().all(|w| w.state.settled()) {
+            self.delegation.workers_open = Some(false);
             cx.emit(RuntimeEvent::Changed);
         }
     }
@@ -526,22 +515,22 @@ impl SessionView {
     ///.
     pub(crate) fn render_workers_block(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rt = self.runtime.read(cx);
-        if rt.workers.is_empty() {
+        if rt.delegation.workers.is_empty() {
             return None;
         }
-        let settled = rt.workers.iter().all(|w| w.state.settled());
-        let open = rt.workers_open.unwrap_or(!settled);
+        let settled = rt.delegation.workers.iter().all(|w| w.state.settled());
+        let open = rt.delegation.workers_open.unwrap_or(!settled);
         let runtime = self.runtime.clone();
-        let block = aui::transcript::workers_block("workers-block", rt.workers.clone(), open).on_action(move |action, _, cx| match action {
+        let block = aui::transcript::workers_block("workers-block", rt.delegation.workers.clone(), open).on_action(move |action, _, cx| match action {
             aui::transcript::WorkersAction::Toggle => runtime.update(cx, |rt, cx| {
-                rt.workers_open = Some(!open);
+                rt.delegation.workers_open = Some(!open);
                 cx.emit(RuntimeEvent::Changed);
             }),
             aui::transcript::WorkersAction::OpenBeside(worker) => runtime.update(cx, |_, cx| cx.emit(SessionEvent::OpenWorker { worker: worker.to_string() })),
         });
         // At the end the summary shows by itself, until the person folds the
         // block or moves on ([`SessionRuntime::fold_settled_workers`]).
-        let summary = (settled && rt.workers_open != Some(false) && !rt.delegated.is_empty()).then(|| aui::transcript::criteria_card("workers-summary", rt.delegated.clone()));
+        let summary = (settled && rt.delegation.workers_open != Some(false) && !rt.delegation.delegated.is_empty()).then(|| aui::transcript::criteria_card("workers-summary", rt.delegation.delegated.clone()));
         // On the transcript's measure, like the composer under it.
         Some(
             gpui::div()
@@ -564,5 +553,20 @@ impl SessionView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+impl super::runtime_parts::Asks {
+    /// The task and options of the escalation card `block_id`, if it is one
+    /// still waiting.
+    pub(crate) fn escalation_of(&self, block_id: &str) -> Option<&(String, Vec<String>)> {
+        self.escalations.get(block_id)
+    }
+
+    /// The escalation card still waiting here, if any (tests).
+    #[cfg(feature = "probe")]
+    #[cfg(test)]
+    pub(crate) fn escalation_of_any(&self) -> Option<String> {
+        self.escalations.keys().next().cloned()
     }
 }

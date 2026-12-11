@@ -363,7 +363,7 @@ impl Harness {
         let Some(chat) = self.registry.browser_chat().cloned() else { return };
         let (chat_id, answer) = {
             let view = chat.read(cx);
-            let busy = view.rt(cx).busy() || view.rt(cx).is_starting();
+            let busy = view.rt(cx).turn.busy() || view.rt(cx).is_starting();
             (view.rt(cx).session_id.clone(), view.rt(cx).transcript_session().and_then(|s| crate::app::agent_window::settled_answer(s, busy)))
         };
         let title = self.browser_chat_title_for(&chat_id, cx);

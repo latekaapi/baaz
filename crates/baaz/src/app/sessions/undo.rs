@@ -69,7 +69,7 @@ impl Harness {
     pub(crate) fn decline_undo_dialog(&mut self, target: Option<&str>, cx: &mut Context<Self>) {
         let Some((session_id, seq)) = target.and_then(parse_undo_target) else { return };
         if let Some(runtime) = self.undo_runtime(session_id, cx) {
-            runtime.update(cx, |rt, _| rt.decline_undo(seq));
+            runtime.update(cx, |rt, _| rt.folder.decline_undo(seq));
         }
     }
 

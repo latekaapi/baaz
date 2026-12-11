@@ -233,13 +233,13 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     settle(vc);
     assert_eq!(status_of(&review).status, baaz_core::tasks::Status::NeedsYou);
     let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
-    let card = vc.update(|_, cx| lead_rt.read(cx).escalation_of_any()).expect("the lead's transcript shows the question");
+    let card = vc.update(|_, cx| lead_rt.read(cx).asks.escalation_of_any()).expect("the lead's transcript shows the question");
     vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.answer_escalation(&card, aui_protocol::Answer { selected: vec![1], other: None }, cx)));
     settle(vc);
     assert_eq!(status_of(&review).status, baaz_core::tasks::Status::Running);
     assert!(sent.lock().unwrap().iter().any(|s| s.0 == "From Baaz (not the user): The person answered your question: Drop"));
     let worker_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &reviewer, cx).unwrap());
-    assert!(vc.update(|_, cx| worker_rt.read(cx).escalation_of_any()).is_none(), "the worker's card settled too");
+    assert!(vc.update(|_, cx| worker_rt.read(cx).asks.escalation_of_any()).is_none(), "the worker's card settled too");
 
     // The review reports; the import runs and passes; one wake.
     let out = reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "14 approved", "criteria": [{"criterion": "1", "met": true}]})));
@@ -440,7 +440,7 @@ fn the_persons_stop_in_a_worker_stops_its_task_and_settles_the_lead(cx: &mut gpu
     settle(vc);
     let runtime_of = |vc: &mut gpui::VisualTestContext, id: &str| vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), id, cx).unwrap());
     let lead_rt = runtime_of(vc, &lead);
-    assert!(vc.update(|_, cx| lead_rt.read(cx).escalation_of_any()).is_some(), "the lead shows the question");
+    assert!(vc.update(|_, cx| lead_rt.read(cx).asks.escalation_of_any()).is_some(), "the lead shows the question");
     let worker_rt = runtime_of(vc, &worker);
     park_approval(vc, &worker_rt, "ap-stop");
     settle(vc);
@@ -454,9 +454,9 @@ fn the_persons_stop_in_a_worker_stops_its_task_and_settles_the_lead(cx: &mut gpu
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.on_session_event(worker_rt.clone(), &crate::session::SessionEvent::PersonStopped { session_id: worker.clone() }, cx)));
     settle(vc);
     assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Stopped, "the person's Stop is task_stop's");
-    assert!(vc.update(|_, cx| lead_rt.read(cx).escalation_of_any()).is_none(), "the stopped worker's card is withdrawn from the lead");
+    assert!(vc.update(|_, cx| lead_rt.read(cx).asks.escalation_of_any()).is_none(), "the stopped worker's card is withdrawn from the lead");
     assert_eq!(vc.update(|_, cx| worker_rt.read(cx).row_pending().0), None, "the stopped worker's approval is gone");
-    let row = vc.update(|_, cx| lead_rt.read(cx).workers.first().cloned()).expect("the Workers block");
+    let row = vc.update(|_, cx| lead_rt.read(cx).delegation.workers.first().cloned()).expect("the Workers block");
     assert_eq!(row.state, aui::transcript::WorkerState::Stopped, "{row:?}");
     let wakes = sent.lock().unwrap().iter().filter(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")).count();
     assert_eq!(wakes, 1, "the lead is settled once its only task stopped");
@@ -470,7 +470,7 @@ fn the_persons_stop_in_a_worker_stops_its_task_and_settles_the_lead(cx: &mut gpu
     let other_rt = runtime_of(vc, &other);
     park_approval(vc, &other_rt, "ap-task-stop");
     settle(vc);
-    let row_of = |vc: &mut gpui::VisualTestContext, id: &str| vc.update(|_, cx| lead_rt.read(cx).workers.iter().find(|row| row.id.as_ref() == id).cloned()).expect("its row");
+    let row_of = |vc: &mut gpui::VisualTestContext, id: &str| vc.update(|_, cx| lead_rt.read(cx).delegation.workers.iter().find(|row| row.id.as_ref() == id).cloned()).expect("its row");
     assert_eq!(row_of(vc, &other).state, aui::transcript::WorkerState::NeedsYou, "setup: the lead's row reads Needs you");
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_stop", serde_json::json!({"task": second})));
     assert_eq!(out["ok"], true, "{out}");
@@ -547,7 +547,7 @@ fn a_quiet_worker_is_nudged_interrupted_then_needs_you(cx: &mut gpui::TestAppCon
     vc.run_until_parked();
     let worker = worker_of(&baaz, vc, &task);
     let last = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap().read(cx).last_event_ms);
-    assert!(vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap().read(cx).is_sending()), "its turn runs");
+    assert!(vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap().read(cx).turn.busy()), "its turn runs");
     let nudges = |sent: &super::undo::Sent| sent.lock().unwrap().iter().filter(|s| s.0 == crate::orchestra::NUDGE_TEXT).count();
     let m = 60_000;
     let tick = |vc: &mut gpui::VisualTestContext, at: i64| {
@@ -966,7 +966,7 @@ fn a_worker_that_reported_finishes_its_turn(cx: &mut gpui::TestAppContext) {
     settle(vc);
     let worker = worker_of(&baaz, vc, &task);
     let rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx)).expect("the worker runs");
-    assert!(vc.update(|_, cx| rt.read(cx).is_sending()), "setup: its turn runs");
+    assert!(vc.update(|_, cx| rt.read(cx).turn.busy()), "setup: its turn runs");
     let mut ended = status_of(&task);
     ended.status = baaz_core::tasks::Status::Passed;
     let saved = ended.clone();
@@ -1031,7 +1031,7 @@ fn open_beside_opens_a_finished_worker_too(cx: &mut gpui::TestAppContext) {
     settle(vc);
     let live = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).registry.parked(&worker).is_some());
     assert!(!live(vc), "setup: the finished worker's runtime was released");
-    let row = vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).workers.first().cloned()).expect("the Workers block");
+    let row = vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).delegation.workers.first().cloned()).expect("the Workers block");
     assert_eq!(row.id.as_ref(), worker, "the row names the worker");
 
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_worker_beside(&worker, cx)));
@@ -1330,7 +1330,7 @@ fn work_that_did_not_pass_lands_when_the_person_says_so(cx: &mut gpui::TestAppCo
     assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Landed);
     // The lead's Workers block says so too.
     settle(vc);
-    let states = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &lead, cx).unwrap().read(cx).workers.iter().map(|w| w.state).collect::<Vec<_>>());
+    let states = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &lead, cx).unwrap().read(cx).delegation.workers.iter().map(|w| w.state).collect::<Vec<_>>());
     assert_eq!(states, [aui::transcript::WorkerState::Landed]);
     cleanup(&root, state);
 }
@@ -1361,7 +1361,7 @@ fn opening_a_lead_brings_its_workers_block_back(cx: &mut gpui::TestAppContext) {
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Count the README lines", "provider": "codex", "criteria": ["a number"]})));
     assert!(out["result"]["task"].is_string(), "{out}");
     settle(vc);
-    let rows = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).workers.len());
+    let rows = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).delegation.workers.len());
     assert_eq!(rows(vc), 1, "setup: the block shows the worker");
     // What a relaunch leaves: the lead's runtime with no rows.
     let view = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap());

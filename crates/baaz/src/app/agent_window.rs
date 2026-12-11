@@ -473,7 +473,7 @@ impl Harness {
             let due: Vec<String> = view
                 .read(cx)
                 .rt(cx)
-                .pending_external_approvals()
+                .asks.pending_external_approvals()
                 .into_iter()
                 .filter(|(id, headline)| headline.contains("mcp__baaz__browser_") && !self.browser.read(cx).agent_window.auto_accepted.contains(id))
                 .map(|(id, _)| id)
@@ -534,7 +534,7 @@ impl Harness {
                     view.update(cx, |view, cx| {
                         // The question names the newest provider approval:
                         // answer that one, by id.
-                        match view.rt(cx).pending_external_approvals().last().map(|(id, _)| id.clone()) {
+                        match view.rt(cx).asks.pending_external_approvals().last().map(|(id, _)| id.clone()) {
                             Some(id) => view.runtime().clone().update(cx, |rt, cx| rt.answer_external(&id, index == 0, cx)),
                             None if index == 0 => {
                                 view.allow_pending(window, cx);
@@ -694,7 +694,7 @@ impl Harness {
             .iter()
             .map(|(session, _)| {
                 let entry = self.session_list.read(cx).sessions.iter().find(|e| &e.id == session);
-                let view_busy = self.find_view(session, cx).is_some_and(|v| v.read(cx).rt(cx).busy());
+                let view_busy = self.find_view(session, cx).is_some_and(|v| v.read(cx).rt(cx).turn.busy());
                 let working = entry.is_some_and(|e| e.running) || view_busy || self.terminal_service.page_tools.agent_activity(session).is_some();
                 (session.clone(), working)
             })

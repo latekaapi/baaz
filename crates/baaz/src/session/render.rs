@@ -106,7 +106,7 @@ impl SessionView {
         // transcript, because that is what refreshes the render cache the
         // pending-approval answer is now read from (finding `performance-2`).
         self.capture.set_pending_approval(
-            self.newest_pending_approval().is_some() || self.runtime.read(cx).external_approvals.has_pending(),
+            self.newest_pending_approval().is_some() || self.runtime.read(cx).asks.external_approvals.has_pending(),
         );
         let status = self.render_status(cx);
         let needs_you = self.render_needs_you(cx);
@@ -164,10 +164,10 @@ impl SessionView {
     }
 
     pub(super) fn apply_restored_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.rt(cx).pending_prompt.is_none() {
+        if self.rt(cx).recall.pending_prompt.is_none() {
             return;
         }
-        if let Some(prompt) = self.runtime.update(cx, |rt, _| rt.pending_prompt.take()) {
+        if let Some(prompt) = self.runtime.update(cx, |rt, _| rt.recall.pending_prompt.take()) {
             let current = self.draft_text(cx);
             let text = prompt.with_draft(&current);
             if text != current {
@@ -440,8 +440,8 @@ impl SessionView {
                 && self.runtime.read(cx).provider_kind().has(provider::ProviderTrait::ForkAtTurn)
                 && crate::providers::fork_works(self.runtime.read(cx).provider_kind()),
             first_message: self.runtime.read(cx).first_message(),
-            branches: Rc::new(self.runtime.read(cx).branch_counts.clone()),
-            branches_share_folder: self.runtime.read(cx).branches_share_folder(),
+            branches: Rc::new(self.runtime.read(cx).folder.branch_counts.clone()),
+            branches_share_folder: self.runtime.read(cx).folder.branches_share_folder(),
             full_output: Rc::clone(&self.list.cached_full_output),
             show_full_output: {
                 let show = cx.listener(|this: &mut Self, id: &String, _, cx| {
@@ -601,7 +601,7 @@ impl SessionView {
             // with the carried turns on screen the back-link has nothing to
             // add, so a snapshot divider stands alone.
             handoff_back: self
-                .rt(cx).handoff_back_origin()
+                .rt(cx).handoff.handoff_back_origin()
                 .map(|origin| {
                     let source = origin.source_session.clone();
                     let open = cx.listener(|_: &mut Self, id: &String, _, cx| {
@@ -661,7 +661,7 @@ impl SessionView {
                 let tap: crate::transcript::CardHandler = Rc::new(move |id: String, window: &mut Window, cx: &mut gpui::App| ask(&id, window, cx));
                 (offered, tap)
             }),
-            undone: self.rt(cx).undone_notes(),
+            undone: self.rt(cx).folder.undone_notes(),
             find_marks: self.find_marks_for_frame(cx),
         }
     }
@@ -793,7 +793,7 @@ impl SessionView {
         let idle = !self.runtime.read(cx).working();
         // docs/90 1.4: the turn drawing the running work, by id — a running
         // turn that a steer bubble follows is still live, never folded.
-        let live_turn = self.runtime.read(cx).live_turn_id();
+        let live_turn = self.runtime.read(cx).turn.live_turn_id();
         let folds = Rc::new(folds);
         let width_report = cx.entity().downgrade();
         // The wrapper is a flex column so the virtual list's own
@@ -1470,7 +1470,7 @@ impl SessionView {
                 return "Waiting for your answer…".to_owned();
             }
         }
-        if self.runtime.read(cx).running.is_some() {
+        if self.runtime.read(cx).turn.running.is_some() {
             let blocks = self.live_cached_turn(cx).and_then(
                 |turn| match turn.as_ref() {
                     Turn::Assistant { blocks, .. } => Some(blocks.as_slice()),
@@ -1543,7 +1543,7 @@ impl SessionView {
         if self.runtime.read(cx).start_pending() {
             return None;
         }
-        let queued = self.runtime.read(cx).store.side().queued.len() + self.runtime.read(cx).held.len();
+        let queued = self.runtime.read(cx).store.side().queued.len() + self.runtime.read(cx).turn.held.len();
         let note = (queued > 0).then(|| format!("{queued} queued"));
         if let Some(silent_ms) = self.waiting_on_provider(cx) {
             // The registry's label, as the row's own name.
@@ -1559,7 +1559,7 @@ impl SessionView {
             return None;
         }
         {
-            let elapsed = self.runtime.read(cx).running.as_ref().map(|r| crate::clock::elapsed_since(r.started).as_millis() as u64).unwrap_or(0);
+            let elapsed = self.runtime.read(cx).turn.running.as_ref().map(|r| crate::clock::elapsed_since(r.started).as_millis() as u64).unwrap_or(0);
             // The reminder tail never reaches here: it reads as a finished
             // turn (`working` is false), with its quiet note by the composer.
             let elapsed = (elapsed > 0).then(|| transcript::elapsed(elapsed));
@@ -1576,7 +1576,7 @@ impl SessionView {
     fn waiting_on_provider(&self, cx: &gpui::App) -> Option<u64> {
         use aui_protocol::{ToolKind, ToolStatus};
         let rt = self.runtime.read(cx);
-        if rt.running.is_none() || rt.waiting_on_you().is_some() {
+        if rt.turn.running.is_none() || rt.waiting_on_you().is_some() {
             return None;
         }
         let silent_ms = (baaz_core::clock::now_ms() as i64).saturating_sub(rt.last_event_ms);
@@ -1607,7 +1607,7 @@ impl SessionView {
     /// The turn drawing the running work (docs/90 1.4: a steer's live part,
     /// else the running turn), from the transcript's end.
     fn live_cached_turn(&self, cx: &gpui::App) -> Option<&Rc<Turn>> {
-        let live = self.runtime.read(cx).live_turn_id()?;
+        let live = self.runtime.read(cx).turn.live_turn_id()?;
         self.list.cached_turns.iter().rev().find(|turn| turn.id() == live)
     }
 
@@ -1709,12 +1709,12 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// wire that said "not now" — and a plain dismiss otherwise.
     pub(super) fn render_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rt = self.runtime.read(cx);
-        let message = rt.banner_text()?.to_owned();
-        if let Some(failure) = rt.child_failure().cloned() {
+        let message = rt.notices.banner_text()?.to_owned();
+        if let Some(failure) = rt.notices.child_failure().cloned() {
             return Some(self.render_child_failure(&failure, cx));
         }
-        let action = rt.banner_action();
-        let mode = rt.mode_notice().is_some();
+        let action = rt.notices.banner_action();
+        let mode = rt.notices.mode_notice().is_some();
         if let Some(crate::session::BannerAction::SharedFolder { worktree }) = action {
             return Some(self.render_shared_folder(&message, *worktree, cx));
         }
@@ -1883,7 +1883,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// on every provider — "Send anyway" answers it, "Check again" re-reads
     /// the mode.
     pub(super) fn render_billing_hold(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let hold = self.runtime.read(cx).billing_hold.clone()?;
+        let hold = self.runtime.read(cx).notices.billing_hold.clone()?;
         let through = cx.listener(move |view: &mut Self, _: &(), window, cx| view.send_anyway(window, cx));
         let recheck = cx.listener(|_: &mut Self, _: &(), _, cx| cx.emit(SessionEvent::BillingRecheck));
         let row = banner("billing-hold", BannerKind::Waiting, vec![BannerRun::Text(hold.text.clone().into())])
@@ -1955,13 +1955,13 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// Above them, what was sent into the running turn and is not read yet.
     pub(super) fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let side = self.runtime.read(cx).store.side();
-        let held = &self.runtime.read(cx).held;
-        let sent: Vec<AnyElement> = self.runtime.read(cx).unread_steers().enumerate().map(|(at, text)| sent_row(at, text, cx)).collect();
+        let held = &self.runtime.read(cx).turn.held;
+        let sent: Vec<AnyElement> = self.runtime.read(cx).turn.unread_steers().enumerate().map(|(at, text)| sent_row(at, text, cx)).collect();
         // A tail send's row is drawn as its bubble instead.
-        if sent.is_empty() && held.is_empty() && side.queued.iter().all(|q| self.runtime.read(cx).tail_queued.contains_key(&q.turn_id)) {
+        if sent.is_empty() && held.is_empty() && side.queued.iter().all(|q| self.runtime.read(cx).turn.tail_queued.contains_key(&q.turn_id)) {
             return None;
         }
-        let editing = self.runtime.read(cx).unqueueing.clone();
+        let editing = self.runtime.read(cx).turn.unqueueing.clone();
         // A-051: what a Stop left queued goes by its own row's Send.
         let waiting = self.runtime.read(cx).stopped_held().is_some();
         let held_rows: Vec<QueueStripRow> = held
@@ -1974,7 +1974,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         let rows: Vec<QueueStripRow> = side
             .queued
             .iter()
-            .filter(|q| !self.runtime.read(cx).tail_queued.contains_key(&q.turn_id))
+            .filter(|q| !self.runtime.read(cx).turn.tail_queued.contains_key(&q.turn_id))
             .map(|q| {
                 let row = QueueStripRow::new(
                     q.turn_id.clone(),
@@ -2346,7 +2346,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             .docked(true)
             .raised(true)
             .mode(agent_mode.unwrap_or_else(|| rt.mode_label().into()))
-            .plan(!acp && rt.plan)
+            .plan(!acp && rt.plan_mode.plan)
             // docs/90 10.4: a leading `!` makes the draft a shell line.
             .shell(crate::session::is_shell_line(&self.composer.read(cx).value()))
             .chips(
@@ -2401,7 +2401,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             // `performance-8`).
             .can_send(
                 !blocked
-                    && !self.runtime.read(cx).input_locked
+                    && !self.runtime.read(cx).handoff.input_locked
                     && !self.runtime.read(cx).attachments_pending()
                     && (!self.draft_empty || self.runtime.read(cx).carries_a_message()),
             )

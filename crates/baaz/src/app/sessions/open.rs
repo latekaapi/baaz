@@ -1429,7 +1429,7 @@ impl Harness {
     #[cfg(feature = "probe")]
     /// Whether any session this window has open — the active one, or one
     /// parked in the MRU (with its view or without) — has a turn in flight
-    /// ([`SessionRuntime::is_sending`]: submitted and no `turn/started` yet, or
+    /// ([`TurnFlow::busy`](crate::session::runtime_parts::TurnFlow::busy): submitted and no `turn/started` yet, or
     /// the server says it runs).
     ///
     /// What a `--screenshot` run checks, bounded, before it quits

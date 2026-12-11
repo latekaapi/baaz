@@ -108,7 +108,7 @@ impl Harness {
     /// view. A composer already holding something wins, and so does a
     /// session still holding its queue.
     pub(super) fn restore_kept_draft(&mut self, session_id: &str, view: &Entity<SessionView>, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.registry.kept_drafts.restored.insert(view.entity_id()) || view.read(cx).rt(cx).holds_messages() {
+        if !self.registry.kept_drafts.restored.insert(view.entity_id()) || view.read(cx).rt(cx).turn.holds_messages() {
             return;
         }
         let Some(kept) = self.session_list.read(cx).overrides.get(session_id).and_then(|meta| meta.draft.clone()) else { return };

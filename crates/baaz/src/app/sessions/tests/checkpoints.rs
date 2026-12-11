@@ -129,7 +129,7 @@ pub(super) fn turn(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContex
         })
     });
     vc.run_until_parked();
-    let idle = vc.update(|_, cx| runtime.read(cx).checkpoints_idle());
+    let idle = vc.update(|_, cx| runtime.read(cx).folder.checkpoints_idle());
     assert!(idle, "every checkpoint job landed");
 }
 
@@ -299,7 +299,7 @@ fn a_session_outside_git_takes_no_checkpoint_and_shows_no_scope_row(cx: &mut gpu
     let file = root.join("a.txt");
     turn(&baaz, vc, &id, "a-1", || std::fs::write(&file, "changed\n").expect("edit"));
     assert!(!root.join(".git").exists(), "nothing made a repository");
-    let banner = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).rt(cx).banner_text().map(str::to_owned));
+    let banner = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).rt(cx).notices.banner_text().map(str::to_owned));
     assert_eq!(banner, None, "no error reaches the session");
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.open_turn_changes("a-1", vec![file.to_string_lossy().into_owned()], cx)));
     vc.run_until_parked();

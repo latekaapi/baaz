@@ -41,7 +41,7 @@ impl SessionRuntime {
         let context = self.context_reading().map(|reading| reading.used_tokens);
         Inputs {
             context_tokens: context,
-            turn_running: self.busy(),
+            turn_running: self.turn.busy(),
             pending: self.waiting_on_you().is_some() || !side.queued.is_empty(),
             typed_since_turn: self.auto_compact.typed_since_turn,
             last_turn_ended_ms: self.auto_compact.last_turn_ended_ms,
@@ -69,7 +69,7 @@ impl SessionRuntime {
         state.digest_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(baaz_core::digest::IDLE).await;
             let _ = this.update(cx, |this, cx| {
-                if !this.busy() {
+                if !this.turn.busy() {
                     cx.emit(super::SessionEvent::DigestDue { session_id: this.session_id.clone() });
                 }
             });
@@ -133,7 +133,7 @@ impl SessionRuntime {
     /// [`auto_compact::TOPIC_CHECK_LIMIT`]; compact first when it does,
     /// then send `text` (queued behind the compaction).
     pub(super) fn submit_after_topic_check(&mut self, text: String, cx: &mut Context<Self>) {
-        self.submitting = true;
+        self.turn.submitting = true;
         cx.emit(super::RuntimeEvent::Changed);
         let finished = self.last_user_text().unwrap_or_default();
         let prompt = auto_compact::topic_prompt(&finished, &text);
@@ -164,7 +164,7 @@ impl SessionRuntime {
         cx.spawn(async move |this, cx| {
             let answer = check.await;
             let _ = this.update(cx, |this, cx| {
-                this.submitting = false;
+                this.turn.submitting = false;
                 crate::baaz_log!("topic check: {answer:?}");
                 if auto_compact::topic_switch(context, || answer) {
                     this.auto_compact.sent = true;
@@ -184,7 +184,7 @@ impl SessionRuntime {
     /// as the ten-minute timer would.
     #[cfg(feature = "probe")]
     pub(crate) fn step_digest_now(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
-        if self.busy() {
+        if self.turn.busy() {
             return Err("digest-now: a turn is running".into());
         }
         cx.emit(super::SessionEvent::DigestDue { session_id: self.session_id.clone() });
