@@ -21,18 +21,6 @@ fn read_repo(relative: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("reads: {}", path.display()))
 }
 
-/// The Settings module: `settings.rs` and its page modules (`settings/`).
-fn settings_source() -> String {
-    let mut text = read_repo("crates/baaz/src/settings.rs");
-    let dir = manifest().join("src").join("settings");
-    let mut pages: Vec<_> = std::fs::read_dir(&dir).expect("settings/ reads").map(|entry| entry.expect("entry").path()).collect();
-    pages.sort();
-    for page in pages {
-        text.push_str(&std::fs::read_to_string(&page).expect("page reads"));
-    }
-    text
-}
-
 fn pin(haystack: &str, needle: &str, what: &str) {
     assert!(haystack.contains(needle), "{what}: `{needle}` went missing");
 }
@@ -57,7 +45,7 @@ fn probe_entry_covers_several_states_offline() {
 /// sub-page, and each sub-page renders that provider's card.
 #[test]
 fn providers_section_renders_cards_not_dialog_rows() {
-    let settings = settings_source();
+    let settings = module_source("settings");
     pin(&settings, "settings_providers_overview", "providers overview page branch");
     pin(&settings, "settings_provider_subpage", "provider sub-page with cards");
     pin(&settings, "settings-card-", "cards render on the sub-page");
@@ -114,7 +102,7 @@ fn signin_starts_each_providers_own_flow() {
 /// "Set up providers…" row opens the connect screen.
 #[test]
 fn providers_page_has_close_and_setup_row() {
-    let settings = settings_source();
+    let settings = module_source("settings");
     pin(&settings, "settings_breadcrumb", "breadcrumb in the header");
     pin(&settings, "settings-close", "close button id");
     pin(&settings, "Close settings", "close button label");

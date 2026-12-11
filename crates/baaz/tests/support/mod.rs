@@ -34,6 +34,22 @@ pub fn source(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
 }
 
+/// A module's source as one text: `src/<name>.rs` and every file in
+/// `src/<name>/` but its external tests, sorted, so a pin follows the code
+/// wherever the module put it.
+pub fn module_source(name: &str) -> String {
+    let mut text = source(&format!("{name}.rs"));
+    if let Ok(dir) = std::fs::read_dir(manifest().join("src").join(name)) {
+        let mut files: Vec<_> = dir.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|ext| ext == "rs") && !path.ends_with("tests.rs")).collect();
+        files.sort();
+        for file in files {
+            text.push('\n');
+            text.push_str(&std::fs::read_to_string(&file).unwrap_or_else(|_| panic!("source reads: {}", file.display())));
+        }
+    }
+    text
+}
+
 /// The browser's source files, omitting external unit tests. Read `mod.rs`
 /// first, then the rest by name, so a pin follows the function it checks.
 pub fn browser_source() -> String {

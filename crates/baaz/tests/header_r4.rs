@@ -49,7 +49,7 @@ fn project_menu_openers_survive_without_the_crumb() {
         sidebar.contains("self.open_project_menu(Some(id.to_string()), false, cx)"),
         "a group tray still opens its menu"
     );
-    let skills = source("skills_page.rs");
+    let skills = module_source("skills_page");
     assert!(
         skills.contains("SkillsPageEvent::OpenProjectMenu => self.open_project_menu(self.current_project.clone(), true, cx)"),
         "the Skills header still opens the menu (the page asks, the root opens it)"
