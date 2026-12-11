@@ -907,3 +907,23 @@ fn the_apps_worktrees_live_where_no_path_has_a_space() {
     assert!(!is_worktree_folder(state, &root) && !is_worktree_folder(state, Path::new("/Users/ada/Projects/x")));
     assert_eq!(worktrees_root(Path::new("/tmp/state")), Path::new("/tmp/state/worktrees"));
 }
+
+#[test]
+fn a_failed_cleanup_names_the_step_the_worktree_and_the_error() {
+    let path = Path::new("/projects/app-wt/quiet-otter");
+    let line = cleanup_failed("git worktree unlock", path, &"fatal: not a working tree");
+    assert_eq!(line, "worktree: git worktree unlock for /projects/app-wt/quiet-otter failed: fatal: not a working tree");
+}
+
+/// N-04: these steps' results were dropped with `let _`. Git does refuse
+/// them (here: unlocking a folder it never listed), so the refusal is real
+/// and is now logged through `logged` rather than lost.
+#[test]
+fn unlocking_a_folder_git_does_not_list_is_refused() {
+    let scratch = Scratch::new("cleanup-log");
+    let root = project(&scratch);
+    let ghost = scratch.path().join("not-a-worktree");
+    let result = git_ok(&root, &["worktree", "unlock", &ghost.to_string_lossy()]);
+    let error = result.expect_err("git refuses to unlock what it does not list");
+    assert!(cleanup_failed("git worktree unlock", &ghost, &error).contains("not-a-worktree"));
+}

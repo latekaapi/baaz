@@ -200,6 +200,28 @@ fn git_ok(root: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// A rollback or clean-up step that failed. Nothing on screen depends on
+/// it, but it leaves something behind (a lock, a stale entry in git's list,
+/// a branch, a row), so the log names the step, the worktree and the error.
+fn cleanup_failed(what: &str, path: &Path, error: &dyn std::fmt::Display) -> String {
+    format!("worktree: {what} for {} failed: {error}", path.display())
+}
+
+/// Log `result` through [`cleanup_failed`] when it is an error.
+fn logged<T, E: std::fmt::Display>(what: &str, path: &Path, result: Result<T, E>) {
+    if let Err(error) = result {
+        crate::baaz_log!("{}", cleanup_failed(what, path, &error));
+    }
+}
+
+/// [`logged`] for a database step, which may also find no database.
+fn logged_db<T, E: std::fmt::Display>(what: &str, path: &Path, result: Option<Result<T, E>>) {
+    match result {
+        Some(result) => logged(what, path, result),
+        None => crate::baaz_log!("{}", cleanup_failed(what, path, &"Baaz's database is not available")),
+    }
+}
+
 fn first_line(text: &str, fallback: &str) -> String {
     text.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or(fallback).to_owned()
 }
@@ -435,9 +457,8 @@ pub fn create_from(spec: &CreateSpec) -> Result<(Worktree, Base), String> {
     let worktree = worktree.ok_or("No free worktree name.")?;
     if let Err(error) = add_locked(&worktree) {
         let id = worktree.id.clone();
-        crate::db::run(db_path, move |db| {
-            let _ = crate::db::worktrees::delete(&db.conn, &id);
-        });
+        let path = worktree.path.clone();
+        crate::db::run(db_path, move |db| logged("removing the row of a worktree git refused", &path, crate::db::worktrees::delete(&db.conn, &id)));
         return Err(error);
     }
     match copy_included(root, &worktree.path) {
@@ -525,10 +546,10 @@ pub fn folder_state(state_dir: &Path, folder: &Path) -> FolderState {
 /// A landed worktree's folder is gone: git's record of it is pruned, and its
 /// row and cache entry go (so no header or row shows its branch).
 pub fn forget_landed(state_dir: &Path, worktree: &Worktree) {
-    let _ = git_ok(&worktree.project_root, &["worktree", "prune"]);
+    logged("git worktree prune", &worktree.path, git_ok(&worktree.project_root, &["worktree", "prune"]));
     forget(&worktree.path);
     let id = worktree.id.clone();
-    crate::db::call(crate::db::path_in(state_dir), move |db| crate::db::worktrees::delete(&db.conn, &id));
+    logged_db("removing the row", &worktree.path, crate::db::call(crate::db::path_in(state_dir), move |db| crate::db::worktrees::delete(&db.conn, &id)));
     crate::baaz_log!("worktree: {} was removed after its branch {} landed; forgotten", worktree.path.display(), worktree.branch);
 }
 
@@ -551,7 +572,7 @@ fn lock(worktree: &Worktree, owner: &str) -> Result<(), String> {
 
 fn unlock(worktree: &Worktree) {
     let path = worktree.path.to_string_lossy();
-    let _ = git_ok(&worktree.project_root, &["worktree", "unlock", &path]);
+    logged("git worktree unlock", &worktree.path, git_ok(&worktree.project_root, &["worktree", "unlock", &path]));
 }
 
 /// Re-lock the worktree in the name of the session that now runs in it.
@@ -900,7 +921,7 @@ pub fn run_setup_once(
         return SetupOutcome::NotAgreed(setup);
     }
     let id = worktree.id.clone();
-    let _ = crate::db::call(db_path, move |db| crate::db::worktrees::mark_setup(&db.conn, &id));
+    logged_db("recording that setup ran", &worktree.path, crate::db::call(db_path, move |db| crate::db::worktrees::mark_setup(&db.conn, &id)));
     let log = worktree.setup_log();
     let outcome = run_script(&setup, worktree, base_env, &log, timeout);
     match &outcome {
@@ -1159,20 +1180,23 @@ pub fn discard_unused(state_dir: &Path, worktree: &Worktree) -> Result<bool, Str
         unlock(worktree);
         let path = worktree.path.to_string_lossy();
         if let Err(error) = git_ok(&worktree.project_root, &["worktree", "remove", &path]) {
-            let _ = lock(worktree, worktree.created_by_session.as_deref().unwrap_or("pending"));
+            logged("putting the lock back", &worktree.path, lock(worktree, worktree.created_by_session.as_deref().unwrap_or("pending")));
             return Err(error);
         }
     } else {
-        let _ = git_ok(&worktree.project_root, &["worktree", "prune"]);
+        logged("git worktree prune", &worktree.path, git_ok(&worktree.project_root, &["worktree", "prune"]));
     }
     let tip = git_ok(&worktree.project_root, &["rev-parse", "--verify", &format!("refs/heads/{}^{{commit}}", worktree.branch)]);
     if tip.as_deref() == Ok(worktree.base.as_str()) {
-        let _ = git_ok(&worktree.project_root, &["branch", "-D", &worktree.branch]);
+        logged("deleting its unused branch", &worktree.path, git_ok(&worktree.project_root, &["branch", "-D", &worktree.branch]));
     }
-    let _ = std::fs::remove_file(worktree.setup_log());
+    let setup_log = worktree.setup_log();
+    if setup_log.exists() {
+        logged("removing its setup log", &worktree.path, std::fs::remove_file(&setup_log));
+    }
     forget(&worktree.path);
     let id = worktree.id.clone();
-    crate::db::call(db_path, move |db| crate::db::worktrees::delete(&db.conn, &id));
+    logged_db("removing the row", &worktree.path, crate::db::call(db_path, move |db| crate::db::worktrees::delete(&db.conn, &id)));
     crate::baaz_log!("worktree: removed unused {}", worktree.path.display());
     Ok(true)
 }
@@ -1240,7 +1264,7 @@ pub fn preserve(worktree: &Worktree, key: &str) -> Result<Snapshot, String> {
 /// pruned from git's list. On failure the lock is put back.
 fn remove_folder(worktree: &Worktree) -> Result<(), String> {
     if !worktree.path.exists() {
-        let _ = git_ok(&worktree.project_root, &["worktree", "prune"]);
+        logged("git worktree prune", &worktree.path, git_ok(&worktree.project_root, &["worktree", "prune"]));
         return Ok(());
     }
     unlock(worktree);
@@ -1249,7 +1273,7 @@ fn remove_folder(worktree: &Worktree) -> Result<(), String> {
         return Ok(());
     }
     if let Err(error) = git_ok(&worktree.project_root, &["worktree", "remove", "--force", &path]) {
-        let _ = lock(worktree, worktree.created_by_session.as_deref().unwrap_or("pending"));
+        logged("putting the lock back", &worktree.path, lock(worktree, worktree.created_by_session.as_deref().unwrap_or("pending")));
         return Err(error);
     }
     Ok(())
@@ -1322,7 +1346,7 @@ pub fn restore(state_dir: &Path, worktree: &Worktree) -> Result<Restored, String
         return Err(format!("{} is not archived.", worktree.path.display()));
     };
     let root = &worktree.project_root;
-    let _ = git_ok(root, &["worktree", "prune"]);
+    logged("git worktree prune", &worktree.path, git_ok(root, &["worktree", "prune"]));
     let mut live = Worktree { snapshot: None, ..worktree.clone() };
     if live.path.exists() {
         let parent = live.path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -1451,7 +1475,7 @@ pub fn move_back(state_dir: &Path, worktree: &Worktree, key: &str) -> Result<(),
     forget(&worktree.path);
     remove_folder(worktree)?;
     let id = worktree.id.clone();
-    crate::db::call(crate::db::path_in(state_dir), move |db| crate::db::worktrees::delete(&db.conn, &id));
+    logged_db("removing the row", &worktree.path, crate::db::call(crate::db::path_in(state_dir), move |db| crate::db::worktrees::delete(&db.conn, &id)));
     crate::baaz_log!(
         "worktree: moved {} back into {} (branch {} and {reference} kept)",
         worktree.path.display(),
