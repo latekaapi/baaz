@@ -1575,7 +1575,7 @@ ENTRIES.update({
     # terminal); and Changes over Files with the default divider.
     "right-terminal":            _populated("right-width:440;terminal-dock:zsh;terminal-place:pane", replay=True),
     "right-page-terminal":       _populated("right-width:440;right:browser;browse:https://example.com;"
-                                            "terminal-dock:zsh;terminal-place:pane", replay=True),
+                                            "terminal-dock:zsh;right-lower:terminal", replay=True),
     "right-changes-lower-files": _populated("right-width:440;right:changes;right-lower:files", replay=True),
     # Owner 2026-11-28, a true maximise: the pane fills everything right of
     # the sidebar (the whole window with it closed) and the chat, header
@@ -1589,7 +1589,7 @@ ENTRIES.update({
     "right-maximised-page":      _populated("right-width:440;right:browser;browse:https://example.com;sidebar;right-maximise:on", replay=True),
     "right-maximised-peek":      _populated("right-width:440;right:browser;browse:https://example.com;sidebar;right-maximise:on;sidebar-peek", replay=True),
     "right-maximised-split":     _populated("right-width:440;right:browser;browse:https://example.com;"
-                                            "terminal-dock:zsh;terminal-place:pane;right-maximise:on", replay=True),
+                                            "terminal-dock:zsh;right-lower:terminal;right-maximise:on", replay=True),
     "right-maximised-worker":    _populated("right-width:440;workers-fixture:running;workers-pane;right-maximise:on", replay=True),
     "settings-sidebar":        _populated("settings:sidebar"),
     "palette-populated":       _populated("palette"),
