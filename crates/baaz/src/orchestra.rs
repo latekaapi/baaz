@@ -409,6 +409,56 @@ pub(crate) fn with_db<R: Send + 'static>(work: impl FnOnce(&mut crate::db::Conne
     crate::db::call(crate::db::path(), move |opened| work(&mut opened.conn))
 }
 
+/// Tasks whose last save did not reach baaz.db (N-02), by id: the task as
+/// Baaz meant to keep it and why the file refused. The Workers block reads
+/// these over what the file holds, so it shows where the task really stands
+/// and says the status could not be saved; the next save that lands takes
+/// the task off. Never written to disk (the file is what refused).
+static UNSAVED: std::sync::Mutex<Vec<(Task, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Save `task`, or log why not and keep it in [`UNSAVED`]. True when saved.
+/// Every orchestration save goes through here: a dropped save left the
+/// block showing the old status with nothing said.
+pub(crate) fn save_task(conn: &mut crate::db::Connection, task: &Task) -> bool {
+    let mut unsaved = UNSAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    unsaved.retain(|(kept, _)| kept.id != task.id);
+    match crate::db::tasks::save(conn, task) {
+        Ok(()) => true,
+        Err(error) => {
+            crate::baaz_log!("orchestra: task {} not saved as {} ({error})", task.id, task.status.as_str());
+            unsaved.push((task.clone(), error.to_string()));
+            false
+        }
+    }
+}
+
+/// `tasks` as read from the file, with each task whose save failed put back
+/// as Baaz meant it, and the ids of those tasks.
+pub(crate) fn with_unsaved(mut tasks: Vec<Task>) -> (Vec<Task>, Vec<String>) {
+    let unsaved = UNSAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut ids = Vec::new();
+    for (kept, _) in unsaved.iter() {
+        if let Some(slot) = tasks.iter_mut().find(|t| t.id == kept.id) {
+            *slot = kept.clone();
+            ids.push(kept.id.clone());
+        }
+    }
+    (tasks, ids)
+}
+
+/// The words a row whose task could not be saved carries.
+pub(crate) const NOT_SAVED: &str = "status not saved";
+
+/// Mark the rows of `unsaved` tasks: "status not saved" before their time.
+pub(crate) fn mark_unsaved(rows: &mut [aui::transcript::WorkerRow], tasks: &[Task], unsaved: &[String]) {
+    for task in tasks.iter().filter(|t| unsaved.contains(&t.id)) {
+        let Some(worker) = task.worker_session.as_deref() else { continue };
+        if let Some(row) = rows.iter_mut().find(|row| row.id.as_ref() == worker) {
+            row.elapsed = if row.elapsed.is_empty() { NOT_SAVED.into() } else { format!("{NOT_SAVED} · {}", row.elapsed).into() };
+        }
+    }
+}
+
 /// One task as a lead reads it: short.
 pub(crate) fn task_summary(task: &Task, live: Option<&str>) -> Value {
     let mut v = json!({
@@ -973,7 +1023,7 @@ impl Harness {
                         core::Place::NewWorktree => match cut_writer_worktree(&mut task, &crate::store::support_dir(), std::path::Path::new(&root_bg), project_bg.as_deref(), &prefix) {
                             Ok((worktree, carried)) => {
                                 let saved = task.clone();
-                                with_db(move |conn| crate::db::tasks::save(conn, &saved));
+                                with_db(move |conn| save_task(conn, &saved));
                                 let folder = worktree.path.to_string_lossy().into_owned();
                                 (task, folder, Some(worktree), Some(carried))
                             }
@@ -1042,7 +1092,7 @@ impl Harness {
         }
         cx.background_spawn(async move {
             with_db(move |conn| {
-                let _ = crate::db::tasks::save(conn, &task);
+                save_task(conn, &task);
                 if let Ok(pending) = crate::db::tasks::pending(conn) {
                     for item in pending.iter().filter(|i| i.task_id == task.id && matches!(i.effect, Effect::Start { .. })) {
                         let _ = crate::db::tasks::mark_done(conn, item.id);
@@ -1753,7 +1803,7 @@ impl Harness {
                     let mut task = worker_task(caller)?;
                     task.move_to(Status::NeedsYou, now())?;
                     let saved = task.clone();
-                    with_db(move |conn| crate::db::tasks::save(conn, &saved).ok());
+                    with_db(move |conn| save_task(conn, &saved));
                     Ok::<Task, Refusal>(task)
                 })
                 .await;
@@ -1790,7 +1840,10 @@ impl Harness {
                         let mut task = crate::db::tasks::load(conn, &id).ok().flatten()?;
                         task.move_to(Status::Running, now()).ok()?;
                         task.prodded = None;
-                        crate::db::tasks::save(conn, &task).ok()?;
+                        // A failed save still goes on: the person's answer
+                        // or the fix-up reaches the worker, and the block
+                        // says the status was not saved (N-02).
+                        save_task(conn, &task);
                         Some(task)
                     })
                     .flatten()
@@ -1845,7 +1898,7 @@ impl Harness {
             let saved = task.clone();
             cx.background_spawn(async move {
                 with_db(move |conn| {
-                    let _ = crate::db::tasks::save(conn, &saved);
+                    save_task(conn, &saved);
                     if let Ok(pending) = crate::db::tasks::pending(conn) {
                         for item in pending.iter().filter(|i| i.task_id == saved.id && i.effect == Effect::Check) {
                             let _ = crate::db::tasks::mark_done(conn, item.id);
@@ -1887,7 +1940,7 @@ impl Harness {
                         // A passed review settles the reviewed tasks' reviewer-proven lines.
                         for id in core::apply_review(&task, &mut all) {
                             if let Some(t) = all.iter().find(|t| t.id == id) {
-                                let _ = crate::db::tasks::save(conn, t);
+                                save_task(conn, t);
                             }
                         }
                         let mut released = Vec::new();
@@ -2213,7 +2266,7 @@ impl Harness {
                             let _ = task.move_to(Status::NeedsYou, now());
                             task.verdict = Some(json!({"needs_you": format!("the worker could not resume after a restart: {why}")}));
                             cx.background_spawn(async move {
-                                with_db(move |conn| crate::db::tasks::save(conn, &task).ok());
+                                with_db(move |conn| save_task(conn, &task));
                             })
                             .detach();
                         }
@@ -2543,11 +2596,13 @@ impl Harness {
         cx.spawn(async move |this, cx| {
             let key = lead.clone();
             let tasks = cx.background_spawn(async move { with_db(move |conn| crate::db::tasks::for_lead(conn, &key).unwrap_or_default()).unwrap_or_default() }).await;
+            let (tasks, unsaved) = with_unsaved(tasks);
             let _ = this.update(cx, |this, cx| {
                 let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) else { return };
                 let waiting = this.workers_waiting(&tasks, cx);
                 let live = this.workers_live(&tasks, cx);
-                let (rows, summary) = workers_view(&tasks, now(), &waiting, &live);
+                let (mut rows, summary) = workers_view(&tasks, now(), &waiting, &live);
+                mark_unsaved(&mut rows, &tasks, &unsaved);
                 runtime.update(cx, |rt, cx| rt.set_workers(rows, summary, cx));
             });
         })
@@ -2867,7 +2922,10 @@ impl Harness {
                         task.verdict = None;
                         task.report = None;
                         task.prodded = None;
-                        crate::db::tasks::save(conn, &task).ok()?;
+                        // A failed save still goes on: the person's answer
+                        // or the fix-up reaches the worker, and the block
+                        // says the status was not saved (N-02).
+                        save_task(conn, &task);
                         Some(task)
                     })
                     .flatten()
@@ -3142,6 +3200,39 @@ mod needs_you_tests {
         assert!(refused.message.contains("low, medium, high, xhigh"), "{}", refused.message);
         assert_eq!(super::check_effort("Codex", "turbo", &[]).unwrap_err().code, Code::BadArgument);
         assert_eq!(super::check_effort("Codex", "max", &[]).unwrap(), "max", "unlisted: the provider checks it");
+    }
+
+    /// N-02: a task save the file refuses is logged, the file keeps the old
+    /// status, and the Workers block shows the status Baaz meant with
+    /// "status not saved"; a later save that lands clears it.
+    #[test]
+    fn a_refused_task_save_shows_on_the_block_and_leaves_the_row() {
+        let dir = std::env::temp_dir().join(format!("baaz-unsaved-task-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = crate::db::path_in(&dir);
+        crate::db::as_writer(|| {
+            let mut conn = crate::db::open_at(&path).expect("opens");
+            let task = running("w-unsaved");
+            assert!(save_task(&mut conn, &task));
+            let mut passed = task.clone();
+            passed.status = Status::Passed;
+            conn.execute_batch("PRAGMA query_only = 1").unwrap();
+            assert!(!save_task(&mut conn, &passed), "the read-only file refuses");
+            let stored = crate::db::tasks::load(&conn, &task.id).unwrap().unwrap();
+            assert_eq!(stored.status, Status::Running, "the row is unchanged");
+
+            let (tasks, unsaved) = with_unsaved(vec![stored]);
+            assert_eq!(tasks[0].status, Status::Passed, "the block reads what Baaz meant");
+            let (mut rows, _) = workers_view(&tasks, 5 * 60_000, &HashMap::new(), &HashMap::new());
+            mark_unsaved(&mut rows, &tasks, &unsaved);
+            assert!(rows[0].elapsed.starts_with(NOT_SAVED), "the row says so: {}", rows[0].elapsed);
+
+            conn.execute_batch("PRAGMA query_only = 0").unwrap();
+            assert!(save_task(&mut conn, &passed));
+            let (_, unsaved) = with_unsaved(vec![passed]);
+            assert!(unsaved.is_empty(), "a save that lands clears the mark");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// docs/90 1.6: a running worker waiting on an approval
