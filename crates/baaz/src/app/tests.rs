@@ -881,6 +881,35 @@ fn browse_grant_leaves_an_agent_pages_ask_pending(cx: &mut gpui::TestAppContext)
     restore_state(state);
 }
 
+/// N-01: Clear History the file refuses says so in a warning toast, never
+/// "History cleared", and the count comes back: the pages are still there.
+#[gpui::test]
+fn a_refused_clear_history_says_so_and_keeps_the_pages(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("clear-history-refused");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let browser = vc.update(|_, cx| baaz.read(cx).browser.clone());
+    let data = vc.update(|_, cx| cx.new(crate::browser::data::BrowserData::refusing));
+    vc.update(|_, cx| browser.update(cx, |browser, _| browser.data = data.clone()));
+    vc.run_until_parked();
+    assert_eq!(vc.update(|_, cx| data.read(cx).history_len()), 1, "the store holds one page");
+
+    vc.update(|_, cx| baaz.update(cx, |baaz, cx| baaz.clear_history_now(cx)));
+    vc.run_until_parked();
+
+    let toasts: Vec<(String, aui::feedback::ToastKind)> = vc.update(|_, cx| {
+        baaz.read(cx).overlays.read(cx).toasts.iter().map(|t| (t.title.to_string(), t.kind)).collect()
+    });
+    assert!(
+        toasts.iter().any(|(title, kind)| title == "History not cleared" && *kind == aui::feedback::ToastKind::Warn),
+        "the refusal is said: {toasts:?}"
+    );
+    assert!(!toasts.iter().any(|(title, _)| title == "History cleared"), "never claims it cleared: {toasts:?}");
+    assert_eq!(vc.update(|_, cx| data.read(cx).history_len()), 1, "the count comes back: the page is still there");
+    restore_state(state);
+}
+
 /// zoom is kept per site. The shown page's zoom steps and
 /// is stored for its site; another site's page opens at 100 %, and
 /// coming back to the site puts its zoom back.

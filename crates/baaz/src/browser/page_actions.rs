@@ -222,9 +222,25 @@ impl Harness {
     }
 
     /// Clear history now (confirmed).
+    /// Clear History, confirmed: the toast says what the file did once the
+    /// worker has done it — "History cleared", or that it was not and why
+    /// (N-01: a refused clear used to say "cleared" and keep every page).
     pub(crate) fn clear_history_now(&mut self, cx: &mut Context<Self>) {
-        self.browser.read(cx).data.clone().update(cx, |data, cx| data.clear_history(cx));
-        self.overlays.update(cx, |o, cx| o.toast("History cleared", "", cx));
+        let heard = self.browser.read(cx).data.clone().update(cx, |data, cx| data.clear_history(cx));
+        cx.spawn(async move |this, cx| {
+            let result = heard.await.unwrap_or_else(|_| Err("the history store stopped".into()));
+            let _ = this.update(cx, |this, cx| {
+                this.overlays.update(cx, |o, cx| match result {
+                    Ok(()) => {
+                        o.toast("History cleared", "", cx);
+                    }
+                    Err(reason) => {
+                        o.warn_toast("History not cleared", format!("Your history is unchanged: {reason}."), cx);
+                    }
+                })
+            });
+        })
+        .detach();
     }
 }
 

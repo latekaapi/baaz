@@ -477,6 +477,12 @@ impl Overlays {
         self.push_toast(|id| ToastData::new(id, title.into(), body.into()).kind(ToastKind::Neutral), cx)
     }
 
+    /// A toast that says something the person asked for did not happen
+    /// (the warning tile). Returns its id, as [`Self::toast`] does.
+    pub fn warn_toast(&mut self, title: impl Into<String>, body: impl Into<String>, cx: &mut gpui::Context<Self>) -> String {
+        self.push_toast(|id| ToastData::new(id, title.into(), body.into()).kind(ToastKind::Warn), cx)
+    }
+
     /// Startup and live shortcut reloads use the same visible file warning.
     pub(crate) fn keymap_warnings(&mut self, warnings: Vec<String>, cx: &mut gpui::Context<Self>) {
         if !warnings.is_empty() {

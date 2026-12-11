@@ -407,7 +407,7 @@ mod tests {
         let root = fake_profile();
         let db = crate::history::BrowserDb::memory();
         db.record_visit("https://docs.rs/serde", "mine", NOW);
-        db.exclude("bank.example");
+        db.exclude("bank.example").unwrap();
         bookmarks::add(db.conn(), "https://mine.example/", "Mine", bookmarks::BAR, NOW);
         let mut seen = Vec::new();
         let done = import(&db, &root.join("Default"), true, true, NOW, |a, b| seen.push((a, b)));
