@@ -1,0 +1,164 @@
+{
+  "about": "Live journeys for scripts/live-journeys.py (docs/95-testing.md §3). Steps are baaz --steps verbs plus the runner's shot:<name>, do:<action> and type:<text>. {repo} is a fresh clone of the audit's at/repo, {state} the journey's state folder. seed: none (first run), plain (onboarded, offline-capable), audit (onboarded, signed-in provider links from the audit state), copy (a copy of copy_from).",
+  "journeys": {
+    "J1": {
+      "title": "First run: connect screen, Codex connected, Where will you work?, a folder, an empty session",
+      "kind": "real", "turns": 0, "seed": "audit-first-run", "repo": true, "timeout_s": 150,
+      "steps": ["wait:9000", "shot:connect", "connect-continue", "wait:2500", "shot:where",
+                "first-run-folder:{repo}", "wait:5000", "shot:session", "setprovider:codex", "wait:3000", "shot:session-codex"]
+    },
+    "J2": {
+      "title": "Edit with approval: approval card, Once, reply, Changes shows the file, Files",
+      "kind": "real", "provider": "codex", "turns": 1, "seed": "audit", "repo": true, "timeout_s": 300,
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000", "setmode:ask", "wait:500",
+                "send:Create a file named notes.md containing one line: hello from baaz. Do nothing else.",
+                "wait:35000", "shot:approval", "choose:1", "wait-idle:180000", "shot:reply",
+                "right:changes", "wait:2500", "shot:changes", "changes-open:notes.md", "wait:1500", "shot:diff",
+                "files-reveal:notes.md", "wait:2000", "shot:files"]
+    },
+    "J3": {
+      "title": "Question: Codex asks, the question card, answer, reply",
+      "kind": "real", "provider": "codex", "turns": 1, "seed": "audit", "repo": true, "timeout_s": 300,
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000", "plan", "wait:500",
+                "send:Before you do anything, ask me one multiple-choice question with your question tool: which colour, Red or Blue. Then reply with only the colour I picked.",
+                "wait:45000", "shot:question", "answer:Red", "wait-idle:180000", "reply-has:Red", "shot:reply"]
+    },
+    "J4": {
+      "title": "Steer, Stop, quit, relaunch: the session reopens with both answers and the steer",
+      "kind": "real", "provider": "codex", "turns": 1, "seed": "audit", "repo": true, "timeout_s": 240,
+      "phases": [
+        {"steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000",
+                   "send:Count from 1 to 400, one number per line, in plain text. Do not use any tool.",
+                   "wait:7000", "steer:When you finish, add the word done on its own line.", "wait:6000", "shot:steered",
+                   "key:ctrl-c", "wait:5000", "shot:stopped"]},
+        {"steps": ["wait:9000", "shot:reopened", "end", "wait:1500", "shot:reopened-end"]}
+      ]
+    },
+    "J5": {
+      "title": "Commit and undo (runs J2 first): Commit takes only the session's file; Undo turn restores",
+      "kind": "real", "provider": "codex", "turns": 1, "seed": "audit", "repo": true, "timeout_s": 360,
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000", "setmode:ask", "wait:500",
+                "send:Create a file named notes.md containing one line: hello from baaz. Do nothing else.",
+                "wait:35000", "choose:1", "wait-idle:180000", "right:changes", "wait:2500", "shot:changes",
+                "tick:notes.md", "wait:500", "shot:ticked", "commit:Add notes", "wait:5000", "shot:committed",
+                "undo-turn:last", "wait:1500", "shot:undo-confirm", "key:enter", "wait:4000", "shot:undone"]
+    },
+    "J6": {
+      "title": "Hand-off: a Codex session continues in Claude Code for one turn",
+      "kind": "real", "provider": "codex", "turns": 1, "claude_turns": 1, "seed": "audit", "repo": true, "timeout_s": 600,
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000",
+                "send:Reply with exactly the word one and nothing else.", "wait-idle:120000", "reply-has:one", "shot:codex",
+                "handoff:claude-code", "wait-idle:240000", "shot:handed",
+                "send:Reply with exactly the word two and nothing else.", "wait-idle:180000", "reply-has:two", "shot:claude"]
+    },
+    "J7f": {
+      "title": "Workers block from the fixture (no turn): rows, needs-you, finished-not-checked",
+      "kind": "offline", "turns": 0, "seed": "plain",
+      "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/msp/synthetic-full.jsonl"],
+      "steps": ["wait:3000", "workers-fixture:running", "wait:1500", "shot:running", "workers-fixture:settled", "wait:1500", "shot:settled"]
+    },
+    "J7": {
+      "title": "Goal with workers: the lead starts two Codex workers; Workers block live",
+      "kind": "real", "provider": "codex", "turns": 4, "seed": "audit", "repo": true, "timeout_s": 900,
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000", "setmode:auto", "wait:500",
+                "send:Start two workers with your worker tool. Worker one writes a.txt containing a. Worker two writes b.txt containing b. Wait for both, then reply done.",
+                "wait:60000", "shot:running", "wait-idle:600000", "shot:settled"]
+    },
+    "J8": {
+      "title": "Terminal: dock opens, typing, the agent runs a command, move to the pane",
+      "kind": "real", "provider": "codex", "turns": 1, "seed": "audit", "repo": true, "timeout_s": 300,
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000", "terminal-place:bottom", "wait:2500",
+                "type:ls", "key:enter", "wait:1500", "shot:dock",
+                "setmode:auto", "wait:500",
+                "send:Use your terminal tool to run: echo hi-from-agent. Then reply done.",
+                "wait-idle:180000", "shot:agent-ran", "terminal-place:pane", "wait:1500", "shot:in-pane"]
+    },
+    "J9": {
+      "title": "Browse: new tab, a local page, Peek, Split, the agent card, History",
+      "kind": "real", "turns": 1, "seed": "audit", "timeout_s": 300,
+      "files": {"pages/one.html": "<!doctype html><title>Page one</title><body style='font:16px -apple-system;margin:40px'><h1>Page one</h1><p>A plain local page for the Browse journey. Its colour word is <b>teal</b>.</p><p><a href='two.html'>Page two</a></p></body>",
+                "pages/two.html": "<!doctype html><title>Page two</title><body style='font:16px -apple-system;margin:40px;background:#fafafa'><h1>Page two</h1><p>The second local page.</p></body>"},
+      "steps": ["wait:7000", "mode:browse", "wait:1500", "tab-new:about:blank", "wait:2000", "shot:newtab",
+                "browse:file://{state}/pages/one.html", "wait:3000", "shot:page",
+                "peek:file://{state}/pages/two.html", "wait:3000", "shot:peek", "key:escape", "wait:1500",
+                "split:file://{state}/pages/two.html", "wait:3000", "shot:split", "key:escape", "wait:1000",
+                "agent-card", "wait:1500", "type:What is the colour word on this page?", "key:enter", "wait:45000", "shot:card",
+                "agent-card", "wait:800", "library:history", "wait:1500", "shot:history"]
+    },
+    "J10": {
+      "title": "Settings walk: General, Appearance (light, compact, large), Providers, Usage, Shortcuts, Data, Skills",
+      "kind": "real", "turns": 0, "seed": "audit", "timeout_s": 180,
+      "steps": ["wait:7000", "settings:general", "wait:1200", "shot:general",
+                "settings:appearance", "wait:1000", "shot:appearance",
+                "settings-set:theme=light", "wait:1000", "shot:appearance-light",
+                "settings-set:theme=dark", "settings-set:density=compact", "wait:1000", "shot:appearance-compact",
+                "settings-set:density=comfortable", "settings-set:text-size=large", "wait:1000", "shot:appearance-large",
+                "settings-set:text-size=default", "settings:providers", "wait:1500", "shot:providers",
+                "settings:usage", "wait:1500", "shot:usage", "settings:shortcuts", "wait:1000", "shot:shortcuts",
+                "settings:data", "wait:1000", "shot:data", "skills:page", "wait:1500", "shot:skills"]
+    },
+    "J11": {
+      "title": "Scale on a copy of owner-state2: sidebar sweep, Needs you, search",
+      "kind": "real", "turns": 0, "seed": "copy", "copy_from": "~/Projects/c91-wt/live95/owner-state2-run", "timeout_s": 240,
+      "steps": ["wait:12000", "shot:sidebar", "sidebar-scroll-sweep:-60,40,30", "wait:2000", "shot:swept",
+                "needs-you-filter:on", "wait:1500", "shot:needs-you", "needs-you-filter:off",
+                "search:test", "wait:2500", "shot:search"]
+    },
+    "J12": {
+      "title": "Failure and recovery: child lost, signed out, CLI missing, relaunch",
+      "kind": "real", "provider": "codex", "turns": 1, "seed": "audit", "repo": true, "timeout_s": 300,
+      "phases": [
+        {"steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000",
+                   "send:Count from 1 to 300, one number per line, in plain text. Do not use any tool.", "wait:6000",
+                   "do:kill-child:codex", "wait:5000", "shot:child-lost"]},
+        {"remove": ["codex-home/auth.json"], "env": {"CODEX_HOME": "{state}/no-codex-home"},
+         "steps": ["wait:9000", "new", "wait:2000", "setprovider:codex", "wait:3000", "shot:signed-out"]},
+        {"path": "bare", "steps": ["wait:9000", "new", "wait:2000", "setprovider:codex", "wait:3000", "shot:cli-missing"]}
+      ]
+    },
+    "J13": {
+      "title": "Muse: a basic turn and the plan card",
+      "kind": "real", "provider": "muse", "muse_turns": 1, "seed": "audit", "repo": true, "timeout_s": 300,
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:muse", "wait:2000", "plan", "wait:500",
+                "send:Plan how to add a goodbye function to src. Do not edit anything.", "wait-idle:240000", "shot:plan"]
+    },
+    "J14": {
+      "title": "Claude Code plan mode: the plan card, approve",
+      "kind": "real", "provider": "claude-code", "claude_turns": 1, "seed": "audit", "repo": true, "timeout_s": 300,
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:claude-code", "wait:2000", "plan", "wait:500",
+                "send:Plan how to add a goodbye function to src. Keep the plan to three steps.", "wait:90000", "shot:plan-card"]
+    },
+    "V1": {"title": "Replay: transcript full", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
+           "variants": ["dark", "light", "compact", "large"],
+           "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/msp/synthetic-full.jsonl"],
+           "steps": ["wait:3000", "top", "wait:800", "shot:top", "end", "wait:800", "shot:end"]},
+    "V2": {"title": "Replay: markdown", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
+           "variants": ["dark", "light", "compact", "large"],
+           "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/msp/synthetic-markdown.jsonl"],
+           "steps": ["wait:3000", "top", "wait:800", "shot:markdown"]},
+    "V3": {"title": "Replay: tool shapes", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
+           "variants": ["dark", "light", "compact", "large"],
+           "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/msp/synthetic-toolshapes.jsonl"],
+           "steps": ["wait:3000", "expand-groups", "wait:800", "end", "wait:800", "shot:tools"]},
+    "V4": {"title": "Replay: approval", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
+           "variants": ["dark", "light", "compact", "large"],
+           "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/claude-code/synthetic-edit-approval.jsonl"],
+           "steps": ["wait:3000", "end", "wait:800", "shot:approval"]},
+    "V5": {"title": "Replay: question", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
+           "variants": ["dark", "light", "compact", "large"],
+           "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/msp/synthetic-userinput-clarify.jsonl"],
+           "steps": ["wait:3000", "end", "wait:800", "shot:question"]},
+    "V6": {"title": "Replay: plan card", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
+           "variants": ["dark", "light", "compact", "large"],
+           "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/claude-code/synthetic-plan-approval.jsonl"],
+           "steps": ["wait:3000", "end", "wait:800", "shot:plan"]},
+    "V7": {"title": "Replay: workers block", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
+           "variants": ["dark", "light", "compact", "large"],
+           "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/msp/synthetic-full.jsonl"],
+           "steps": ["wait:3000", "workers-fixture:running", "wait:1500", "end", "wait:800", "shot:workers"]},
+    "V8": {"title": "Replay: error card", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
+           "variants": ["dark", "light", "compact", "large"],
+           "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/msp/synthetic-error-retry.jsonl"],
+           "steps": ["wait:3000", "end", "wait:800", "shot:error"]}
+  }
+}
