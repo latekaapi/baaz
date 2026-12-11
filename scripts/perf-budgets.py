@@ -131,7 +131,8 @@ def measure_turn(binary, state, reps):
             raise Unmeasured(f"--perf-turn exited {code}: {stderr[-400:]}")
         row = json.loads(stdout.strip().splitlines()[-1])
         for key, value in row.items():
-            out.setdefault(f"turn.{key}", []).append(value)
+            # `list.*` keys (docs/95 4.1) keep their own family.
+            out.setdefault(key if key.startswith("list.") else f"turn.{key}", []).append(value)
     return {k: statistics.median(v) for k, v in out.items()}
 
 
@@ -338,6 +339,8 @@ def main():
     # never a silent pass.
     for name in budgets:
         group = name.split(".", 1)[0]
+        # `list.*` comes out of the `turn` run (docs/95 4.1).
+        group = {"list": "turn"}.get(group, group)
         if group in groups and name not in measured and not any(e.startswith(group + ":") for e in errors):
             errors.append(f"{name}: not measured")
 

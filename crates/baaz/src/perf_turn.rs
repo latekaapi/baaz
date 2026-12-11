@@ -1,7 +1,7 @@
 //! `--perf-turn`: what one streamed turn and one finished turn cost the UI
 //! thread at the owner's sizes (docs/51 §10, speed S4), headless.
 //!
-//! Three measurements, each the code a live window runs, driven in-process
+//! Four measurements, each the code a live window runs, driven in-process
 //! on gpui's test platform (no window on screen, no display, no child, no
 //! model, a throwaway state dir):
 //!
@@ -15,6 +15,10 @@
 //!   rows) with one row's index entry moved, the row's counter and time
 //!   moving to the top, and the next frame's visible list and grouping.
 //!   Median.
+//! - **`list.rejoin_2600_ms`** and **`list.rejoin_rebuild_2600_ms`**: a full
+//!   rejoin of the 2,600 rows over 12 adopted project folders, alone and
+//!   with the list rebuilt and regrouped after it — what an override batch
+//!   and a forget/reload pay on the UI thread (docs/95 4.1). Median.
 //! - **`long_answer_chunk_p99_us`**: a 120 KB markdown answer streamed in
 //!   200-byte chunks through the same fold, each chunk followed by the
 //!   refresh and the markdown blocks the transcript draws
@@ -372,7 +376,30 @@ pub fn run() -> serde_json::Value {
         let args = crate::Args::perf(dir.clone());
         let harness = cx.new(|cx| Harness::new(args, crate::runtime::CaptureToken::default(), window, cx));
         harness.update(cx, |harness, cx| {
-            let (sessions, index) = sidebar_fixture();
+            let (mut sessions, mut index) = sidebar_fixture();
+            // The 12 workspaces as real, adopted folders, so a rejoin pays
+            // the project resolution a real list pays (docs/95 4.1): with no
+            // adoption every row resolved nowhere at once.
+            let roots: Vec<std::path::PathBuf> = (0..12).map(|n| dir.join("work").join(format!("project-{n}"))).collect();
+            for root in &roots {
+                let _ = std::fs::create_dir_all(root);
+            }
+            let moved = |workspace: &mut Option<String>| {
+                if let Some(n) = workspace.as_deref().and_then(|w| w.strip_prefix("/work/project-")).and_then(|n| n.parse::<usize>().ok()) {
+                    *workspace = Some(roots[n].to_string_lossy().into_owned());
+                }
+            };
+            for entry in &mut sessions {
+                moved(&mut entry.workspace);
+            }
+            for entry in index.values_mut() {
+                moved(&mut entry.workspace_root);
+            }
+            harness.session_list.update(cx, |list, _| {
+                for root in &roots {
+                    list.projects.add(root);
+                }
+            });
             harness.session_list.update(cx, |list, _| list.sessions = sessions);
             harness.session_list.update(cx, |list, _| list.index = std::sync::Arc::new(index));
             harness.session_list.update(cx, |list, _| list.sessions_loaded = true);
@@ -385,6 +412,36 @@ pub fn run() -> serde_json::Value {
             if let serde_json::Value::Object(settle) = time_settles(harness, 40, cx) {
                 out.extend(settle);
             }
+            // The full list rejoin at the owner's size (docs/95 4.1), and
+            // what the override batch path (`settle_overrides`) and the
+            // forget/reload path pay on the UI thread: the rejoin, then the
+            // list rebuilt and regrouped for the next frame.
+            // The rows as Muse's: a row its provider lists goes through the
+            // list ladder (project resolution, labels) on every rejoin; the
+            // fixture's own provider rejoins only from a provider record,
+            // which the fixture has none of, so a rejoin skipped every row.
+            // Done after `time_settles`, whose budgets the fixture's
+            // provider set.
+            harness.session_list.update(cx, |list, _| {
+                for entry in &mut list.sessions {
+                    entry.provider = crate::providers::ProviderId::Muse;
+                }
+            });
+            let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+            let (mut rejoin, mut whole) = (Vec::new(), Vec::new());
+            for _ in 0..15 {
+                let at = Instant::now();
+                harness.rejoin(cx);
+                rejoin.push(ms(at.elapsed()));
+                harness.invalidate_list(cx);
+                let _ = harness.visible_sessions(cx).len();
+                let _ = harness.sidebar_grouping(cx);
+                whole.push(ms(at.elapsed()));
+            }
+            let grouped = harness.session_list.read(cx).sessions.iter().filter(|entry| entry.project.is_some()).count();
+            out.insert("list.rejoin_2600_ms".into(), serde_json::json!(median(rejoin)));
+            out.insert("list.rejoin_rebuild_2600_ms".into(), serde_json::json!(median(whole)));
+            out.insert("list.rows_in_projects".into(), serde_json::json!(grouped));
         });
     });
     let _ = std::fs::remove_dir_all(&dir);
