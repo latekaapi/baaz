@@ -683,31 +683,9 @@ impl BrowserView {
             && self.browse_centre_tab_blank(cx)
     }
 
-    /// Start the new tab's ground bake once per launch (off the main
-    /// thread; [`crate::newtab_ground`]). Captures under the deterministic
-    /// clock skip the desktop picture and bake the mesh, so they never
-    /// depend on the machine's wallpaper.
-    fn ensure_newtab_ground(&mut self, cx: &mut Context<Self>) {
-        if self.newtab_ground_asked {
-            return;
-        }
-        self.newtab_ground_asked = true;
-        let source = if crate::runtime::captures() { None } else { crate::newtab_ground::current_source() };
-        let bake = cx.background_executor().spawn(async move { crate::newtab_ground::bake(source) });
-        cx.spawn(async move |this, cx| {
-            let baked = bake.await;
-            let _ = this.update(cx, |this, cx| {
-                this.newtab_ground = baked;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// The Baaz new-tab page (canvas v27,: board NewTab2 on
-    /// "B with C's background"). The ground is the desktop picture, blurred
-    /// and dimmed with B's centre scrim ([`crate::newtab_ground`]). On it,
-    /// one 560 column a quarter of the way down holds:
+    /// The Baaz new-tab page (canvas v27, board NewTab2) on the plain page
+    /// ground (docs/95 3.4: the blurred-picture ground is gone). On it, one
+    /// 560 column a quarter of the way down holds:
     /// - the Field inline on FF's composer chrome (`input-message.tsx`: p-2,
     ///   container radius, subtitle 14/20; surface-3, edge = foreground 20 %
     ///   when focused, else the border; the float shadow over the picture);
@@ -858,26 +836,20 @@ impl BrowserView {
             let press = pick.clone();
             let list = list.on_press(press).on_activate(pick);
             rows = rows.child(list);
-            // The frosted panel: the ground at 62 %, a `line-strong` edge and
-            // the float shadow. The picture under it is dimmed
-            // dark in both themes, so light's white at 62 % came out mid-grey
-            // under `fg-muted` text (2.4:1): light fills it opaque with the
-            // Field's own `surface-3` (the light theme).
-            let panel_fill = if cx.aui().kind.is_dark() { p.bg.alpha(0.62) } else { p.surface(3) };
-            let panel = aui::interact::Shape::Container.rounded(div().w_full().bg(panel_fill).border_1().border_color(p.line_strong).shadow(p.floating_shadow()).child(rows));
+            // The pick-up panel: a flat box on the plain ground, the
+            // Field's own fill and a 1 px line (no shadow: it does not float).
+            let panel = aui::interact::Shape::Container.rounded(div().w_full().bg(p.surface(3)).border_1().border_color(p.line).child(rows));
             column = column.child(panel);
         }
-        // The new tab is the page column, square like a page.
-        let ground = self.newtab_ground.clone().map(|path| {
-            gpui::img(path).absolute().top_0().left_0().size_full().object_fit(gpui::ObjectFit::Cover).into_any_element()
-        });
+        // The new tab is the page column, square like a page, on the plain
+        // page ground.
         div()
             .size_full()
             .relative()
+            .bg(p.bg)
             .id("browse-newtab")
             .role(gpui::Role::Group)
             .aria_label("New tab")
-            .children(ground)
             .child(div().size_full().flex().flex_col().items_center().child(column))
             .into_any_element()
     }
@@ -1047,7 +1019,6 @@ impl Harness {
             let page = self.browse_centre_page(window, cx);
             let blank = page.as_ref().is_some_and(|page| self.browser.read(cx).centre_page_is_new_tab(page, cx));
             if blank {
-                self.browser.update(cx, |browser, cx| browser.ensure_newtab_ground(cx));
                 frame.suggestions = self.browse_suggestions(cx);
                 if frame.suggestions.is_empty() {
                     frame.pickup = self.browse_pickup_full(cx);

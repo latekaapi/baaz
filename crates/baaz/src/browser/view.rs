@@ -212,12 +212,6 @@ pub(crate) struct BrowserView {
     /// The new tab's "Pick up" row the pointer is over (its row list's
     /// pointer report), so that row's text lights with its plain hover.
     pub(crate) browse_pickup_hover: Option<usize>,
-    /// The new tab's baked ground ([`crate::newtab_ground`]): `None` until
-    /// the first new tab asks for it and the background bake lands, then
-    /// the file the page paints. `newtab_ground_asked` keeps it to one bake
-    /// per launch.
-    pub(crate) newtab_ground: Option<std::path::PathBuf>,
-    pub(crate) newtab_ground_asked: bool,
     /// Whether the highlight moved off the top Ask row (B2a-H4): Enter
     /// activates the highlighted row once moved, and commits the raw text
     /// otherwise — so plain Enter navigates instead of asking. Set by
@@ -384,8 +378,6 @@ impl BrowserView {
             browse_address_sub: None,
             browse_omnibox_selected: 0,
             browse_pickup_hover: None,
-            newtab_ground: None,
-            newtab_ground_asked: false,
             browse_omnibox_moved: false,
             browse_last_holds: false,
             browse_address_page_focus: false,
