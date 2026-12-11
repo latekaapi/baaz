@@ -1549,7 +1549,7 @@ impl Harness {
                         .pt(gpui::px(scale::SP_1))
                         .pb(metrics.item_px)
                         .child(div().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child("SHA-256 fingerprint"))
-                        .child(div().text_role(TextRole::Micro, cx).font_family(aui_tokens::scale::FONT_MONO).text_color(p.fg).child(cert.sha256.clone())),
+                        .child(div().text_role(TextRole::Caption, cx).font_family(aui_tokens::scale::FONT_MONO).text_color(p.fg).child(cert.sha256.clone())),
                 );
             }
         }

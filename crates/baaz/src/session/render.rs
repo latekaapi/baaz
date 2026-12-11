@@ -86,7 +86,7 @@ fn sent_row(at: usize, text: &str, cx: &gpui::App) -> AnyElement {
         .border_1()
         .border_color(p.line)
         .bg(p.surface_1)
-        .ui(TextRole::Caption, cx)
+        .ui(TextRole::Body, cx)
         .text_color(p.ink)
         .child(div().flex_none().text_color(p.fg_muted).child("Sent, not read yet"))
         .child(div().flex_1().min_w(px(0.0)).truncate().child(text.replace('\n', " ")))
@@ -1410,7 +1410,7 @@ impl SessionView {
                     Textarea::new(&self.feedback)
                         .appearance(false)
                         .bordered(false)
-                        .role_size(TextRole::Caption, cx),
+                        .role_size(TextRole::Body, cx),
                 )
                 .into_any_element()
         });
@@ -1422,7 +1422,7 @@ impl SessionView {
                     Textarea::new(&self.clarify)
                         .appearance(false)
                         .bordered(false)
-                        .role_size(TextRole::Caption, cx),
+                        .role_size(TextRole::Body, cx),
                 )
                 .into_any_element()
         });

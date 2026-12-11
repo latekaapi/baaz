@@ -453,7 +453,7 @@ impl BrowserView {
                 .child(
                     div()
                         .id(("browse-download-line", id))
-                        .ui(TextRole::Micro, cx)
+                        .ui(TextRole::Caption, cx)
                         .text_color(p.fg_muted)
                         .role(gpui::Role::Label)
                         .aria_label(detail.clone())
@@ -996,7 +996,7 @@ impl BrowserView {
             // A history row's address, or the line its words matched (R4).
             if let Some(detail) = row.suggestion.detail.clone() {
                 item = item.child(
-                    div().flex_shrink(1.0).min_w_0().max_w(gpui::relative(0.5)).truncate().text_role(TextRole::Micro, cx).text_color(p.fg_muted).child(detail),
+                    div().flex_shrink(1.0).min_w_0().max_w(gpui::relative(0.5)).truncate().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child(detail),
                 );
             }
             if !row.suggestion.hint.is_empty() {

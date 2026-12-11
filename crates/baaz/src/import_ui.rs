@@ -1008,7 +1008,7 @@ impl ImportSheetView {
                     .items_center()
                     .border_b_1()
                     .border_color(p.line)
-                    .text_role(TextRole::Micro, cx)
+                    .text_role(TextRole::Caption, cx)
                     .text_color(p.ink_4)
                     .child(div().flex_1().child("Folder"))
                     .child("Sessions"),
@@ -1226,13 +1226,13 @@ impl ImportSheetView {
                     div()
                         .truncate()
                         .font_family(scale::FONT_MONO)
-                        .role_size(TextRole::Micro, cx)
+                        .role_size(TextRole::Caption, cx)
                         .text_color(p.fg_muted)
                         .child(crate::layout::tilde_path(path)),
                 );
             }
             if unreadable > UNREADABLE_LISTED {
-                list = list.child(div().role_size(TextRole::Micro, cx).text_color(p.ink_4).child(format!("and {} more", unreadable - UNREADABLE_LISTED)));
+                list = list.child(div().role_size(TextRole::Caption, cx).text_color(p.ink_4).child(format!("and {} more", unreadable - UNREADABLE_LISTED)));
             }
             body.push(list.into_any_element());
         }
@@ -1350,7 +1350,7 @@ fn folder_row(
                         .min_w_0()
                         .truncate()
                         .font_family(scale::FONT_MONO)
-                        .role_size(TextRole::Micro, cx)
+                        .role_size(TextRole::Caption, cx)
                         .text_color(p.ink_4)
                         .child(parent.to_owned()),
                 ),

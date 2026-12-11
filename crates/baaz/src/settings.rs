@@ -1761,7 +1761,7 @@ impl SettingsPage {
                 .control(
                     div()
                         .id("settings-reserved-keys")
-                        .text_role(TextRole::Caption, cx)
+                        .text_role(TextRole::Body, cx)
                         .text_color(p.ink)
                         .role(gpui::Role::Label)
                         .aria_label(format!("Reserved terminal keys, {}", shown.join(", ")))
