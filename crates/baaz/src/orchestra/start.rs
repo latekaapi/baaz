@@ -1,0 +1,706 @@
+//! Starting work: the orchestration tools that list, open and delegate, the models and efforts a worker may take, and a worker from its start to its stop.
+use super::*;
+
+impl Harness {
+    pub(super) fn caller_facts(&self, session: &str, cx: &gpui::App) -> Option<CallerFacts> {
+        let runtime = self.registry.find_runtime(self.active.as_ref(), session, cx)?;
+        let runtime = runtime.read(cx);
+        Some(CallerFacts {
+            provider: runtime.provider_kind(),
+            mode: runtime.mode(),
+            person_started_turn: runtime.turn_is_the_persons(),
+        })
+    }
+
+    /// The service's hook for an orchestration tool.
+    pub(crate) fn orchestra_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
+        match call.tool.as_str() {
+            names::AGENTS_AVAILABLE => {
+                let answer = self.agents_available(cx);
+                call.answer(Ok(answer));
+            }
+            names::DELEGATE => self.delegate_call(call, cx),
+            names::TASK_STATUS => self.task_status_call(call, cx),
+            names::TASK_STOP => self.task_stop_call(call, cx),
+            names::TASK_SEND => self.task_send_call(call, cx),
+            names::SESSION_LIST => {
+                let answer = self.session_list_answer(&call.session, &call.root, &call.params, cx);
+                call.answer(Ok(answer));
+            }
+            names::SESSION_SEND => match (text(&call.params, "session").or_else(|| text(&call.params, "sessionId")), text(&call.params, "text")) {
+                (Some(to), Some(words)) => self.session_send_call(call, to, words, cx),
+                _ => call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the session and the text")))),
+            },
+            names::SESSION_WATCH => self.session_watch_call(call, cx),
+            names::SESSION_NEW => self.session_new_call(call, cx),
+            names::TASK_WAIT => self.task_wait_call(call, cx),
+            names::TASK_LAND => self.task_land_call(call, cx),
+            names::REPORT => self.report_call(call, cx),
+            names::ESCALATE => self.escalate_call(call, cx),
+            other => call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("{other} is not built yet"))))),
+        }
+    }
+
+    /// `session_list`: Baaz's sessions as the person
+    /// sees them in the sidebar — the shown title (their rename first, then
+    /// the generated one: the row's label), provider, project, state, and
+    /// whether a turn runs and whether it is open in Baaz (what
+    /// `session_send` and `session_watch` need). Newest first, this project
+    /// unless `scope` is `all`; hidden, archived and side sessions are left
+    /// out. Read on every call, so a rename shows on the next one.
+    pub(crate) fn session_list_answer(&self, caller: &str, root: &std::path::Path, params: &Value, cx: &gpui::App) -> Value {
+        const MOST: usize = 40;
+        let list = self.session_list.read(cx);
+        let all = text(params, "scope").as_deref() == Some("all");
+        let root = root.to_string_lossy();
+        let project = list.projects.resolve(Some(&root), None).map(|p| p.id.clone());
+        let live: HashMap<String, bool> = self
+            .registry
+            .runtimes(self.active.as_ref(), cx)
+            .iter()
+            .map(|rt| {
+                let rt = rt.read(cx);
+                (rt.session_id.clone(), rt.working())
+            })
+            .collect();
+        let mut rows: Vec<&baaz_core::sidebar::SessionEntry> = list
+            .sessions
+            .iter()
+            .filter(|row| !row.hidden && !row.archived && !row.side_marker && !list.side_sessions.contains(&row.id))
+            .filter(|row| all || project.is_none() || row.project == project)
+            .collect();
+        rows.sort_by_key(|row| std::cmp::Reverse(row.updated));
+        let total = rows.len();
+        let sessions: Vec<Value> = rows
+            .into_iter()
+            .take(MOST)
+            .map(|row| {
+                let running = live.get(&row.id).copied().unwrap_or(row.running);
+                let state = match row.session_state() {
+                    baaz_core::sidebar::SessionState::NeedsYou(baaz_core::sidebar::NeedKind::Approval) => "needs the person (an approval)",
+                    baaz_core::sidebar::SessionState::NeedsYou(baaz_core::sidebar::NeedKind::Question) => "needs the person (a question)",
+                    _ if running => "working",
+                    baaz_core::sidebar::SessionState::Failed => "failed",
+                    _ => "idle",
+                };
+                let mut v = json!({
+                    "session": row.id,
+                    "link": baaz_core::origin::session_link(&row.id),
+                    "title": row.label,
+                    "provider": row.provider.as_str(),
+                    "state": state,
+                    "running": running,
+                    "open": live.contains_key(&row.id),
+                });
+                if let Some(name) = &row.project_name {
+                    v["project"] = json!(name);
+                }
+                if row.id == caller {
+                    v["you"] = json!(true);
+                }
+                v
+            })
+            .collect();
+        let mut answer = json!({"sessions": sessions, "scope": if all || project.is_none() { "all" } else { "project" }});
+        if total > MOST {
+            answer["more"] = json!(format!("{} older sessions not listed", total - MOST));
+        }
+        answer
+    }
+
+    /// `session_new` (twice): a new session that runs the
+    /// agent's prompt at once, nested under the session that opened it in
+    /// the sidebar (the `opened` table keeps that across restarts). It
+    /// opens in the background like a worker ([`Self::open_worker`]) — the
+    /// person stays where they are — but carries no task: nothing checks it
+    /// or wakes the caller. It opens in the caller's folder, on the
+    /// caller's provider unless another is named, in the caller's
+    /// permission mode. With `draft` the prompt instead waits in its
+    /// composer, unsent (a parcel keyed to its id). A toast offers Open.
+    ///
+    /// docs/90 12.3: a session an agent opened opens none of its own
+    /// except in a turn the person started there (12.9), and one session opens at most [`OPENS_AN_HOUR`].
+    pub(super) fn session_new_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
+        let Some(prompt) = text(&call.params, "prompt").filter(|p| !p.trim().is_empty()) else {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "give the prompt the new session should start from"))));
+        };
+        let Some(CallerFacts { provider: caller_provider, mode, person_started_turn }) = self.caller_facts(&call.session, cx) else {
+            return call.answer(Err(refuse(Refusal::new(Code::NotFound, "your session is not open in Baaz"))));
+        };
+        let provider_id = match text(&call.params, "provider") {
+            Some(named) => match crate::providers::ProviderId::parse_known(&named) {
+                Some(id) => id,
+                None => return call.answer(Err(refuse(Refusal::new(Code::BadArgument, format!("unknown provider `{named}` (agents_available lists them)"))))),
+            },
+            None => caller_provider,
+        };
+        // docs/90 12.9 (b): unless the person asks for it here.
+        let opened_by_agent = self.registry.orchestra.agent_opened.contains(&call.session) || self.registry.orchestra.workers.contains_key(&call.session);
+        if opened_by_agent && !person_started_turn {
+            return call.answer(Err(refuse(Refusal::new(
+                Code::TooDeep,
+                "an agent opened this session, so it opens another only when the person asks for it here: do the work here, or say in your reply what should be started",
+            ))));
+        }
+        let root = call.root.to_string_lossy().into_owned();
+        let project = self.session_list.read(cx).projects.resolve(Some(&root), None).map(|p| p.id.clone());
+        let title = text(&call.params, "title").filter(|t| !t.trim().is_empty());
+        let model = match text(&call.params, "model").map(|word| self.model_for(provider_id, &word, cx)).transpose() {
+            Ok(model) => model,
+            Err(refusal) => return call.answer(Err(refuse(refusal))),
+        };
+        // docs/90 5.7: an asked effort, checked as delegate's is.
+        let effort = match text(&call.params, "effort") {
+            None => None,
+            Some(word) => match self.effort_for(provider_id, &word, cx) {
+                Ok(effort) => baaz_core::projects::parse_effort(&effort),
+                Err(refusal) => return call.answer(Err(refuse(refusal))),
+            },
+        };
+        // Owner 2026-11-28: the new session runs the prompt at once, nested
+        // under the session that opened it; only a draft the person asked
+        // for waits unsent in its composer.
+        let draft = call.params.get("draft").and_then(Value::as_bool).unwrap_or(false);
+        let Some(mode) = push_guarded_mode(caller_provider, mode, provider_id, mode) else {
+            return call.answer(Err(refuse(push_unguarded(provider_id))));
+        };
+        let opener = call.session.clone();
+        let asked_at = now();
+        if let Err(minutes) = self.registry.orchestra.opens.room(&opener, OPENS_AN_HOUR, asked_at) {
+            return call.answer(Err(refuse(Refusal::new(
+                Code::WrongState,
+                format!("you opened {OPENS_AN_HOUR} sessions in the last hour, the most an agent may: do this one here, or ask the person to open it (there is room again in {minutes} min)"),
+            ))));
+        }
+        self.registry.orchestra.opens.note(opener.clone(), asked_at);
+        self.run_on_main(cx, move |this, window, cx| {
+            this.open_worker(provider_id, model, mode, project, root, move |this, opened, cx| match opened {
+                Ok(id) => {
+                    if let Some(title) = title.clone() {
+                        this.set_override(&id, |meta| meta.name = Some(title), cx);
+                    }
+                    this.registry.orchestra.agent_opened.insert(id.clone());
+                    this.session_list.update(cx, |list, cx| list.set_worker_lead(&id, &opener, cx));
+                    let (row, by, at) = (id.clone(), opener.clone(), baaz_core::clock::now_ms() as i64);
+                    cx.background_spawn(async move {
+                        crate::db::call(crate::db::path(), move |opened| {
+                            if let Err(why) = baaz_core::db::opened::record(&opened.conn, &row, &by, at) {
+                                crate::baaz_log!("orchestra: session_new {row} not recorded ({why})");
+                            }
+                        });
+                    })
+                    .detach();
+                    let headline = format!("New session: {}", title.clone().unwrap_or_else(|| prompt.chars().take(48).collect()));
+                    let state = if draft {
+                        this.browser.update(cx, |browser, _| browser.agent.hold_parcel_for(&id, crate::browser::Parcel::Text(prompt.clone())));
+                        this.overlays.update(cx, |o, cx| o.toast_open(headline, "Your prompt waits in its composer, unsent.", &id, cx));
+                        "opened under yours; the prompt waits in its composer, unsent, for the person to review and send"
+                    } else {
+                        // docs/90 11.9: the agent's words,
+                        // so they go out under its session's name and draw
+                        // as one origin row, never as the person's bubble.
+                        let from = this.session_list.read(cx).sessions.iter().find(|row| row.id == opener).map(|row| row.label.clone()).unwrap_or_else(|| "another session".into());
+                        let message = baaz_core::origin::from_session(&from, &opener, &prompt);
+                        if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &id, cx) {
+                            runtime.update(cx, |rt, cx| {
+                                if effort.is_some() {
+                                    rt.set_effort_for_agent(effort, cx);
+                                }
+                                rt.send_or_queue(message, cx);
+                            });
+                        }
+                        this.overlays.update(cx, |o, cx| o.toast_open(headline, "Working on your prompt.", &id, cx));
+                        "opened under yours and working on the prompt; the person sees it in the sidebar. Its result is not sent back to you (that is delegate)"
+                    };
+                    crate::baaz_log!("orchestra: session_new {id} for {opener} (draft {draft})");
+                    // docs/90 6.10: the link the transcript opens.
+                    call.answer(Ok(json!({"session": id, "link": baaz_core::origin::session_link(&id), "state": state})));
+                }
+                Err(why) => {
+                    this.registry.orchestra.opens.take_back(&opener, asked_at);
+                    call.answer(Err(refuse(Refusal::new(Code::ProviderUnavailable, format!("the new session did not open: {why}")))))
+                }
+            }, window, cx);
+        });
+    }
+
+    /// The models an agent may name for `id` (with
+    /// none listed, an agent shelled out to `codex --help` for a minute to
+    /// find one): Claude Code's known aliases; otherwise what an open
+    /// session of that provider's catalog lists, else (Codex) the ids an
+    /// earlier `model/list` read in this run named. Each `{id, name,
+    /// default}`; empty when nothing has been read yet.
+    pub(super) fn models_for(&self, id: crate::providers::ProviderId, cx: &gpui::App) -> Vec<Value> {
+        if id.as_str() == "claude-code" {
+            return baaz_core::providers::claude_code_models().iter().map(|m| json!({"id": m.id})).collect();
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut rows: Vec<Value> = self
+            .registry
+            .live(self.active.as_ref())
+            .iter()
+            .map(|view| view.read(cx).rt(cx))
+            .filter(|rt| rt.provider_kind() == id)
+            .flat_map(|rt| rt.listed_models())
+            .filter(|(model, _, _)| seen.insert(model.clone()))
+            .map(|(model, name, default)| json!({"id": model, "name": name, "default": default}))
+            .collect();
+        if rows.is_empty() && id == crate::providers::ProviderId::Codex {
+            rows = crate::providers::codex_cached_model_ids().into_iter().map(|model| json!({"id": model})).collect();
+        }
+        rows
+    }
+
+    /// The effort levels an agent may name for `id`: what an open session
+    /// of that provider offers for its model now (the composer's own
+    /// list), across every such session; empty when none is open (then the
+    /// provider itself checks the word).
+    pub(super) fn efforts_for(&self, id: crate::providers::ProviderId, cx: &gpui::App) -> Vec<String> {
+        let mut levels: Vec<aui_protocol::ReasoningEffort> = Vec::new();
+        for view in self.registry.live(self.active.as_ref()) {
+            let rt = view.read(cx).rt(cx);
+            if rt.provider_kind() != id {
+                continue;
+            }
+            for level in rt.agent_effort_levels() {
+                if !levels.contains(&level) {
+                    levels.push(level);
+                }
+            }
+        }
+        levels.sort_by_key(|level| *level as u8);
+        levels.into_iter().filter_map(|level| baaz_core::projects::effort_string(Some(level))).collect()
+    }
+
+    /// docs/90 5.7: `word` as an effort `id` takes: a level the
+    /// provider lists (when an open session has listed them), else any
+    /// level Baaz knows. Its stored spelling.
+    pub(super) fn effort_for(&self, id: crate::providers::ProviderId, word: &str, cx: &gpui::App) -> Result<String, Refusal> {
+        check_effort(id.label(), word, &self.efforts_for(id, cx))
+    }
+
+    /// `word` as a model id of `id` ([`check_model`]). Claude Code
+    /// takes ids its aliases do not list, so a word it does not know passes.
+    pub(super) fn model_for(&self, id: crate::providers::ProviderId, word: &str, cx: &gpui::App) -> Result<String, Refusal> {
+        let listed: Vec<(String, String)> = self
+            .models_for(id, cx)
+            .iter()
+            .filter_map(|row| {
+                let id = row["id"].as_str()?;
+                Some((id.to_owned(), row["name"].as_str().unwrap_or(id).to_owned()))
+            })
+            .collect();
+        check_model(id.label(), word, &listed).or_else(|refusal| if id == crate::providers::ProviderId::ClaudeCode { Ok(word.to_owned()) } else { Err(refusal) })
+    }
+
+    /// `agents_available`: per provider, whether it can take a task now.
+    pub(super) fn agents_available(&self, cx: &mut Context<Self>) -> Value {
+        use baaz_core::provider_status::{Auth, Installed};
+        let statuses = self.provider_statuses(cx).to_vec();
+        let agents: Vec<Value> = crate::providers::ProviderId::all()
+            .into_iter()
+            .map(|id| {
+                let status = statuses.iter().find(|s| s.provider == id);
+                let installed = status.is_some_and(|s| matches!(s.installed, Installed::Yes { .. }));
+                let signed_in = status.is_some_and(|s| matches!(s.auth, Auth::SignedIn { .. }));
+                let billing = status.map(|s| s.auth.billing_mode());
+                let enabled = baaz_core::provider_status::provider_enabled(id);
+                let models = self.models_for(id, cx);
+                let efforts = self.efforts_for(id, cx);
+                json!({
+                    "provider": id.as_str(),
+                    "name": id.label(),
+                    "ready": installed && signed_in && enabled,
+                    "signed_in": signed_in,
+                    "billing": billing.map(|b| format!("{b:?}").to_lowercase()),
+                    "models": if models.is_empty() { json!("not read yet: omit model for the provider's default") } else { json!(models) },
+                    "steers": baaz_core::providers::capability_state(id, provider::Capability::SteerTurn).allows_attempt(),
+                    "efforts": if efforts.is_empty() { json!("not read yet: name one (low, medium, high, xhigh …) and the provider checks it, or omit for its default") } else { json!(efforts) },
+                })
+            })
+            .collect();
+        json!({"agents": agents, "limits": {"depth": core::MAX_DEPTH, "writers": core::MAX_WRITERS, "sessions_an_hour": OPENS_AN_HOUR, "messages_an_hour": MESSAGES_AN_HOUR, "budget": {"tokens": Budget::default().tokens, "minutes": Budget::default().minutes}}})
+    }
+
+    /// `delegate`: make the task, then start its worker (or leave it
+    /// waiting on its `after` links).
+    pub(super) fn delegate_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
+        let params = call.params.clone();
+        // docs/90 6.7: a long brief comes as a file the lead wrote.
+        let prompt = match words_or_brief_file(&params, "task", &call.root) {
+            Ok(Some(prompt)) => Some(prompt),
+            Ok(None) => text(&params, "prompt"),
+            Err(refusal) => return call.answer(Err(refuse(refusal))),
+        };
+        let Some(prompt) = prompt else {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "say what the worker should do (task, or brief_file for a long brief)"))));
+        };
+        let role = match Role::parse(text(&params, "role").as_deref()) {
+            Ok(role) => role,
+            Err(r) => return call.answer(Err(refuse(r))),
+        };
+        let provider = text(&params, "provider").unwrap_or_else(|| "claude-code".into());
+        let Some(provider_id) = crate::providers::ProviderId::parse_known(&provider) else {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, format!("unknown provider `{provider}` (agents_available lists them)")))));
+        };
+        // A reviewer or helper must run Read-only; a provider with no
+        // Read-only mode (ACP) cannot hold it.
+        if !role.writes() && !provider_id.descriptor().modes.iter().any(|m| m.id == aui_protocol::PermissionMode::DenyUnmatched) {
+            return call.answer(Err(refuse(Refusal::new(Code::ProviderUnavailable, format!("{} has no Read-only mode, so it cannot review; pick another provider", provider_id.label())))));
+        }
+        // docs/90 5.7: a reviewer's or helper's scope is the files it
+        // should look at, moved into its brief. It runs Read-only, so only a
+        // path that is not there — a file it would have to write (Gate 14's
+        // live run: the reviewer was asked to save review.json) — is
+        // refused; its findings travel in its report, which a chained task
+        // receives as an input.
+        let root_dir = call.root.clone();
+        let mut inputs = texts(&params, "inputs");
+        let mut scope = texts(&params, "scope");
+        if !role.writes() && !scope.is_empty() {
+            let absent: Vec<&String> = scope.iter().filter(|path| !root_dir.join(path.trim_end_matches(['*', '/'])).exists()).collect();
+            if !absent.is_empty() {
+                let names = absent.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ");
+                return call.answer(Err(refuse(Refusal::new(
+                    Code::BadArgument,
+                    format!("a reviewer or helper reads and writes no file, and {names} is not there to read: its findings come back in its report, and a task chained after it gets that report as an input. Name only files to look at in scope, or make it a writer"),
+                ))));
+            }
+            inputs.push(format!("Look at: {}", scope.join(", ")));
+            scope.clear();
+        }
+        // docs/90 5.7: the effort asked for, checked against what the
+        // provider offers, set on the worker before its first send.
+        let effort = match text(&params, "effort") {
+            None => None,
+            Some(word) => match self.effort_for(provider_id, &word, cx) {
+                Ok(effort) => Some(effort),
+                Err(refusal) => return call.answer(Err(refuse(refusal))),
+            },
+        };
+        let model = match text(&params, "model").map(|word| self.model_for(provider_id, &word, cx)).transpose() {
+            Ok(model) => model,
+            Err(refusal) => return call.answer(Err(refuse(refusal))),
+        };
+        let Some(CallerFacts { provider: lead_provider, mode: lead_mode, .. }) = self.caller_facts(&call.session, cx) else {
+            return call.answer(Err(refuse(Refusal::new(Code::NotFound, "this session is not open in Baaz"))));
+        };
+        let lead_provider = lead_provider.as_str().to_owned();
+        let criteria: Vec<Criterion> = texts(&params, "criteria").into_iter().map(|text| Criterion { proof: proof_for(&text), text }).collect();
+        let asked = Budget {
+            tokens: params.pointer("/budget/tokens").and_then(Value::as_u64).unwrap_or(Budget::default().tokens),
+            minutes: params.pointer("/budget/minutes").and_then(Value::as_u64).map(|m| u32::try_from(m).unwrap_or(u32::MAX)).unwrap_or(Budget::default().minutes),
+        };
+        // docs/90 12.3: at most a goal's own ceiling on that billing.
+        let billing = self.provider_statuses(cx).iter().find(|status| status.provider == provider_id).map(|status| status.auth.billing_mode()).unwrap_or_default();
+        let budget = asked.within(baaz_core::goals::limits_for(billing));
+        let caller = call.session.clone();
+        let root = call.root.to_string_lossy().into_owned();
+        let task = Task {
+            id: format!("task-{}", uuid::Uuid::new_v4().simple()),
+            lead_session: caller.clone(),
+            lead_provider,
+            worker_session: None,
+            provider: provider_id.as_str().to_owned(),
+            model,
+            parent: None,
+            depth: 1,
+            role,
+            worktree: None,
+            status: Status::Queued,
+            title: text(&params, "title").unwrap_or_else(|| prompt.chars().take(60).collect()),
+            prompt,
+            inputs,
+            criteria,
+            check: text(&params, "check"),
+            scope,
+            verdict: None,
+            report: None,
+            budget,
+            used_tokens: 0,
+            generation: 0,
+            after: texts(&params, "after"),
+            watched: false,
+            past_workers: Vec::new(),
+            base: None,
+            fixups: 0,
+            stall: None,
+            prodded: None,
+            effort: effort.clone(),
+            created_at: now(),
+            updated_at: now(),
+            started_at: None,
+        };
+        let Some(mode) = worker_mode(&task, lead_mode) else {
+            return call.answer(Err(refuse(push_unguarded(provider_id))));
+        };
+        // docs/90 12.9: Baaz runs a writer's check itself.
+        let agreed = self.agree_check(&call.session, &call.root, task.check.clone().filter(|_| role.writes()), cx);
+        cx.spawn(async move |this, cx| {
+            if let Err(why) = agreed.await {
+                return call.answer(Err(refuse(Refusal::new(Code::WrongState, why))));
+            }
+            // Off the UI thread: the limits read every task.
+            let made = cx
+                .background_spawn(async move {
+                    with_db(move |conn| -> Result<Task, Refusal> {
+                        let all = crate::db::tasks::load_all(conn).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
+                        let mut task = task;
+                        let parent = all.iter().find(|t| t.worker_session.as_deref() == Some(caller.as_str()) && !t.status.settled());
+                        task.depth = core::child_depth(parent)?;
+                        task.parent = parent.map(|p| p.id.clone());
+                        if let Some(missing) = task.after.iter().find(|id| !all.iter().any(|t| &t.id == *id)) {
+                            return Err(Refusal::new(Code::NotFound, format!("no task {missing} to wait for")));
+                        }
+                        if !task.after.is_empty() && !task.ready(&all) {
+                            task.status = Status::Waiting;
+                        } else {
+                            core::room_for(task.role, &all)?;
+                        }
+                        let effect = (task.status == Status::Queued).then_some(Effect::Start { generation: 0 });
+                        crate::db::tasks::save_with(conn, &task, effect.as_ref()).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
+                        Ok(task)
+                    })
+                    .unwrap_or_else(|| Err(Refusal::new(Code::WrongState, "Baaz's database is not open")))
+                })
+                .await;
+            let task = match made {
+                Ok(task) => task,
+                Err(refusal) => return call.answer(Err(refuse(refusal))),
+            };
+            let mut answer = json!({"task": task.id, "status": task.status.as_str(), "role": task.role.as_str(), "provider": task.provider,
+                "note": if task.status == Status::Waiting { "waits for its after tasks; starts by itself" } else { "starting; task_status shows it, and you are woken when your tasks settle" }});
+            if let Some(effort) = &task.effort {
+                answer["effort"] = json!(effort);
+            }
+            if params.get("budget").is_some() && task.budget != asked {
+                answer["budget"] = json!({"tokens": task.budget.tokens, "minutes": task.budget.minutes, "note": "the most a task may use here; less than you asked for"});
+            }
+            if task.status == Status::Queued {
+                // Answered once the worker is placed, so the answer says what
+                // of this folder's uncommitted work it carries (docs/90 5.1).
+                let _ = this.update(cx, |this, cx| this.start_worker_answering(task, mode, root, Some((call, answer)), cx));
+            } else {
+                call.answer(Ok(answer));
+            }
+        })
+        .detach();
+    }
+
+    /// Carry out a task's start: place its worker —
+    /// a writer in a worktree of its own (made off the UI thread), a reviewer
+    /// in the writer's — then open it in the background, send it the task,
+    /// mark it running.
+    pub(crate) fn start_worker(&mut self, task: Task, mode: aui_protocol::PermissionMode, root: String, cx: &mut Context<Self>) {
+        self.start_worker_answering(task, mode, root, None, cx);
+    }
+
+    /// [`Self::start_worker`], answering `delegate`'s call (with its prepared
+    /// answer) once the worker is placed: a writer's worktree adds what of
+    /// the lead's uncommitted work it carries and what it left out.
+    pub(super) fn start_worker_answering(&mut self, task: Task, mode: aui_protocol::PermissionMode, root: String, pending: Option<(PaneCall, Value)>, cx: &mut Context<Self>) {
+        let Some(provider_id) = crate::providers::ProviderId::parse_known(&task.provider) else {
+            if let Some((call, answer)) = pending {
+                call.answer(Ok(answer));
+            }
+            return;
+        };
+        let project = self.session_list.read(cx).projects.resolve(Some(&root), None).map(|p| p.id.clone());
+        let prefix = crate::layout::Layout::get(cx).worktree_branch_prefix();
+        let isolated = crate::runtime::state_isolated();
+        let model = task.model.clone();
+        cx.spawn(async move |this, cx| {
+            let (project_bg, root_bg) = (project.clone(), root.clone());
+            let placed = cx
+                .background_spawn(async move {
+                    let all = with_db(|conn| crate::db::tasks::load_all(conn).unwrap_or_default()).unwrap_or_default();
+                    let mut task = task;
+                    match core::place_for(&task, &all, &root_bg) {
+                        core::Place::Folder(folder) => (task, folder, None, None),
+                        core::Place::NewWorktree if isolated || !baaz_core::worktrees::in_git_repository(std::path::Path::new(&root_bg)) => {
+                            // No git (or a capture): the writer shares the
+                            // root, and its verdict will say so.
+                            crate::baaz_log!("orchestra: {} works in the root (no worktree here)", task.id);
+                            (task, root_bg, None, None)
+                        }
+                        core::Place::NewWorktree => match cut_writer_worktree(&mut task, &crate::store::support_dir(), std::path::Path::new(&root_bg), project_bg.as_deref(), &prefix) {
+                            Ok((worktree, carried)) => {
+                                let saved = task.clone();
+                                with_db(move |conn| save_task(conn, &saved));
+                                let folder = worktree.path.to_string_lossy().into_owned();
+                                (task, folder, Some(worktree), Some(carried))
+                            }
+                            Err(why) => {
+                                crate::baaz_log!("orchestra: no worktree for {} ({why}); it works in the root", task.id);
+                                (task, root_bg, None, None)
+                            }
+                        },
+                    }
+                })
+                .await;
+            let (task, workspace, worktree, carried) = placed;
+            if let Some((call, mut answer)) = pending {
+                if let (Some(carried), Some(object)) = (carried, answer.as_object_mut()) {
+                    object.insert("worktree".into(), carried);
+                }
+                call.answer(Ok(answer));
+            }
+            let _ = this.update(cx, move |this, cx| {
+                if let Some(worktree) = worktree {
+                    this.run_worktree_setup_for(worktree, cx);
+                }
+                this.run_on_main(cx, move |this, window, cx| {
+                    this.open_worker(provider_id, model, mode, project, workspace, move |this, opened, cx| this.worker_opened(task, opened, cx), window, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn worker_opened(&mut self, mut task: Task, opened: Result<String, String>, cx: &mut Context<Self>) {
+        let session = match opened {
+            Ok(session) => session,
+            Err(why) => {
+                crate::baaz_log!("orchestra: worker for {} did not open ({why})", task.id);
+                let _ = task.move_to(Status::NeedsYou, now());
+                task.verdict = Some(json!({"needs_you": format!("the worker did not start: {why}")}));
+                let lead = task.lead_session.clone();
+                cx.background_spawn(async move {
+                    with_db(move |conn| crate::db::tasks::save_with(conn, &task, Some(&Effect::WakeLead { lead_session: lead })));
+                })
+                .detach();
+                return;
+            }
+        };
+        self.registry.orchestra.workers.insert(session.clone(), task.id.clone());
+        self.registry.orchestra.agent_opened.insert(session.clone());
+        let lead = task.lead_session.clone();
+        self.session_list.update(cx, |list, cx| list.set_worker_lead(&session, &lead, cx));
+        // docs/90 2.8: its browser readers fall back to its lead's page.
+        self.terminal_service.page_tools.set_worker_lead(&session, Some(&lead));
+        task.worker_session = Some(session.clone());
+        let _ = task.move_to(Status::Running, now());
+        // docs/90 5.4: the brief is the lead's, drawn as "From your lead".
+        let prompt = baaz_core::origin::lead_brief(&task.lead_session, &core::worker_prompt(&task));
+        let lead_for_block = task.lead_session.clone();
+        let effort = task.effort.as_deref().and_then(baaz_core::projects::parse_effort);
+        if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
+            runtime.update(cx, |rt, cx| {
+                // docs/90 5.7: the asked effort rides the first send.
+                if effort.is_some() {
+                    rt.set_effort_for_agent(effort, cx);
+                }
+                rt.send_or_queue(prompt, cx);
+            });
+        }
+        cx.background_spawn(async move {
+            with_db(move |conn| {
+                save_task(conn, &task);
+                if let Ok(pending) = crate::db::tasks::pending(conn) {
+                    for item in pending.iter().filter(|i| i.task_id == task.id && matches!(i.effect, Effect::Start { .. })) {
+                        let _ = crate::db::tasks::mark_done(conn, item.id);
+                    }
+                }
+            });
+        })
+        .detach();
+        self.refresh_workers(&lead_for_block, cx);
+    }
+
+    /// `task_status`: the lead's tasks (or one), each short, with what its
+    /// worker is doing now.
+    pub(super) fn task_status_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
+        let lead = call.session.clone();
+        let one = text(&call.params, "task");
+        cx.spawn(async move |this, cx| {
+            let tasks = cx.background_spawn(async move { with_db(move |conn| crate::db::tasks::for_lead(conn, &lead).unwrap_or_default()).unwrap_or_default() }).await;
+            let tasks: Vec<Task> = tasks.into_iter().filter(|t| one.as_ref().is_none_or(|id| &t.id == id)).collect();
+            if let Some(id) = &one {
+                if tasks.is_empty() {
+                    return call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("no task {id} of yours")))));
+                }
+            }
+            let rows = this
+                .update(cx, |this, cx| {
+                    tasks.iter().map(|t| task_summary(t, this.worker_line(t, cx).as_deref())).collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            call.answer(Ok(json!({"tasks": rows})));
+            // docs/90 1.8: the lead has read what ended; those workers let go.
+            let _ = this.update(cx, |this, cx| this.release_ended_workers(&tasks, cx));
+        })
+        .detach();
+    }
+
+    /// What a task's worker shows now: starting (no output yet: a slow
+    /// lane is still opening), working, idle, waiting on the person.
+    pub(super) fn worker_line(&self, task: &Task, cx: &gpui::App) -> Option<String> {
+        let session = task.worker_session.as_deref()?;
+        let runtime = self.registry.find_runtime(self.active.as_ref(), session, cx)?;
+        let rt = runtime.read(cx);
+        Some(match worker_live(rt) {
+            WorkerLive::Starting => "starting: no output yet (a lane can take a minute to open); task_wait waits for it".into(),
+            WorkerLive::Working => "working".into(),
+            WorkerLive::Idle => "idle".into(),
+        })
+    }
+
+    /// docs/90 5.6: the sessions `leads` were archived; their ended tasks'
+    /// worktrees go (branches kept) — [`archive_lead_task_worktrees`], off
+    /// the UI thread.
+    pub(crate) fn archive_task_worktrees_of(&mut self, leads: Vec<String>, cx: &mut Context<Self>) {
+        cx.background_spawn(async move {
+            let tasks = with_db(move |conn| leads.iter().flat_map(|lead| crate::db::tasks::for_lead(conn, lead).unwrap_or_default()).collect::<Vec<_>>()).unwrap_or_default();
+            archive_lead_task_worktrees(&crate::store::support_dir(), &tasks);
+        })
+        .detach();
+    }
+
+    /// `task_stop`: stop the worker's turn; the task is stopped.
+    pub(super) fn task_stop_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
+        let Some(id) = text(&call.params, "task") else {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the task"))));
+        };
+        let lead = call.session.clone();
+        cx.spawn(async move |this, cx| {
+            let stopped = cx
+                .background_spawn(async move {
+                    with_db(move |conn| -> Result<Task, Refusal> {
+                        let mut task = crate::db::tasks::load(conn, &id).ok().flatten().ok_or_else(|| Refusal::new(Code::NotFound, format!("no task {id}")))?;
+                        if task.lead_session != lead {
+                            return Err(Refusal::new(Code::NotYours, format!("task {id} is another session's")));
+                        }
+                        task.move_to(Status::Stopped, now())?;
+                        crate::db::tasks::save_with(conn, &task, Some(&Effect::Stop)).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
+                        Ok(task)
+                    })
+                    .unwrap_or_else(|| Err(Refusal::new(Code::WrongState, "Baaz's database is not open")))
+                })
+                .await;
+            match stopped {
+                Ok(task) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.withdraw_task_cards(&task, cx);
+                        this.refresh_workers(&task.lead_session, cx);
+                        if let Some(runtime) = task.worker_session.as_deref().and_then(|s| this.registry.find_runtime(this.active.as_ref(), s, cx)) {
+                            runtime.update(cx, |rt, cx| rt.interrupt(cx));
+                        }
+                    });
+                    call.answer(Ok(json!({"task": task.id, "status": "stopped"})));
+                    // docs/90 5.6: once the interrupt has landed, an unused
+                    // worktree goes (one with commits waits for the lead's
+                    // archive).
+                    cx.background_executor().timer(STOP_SETTLE).await;
+                    cx.background_spawn(async move { release_task_worktree(&crate::store::support_dir(), &task) }).await;
+                }
+                Err(refusal) => call.answer(Err(refuse(refusal))),
+            }
+        })
+        .detach();
+    }
+}
+
+/// How long after `task_stop` an unused worktree is let go (docs/90 5.6):
+/// the worker's interrupt lands first, so nothing writes into a folder
+/// being removed.
+pub(super) const STOP_SETTLE: std::time::Duration = std::time::Duration::from_secs(5);
