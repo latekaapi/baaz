@@ -1348,3 +1348,27 @@ fn a_spoken_model_name_is_the_providers_id() {
     assert!(refused.starts_with("Muse has no model `sonnet`; it has muse-wonder-1.0, "), "{refused}");
     assert_eq!(crate::orchestra::check_model("Muse", "wonder", &[]).unwrap(), "wonder", "nothing read yet");
 }
+
+/// Seen live 11 Dec (check build, audit state): after a relaunch a lead's
+/// Workers block was gone, because only a task's change pushed it, never
+/// the lead's opening. Opening a lead reads its tasks again.
+#[gpui::test]
+fn opening_a_lead_brings_its_workers_block_back(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-block-on-open");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Count the README lines", "provider": "codex", "criteria": ["a number"]})));
+    assert!(out["result"]["task"].is_string(), "{out}");
+    settle(vc);
+    let rows = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).workers.len());
+    assert_eq!(rows(vc), 1, "setup: the block shows the worker");
+    // What a relaunch leaves: the lead's runtime with no rows.
+    let view = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap());
+    vc.update(|_, cx| view.update(cx, |v, cx| v.runtime().update(cx, |rt, cx| rt.set_workers(Vec::new(), Vec::new(), cx))));
+    assert_eq!(rows(vc), 0, "setup: the rows are gone");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.activate(view.clone(), false, window, cx)));
+    settle(vc);
+    assert_eq!(rows(vc), 1, "opening the lead reads its tasks again");
+    cleanup(&root, state);
+}
