@@ -195,10 +195,10 @@ def _p6_sidebar_fixture(name="projects.json"):
 P6_SIDEBAR = ["--sidebar-fixture", _p6_sidebar_fixture()]
 
 
-def _p6_statuses(claude_auth):
+def _p6_statuses(claude_auth, muse_auth=None):
     return json.dumps([
         {"provider": "muse", "installed": {"Yes": {"version": "1.4.13", "path": "/Users/ada/.local/bin/muse"}},
-         "auth": {"SignedIn": {"email": "ada@example.com", "plan": "Pro", "method": "account"}},
+         "auth": muse_auth or {"SignedIn": {"email": "ada@example.com", "plan": "Pro", "method": "account"}},
          "enabled": True, "advisory": "None", "checked_at": 1790000000, "usage": None},
         {"provider": "claude-code", "installed": {"Yes": {"version": "2.1.276", "path": "/Users/ada/.local/bin/claude"}},
          "auth": claude_auth, "enabled": True, "advisory": "None", "checked_at": 1790000000, "usage": None},
@@ -1117,6 +1117,11 @@ D5_ENTRIES = [
 # on the composer and covered them), and without a banner 8 above the
 # composer. A short fixture on purpose: a list with rows it has not measured
 # (the 300-turn stress) cannot say it left its end, and draws no pill.
+def _with_env(entry, **env):
+    """`entry` with `env` laid over its own environment."""
+    return {**entry, "env": {**entry.get("env", {}), **env}}
+
+
 def _jump_entry(*extra, steps="wait:1500;wheel:300;wait:800"):
     return {"shot": ["--no-connect", "--login", "signed-in",
                      "--replay", "fixtures/msp/synthetic-markdown.jsonl",
@@ -1270,9 +1275,15 @@ ENTRIES.update({
     # the Muse-only "plan unknown" banner is gone; the banner
     # under the pill is now the one billing hold (the tier went unknown
     # since a send on a subscription). Rebaseline on main after merge.
-    "jump-pill-plan-banner":   _jump_entry("--tier", "unknown",
+    "jump-pill-plan-banner":   _with_env(_jump_entry("--tier", "unknown",
                                            steps="wait:1500;billing-last:muse:subscription;"
                                                  "send-held:Ship it;wait:800;wheel:300;wait:800"),
+                                         # The hold reads Muse's login, not `--tier`: a login
+                                         # with no method or plan is an unknown billing mode.
+                                         # The signed-in sample (3.9) names a plan, so the send
+                                         # left unheld.
+                                         BAAZ_PROVIDER_STATUS_SCRIPT=_p6_statuses(
+                                             _P6_CLAUDE, {"SignedIn": {"email": "ada@example.com", "plan": None, "method": None}})),
     "jump-pill-signed-out":    _jump_entry("--tier", "subscription",
                                            # One wheel once the banner has settled: two
                                            # wheels while it was still growing landed ~10 px
