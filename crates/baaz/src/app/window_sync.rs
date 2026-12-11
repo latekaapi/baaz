@@ -699,7 +699,6 @@ mod tests {
                     at: gpui::point(px(40.0), px(40.0)),
                 };
                 overlays.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::BrowseMenu(menu)), cx);
-                cx.notify();
             });
         });
         vc.run_until_parked();
@@ -769,7 +768,6 @@ mod tests {
                     at: gpui::point(px(40.0), px(40.0)),
                 };
                 overlays.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::BrowseMenu(menu)), cx);
-                cx.notify();
             });
         });
         vc.run_until_parked();
@@ -799,7 +797,6 @@ mod tests {
                     at: gpui::point(px(40.0), px(40.0)),
                 };
                 overlays.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::BrowseMenu(menu)), cx);
-                cx.notify();
             });
         });
         let handle = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).window_sync.floats.overlay_handle());
