@@ -416,15 +416,17 @@ pub fn run() -> serde_json::Value {
             // what the override batch path (`settle_overrides`) and the
             // forget/reload path pay on the UI thread: the rejoin, then the
             // list rebuilt and regrouped for the next frame.
-            // The rows as Muse's: a row its provider lists goes through the
-            // list ladder (project resolution, labels) on every rejoin; the
-            // fixture's own provider rejoins only from a provider record,
-            // which the fixture has none of, so a rejoin skipped every row.
-            // Done after `time_settles`, whose budgets the fixture's
-            // provider set.
+            // The rows as the session-listing provider's: a row its
+            // provider lists goes through the list ladder (project
+            // resolution, labels) on every rejoin; the fixture's own
+            // provider rejoins only from a provider record, which the
+            // fixture has none of, so a rejoin skipped every row. Done
+            // after `time_settles`, whose budgets the fixture's provider set.
+            let listing = crate::providers::ProviderId::with(provider::ProviderTrait::NativeSessionList)
+                .expect("a registered provider lists its own sessions");
             harness.session_list.update(cx, |list, _| {
                 for entry in &mut list.sessions {
-                    entry.provider = crate::providers::ProviderId::Muse;
+                    entry.provider = listing;
                 }
             });
             let ms = |d: Duration| d.as_secs_f64() * 1000.0;
