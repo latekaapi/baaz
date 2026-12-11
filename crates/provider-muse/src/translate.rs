@@ -6,6 +6,7 @@
 //! result back to a neutral [`Ack`]; transport failures map to
 //! [`ProviderError`] with no wire type leaking across.
 
+use provider::runtime::LockOrRecover;
 use crate::client::schema::{
     AccountLoginStartParams, AccountLoginType, ApprovalDecideParams,
     ApprovalMode, ApprovalRequirementRef, ApprovalSubject, ItemReadOutputParams,
@@ -218,7 +219,7 @@ pub trait FoldAccess {
 
 impl FoldAccess for std::sync::Mutex<crate::fold::MuseFold> {
     fn with_fold(&self, f: &mut dyn FnMut(&mut crate::fold::MuseFold)) {
-        f(&mut self.lock().expect("fold mutex"));
+        f(&mut self.lock_or_recover());
     }
 }
 

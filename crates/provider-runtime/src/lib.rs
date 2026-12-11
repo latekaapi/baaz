@@ -12,7 +12,8 @@
 //! - [`StderrTail`] keeps the child's last stderr lines;
 //! - [`RequestMap`] holds requests in flight, each with its own deadline;
 //! - [`pump`] runs a stdout reader with every line under [`guard`];
-//! - [`RespawnBackoff`] paces respawns of a crashing shared child.
+//! - [`RespawnBackoff`] paces respawns of a crashing shared child;
+//! - [`LockOrRecover`] takes a mutex a panic poisoned.
 //!
 //! # Why a crate of its own
 //!
@@ -36,6 +37,7 @@ pub mod deadlines;
 pub mod guard;
 pub mod ledger;
 mod lines;
+mod locks;
 mod process;
 pub mod probe;
 pub mod pump;
@@ -48,6 +50,7 @@ mod stdin;
 
 pub use backoff::{Respawn, RespawnBackoff};
 pub use lines::{Line, LineFault, LineReader, LINE_CAP};
+pub use locks::LockOrRecover;
 pub use process::{end_groups, foreground_group, interrupt_group, start_time, ChildProcess, Exit, Identity, Spawned, TERM_GRACE};
 pub use requests::{RequestMap, Unanswered, Waiter};
 pub use stderr_tail::{StderrTail, STDERR_TAIL_LINES};

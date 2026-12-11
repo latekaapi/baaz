@@ -6,6 +6,7 @@
 //! lossily with a line cap, its stdin owned by one writer thread, its
 //! requests held in a [`provider_runtime::RequestMap`] whose close no insert can slip past.
 
+use provider::runtime::LockOrRecover;
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -387,7 +388,7 @@ impl Inner {
             MuseEvent::Closed(_) => None,
         };
         if let Some(session) = session {
-            let mut gap = self.gap.lock().expect("gap mutex");
+            let mut gap = self.gap.lock_or_recover();
             if let Some(buffer) = gap.buffering.get_mut(&session) {
                 if buffer.len() < GAP_MAX_BUFFERED {
                     buffer.push(event);
@@ -984,7 +985,7 @@ fn start_gap_fill(inner: &Arc<Inner>, params: &Value) {
     };
     let after = params.get("after").and_then(Value::as_str).map(str::to_owned);
     {
-        let mut gap = inner.gap.lock().expect("gap mutex");
+        let mut gap = inner.gap.lock_or_recover();
         if gap.buffering.contains_key(&session_id) {
             return;
         }
@@ -1046,7 +1047,7 @@ fn start_gap_fill(inner: &Arc<Inner>, params: &Value) {
             }
         }
         let buffered = {
-            let mut gap = inner.gap.lock().expect("gap mutex");
+            let mut gap = inner.gap.lock_or_recover();
             if gap.abandoned.remove(&session_id) {
                 // The parking was given up on while this ran: its events are
                 // already out, and splicing pages in behind them would put
@@ -1083,7 +1084,7 @@ fn start_gap_fill(inner: &Arc<Inner>, params: &Value) {
     // Tracked, not detached: `shutdown` joins these on the way out
     // (finding `client-adapter-7`).
     if let Ok(handle) = handle {
-        tracker.gap.lock().expect("gap mutex").fills.push(handle);
+        tracker.gap.lock_or_recover().fills.push(handle);
     }
 }
 
