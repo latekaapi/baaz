@@ -76,7 +76,6 @@ impl SessionRuntime {
         .detach();
     }
 
-
     /// Fold one provider event as the lane would (tests): a turn's start
     /// and end driven by hand, so a test can write files between them.
     #[cfg(feature = "probe")]

@@ -183,7 +183,7 @@ impl crate::app::Harness {
     /// the launch read, or when the lookup fails. Render reads
     /// this only — never a live LaunchServices lookup.
     pub(crate) fn default_browser_handler<'a>(&self, cx: &'a gpui::App) -> Option<&'a str> {
-        self.browser.read(cx).default_browser_cache.as_ref().and_then(|inner| inner.as_deref())
+        self.browser.read(cx).default_browser.default_browser_cache.as_ref().and_then(|inner| inner.as_deref())
     }
 
 }
@@ -194,10 +194,10 @@ impl crate::browser::BrowserView {
     /// default. Redraws the view only when the row would read differently.
     pub(crate) fn refresh_default_browser_cache(&mut self, cx: &mut gpui::Context<Self>) {
         let read = Some(default_handler_for_https());
-        let changed = self.default_browser_cache != read || self.default_browser_confirm_pending;
-        self.default_browser_cache = read;
-        self.default_browser_confirm_pending = false;
-        self.default_browser_recheck = None;
+        let changed = self.default_browser.default_browser_cache != read || self.default_browser.default_browser_confirm_pending;
+        self.default_browser.default_browser_cache = read;
+        self.default_browser.default_browser_confirm_pending = false;
+        self.default_browser.default_browser_recheck = None;
         if changed {
             cx.notify();
         }
@@ -207,8 +207,8 @@ impl crate::browser::BrowserView {
     /// handler is read again about a second later (macOS confirms
     /// asynchronously) and on the next focus-regain.
     pub(crate) fn await_default_browser(&mut self, cx: &mut gpui::Context<Self>) {
-        self.default_browser_confirm_pending = true;
-        self.default_browser_recheck = Some(cx.spawn(async move |this, cx| {
+        self.default_browser.default_browser_confirm_pending = true;
+        self.default_browser.default_browser_recheck = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
             let _ = this.update(cx, |this, cx| this.refresh_default_browser_cache(cx));
         }));

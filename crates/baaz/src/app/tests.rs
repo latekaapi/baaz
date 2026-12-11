@@ -168,7 +168,7 @@ fn browser_webviews_wait_for_their_pane(cx: &mut gpui::TestAppContext) {
     let baaz = boot_signed_in(vc, &state.2);
     draw_shell(&mut *vc, &baaz);
     assert!(
-        vc.update(|_, cx| baaz.read(cx).browser.read(cx).states.is_empty()),
+        vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.states.is_empty()),
         "boot draws no webview"
     );
     // A session switch with no Browser state: the activate tail —
@@ -182,7 +182,7 @@ fn browser_webviews_wait_for_their_pane(cx: &mut gpui::TestAppContext) {
     });
     draw_shell(&mut *vc, &baaz);
     assert!(
-        vc.update(|_, cx| baaz.read(cx).browser.read(cx).states.is_empty()),
+        vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.states.is_empty()),
         "a switch with no Browser state creates no webview"
     );
     restore_state(state);
@@ -875,7 +875,7 @@ fn browse_grant_leaves_an_agent_pages_ask_pending(cx: &mut gpui::TestAppContext)
     vc.run_until_parked();
     vc.update(|_, cx| browser.update(cx, |browser, cx| {
         browser.reconcile_pages(cx);
-        assert!(browser.states[&id].read(cx).permissions().iter().any(|ask| ask.id == 7));
+        assert!(browser.pages.states[&id].read(cx).permissions().iter().any(|ask| ask.id == 7));
     }));
     assert!(fake.borrow().answers().is_empty());
     restore_state(state);
@@ -1082,7 +1082,7 @@ fn leaving_a_space_name_field_keeps_a_typed_name_and_drops_an_empty_one(cx: &mut
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(crate::layout::Mode::Browse, window, cx)));
     vc.run_until_parked();
     let spaces = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).tabs.spaces.iter().map(|s| s.name.clone()).collect::<Vec<_>>());
-    let naming = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).browse_naming.clone());
+    let naming = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).sidebar_drag.browse_naming.clone());
     let before = spaces(vc);
     // An empty field left: no space, the field gone.
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.start_browse_naming(BrowseNaming::Space(None), "", window, cx)));
@@ -1451,7 +1451,7 @@ fn opening_browser_constructs_once_before_render(cx: &mut gpui::TestAppContext) 
     // The open action builds, with no frame drawn yet.
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Browser, cx)));
     assert_eq!(
-        vc.update(|_, cx| baaz.read(cx).browser.read(cx).browser_builds),
+        vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.browser_builds),
         1,
         "the open action constructs the webview before any frame"
     );
@@ -1463,7 +1463,7 @@ fn opening_browser_constructs_once_before_render(cx: &mut gpui::TestAppContext) 
     draw_shell(&mut *vc, &baaz);
     draw_shell(&mut *vc, &baaz);
     assert_eq!(
-        vc.update(|_, cx| baaz.read(cx).browser.read(cx).browser_builds),
+        vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.browser_builds),
         1,
         "render must reuse the webview, never construct one"
     );
@@ -1472,7 +1472,7 @@ fn opening_browser_constructs_once_before_render(cx: &mut gpui::TestAppContext) 
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.show_right(crate::layout::RightKind::Browser, cx)));
     draw_shell(&mut *vc, &baaz);
     assert_eq!(
-        vc.update(|_, cx| baaz.read(cx).browser.read(cx).browser_builds),
+        vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.browser_builds),
         1,
         "one session never earns a second webview"
     );
@@ -1562,7 +1562,7 @@ fn complete_remembers_the_row_not_the_index(cx: &mut gpui::TestAppContext) {
     // still opens the completed tab, not the row now sitting there.
     vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
-            let input = h.browser.read(cx).browse_address.clone().expect("the field is open");
+            let input = h.browser.read(cx).address.browse_address.clone().expect("the field is open");
             input.update(cx, |input, cx| input.set_value("beta", window, cx));
             h.commit_browse_address(window, cx);
         })
@@ -1577,9 +1577,9 @@ fn complete_remembers_the_row_not_the_index(cx: &mut gpui::TestAppContext) {
     vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
             h.focus_browse_address_with("zzz-no-match-xyz", window, cx);
-            h.browser.update(cx, |browser, _| browser.browse_omnibox_selected = 99);
-            h.browser.update(cx, |browser, _| browser.browse_omnibox_moved = true);
-            h.browser.update(cx, |browser, _| browser.browse_completed = None);
+            h.browser.update(cx, |browser, _| browser.address.browse_omnibox_selected = 99);
+            h.browser.update(cx, |browser, _| browser.address.browse_omnibox_moved = true);
+            h.browser.update(cx, |browser, _| browser.address.browse_completed = None);
             h.commit_browse_address(window, cx);
         })
     });
@@ -1682,7 +1682,7 @@ fn a_mode_round_trip_keeps_the_pane_and_the_shown_tab(cx: &mut gpui::TestAppCont
         assert_eq!(crate::layout::Layout::get(cx).mode, Mode::Browse, "the fixture lands in Browse");
         assert!(!crate::layout::Layout::get(cx).right_open, "Browse's pane stands closed");
         let shown = h.browser.read(cx).browse_centre_shown(cx).expect("the carried tab shows");
-        assert_eq!(h.browser.read(cx).browse_session_tab, Some(shown));
+        assert_eq!(h.browser.read(cx).sidebar_drag.browse_session_tab, Some(shown));
         shown
     });
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.set_mode(Mode::Sessions, window, cx)));
@@ -1708,7 +1708,7 @@ fn a_mode_round_trip_keeps_the_pane_and_the_shown_tab(cx: &mut gpui::TestAppCont
         .expect("the tab opens");
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        assert_eq!(h.browser.read(cx).browse_session_tab, None);
+        assert_eq!(h.browser.read(cx).sidebar_drag.browse_session_tab, None);
         let shown = h.browser.read(cx).browse_centre_shown(cx).expect("the new tab shows");
         assert_ne!(shown, carried, "the person's new tab takes the centre");
     });
@@ -2177,7 +2177,7 @@ fn blur_ends_editing_without_moving_focus(cx: &mut gpui::TestAppContext) {
             h.focus_browse_address_with("https://example.com", window, cx);
             // The page held the keyboard: a restore would hand focus
             // back to it — blur must not.
-            h.browser.update(cx, |browser, _| browser.browse_address_page_focus = true);
+            h.browser.update(cx, |browser, _| browser.address.browse_address_page_focus = true);
         })
     });
     // A blur only ends the edit while the window is key (a blur from
@@ -2188,7 +2188,7 @@ fn blur_ends_editing_without_moving_focus(cx: &mut gpui::TestAppContext) {
     // focusable delivers — through the real subscription arm.
     let held = vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
-            let input = h.browser.read(cx).browse_address.clone().expect("the field is open");
+            let input = h.browser.read(cx).address.browse_address.clone().expect("the field is open");
             let held = window.focused(cx);
             input.update(cx, |_, cx| cx.emit(gpui_kit::base::input::InputEvent::Blur));
             held
@@ -2197,7 +2197,7 @@ fn blur_ends_editing_without_moving_focus(cx: &mut gpui::TestAppContext) {
     vc.run_until_parked();
     vc.update(|window, cx| {
         let h = baaz.read(cx);
-        assert!(h.browser.read(cx).browse_address.is_none(), "blur ends the edit");
+        assert!(h.browser.read(cx).address.browse_address.is_none(), "blur ends the edit");
         assert_eq!(
             window.focused(cx),
             held,
@@ -2233,14 +2233,14 @@ fn select_leaves_the_address_onto_the_new_page(cx: &mut gpui::TestAppContext) {
             h.focus_browse_address_with("https://first.example/", window, cx);
             // The old page held the keyboard: leaving restores to a
             // page — which must be the newly shown one.
-            h.browser.update(cx, |browser, _| browser.browse_address_page_focus = true);
+            h.browser.update(cx, |browser, _| browser.address.browse_address_page_focus = true);
         })
     });
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.select_browse_sidebar_tab(second, window, cx)));
     vc.update(|window, cx| {
         let h = baaz.read(cx);
         assert_eq!(h.browser.read(cx).browse_centre_shown(cx), Some(second), "the selection moved");
-        assert!(h.browser.read(cx).browse_address.is_none(), "selecting leaves the address");
+        assert!(h.browser.read(cx).address.browse_address.is_none(), "selecting leaves the address");
         let new_page = h.browse_centre_state(cx).expect("the new page exists");
         assert_eq!(
             window.focused(cx),
@@ -3113,7 +3113,7 @@ fn url_links_open_the_browser_pane_and_navigate(cx: &mut gpui::TestAppContext) {
             harness.browser.read(cx).session_page("s-1").map(|state| state.read(cx).url().to_string());
         assert_eq!(url.as_deref(), Some("https://example.com/page"), "the fake page navigates");
         assert!(
-            !harness.browser.read(cx).browser_url_focus_armed,
+            !harness.browser.read(cx).address.browser_url_focus_armed,
             "a link never earns URL-field focus"
         );
     });
@@ -3323,8 +3323,8 @@ fn an_html_link_opens_in_the_page(cx: &mut gpui::TestAppContext) {
     let page_shows = |vc: &mut gpui::VisualTestContext, url: &str| {
         vc.update(|_, cx| {
             let harness = baaz.read(cx);
-            harness.browser.read(cx).browser_pending_url.as_deref() == Some(url)
-                || harness.browser.read(cx).states.values().any(|state| state.read(cx).url().as_ref() == url)
+            harness.browser.read(cx).address.browser_pending_url.as_deref() == Some(url)
+                || harness.browser.read(cx).pages.states.values().any(|state| state.read(cx).url().as_ref() == url)
         })
     };
     let abs = root.join("site/kitchen sink.html");

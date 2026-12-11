@@ -40,11 +40,11 @@ fn browse_over_a_page(vc: &mut gpui::VisualTestContext, dir: &std::path::Path) -
 }
 
 fn card(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) -> CardUi {
-    vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_window.card_ui)
+    vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent.agent_window.card_ui)
 }
 
 fn page_chip(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) -> bool {
-    vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_window.page_chip)
+    vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent.agent_window.page_chip)
 }
 
 fn close_card(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) {
@@ -56,7 +56,7 @@ fn close_card(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) {
 fn asked_or_told(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, ask: &str) -> bool {
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        let notice = h.browser.read(cx).agent_window.notice.is_some();
+        let notice = h.browser.read(cx).agent.agent_window.notice.is_some();
         let sent = h.registry.browser_chat().is_some_and(|view| {
             let rt = view.read(cx).rt(cx);
             rt.queued_start_sends().iter().any(|text| text.ends_with(ask))
@@ -76,7 +76,7 @@ fn assert_nothing_drafted(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestConte
         assert_eq!(crate::layout::Layout::get(cx).mode, crate::layout::Mode::Browse, "{how}: stays in Browse");
         assert_eq!(h.active_id(cx).as_deref(), Some("s-1"), "{how}: starts no session");
         assert_eq!(h.active.as_ref().expect("open").read(cx).draft_text(cx), "", "{how}: drafts nothing");
-        assert!(h.browser.read(cx).parcels.is_empty(), "{how}: nothing waits for a session");
+        assert!(h.browser.read(cx).agent.parcels.is_empty(), "{how}: nothing waits for a session");
         assert_eq!(h.session_list.read(cx).sessions.len(), 2, "{how}: no new row");
     });
 }
@@ -132,7 +132,7 @@ fn star_the_fields_ask_and_cmd_j_open_the_card_and_start_no_session(cx: &mut gpu
         assert_eq!(crate::layout::Layout::get(cx).mode, crate::layout::Mode::Browse, "the Field's Ask stays in Browse");
         assert_eq!(h.active_id(cx).as_deref(), Some("s-1"), "the Field's Ask opens no session");
         assert_eq!(h.active.as_ref().expect("open").read(cx).draft_text(cx), "", "the Field's Ask drafts nothing");
-        assert!(h.browser.read(cx).parcels.is_empty(), "nothing waits for a session");
+        assert!(h.browser.read(cx).agent.parcels.is_empty(), "nothing waits for a session");
     });
     restore_state(state);
 }
@@ -182,7 +182,7 @@ fn the_fields_ask_on_a_new_tab_asks_with_no_page(cx: &mut gpui::TestAppContext) 
     assert_eq!(card(&baaz, vc), CardUi::Card, "the card opens on a new tab too");
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        assert!(!h.browser.read(cx).agent_window.page_chip, "a new tab is no page to ask about");
+        assert!(!h.browser.read(cx).agent.agent_window.page_chip, "a new tab is no page to ask about");
         assert_eq!(h.active_id(cx).as_deref(), Some("s-1"), "no session");
         assert_eq!(crate::layout::Layout::get(cx).mode, crate::layout::Mode::Browse);
     });
@@ -213,13 +213,13 @@ fn a_hand_off_stays_on_the_page_and_its_toasts_open_takes_you_there(cx: &mut gpu
         let h = baaz.read(cx);
         assert_eq!(crate::layout::Layout::get(cx).mode, crate::layout::Mode::Browse, "the hand-off leaves the person on the page");
         assert_eq!(h.active.as_ref().expect("open").read(cx).draft_text(cx), "", "the open session gets nothing");
-        let waiting: Vec<_> = h.browser.read(cx).parcels.iter().map(|p| p.target.clone()).collect();
+        let waiting: Vec<_> = h.browser.read(cx).agent.parcels.iter().map(|p| p.target.clone()).collect();
         assert_eq!(waiting, vec![Some("s-2".to_owned())], "the draft waits for its own session");
         // Its page went with it, to load again with the sessions' sign-ins
         //
         let browser = h.browser.read(cx);
         let moved = browser.tabs.active_of(&crate::browser::Owner::Session("s-2".into()), None).expect("the chat's tab is s-2's");
-        assert!(!browser.states.contains_key(&moved), "the page in Browse's sign-ins is dropped");
+        assert!(!browser.pages.states.contains_key(&moved), "the page in Browse's sign-ins is dropped");
         assert_eq!(h.tab_signins(moved, cx), baaz_browser_core::signins::SignIns::Sessions);
     });
     let (title, action) = newest_toast(&baaz, vc);
@@ -235,7 +235,7 @@ fn a_hand_off_stays_on_the_page_and_its_toasts_open_takes_you_there(cx: &mut gpu
         assert_eq!(h.active_id(cx).as_deref(), Some("s-2"), "Open opens the target");
         let draft = h.active.as_ref().expect("open").read(cx).draft_text(cx);
         assert!(draft.starts_with("From my browser chat"), "the hand-off draft landed in its target, got {draft:?}");
-        assert!(h.browser.read(cx).parcels.is_empty(), "taken on landing");
+        assert!(h.browser.read(cx).agent.parcels.is_empty(), "taken on landing");
     });
     restore_state(state);
 }
@@ -292,7 +292,7 @@ fn a_cancelled_pick_attaches_nothing_anywhere(cx: &mut gpui::TestAppContext) {
         let h = baaz.read(cx);
         assert!(!h.overlays.read(cx).stack.is_open(LayerKind::AttachPicker), "the picker closed");
         assert!(h.active.as_ref().expect("open").read(cx).draft_content_empty(cx), "nothing attached");
-        assert!(h.browser.read(cx).parcels.is_empty(), "nothing waits");
+        assert!(h.browser.read(cx).agent.parcels.is_empty(), "nothing waits");
         assert_eq!(h.overlays.read(cx).toasts.len(), toasts, "no toast");
     });
     restore_state(state);
@@ -382,7 +382,7 @@ fn a_new_sessions_parcel_is_keyed_to_its_session(cx: &mut gpui::TestAppContext) 
         assert_ne!(id, "s-1", "a new session");
         assert_eq!(went.as_deref(), Some(id.as_str()), "the parcel says where it went");
         assert_eq!(active.read(cx).draft_text(cx), "about this page");
-        assert!(h.browser.read(cx).parcels.is_empty(), "taken on landing");
+        assert!(h.browser.read(cx).agent.parcels.is_empty(), "taken on landing");
         assert_eq!(unrelated.read(cx).draft_text(cx), "", "the unrelated session keeps no draft");
     });
     let (title, action) = newest_toast(&baaz, vc);
@@ -396,7 +396,7 @@ fn a_new_sessions_parcel_is_keyed_to_its_session(cx: &mut gpui::TestAppContext) 
     vc.update(|_, cx| {
         let h = baaz.read(cx);
         assert_eq!(went, None, "it went nowhere");
-        assert!(h.browser.read(cx).parcels.is_empty(), "the refused open leaves nothing waiting");
+        assert!(h.browser.read(cx).agent.parcels.is_empty(), "the refused open leaves nothing waiting");
         assert_eq!(h.active.clone().expect("open").read(cx).draft_text(cx), "about this page", "appended nowhere");
     });
     restore_state(state);
@@ -416,19 +416,19 @@ fn a_parcel_waits_for_its_keyed_session(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         baaz.update(cx, |h, cx| {
             h.browser.update(cx, |browser, _| {
-                browser.parcels.push(crate::browser::PendingParcel { target: Some("s-2".into()), parcel: crate::browser::Parcel::Text("keyed".into()), announce: None })
+                browser.agent.parcels.push(crate::browser::PendingParcel { target: Some("s-2".into()), parcel: crate::browser::Parcel::Text("keyed".into()), announce: None })
             });
         })
     });
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.activate(view_a.clone(), false, window, cx)));
     vc.update(|_, cx| {
         assert_eq!(view_a.read(cx).draft_text(cx), "", "the unrelated landing takes nothing");
-        assert_eq!(baaz.read(cx).browser.read(cx).parcels.len(), 1, "it still waits");
+        assert_eq!(baaz.read(cx).browser.read(cx).agent.parcels.len(), 1, "it still waits");
     });
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.activate(view_b.clone(), false, window, cx)));
     vc.update(|_, cx| {
         assert_eq!(view_b.read(cx).draft_text(cx), "keyed");
-        assert!(baaz.read(cx).browser.read(cx).parcels.is_empty(), "taken once");
+        assert!(baaz.read(cx).browser.read(cx).agent.parcels.is_empty(), "taken once");
         assert_eq!(view_a.read(cx).draft_text(cx), "");
     });
     restore_state(state);
@@ -471,7 +471,7 @@ fn a_browser_chat_belongs_to_its_tabs_and_opens_new_ones_in_front(cx: &mut gpui:
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.card_intent(aui::browse::agent_window::CardIntent::Send("what does it say?".into()), window, cx)));
     vc.run_until_parked();
     // (The chat's pages it used record the page each message names.)
-    let pages = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_window.browser_chat_pages.get("chat-a").cloned().unwrap_or_default());
+    let pages = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent.agent_window.browser_chat_pages.get("chat-a").cloned().unwrap_or_default());
     assert!(pages.iter().any(|(_, url)| url == "https://example.com/"), "the follow-up named the page to chat-a: {pages:?}");
     // A new tab of the person's has no chat: the card closes.
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.new_browse_sidebar_tab(window, cx)));
@@ -523,7 +523,7 @@ fn a_browser_chat_belongs_to_its_tabs_and_opens_new_ones_in_front(cx: &mut gpui:
         let h = baaz.read(cx);
         assert_eq!(h.browser.read(cx).tabs.get(tab_c).map(|t| t.owner.clone()), Some(crate::browser::Owner::Person), "among the person's tabs");
         assert_eq!(h.chat_of_tab(tab_c, cx).as_deref(), Some("chat-a"), "it joins the chat");
-        assert_eq!(h.browser.read(cx).agent_tabs.get("chat-a"), Some(&tab_c), "and is its page");
+        assert_eq!(h.browser.read(cx).agent.agent_tabs.get("chat-a"), Some(&tab_c), "and is its page");
     });
     let listed = tabs(vc, serde_json::json!({"op": "list"}));
     let ids: Vec<u64> = listed["result"]["tabs"].as_array().expect("tabs").iter().map(|t| t["tab"].as_u64().unwrap()).collect();
@@ -536,7 +536,7 @@ fn a_browser_chat_belongs_to_its_tabs_and_opens_new_ones_in_front(cx: &mut gpui:
     vc.run_until_parked();
     assert_eq!(card(&baaz, vc), CardUi::Closed, "closing the chat's last tab closes its card");
     assert_eq!(card_chat(vc), None);
-    let left: Vec<String> = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_window.tab_chats.values().cloned().collect());
+    let left: Vec<String> = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent.agent_window.tab_chats.values().cloned().collect());
     assert_eq!(left, vec!["chat-b".to_owned()], "chat A ended with its last tab; tab B keeps its own");
 }
 
@@ -627,7 +627,7 @@ fn a_click_on_an_attach_picker_row_delivers_its_parcel(cx: &mut gpui::TestAppCon
     vc.update(|_, cx| {
         let h = baaz.read(cx);
         assert!(!h.overlays.read(cx).stack.is_open(LayerKind::AttachPicker), "the pick closes the picker");
-        assert_eq!(h.browser.read(cx).parcels.len(), 1, "the page waits for the session it was sent to");
+        assert_eq!(h.browser.read(cx).agent.parcels.len(), 1, "the page waits for the session it was sent to");
     });
     let (title, action) = newest_toast(&baaz, vc);
     assert_eq!(title, "Page added to Refund page");

@@ -1550,7 +1550,6 @@ impl SessionRuntime {
         format!("{turn_id}{STEER_PART_MARK}{n}")
     }
 
-
     /// docs/90 a history that comes back with a stopped reply's
     /// "Stopped" row but not all it had said gets the reply Baaz showed.
     ///
@@ -1625,8 +1624,6 @@ impl SessionRuntime {
         let landed = self.store.apply_deltas(deltas);
         self.announce_landed(&landed, cx);
     }
-
-
 
     /// docs/90 1.4: a user turn the provider echoes while
     /// one of its assistant turns is still open and already holds work (a
@@ -1829,7 +1826,6 @@ impl SessionRuntime {
         }
         out
     }
-
 
     /// Reconcile the provider's own user turns with the optimistic bubbles
     /// folded at send (X1). Each user `TurnStarted` in the batch consumes

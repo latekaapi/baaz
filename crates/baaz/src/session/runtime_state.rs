@@ -21,8 +21,6 @@ impl SessionRuntime {
         ProviderId::resolve(&self.provider_id).unwrap_or_else(|error| panic!("a session host names no registered provider: {error}"))
     }
 
-
-
     /// The bubble text for an echoed provider user turn: a submit waiting
     /// for this echo is kept under the turn now, in the database too; else
     /// what was kept for this turn or inherited from its branch source.
@@ -501,7 +499,6 @@ impl SessionRuntime {
         self.store.session()
     }
 
-
     /// Whether the provider lane already saw this turn finish: a late
     /// admission or a re-delivered start for it is stale, never new work.
     /// The application reads this off the [`SessionEvent::ProviderTurnAccepted`]
@@ -516,7 +513,6 @@ impl SessionRuntime {
     pub(crate) fn streamed_turn_id<'a>(&'a self, accepted: &'a str) -> &'a str {
         self.turn.turn_aliases.get(accepted).map_or(accepted, String::as_str)
     }
-
 
     /// Whether `turn` ended on questions it leaves to the person: the
     /// newest turn, complete, with none of its questions answered. A stopped

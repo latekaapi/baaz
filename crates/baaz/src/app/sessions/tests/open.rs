@@ -459,10 +459,10 @@ fn the_default_browser_offer_rises_once(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             crate::layout::Layout::update(cx, |layout| layout.onboarding.default_browser = Once::NotYet);
-            harness.browser.update(cx, |browser, _| browser.default_browser_cache = None);
+            harness.browser.update(cx, |browser, _| browser.default_browser.default_browser_cache = None);
             harness.note_browse_used(cx);
             assert_eq!(crate::layout::Layout::get(cx).onboarding.default_browser, Once::NotYet, "the handler is not read yet");
-            harness.browser.update(cx, |browser, _| browser.default_browser_cache = Some(Some("com.apple.safari".into())));
+            harness.browser.update(cx, |browser, _| browser.default_browser.default_browser_cache = Some(Some("com.apple.safari".into())));
             harness.note_browse_used(cx);
             assert_eq!(crate::layout::Layout::get(cx).onboarding.default_browser, Once::Due, "the first use raises it");
             harness.answer_default_browser_offer(false, cx);
@@ -471,7 +471,7 @@ fn the_default_browser_offer_rises_once(cx: &mut gpui::TestAppContext) {
             assert_eq!(crate::layout::Layout::get(cx).onboarding.default_browser, Once::Done, "never again");
             // Already the default: done without showing.
             crate::layout::Layout::update(cx, |layout| layout.onboarding.default_browser = Once::NotYet);
-            harness.browser.update(cx, |browser, _| browser.default_browser_cache = Some(Some("sh.baaz.app".into())));
+            harness.browser.update(cx, |browser, _| browser.default_browser.default_browser_cache = Some(Some("sh.baaz.app".into())));
             harness.note_browse_used(cx);
             assert_eq!(crate::layout::Layout::get(cx).onboarding.default_browser, Once::Done, "moot when Baaz is the default");
         });

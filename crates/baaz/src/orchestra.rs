@@ -689,7 +689,7 @@ impl Harness {
                     .detach();
                     let headline = format!("New session: {}", title.clone().unwrap_or_else(|| prompt.chars().take(48).collect()));
                     let state = if draft {
-                        this.browser.update(cx, |browser, _| browser.hold_parcel_for(&id, crate::browser::Parcel::Text(prompt.clone())));
+                        this.browser.update(cx, |browser, _| browser.agent.hold_parcel_for(&id, crate::browser::Parcel::Text(prompt.clone())));
                         this.overlays.update(cx, |o, cx| o.toast_open(headline, "Your prompt waits in its composer, unsent.", &id, cx));
                         "opened under yours; the prompt waits in its composer, unsent, for the person to review and send"
                     } else {

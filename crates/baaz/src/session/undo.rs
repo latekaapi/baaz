@@ -266,7 +266,6 @@ impl SessionRuntime {
         self.assistant_turn_ids().into_iter().rev().find(|id| offered.contains(&crate::checkpoints::component(id)))
     }
 
-
     /// Re-read which turns changed the folder between their two checkpoints (when the lane opens and
     /// when a turn's refs land). One read at a time.
     pub(super) fn refresh_undoable(&mut self, cx: &mut Context<Self>) {
@@ -396,7 +395,6 @@ impl SessionRuntime {
         }
         Ok(())
     }
-
 
     /// Keep the ask and have the window put its dialog up.
     fn put_up_confirm(
@@ -545,8 +543,6 @@ impl SessionRuntime {
             undo: None,
         });
     }
-
-
 
     /// The probe's `undo-turn:` in a capture: the confirm from fixture data
     /// (the last agent turn's edited files), with no git read — a capture

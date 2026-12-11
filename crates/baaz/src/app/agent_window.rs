@@ -279,21 +279,21 @@ impl crate::browser::BrowserView {
     /// Where the agent card stands; the float follows from this view's
     /// notify.
     pub(crate) fn set_agent_card(&mut self, card: CardUi, cx: &mut Context<Self>) {
-        self.agent_window.card_ui = card;
+        self.agent.agent_window.card_ui = card;
         cx.notify();
     }
 
     /// Stand the "This page" chip for the next ask, or drop it.
     pub(crate) fn set_page_chip(&mut self, on: bool, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.agent_window.page_chip, on) != on {
+        if std::mem::replace(&mut self.agent.agent_window.page_chip, on) != on {
             cx.notify();
         }
     }
 
     /// The card's notice in its body (a missing provider), or none.
     pub(crate) fn set_agent_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
-        if self.agent_window.notice != notice {
-            self.agent_window.notice = notice;
+        if self.agent.agent_window.notice != notice {
+            self.agent.agent_window.notice = notice;
             cx.notify();
         }
     }
@@ -306,7 +306,7 @@ impl Harness {
         if crate::layout::Layout::get(cx).mode != crate::layout::Mode::Browse {
             return;
         }
-        if self.browser.read(cx).agent_window.card_ui == CardUi::Closed {
+        if self.browser.read(cx).agent.agent_window.card_ui == CardUi::Closed {
             self.open_agent_card(window, cx);
         } else {
             self.browser.update(cx, |browser, cx| browser.set_agent_card(CardUi::Closed, cx));
@@ -341,7 +341,7 @@ impl Harness {
         // first ⌘J on a chatless tab showed nothing.
         self.follow_shown_tab_chat(cx);
         let page = self.real_page_shown(cx);
-        let open = self.browser.read(cx).agent_window.card_ui != CardUi::Closed;
+        let open = self.browser.read(cx).agent.agent_window.card_ui != CardUi::Closed;
         self.browser.update(cx, |browser, cx| {
             browser.set_page_chip(page, cx);
             if !open {
@@ -373,7 +373,7 @@ impl Harness {
         if let Some(picker) = self.handoff_picker_view(cx) {
             // The picker's own dismissal, through the overlay stack.
             picker.update(cx, |picker, cx| picker.dismiss(cx));
-        } else if self.browser.read(cx).agent_window.card_ui == CardUi::Card {
+        } else if self.browser.read(cx).agent.agent_window.card_ui == CardUi::Card {
             self.browser.update(cx, |browser, cx| browser.set_agent_card(CardUi::Closed, cx));
         }
     }
@@ -384,7 +384,7 @@ impl Harness {
             return;
         }
         self.browser.update(cx, |browser, cx| {
-            let card = if browser.agent_window.card_ui == CardUi::Column { CardUi::Card } else { CardUi::Column };
+            let card = if browser.agent.agent_window.card_ui == CardUi::Column { CardUi::Card } else { CardUi::Column };
             browser.set_agent_card(card, cx);
         });
     }
@@ -417,7 +417,7 @@ impl Harness {
             return;
         }
         let shown = self.browser.read(cx).browse_centre_shown(cx);
-        let page = if self.browser.read(cx).agent_window.page_chip { self.page_on_screen(cx) } else { None };
+        let page = if self.browser.read(cx).agent.agent_window.page_chip { self.page_on_screen(cx) } else { None };
         let prompt = page_prompt(ask, page.as_ref().map(|(tab, title, url)| (*tab, title.as_str(), url.as_str())));
         let provider = self.assistant_choice(cx).map(|choice| choice.provider);
         let existing = shown
@@ -442,7 +442,7 @@ impl Harness {
         };
         if let Some((_, title, url)) = page.as_ref() {
             self.browser.update(cx, |browser, _| {
-                let pages = browser.agent_window.browser_chat_pages.entry(session.clone()).or_default();
+                let pages = browser.agent.agent_window.browser_chat_pages.entry(session.clone()).or_default();
                 if !pages.iter().any(|(_, u)| u == url) {
                     pages.push((title.clone(), url.clone()));
                 }
@@ -464,7 +464,7 @@ impl Harness {
     pub(crate) fn auto_accept_browser_tools(&mut self, cx: &mut Context<Self>) {
         // Every tab's chat, not only the card's: a chat keeps working in
         // its tab while the person looks at another.
-        let mut chats: Vec<String> = self.browser.read(cx).agent_window.tab_chats.values().cloned().collect();
+        let mut chats: Vec<String> = self.browser.read(cx).agent.agent_window.tab_chats.values().cloned().collect();
         chats.extend(self.browser_chat_id(cx));
         chats.sort();
         chats.dedup();
@@ -475,11 +475,11 @@ impl Harness {
                 .rt(cx)
                 .asks.pending_external_approvals()
                 .into_iter()
-                .filter(|(id, headline)| headline.contains("mcp__baaz__browser_") && !self.browser.read(cx).agent_window.auto_accepted.contains(id))
+                .filter(|(id, headline)| headline.contains("mcp__baaz__browser_") && !self.browser.read(cx).agent.agent_window.auto_accepted.contains(id))
                 .map(|(id, _)| id)
                 .collect();
             for id in due {
-                self.browser.update(cx, |browser, _| browser.agent_window.auto_accepted.insert(id.clone()));
+                self.browser.update(cx, |browser, _| browser.agent.agent_window.auto_accepted.insert(id.clone()));
                 view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.answer_external(&id, true, cx)));
             }
         }
@@ -498,7 +498,7 @@ impl Harness {
             // the page.
             CardIntent::Send(text) | CardIntent::Queue(text) => {
                 self.send_tab_chat(&text, !queue, window, cx);
-                if let Some(input) = self.browser.read(cx).agent_window.agent_card_input.clone() {
+                if let Some(input) = self.browser.read(cx).agent.agent_window.agent_card_input.clone() {
                     input.update(cx, |input, cx| input.set_value("", window, cx));
                 }
             }
@@ -625,11 +625,11 @@ impl Harness {
             meta.browser_chat = true;
         }, cx);
         if let Some((_, title, url)) = page.as_ref() {
-            self.browser.update(cx, |browser, _| browser.agent_window.browser_chat_pages.insert(id.clone(), vec![(title.clone(), url.clone())]));
+            self.browser.update(cx, |browser, _| browser.agent.agent_window.browser_chat_pages.insert(id.clone(), vec![(title.clone(), url.clone())]));
         }
         self.set_browser_chat(view, cx);
         self.browser.update(cx, |browser, cx| {
-            if browser.agent_window.card_ui == CardUi::Closed {
+            if browser.agent.agent_window.card_ui == CardUi::Closed {
                 browser.set_agent_card(CardUi::Card, cx);
             }
         });
@@ -702,10 +702,10 @@ impl Harness {
         let now = crate::browser::tabs::now_ms();
         // `BAAZ_DONE_CLOSE_SECS` shortens the wait for a live check.
         let after = std::env::var("BAAZ_DONE_CLOSE_SECS").ok().and_then(|v| v.parse::<u64>().ok()).map(|s| s * 1000).unwrap_or(DONE_CLOSES_AFTER_MS);
-        let due = self.browser.update(cx, |browser, _| done_sessions_due(&sessions, now, after, &mut browser.task_seen_working, &mut browser.task_done_at));
+        let due = self.browser.update(cx, |browser, _| done_sessions_due(&sessions, now, after, &mut browser.agent.task_seen_working, &mut browser.agent.task_done_at));
         // Nothing reports a folder coming due: the view wakes the sweep
         // when the next one does.
-        let next = self.browser.read(cx).task_done_at.values().map(|since| (since + after).saturating_sub(now)).min();
+        let next = self.browser.read(cx).agent.task_done_at.values().map(|since| (since + after).saturating_sub(now)).min();
         if let Some(wait) = next {
             self.browser.update(cx, |browser, cx| browser.arm_done_tasks(wait, cx));
         }
@@ -716,8 +716,8 @@ impl Harness {
             if ids.is_empty() {
                 continue;
             }
-            self.browser.update(cx, |browser, _| browser.task_done_at.remove(&session));
-            self.browser.update(cx, |browser, _| browser.task_seen_working.remove(&session));
+            self.browser.update(cx, |browser, _| browser.agent.task_done_at.remove(&session));
+            self.browser.update(cx, |browser, _| browser.agent.task_seen_working.remove(&session));
             if self.is_browser_chat(&session, cx) {
                 crate::baaz_log!("done task folder closes {} tab(s) session={session}", ids.len());
                 closing.extend(ids);

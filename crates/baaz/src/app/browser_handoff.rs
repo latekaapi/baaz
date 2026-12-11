@@ -370,7 +370,7 @@ impl Harness {
         let owner = Owner::Session(chat_id.clone());
         let tabs: Vec<_> = self.browser.read(cx).tabs.tabs_of(&owner).iter().map(|tab| (tab.id, tab.title.clone(), tab.url.clone())).collect();
         // The person's pages it was asked about, then the tabs it opened.
-        let mut pages: Vec<(String, String)> = self.browser.read(cx).agent_window.browser_chat_pages.get(&chat_id).cloned().unwrap_or_default();
+        let mut pages: Vec<(String, String)> = self.browser.read(cx).agent.agent_window.browser_chat_pages.get(&chat_id).cloned().unwrap_or_default();
         for (_, title, url) in &tabs {
             if !pages.iter().any(|(_, u)| u == url) {
                 pages.push((title.clone(), url.clone()));
@@ -408,14 +408,14 @@ impl Harness {
             (true, n) => format!("its {n} {} now in that session's task folder", if n == 1 { "tab is" } else { "tabs are" }),
             (false, n) => format!("{project_label} · its {n} {} now in that session's task folder", if n == 1 { "tab is" } else { "tabs are" }),
         };
-        self.browser.update(cx, |browser, _| browser.agent_window.browser_handoffs.insert(chat_id, (target_id.unwrap_or_default(), target_label, detail)));
+        self.browser.update(cx, |browser, _| browser.agent.agent_window.browser_handoffs.insert(chat_id, (target_id.unwrap_or_default(), target_label, detail)));
         cx.notify();
     }
 
     /// Open the session the chat was handed off to (the card's Open).
     pub(crate) fn open_handoff_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.browser_chat_id(cx) else { return };
-        let Some((target, _, _)) = self.browser.read(cx).agent_window.browser_handoffs.get(&chat).cloned() else { return };
+        let Some((target, _, _)) = self.browser.read(cx).agent.agent_window.browser_handoffs.get(&chat).cloned() else { return };
         if target.is_empty() {
             return;
         }

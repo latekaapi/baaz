@@ -2342,7 +2342,7 @@ impl Harness {
             }
             "browser" => {
                 facts.default_browser = self.default_browser_handler(cx).map(str::to_owned);
-                facts.default_browser_pending = self.browser.read(cx).default_browser_confirm_pending;
+                facts.default_browser_pending = self.browser.read(cx).default_browser.default_browser_confirm_pending;
                 let data = self.browser.read(cx).data.read(cx);
                 facts.excluded_sites = data.excluded().to_vec();
                 facts.sites = data.sites().clone();

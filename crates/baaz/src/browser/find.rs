@@ -75,7 +75,7 @@ impl Harness {
             None => return,
         };
         if open {
-            if let Some(input) = self.browser.read(cx).browse_find.clone() {
+            if let Some(input) = self.browser.read(cx).address.browse_find.clone() {
                 input.update(cx, |input, cx| {
                     input.set_value(query, window, cx);
                 });
@@ -90,7 +90,7 @@ impl Harness {
     /// Done, Esc or a tab switch, never by clicking the page.
     pub(super) fn focus_browse_find_input(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let text = text.to_owned();
-        match self.browser.read(cx).browse_find.clone() {
+        match self.browser.read(cx).address.browse_find.clone() {
             Some(input) => {
                 input.update(cx, |input, cx| {
                     input.set_value(text, window, cx);
@@ -111,8 +111,8 @@ impl Harness {
                     InputEvent::Change => this.find_input_changed(cx),
                     InputEvent::Blur | InputEvent::Focus => {}
                 });
-                self.browser.update(cx, |browser, _| browser.browse_find = Some(input));
-                self.browser.update(cx, |browser, _| browser.browse_find_sub = Some(sub));
+                self.browser.update(cx, |browser, _| browser.address.browse_find = Some(input));
+                self.browser.update(cx, |browser, _| browser.address.browse_find_sub = Some(sub));
             }
         }
         cx.notify();
@@ -124,7 +124,7 @@ impl Harness {
     /// armed it, so a switch never searches a stale query on the new tab.
     pub(super) fn find_input_changed(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.browser.read(cx).browse_centre_shown(cx) else { return };
-        let typed = self.browser.read(cx).browse_find.as_ref().map(|input| input.read(cx).value().to_string());
+        let typed = self.browser.read(cx).address.browse_find.as_ref().map(|input| input.read(cx).value().to_string());
         let Some(typed) = typed else { return };
         if !self.browser.update(cx, |browser, _| browser.find_strips.for_tab(id).set_query(&typed)) {
             return;
@@ -148,7 +148,7 @@ impl BrowserView {
 
     pub(super) fn stop_find_on_tab(&mut self, id: TabId, cx: &mut gpui::App) {
         if self.find_strips.visible(Some(id)).is_some() {
-            if let Some(state) = self.states.get(&id).cloned() {
+            if let Some(state) = self.pages.states.get(&id).cloned() {
                 state.update(cx, |state, _| state.stop_find());
             }
         }
@@ -177,8 +177,8 @@ impl BrowserView {
         let Some(id) = self.browse_centre_shown(cx) else { return false };
         let stop = self.find_strips.for_tab(id).close();
         if !self.find_strips.any_open() {
-            self.browse_find = None;
-            self.browse_find_sub = None;
+            self.address.browse_find = None;
+            self.address.browse_find_sub = None;
         }
         if stop {
             if let Some(state) = self.browse_centre_state(cx) {

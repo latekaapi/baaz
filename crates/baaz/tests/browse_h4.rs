@@ -209,9 +209,9 @@ fn one_ask_asks_in_place_and_parcels_land_on_arrival() {
     assert!(!input.contains("platform"), "no parent ⌘↵ arm doubles the Ask");
     let open = source("app/sessions/open.rs");
     let new = fn_body(&open, "new_session_in");
-    assert!(new.contains("browser.drop_untargeted_parcels()"), "an early return drops a new session's parcel");
+    assert!(new.contains("browser.agent.drop_untargeted_parcels()"), "an early return drops a new session's parcel");
     assert!(
-        open.contains("browser.key_pending_parcels("),
+        open.contains("browser.agent.key_pending_parcels("),
         "every open path keys a waiting parcel to its session"
     );
     let activate = fn_body(&open, "activate");

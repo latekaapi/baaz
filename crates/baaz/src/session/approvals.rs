@@ -211,7 +211,6 @@ impl SessionRuntime {
         self.notices.banner_action().cloned()
     }
 
-
     /// Whether the shared-folder warning is the banner up now.
     pub(crate) fn shows_shared_folder(&self) -> bool {
         matches!(self.notices.banner_action(), Some(BannerAction::SharedFolder { .. }))
@@ -265,7 +264,6 @@ impl SessionRuntime {
         }
         self.folder.folder_seen.present && !self.folder.folder_seen.landed && self.notices.banner_action() != Some(&BannerAction::Locate)
     }
-
 
     /// docs/90 5.10: the folder was found gone at a send or at a
     /// failed turn: the missing-folder banner goes up at once (replacing a

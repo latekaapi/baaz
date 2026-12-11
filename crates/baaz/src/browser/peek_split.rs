@@ -151,13 +151,13 @@ pub(crate) fn split_rects(centre: Bounds<Pixels>, ratio: f32) -> (Bounds<Pixels>
 impl Harness {
     #[cfg(target_os = "macos")]
     pub(crate) fn focused_webkit_peek_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let focused = self.browser.read(cx).peek.as_ref().is_some_and(|peek| peek.webkit && peek.state.read(cx).holds_keyboard());
+        let focused = self.browser.read(cx).peek_split.peek.as_ref().is_some_and(|peek| peek.webkit && peek.state.read(cx).holds_keyboard());
         focused && self.handle_peek_shortcut(key, cx)
     }
 
     #[cfg(any(target_os = "macos", feature = "cef", all(test, feature = "probe")))]
     pub(super) fn handle_peek_shortcut(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        if self.browser.read(cx).peek.is_none() {
+        if self.browser.read(cx).peek_split.peek.is_none() {
             return false;
         }
         match key {
@@ -173,8 +173,8 @@ impl Harness {
     /// as a background tab, as before.
     pub(crate) fn drain_link_gestures(&mut self, window: &Window, cx: &mut Context<Self>) {
         let openers: Vec<(TabId, Entity<WebviewState>)> =
-            self.browser.read(cx).states.iter().map(|(id, state)| (*id, state.clone())).collect();
-        let peek_page = self.browser.read(cx).peek.as_ref().map(|peek| (peek.opener, peek.state.clone()));
+            self.browser.read(cx).pages.states.iter().map(|(id, state)| (*id, state.clone())).collect();
+        let peek_page = self.browser.read(cx).peek_split.peek.as_ref().map(|peek| (peek.opener, peek.state.clone()));
         let mut gestures: Vec<(TabId, String, LinkGesture)> = Vec::new();
         for (id, state) in openers {
             for (url, gesture) in state.update(cx, |state, _| state.take_link_gestures()) {
@@ -208,7 +208,7 @@ impl Harness {
     pub(crate) fn open_peek(&mut self, opener: TabId, url: &str, window: &Window, cx: &mut Context<Self>) {
         let signins = self.tab_signins(opener, cx);
         if let Some(peek) = self.browser.update(cx, |browser, _| {
-            browser.peek.as_mut().filter(|peek| peek.signins == signins).map(|peek| {
+            browser.peek_split.peek.as_mut().filter(|peek| peek.signins == signins).map(|peek| {
                 peek.opener = opener;
                 peek.url = url.to_owned();
                 peek.state.clone()
@@ -235,7 +235,7 @@ impl Harness {
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = this.update(cx, |this, cx| {
-                if let Some(peek) = this.browser.read(cx).peek.as_ref() {
+                if let Some(peek) = this.browser.read(cx).peek_split.peek.as_ref() {
                     let state = peek.state.clone();
                     let focus = state.read(cx).focus_handle().clone();
                     window.focus(&focus, cx);
@@ -250,8 +250,8 @@ impl Harness {
     /// ⌘↩ makes a tab after the opener, retaining the page when its sign-ins match.
     pub(crate) fn peek_to_tab(&mut self, cx: &mut Context<Self>) {
         let Some(peek) = self.browser.update(cx, |browser, _| {
-            browser.peek_watch = None;
-            browser.peek.take()
+            browser.peek_split.peek_watch = None;
+            browser.peek_split.peek.take()
         }) else {
             return;
         };
@@ -272,20 +272,20 @@ impl Harness {
     /// ⌥-click: `url` opens as a tab beside `opener`, side by side with it.
     pub(crate) fn open_split(&mut self, opener: TabId, url: &str, cx: &mut Context<Self>) {
         let Some(right) = self.browser.update(cx, |browser, _| super::chrome::place_popup_tab(&mut browser.tabs, opener, url, false)) else { return };
-        self.browser.update(cx, |browser, _| browser.split = Some(SplitPair { left: opener, right }));
-        self.browser.update(cx, |browser, _| browser.split_ratio = 0.5);
+        self.browser.update(cx, |browser, _| browser.peek_split.split = Some(SplitPair { left: opener, right }));
+        self.browser.update(cx, |browser, _| browser.peek_split.split_ratio = 0.5);
         self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
     }
 
     /// A half's ×: leave Split, keep both tabs. Closing the shown half
     /// shows the other.
     pub(crate) fn close_split_half(&mut self, half: TabId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pair) = self.browser.update(cx, |browser, _| browser.split.take()) else { return };
+        let Some(pair) = self.browser.update(cx, |browser, _| browser.peek_split.split.take()) else { return };
         // Either half may hold the keyboard; the one that leaves the centre
         // hides with it, and keys sent to a hidden page go nowhere (found
         // live 11 Nov). Hand it back to the window first.
         for id in [pair.left, pair.right] {
-            if let Some(state) = self.browser.read(cx).states.get(&id).cloned() {
+            if let Some(state) = self.browser.read(cx).pages.states.get(&id).cloned() {
                 state.update(cx, |state, _| state.release_keyboard());
             }
         }
@@ -318,9 +318,9 @@ impl Harness {
             LinkGesture::Split => {
                 // `open_split` gives up without a word when the tab model
                 // refuses the new half; a fresh half is a new split pair.
-                let before = self.browser.read(cx).split.map(|pair| (pair.left, pair.right));
+                let before = self.browser.read(cx).peek_split.split.map(|pair| (pair.left, pair.right));
                 self.open_split(opener, url, cx);
-                let after = self.browser.read(cx).split.map(|pair| (pair.left, pair.right));
+                let after = self.browser.read(cx).peek_split.split.map(|pair| (pair.left, pair.right));
                 if after.is_none() || after == before {
                     return Err("the Split's second half could not be placed".into());
                 }
@@ -334,7 +334,7 @@ impl BrowserView {
     /// The Split partner shown beside the centre tab, when the centre tab is
     /// a half of the open Split and both tabs still exist.
     pub(crate) fn split_partner(&self, cx: &gpui::App) -> Option<TabId> {
-        let pair = self.split?;
+        let pair = self.peek_split.split?;
         let shown = self.browse_centre_shown(cx)?;
         let other = pair.partner(shown)?;
         self.tabs.get(other).is_some().then_some(other)
@@ -344,9 +344,9 @@ impl BrowserView {
     /// a move sets the left half's share, the release disarms it.
     pub(crate) fn split_drag(&mut self, step: SplitDrag, cx: &mut Context<Self>) {
         let moved = match step {
-            SplitDrag::Press => !std::mem::replace(&mut self.split_dragging, true),
-            SplitDrag::Move(ratio) => std::mem::replace(&mut self.split_ratio, ratio) != ratio,
-            SplitDrag::Release => std::mem::replace(&mut self.split_dragging, false),
+            SplitDrag::Press => !std::mem::replace(&mut self.peek_split.split_dragging, true),
+            SplitDrag::Move(ratio) => std::mem::replace(&mut self.peek_split.split_ratio, ratio) != ratio,
+            SplitDrag::Release => std::mem::replace(&mut self.peek_split.split_dragging, false),
         };
         if moved {
             cx.notify();
@@ -355,8 +355,8 @@ impl BrowserView {
 
     /// Close the Peek (Esc, ×, a click on the page beneath).
     pub(crate) fn close_peek(&mut self, cx: &mut Context<Self>) {
-        self.peek_watch = None;
-        if let Some(peek) = self.peek.take() {
+        self.peek_split.peek_watch = None;
+        if let Some(peek) = self.peek_split.peek.take() {
             // Its page may hold the keyboard: hand it back before it goes.
             peek.state.update(cx, |state, _| state.release_keyboard());
             PEEK_OPEN.store(false, Ordering::Relaxed);
@@ -368,9 +368,9 @@ impl BrowserView {
 
     /// Whether the open Split is still valid; a closed half ends it.
     pub(crate) fn prune_split(&mut self) {
-        if let Some(pair) = self.split {
+        if let Some(pair) = self.peek_split.split {
             if self.tabs.get(pair.left).is_none() || self.tabs.get(pair.right).is_none() {
-                self.split = None;
+                self.peek_split.split = None;
             }
         }
     }

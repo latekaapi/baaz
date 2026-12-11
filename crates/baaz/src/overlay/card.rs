@@ -25,13 +25,13 @@ const CARD_STEER: &str = "Steer, or ⌘↩ to queue";
 impl Harness {
     /// Where the card (or column) window goes now, in screen space.
     pub(super) fn wanted_card_float(&self, window: &Window, cx: &App) -> Option<Bounds<Pixels>> {
-        if crate::layout::Layout::get(cx).mode != crate::layout::Mode::Browse || self.browser.read(cx).agent_window.card_ui == CardUi::Closed || self.settings_open(cx) {
+        if crate::layout::Layout::get(cx).mode != crate::layout::Mode::Browse || self.browser.read(cx).agent.agent_window.card_ui == CardUi::Closed || self.settings_open(cx) {
             return None;
         }
         let page = self.browser.read(cx).centre_page_rect?;
         let origin = window.bounds().origin;
         let pad = gpui::px(SHADOW_PAD);
-        match self.browser.read(cx).agent_window.card_ui {
+        match self.browser.read(cx).agent.agent_window.card_ui {
             CardUi::Column => {
                 // The column takes the strip the page gave up beside it
                 // (`browse_centre_page_rect` shrinks the page by it).
@@ -60,14 +60,14 @@ impl Harness {
 
     /// Keep the card input and its placeholder ready for the float.
     pub(super) fn prepare_card_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.browser.read(cx).agent_window.agent_card_input.is_none() {
-            self.browser.update(cx, |browser, cx| browser.agent_window.agent_card_input = Some(cx.new(|cx| aui::composer::composer_state_rows(CARD_IDLE, 1, 4, window, cx))));
+        if self.browser.read(cx).agent.agent_window.agent_card_input.is_none() {
+            self.browser.update(cx, |browser, cx| browser.agent.agent_window.agent_card_input = Some(cx.new(|cx| aui::composer::composer_state_rows(CARD_IDLE, 1, 4, window, cx))));
         }
         // The box says what Enter does now (a finished chat's still
         // read "Steer").
         let busy = self.registry.browser_chat().is_some_and(|view| view.read(cx).rt(cx).turn.busy());
-        if self.browser.read(cx).agent_window.card_says_steer.replace(busy) != busy {
-            if let Some(input) = self.browser.read(cx).agent_window.agent_card_input.clone() {
+        if self.browser.read(cx).agent.agent_window.card_says_steer.replace(busy) != busy {
+            if let Some(input) = self.browser.read(cx).agent.agent_window.agent_card_input.clone() {
                 input.update(cx, |input, cx| input.set_placeholder(if busy { CARD_STEER } else { CARD_IDLE }, window, cx));
             }
         }
@@ -79,7 +79,7 @@ impl Harness {
             return;
         }
         let float = self.window_sync.floats.card.current.as_ref().and_then(|float| float.handle);
-        let input = self.browser.read(cx).agent_window.agent_card_input.clone();
+        let input = self.browser.read(cx).agent.agent_window.agent_card_input.clone();
         if let (Some(handle), Some(input)) = (float, input) {
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |_, window, cx| {
@@ -119,7 +119,7 @@ impl Harness {
     /// handoff picker over it while it is open. Float windows have no themed
     /// root, so the wrapper sets the ink.
     pub(crate) fn render_agent_card(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let input = self.browser.read(cx).agent_window.agent_card_input.clone()?;
+        let input = self.browser.read(cx).agent.agent_window.agent_card_input.clone()?;
         let title = self.browser_chat_title(cx);
         let (transcript, model) = match self.registry.browser_chat() {
             Some(view) => {
@@ -163,14 +163,14 @@ impl Harness {
                 choices: vec!["Allow".into(), "Don't allow".into()],
             });
         }
-        if let Some((_, label, detail)) = self.browser_chat_id(cx).and_then(|id| self.browser.read(cx).agent_window.browser_handoffs.get(&id).cloned()) {
+        if let Some((_, label, detail)) = self.browser_chat_id(cx).and_then(|id| self.browser.read(cx).agent.agent_window.browser_handoffs.get(&id).cloned()) {
             transcript.items.push(aui::browse::agent_window::AgentItem::HandedOff { title: label.into(), detail: detail.into() });
         }
         // No provider to ask: the card says so where the answer would be.
-        if let (None, Some(notice)) = (self.registry.browser_chat(), self.browser.read(cx).agent_window.notice.clone()) {
+        if let (None, Some(notice)) = (self.registry.browser_chat(), self.browser.read(cx).agent.agent_window.notice.clone()) {
             transcript.items.push(aui::browse::agent_window::AgentItem::Answer(notice.into()));
         }
-        if self.browser.read(cx).agent_window.page_chip {
+        if self.browser.read(cx).agent.agent_window.page_chip {
             transcript.chips = vec![crate::app::agent_window::page_chip()];
         }
         // `+` puts the page back only where there is one (not a new tab).
@@ -179,12 +179,12 @@ impl Harness {
         let on_intent = move |intent: aui::browse::agent_window::CardIntent, _: &mut Window, cx: &mut App| {
             let _ = baaz.update(cx, |this, cx| this.run_on_main(cx, move |this, window, cx| this.card_intent(intent, window, cx)));
         };
-        let card = match self.browser.read(cx).agent_window.card_ui {
+        let card = match self.browser.read(cx).agent.agent_window.card_ui {
             CardUi::Column => aui::browse::agent_window::agent_column("agent-card", &transcript, &input).on_intent(on_intent).into_any_element(),
             _ => aui::browse::agent_window::agent_card("agent-card", &transcript, &input).on_intent(on_intent).into_any_element(),
         };
         let ink = cx.aui().colors.ink;
-        let pad = if self.browser.read(cx).agent_window.card_ui == CardUi::Column { 0.0 } else { SHADOW_PAD };
+        let pad = if self.browser.read(cx).agent.agent_window.card_ui == CardUi::Column { 0.0 } else { SHADOW_PAD };
         let mut root = div().size_full().relative().p(gpui::px(pad)).text_color(ink).child(card);
         if let Some(picker) = self.render_handoff_picker(cx) {
             root = root.child(picker);

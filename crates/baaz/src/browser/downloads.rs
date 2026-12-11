@@ -12,7 +12,7 @@ impl Harness {
         let open = !self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Downloads);
         self.dismiss_browse_popovers(cx);
         self.overlays.update(cx, |o, cx| o.set(crate::overlay_stack::Layer::Downloads, open, cx));
-        self.browser.update(cx, |browser, _| browser.downloads_anchor = anchor);
+        self.browser.update(cx, |browser, _| browser.downloads.downloads_anchor = anchor);
     }
 
     /// Retry a failed download (its "Try again"): re-navigate the owning
@@ -45,7 +45,7 @@ impl BrowserView {
 
     /// Cancel the download `id` on its owning tab's page.
     pub(crate) fn cancel_browse_download(&mut self, tab: TabId, id: u32, cx: &mut Context<Self>) {
-        if let Some(state) = self.states.get(&tab).cloned() {
+        if let Some(state) = self.pages.states.get(&tab).cloned() {
             state.update(cx, |state, _| state.cancel_download(id));
         }
         cx.notify();
@@ -73,7 +73,7 @@ impl BrowserView {
     /// that owns it (cancels and "saved by" labels route through it).
     pub(crate) fn browse_downloads(&self, cx: &gpui::App) -> Vec<(TabId, Owner, DownloadState)> {
         let mut out = Vec::new();
-        for (id, state) in &self.states {
+        for (id, state) in &self.pages.states {
             let owner = self.tabs.get(*id).map(|tab| tab.owner.clone()).unwrap_or(Owner::Person);
             for download in state.read(cx).downloads() {
                 out.push((*id, owner.clone(), download.clone()));
@@ -93,19 +93,19 @@ impl BrowserView {
         let now = tabs::now_ms();
         let mut live = std::collections::HashSet::new();
         let mut began: Vec<(TabId, String, String)> = Vec::new();
-        for (id, state) in &self.states {
+        for (id, state) in &self.pages.states {
             let page = state.read(cx);
             for download in page.downloads() {
                 if download.state == aui_webview::DownloadStatus::Downloading {
                     live.insert((*id, download.id));
-                    if let std::collections::hash_map::Entry::Vacant(slot) = self.download_started.entry((*id, download.id)) {
+                    if let std::collections::hash_map::Entry::Vacant(slot) = self.downloads.download_started.entry((*id, download.id)) {
                         slot.insert(now);
                         began.push((*id, download.url.clone(), page.url().to_string()));
                     }
                 }
             }
         }
-        self.download_started.retain(|key, _| live.contains(key));
+        self.downloads.download_started.retain(|key, _| live.contains(key));
         let mut changed = false;
         for (id, url, page) in began {
             if self.tabs.undo_download_navigation(id, &url, &page) {
@@ -121,10 +121,10 @@ impl BrowserView {
     /// downloads are the Browse popover's alone.
     pub(crate) fn take_session_download_ends(&mut self, cx: &gpui::App) -> Vec<(String, DownloadState)> {
         let mut ended = Vec::new();
-        for (id, state) in &self.states {
+        for (id, state) in &self.pages.states {
             let Some(Owner::Session(session)) = self.tabs.get(*id).map(|tab| tab.owner.clone()) else { continue };
             for download in state.read(cx).downloads() {
-                if download.state != aui_webview::DownloadStatus::Downloading && self.download_reported.insert((*id, download.id)) {
+                if download.state != aui_webview::DownloadStatus::Downloading && self.downloads.download_reported.insert((*id, download.id)) {
                     ended.push((session.clone(), download.clone()));
                 }
             }
@@ -138,7 +138,7 @@ impl BrowserView {
     pub(crate) fn downloads_overlay_wanted(&self, cx: &gpui::App) -> bool {
         crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse
             && self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::Downloads)
-            && self.downloads_anchor.is_some()
+            && self.downloads.downloads_anchor.is_some()
     }
 }
 

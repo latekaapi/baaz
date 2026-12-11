@@ -769,7 +769,7 @@ fn browse_shortcuts_defer_to_the_shown_session_tab(cx: &mut TestAppContext) {
     });
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        assert!(h.browser.read(cx).browse_session_tab.is_some(), "the session show survives the move");
+        assert!(h.browser.read(cx).sidebar_drag.browse_session_tab.is_some(), "the session show survives the move");
         assert_eq!(
             h.browser.read(cx).tabs.generation, before,
             "the move touches no person tab while a session tab shows"
@@ -780,7 +780,7 @@ fn browse_shortcuts_defer_to_the_shown_session_tab(cx: &mut TestAppContext) {
     });
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        assert!(h.browser.read(cx).browse_session_tab.is_none(), "⌘W stops showing the session tab");
+        assert!(h.browser.read(cx).sidebar_drag.browse_session_tab.is_none(), "⌘W stops showing the session tab");
         let tabs = h.browser.read(cx).tabs.person_tabs(h.browser.read(cx).browse_space().as_deref());
         assert_eq!(tabs.len(), 2, "⌘W closes nothing while a session tab shows");
     });
@@ -2239,7 +2239,7 @@ fn a_page_count_opens_the_page_or_browse(cx: &mut TestAppContext) {
             let two = h.browser.update(cx, |browser, _| browser.tabs.open(None, owner.clone(), "https://b.example/", None));
             h.sidebar_intent(SidebarIntent::RowAction("s1".into(), RowAction::Pages), window, cx);
             assert_eq!(crate::layout::Layout::get(cx).mode, crate::layout::Mode::Browse, "several open in Browse");
-            assert_eq!(h.browser.read(cx).browse_session_tab, Some(two), "on the session's active page");
+            assert_eq!(h.browser.read(cx).sidebar_drag.browse_session_tab, Some(two), "on the session's active page");
             assert!(!h.open_session_pages("s0".into(), window, cx), "no pages: nothing opens");
         })
     });

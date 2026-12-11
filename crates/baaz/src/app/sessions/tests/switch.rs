@@ -229,7 +229,7 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
                 "no webview is built for the still-open session while pending"
             );
             assert_eq!(
-                harness.browser.read(cx).browser_builds, 0,
+                harness.browser.read(cx).pages.browser_builds, 0,
                 "the pending frame builds no webview at all"
             );
             // A toggle flips only the live pane: neither session's

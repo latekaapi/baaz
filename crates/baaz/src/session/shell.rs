@@ -333,8 +333,6 @@ impl SessionRuntime {
         self.send_branch(message.to_owned(), through, None, edit, cx);
     }
 
-
-
     /// Fork through `through` for the branch at `message`, in `workspace`
     /// (its own worktree) or, with `None`, in this session's folder; the
     /// branch is recorded and opened as its own session. `edit`: an Edit's

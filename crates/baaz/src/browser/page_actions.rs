@@ -53,7 +53,7 @@ impl Harness {
                 Some(bytes) => self.attach_browser_screenshot(bytes, window, cx),
                 None => {
                     if let Some(id) = shown {
-                        self.browser.update(cx, |browser, _| browser.shot_pending.insert(screenshot_tab_key(id)));
+                        self.browser.update(cx, |browser, _| browser.reads.shot_pending.insert(screenshot_tab_key(id)));
                     }
                 }
             }
@@ -131,7 +131,7 @@ impl Harness {
         if self.browser.update(cx, |browser, _| browser.tabs.set_url_title(id, url, &title)) {
             self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
         }
-        match self.browser.read(cx).states.get(&id).cloned() {
+        match self.browser.read(cx).pages.states.get(&id).cloned() {
             Some(state) => {
                 if state.read(cx).url().as_ref() != url {
                     state.update(cx, |state, _cx| state.navigate(url));
@@ -309,7 +309,7 @@ impl BrowserView {
     /// Zoom every open page on `origin` to `percent` (its kept zoom just
     /// changed, or was forgotten).
     pub(crate) fn apply_site_zoom_to_open_pages(&mut self, origin: &str, percent: u16, cx: &mut Context<Self>) {
-        let pages: Vec<Entity<WebviewState>> = self.states.values().cloned().collect();
+        let pages: Vec<Entity<WebviewState>> = self.pages.states.values().cloned().collect();
         for state in pages {
             let on_site = baaz_browser_core::sites::origin_of(&state.read(cx).url()).as_deref() == Some(origin);
             if on_site && state.read(cx).supports(aui_webview::BackendFeature::Zoom) && state.read(cx).zoom() != percent {
@@ -327,11 +327,11 @@ impl BrowserView {
             let Some(origin) = baaz_browser_core::sites::origin_of(url) else {
                 continue;
             };
-            if self.zoomed_for.get(id) == Some(&origin) {
+            if self.pages.zoomed_for.get(id) == Some(&origin) {
                 continue;
             }
-            self.zoomed_for.insert(*id, origin.clone());
-            let Some(state) = self.states.get(id).cloned() else {
+            self.pages.zoomed_for.insert(*id, origin.clone());
+            let Some(state) = self.pages.states.get(id).cloned() else {
                 continue;
             };
             if !state.read(cx).supports(aui_webview::BackendFeature::Zoom) {
@@ -404,7 +404,7 @@ impl BrowserView {
         let open = self.overlays.update(cx, |o, cx| {
             o.close(LayerKind::Downloads, cx).is_some()
         });
-        self.downloads_rendered = false;
+        self.downloads.downloads_rendered = false;
         if open {
             cx.notify();
         }

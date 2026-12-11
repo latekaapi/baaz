@@ -409,7 +409,7 @@ impl Harness {
     /// the offer is done without showing).
     pub(crate) fn note_browse_used(&mut self, cx: &mut Context<Self>) {
         let state = crate::layout::Layout::get(cx).onboarding.default_browser;
-        let handler = self.browser.read(cx).default_browser_cache.as_ref().map(|inner| inner.as_deref());
+        let handler = self.browser.read(cx).default_browser.default_browser_cache.as_ref().map(|inner| inner.as_deref());
         let Some(offer) = offer_due(state, crate::runtime::captures(), handler) else { return };
         let next = if offer { Once::Due } else { Once::Done };
         crate::layout::Layout::update(cx, |layout| layout.onboarding.default_browser = next);

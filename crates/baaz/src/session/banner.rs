@@ -50,10 +50,6 @@ impl SessionRuntime {
     pub(crate) fn show_banner(&mut self, message: &str, cx: &mut Context<Self>) {
         self.set_banner(Some(Banner::plain(message)), cx);
     }
-
-
-
-
 }
 
 impl super::runtime_parts::Notices {

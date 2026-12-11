@@ -290,7 +290,7 @@ impl Harness {
         // the page is built or reused here, with the window, where the pane
         // stands open on it — before the overlay restore below, which has
         // the last word when a palette row opened the pane.
-        if self.browser.read(cx).browser_url_focus_armed && !self.connect_open(cx) && self.page_strip_open(cx) {
+        if self.browser.read(cx).address.browser_url_focus_armed && !self.connect_open(cx) && self.page_strip_open(cx) {
             self.ensure_browser_person(window, cx);
         }
         // The palette takes the keyboard as it opens, so the arrows and the
@@ -558,10 +558,10 @@ impl Harness {
     /// never focused. Waits for an active session so it warms that
     /// session's browser, not a home one.
     pub(crate) fn maybe_idle_prewarm(&mut self, cx: &mut Context<Self>) {
-        if self.browser.read(cx).browser_idle_warmed || !self.shell_up(cx) || self.active.is_none() {
+        if self.browser.read(cx).pages.browser_idle_warmed || !self.shell_up(cx) || self.active.is_none() {
             return;
         }
-        self.browser.update(cx, |browser, _| browser.browser_idle_warmed = true);
+        self.browser.update(cx, |browser, _| browser.pages.browser_idle_warmed = true);
         if !crate::runtime::fake_browser() {
             self.defer_browser_prewarm(cx);
         }

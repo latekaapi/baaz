@@ -37,7 +37,7 @@ impl Harness {
         // session navigates the one it has instead of opening a second.
         if let (Owner::Session(_), Some(id)) = (&owner, after) {
             if url != BLANK {
-                if let Some(state) = self.browser.read(cx).states.get(&id).cloned() {
+                if let Some(state) = self.browser.read(cx).pages.states.get(&id).cloned() {
                     state.update(cx, |state, _| state.navigate(url));
                     if self.browser.update(cx, |browser, _| browser.tabs.set_url_title(id, url, url)) {
                         self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
@@ -111,7 +111,7 @@ impl Harness {
     pub(super) fn register_tab_page(&mut self, key: &str, id: TabId, state: &Entity<WebviewState>, cx: &mut gpui::App) {
         self.terminal_service.page_tools.register_browser(key, state.clone());
         self.terminal_service.page_tools.register_tab_page(key, id.0, state.clone());
-        self.browser.update(cx, |browser, _| browser.agent_tabs.insert(key.to_owned(), id));
+        self.browser.update(cx, |browser, _| browser.agent.agent_tabs.insert(key.to_owned(), id));
     }
 
     /// Entering Browse ensures the project has a person tab to show
@@ -269,7 +269,7 @@ impl Harness {
         let Some(space) = self.browse_command_ready(cx) else {
             return;
         };
-        if self.browser.read(cx).browse_session_tab.is_some() {
+        if self.browser.read(cx).sidebar_drag.browse_session_tab.is_some() {
             return;
         }
         if self.browser.update(cx, |browser, _| browser.tabs.move_active_by(&Owner::Person, space.as_deref(), delta)) {
@@ -365,7 +365,7 @@ impl Harness {
             (Owner::Person, true) => self.close_person_tab(id, window, cx),
             (Owner::Session(_), false) => self.select_session_tab(id, window, cx),
             (Owner::Session(session), true) => {
-                if self.browser.read(cx).browse_session_tab == Some(id) {
+                if self.browser.read(cx).sidebar_drag.browse_session_tab == Some(id) {
                     self.browser.update(cx, |browser, cx| browser.set_session_tab(None, cx));
                 }
                 self.close_tab(&session, id, window, cx);
@@ -468,8 +468,8 @@ impl Harness {
         }) else { return };
         let in_space: Vec<TabId> = self.browser.read(cx).tabs.tabs.iter().filter(|t| t.space.as_deref() == Some(space)).map(|t| t.id).collect();
         self.browser.update(cx, |browser, cx| browser.close_peek(cx));
-        if self.browser.read(cx).split.is_some_and(|p| in_space.contains(&p.left) || in_space.contains(&p.right)) {
-            self.browser.update(cx, |browser, _| browser.split = None);
+        if self.browser.read(cx).peek_split.split.is_some_and(|p| in_space.contains(&p.left) || in_space.contains(&p.right)) {
+            self.browser.update(cx, |browser, _| browser.peek_split.split = None);
         }
         self.settle_moved_tabs(in_space, cx);
         self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));

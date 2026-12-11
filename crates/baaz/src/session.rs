@@ -1400,7 +1400,6 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-
     /// The cached Changes-pane edit list, if still current.
     pub fn fresh_session_edits(&self, cx: &gpui::App) -> Option<Vec<String>> {
         self.list.fresh_session_edits(self.runtime.read(cx))
@@ -1453,7 +1452,6 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-
     /// Recompute and cache the Changes-pane edit list.
     pub fn refresh_session_edits(&mut self, cx: &gpui::App) -> Vec<String> {
         self.list.refresh_session_edits(self.runtime.read(cx))
@@ -1528,8 +1526,6 @@ impl SessionRuntime {
         }
         self.has_pending_approval_card().then(|| "This action needs your OK".to_owned())
     }
-
-
 
     /// Answer the provider's pending approval `id` (the agent card's
     /// question names the newest; a browser chat auto-accepts its own
@@ -1690,7 +1686,6 @@ impl SessionView {
             let _ = view.update(cx, |_, cx| cx.notify());
         });
     }
-
 
     /// Whether the transcript stands at its end — the person can see the
     pub(crate) fn at_transcript_end(&self) -> bool {
@@ -1889,8 +1884,6 @@ impl SessionRuntime {
         }
         self.set_initial_effort(effort, cx);
     }
-
-
 }
 
 impl SessionView {
@@ -2268,7 +2261,6 @@ impl SessionRuntime {
         self.handoff.input_locked = locked;
         cx.emit(RuntimeEvent::Changed);
     }
-
 
     /// Show the switch's pick on the chip while this view is still drawn.
     pub(crate) fn set_switching_to(&mut self, provider: Option<ProviderId>, cx: &mut Context<Self>) {

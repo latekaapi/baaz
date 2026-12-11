@@ -138,7 +138,7 @@ impl Harness {
         // claimed it for its replacement (see [`OpenState::admit_new`]).
         if !self.open_state.admit_new() {
             crate::baaz_log!("new: a session is already opening; keeping it");
-            self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+            self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
             return;
         }
         if switch_cancelled {
@@ -304,7 +304,7 @@ impl Harness {
                 DraftDecision::Reuse(draft_id) => {
                     if allow_reuse && self.draft_serves(&draft_id, wanted, agent.as_deref(), worktree.in_worktree(), cx) {
                         // Key the parcel only after finding the lane that will receive it.
-                        self.browser.update(cx, |browser, _| browser.key_pending_parcels(&draft_id));
+                        self.browser.update(cx, |browser, _| browser.agent.key_pending_parcels(&draft_id));
                         if self.open_draft(&draft_id, window, cx) {
                             return;
                         }
@@ -377,7 +377,7 @@ impl Harness {
         // flight owns the next session unless a provider switch claimed it.
         if !self.open_state.admit_new() {
             crate::baaz_log!("new: a session is already opening; keeping it");
-            self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+            self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
             return;
         }
         self.new_session_in_root_open(root, window, cx, None);
@@ -508,12 +508,12 @@ impl Harness {
     fn open_local_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.current_project_id() else {
             crate::baaz_log!("new: no current project; starting nothing");
-            self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+            self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
             return;
         };
         if self.session_list.read(cx).projects.find(&id).is_none() {
             crate::baaz_log!("new: no current project; starting nothing");
-            self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+            self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
             return;
         }
         let moving = self.open_state.pending_draft.take();
@@ -538,7 +538,7 @@ impl Harness {
         // A waiting parcel's session is this draft: key the parcel to it
         // before the view lands, so `activate` hands it over here — and
         // only here.
-        self.browser.update(cx, |browser, _| browser.key_pending_parcels(&draft_id));
+        self.browser.update(cx, |browser, _| browser.agent.key_pending_parcels(&draft_id));
         self.activate(view, false, window, cx);
         // No row exists for a draft, so the empty state and the later
         // `turn/started` row read the project straight from the store.

@@ -25,7 +25,7 @@ fn page_with_downloads(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestCo
             }
             let state = cx.new(|cx| aui_webview::WebviewState::new(Box::new(backend), cx));
             harness.browser.update(cx, |browser, _| {
-                browser.states.insert(tab, state);
+                browser.pages.states.insert(tab, state);
             });
         })
     });

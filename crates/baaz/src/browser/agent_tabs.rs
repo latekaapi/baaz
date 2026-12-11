@@ -34,7 +34,7 @@ impl Harness {
         };
         let outcome: Result<Value, String> = match call.params.get("op").and_then(Value::as_str).unwrap_or("list") {
             "list" => {
-                let current = self.browser.read(cx).agent_tabs.get(&session).copied().or_else(|| self.browser.read(cx).tabs.active_of(&owner, None));
+                let current = self.browser.read(cx).agent.agent_tabs.get(&session).copied().or_else(|| self.browser.read(cx).tabs.active_of(&owner, None));
                 let tabs: Vec<Value> = self
                     .browser
                     .read(cx)
@@ -50,7 +50,7 @@ impl Harness {
                 match lead {
                     Some(lead) => {
                         let lead_owner = Owner::Session(lead.clone());
-                        let current = self.browser.read(cx).agent_tabs.get(&lead).copied().or_else(|| self.browser.read(cx).tabs.active_of(&lead_owner, None));
+                        let current = self.browser.read(cx).agent.agent_tabs.get(&lead).copied().or_else(|| self.browser.read(cx).tabs.active_of(&lead_owner, None));
                         let tabs: Vec<Value> = self
                             .browser
                             .read(cx)
@@ -71,9 +71,9 @@ impl Harness {
                     Err(format!("refused URL: {url} (tabs open http, https, file, or about:blank)"))
                 } else if chat {
                     let space = self.browser.read(cx).browse_space();
-                    let after = self.browser.read(cx).agent_tabs.get(&session).copied().filter(|id| self.browser.read(cx).tabs.get(*id).is_some_and(|tab| tab.owner == Owner::Person));
+                    let after = self.browser.read(cx).agent.agent_tabs.get(&session).copied().filter(|id| self.browser.read(cx).tabs.get(*id).is_some_and(|tab| tab.owner == Owner::Person));
                     let id = self.browser.update(cx, |browser, _| browser.tabs.open(space, Owner::Person, &url, after));
-                    self.browser.update(cx, |browser, _| browser.agent_window.tab_chats.insert(id, session.clone()));
+                    self.browser.update(cx, |browser, _| browser.agent.agent_window.tab_chats.insert(id, session.clone()));
                     self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));
                     let key = session.clone();
                     self.run_on_main(cx, move |this, window, cx| this.show_chat_tab(&key, id, window, cx));
@@ -144,10 +144,10 @@ impl Harness {
                             return;
                         }
                         // It wakes where it is: the session's current page stays.
-                        let current = this.browser.read(cx).agent_tabs.get(&key).copied();
+                        let current = this.browser.read(cx).agent.agent_tabs.get(&key).copied();
                         this.ensure_tab_page(&key, id, window, cx);
                         if let Some(current) = current.filter(|current| *current != id) {
-                            if let Some(state) = this.browser.read(cx).states.get(&current).cloned() {
+                            if let Some(state) = this.browser.read(cx).pages.states.get(&current).cloned() {
                                 this.register_tab_page(&key, current, &state, cx);
                             }
                         }

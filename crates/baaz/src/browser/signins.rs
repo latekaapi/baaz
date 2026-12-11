@@ -52,7 +52,7 @@ impl Harness {
     pub(super) fn settle_page_signins(&mut self, id: TabId, cx: &mut Context<Self>) -> bool {
         let wanted = self.tab_signins(id, cx);
         let browser = self.browser.read(cx);
-        if !browser.states.contains_key(&id) || browser.page_signins.get(&id).is_none_or(|built| *built == wanted) {
+        if !browser.pages.states.contains_key(&id) || browser.pages.page_signins.get(&id).is_none_or(|built| *built == wanted) {
             return false;
         }
         crate::baaz_log!("browser: tab {} changes sign-ins; its page loads again", id.0);
@@ -76,7 +76,7 @@ impl Harness {
         let owner = self.shown_tab_owner(cx);
         let url = matches!(owner, Owner::Session(_)).then(|| self.pane_tab(cx)).flatten().and_then(|tab| {
             let browser = self.browser.read(cx);
-            let live = browser.states.get(&tab).map(|state| state.read(cx).url().to_string());
+            let live = browser.pages.states.get(&tab).map(|state| state.read(cx).url().to_string());
             live.or_else(|| browser.tabs.get(tab).map(|tab| tab.url.clone()))
         });
         // The tab first: entering Browse with none opens a blank one.
@@ -125,13 +125,13 @@ impl Harness {
             }
         };
         self.browser.update(cx, |browser, cx| {
-            if browser.peek.as_ref().is_some_and(|peek| peek.signins == SignIns::Sessions) {
+            if browser.peek_split.peek.as_ref().is_some_and(|peek| peek.signins == SignIns::Sessions) {
                 browser.close_peek(cx);
             }
         });
         let open: Vec<TabId> = {
             let browser = self.browser.read(cx);
-            browser.states.keys().copied().filter(|id| self.tab_signins(*id, cx) == SignIns::Sessions).collect()
+            browser.pages.states.keys().copied().filter(|id| self.tab_signins(*id, cx) == SignIns::Sessions).collect()
         };
         for id in open {
             self.release_page(id, cx);

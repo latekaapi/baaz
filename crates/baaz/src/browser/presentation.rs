@@ -82,7 +82,7 @@ impl BrowserView {
     /// input's own PressEnter (⌘↵ rides the input context's
     /// `secondary-enter` binding, so it never also fires the commit).
     fn browse_address_input(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(input) = self.browse_address.clone() else {
+        let Some(input) = self.address.browse_address.clone() else {
             return div().into_any_element();
         };
         let host = self.host.clone();
@@ -185,7 +185,7 @@ impl BrowserView {
         if self.browse_centre_state(cx).is_some_and(|state| state.read(cx).crashed().is_some()) {
             return None;
         }
-        let input = self.browse_find.clone()?;
+        let input = self.address.browse_find.clone()?;
         let p = cx.aui().colors;
         let count = self
             .browse_centre_state(cx)
@@ -428,7 +428,7 @@ impl BrowserView {
         for DownloadRow { tab, download, credit } in downloads {
             let tab = *tab;
             let id = download.id;
-            let started = self.download_started.get(&(tab, id)).copied().unwrap_or(now);
+            let started = self.downloads.download_started.get(&(tab, id)).copied().unwrap_or(now);
             let elapsed = now.saturating_sub(started) / 1000;
             let line = download_line(download, elapsed);
 
@@ -517,7 +517,7 @@ impl BrowserView {
         if hosted {
             return Some(menu.relative().top_0().right_0().into_any_element());
         }
-        if let Some(anchor) = self.downloads_anchor {
+        if let Some(anchor) = self.downloads.downloads_anchor {
             let at = gpui::point(anchor.left(), anchor.bottom() + px(scale::SP_2));
             return Some(gpui::deferred(gpui::anchored().position(at).child(menu.relative().top_0().right_0())).with_priority(2).into_any_element());
         }
@@ -666,7 +666,7 @@ impl BrowserView {
         // The docked agent column (R3) takes a strip on the column's right:
         // the page narrows beside it (its own window covers the strip), and
         // `browse_centre_page_rect` agrees.
-        let column = if self.agent_window.card_ui == agent_window::CardUi::Column { agent_window::COLUMN_W + 6.0 } else { 0.0 };
+        let column = if self.agent.agent_window.card_ui == agent_window::CardUi::Column { agent_window::COLUMN_W + 6.0 } else { 0.0 };
         div()
             .size_full()
             .relative()
@@ -699,7 +699,7 @@ impl BrowserView {
     fn render_browse_newtab(&self, suggestions: &[OmniRow], pickup: Vec<(PickupRow, PickupTarget)>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.aui().colors;
         let metrics = cx.aui().metrics;
-        let editing = self.browse_address.is_some();
+        let editing = self.address.browse_address.is_some();
         let field_w = px(NEWTAB_FIELD_W);
         let lit = |on: bool| icon(IconName::Search).size(metrics.icon).color(if on { p.fg } else { p.fg_muted }).lit(on);
         let shell = |editing: bool| {
@@ -755,7 +755,7 @@ impl BrowserView {
                         .text_color(p.fg_muted)
                         .child("Pick up where you left off"),
                 );
-            let hover = self.browse_pickup_hover;
+            let hover = self.address.browse_pickup_hover;
             let report = cx.entity().downgrade();
             // Pick-up rows press on mouse-down (pointer timing: the press
             // must land before the address input's blur drops the field)
@@ -769,8 +769,8 @@ impl BrowserView {
                 .gap(Pixels::ZERO)
                 .on_highlight(move |index, _, cx| {
                     let _ = report.update(cx, |this, cx| {
-                        if this.browse_pickup_hover != index {
-                            this.browse_pickup_hover = index;
+                        if this.address.browse_pickup_hover != index {
+                            this.address.browse_pickup_hover = index;
                             cx.notify();
                         }
                     });
@@ -880,7 +880,7 @@ impl BrowserView {
     ) -> gpui::Stateful<gpui::Div> {
         let p = cx.aui().colors;
         let metrics = cx.aui().metrics;
-        let selected = self.browse_omnibox_selected.min(rows.len().saturating_sub(1));
+        let selected = self.address.browse_omnibox_selected.min(rows.len().saturating_sub(1));
         // FF's dropdown chrome (`dropdown.tsx`): the popup surface, a 4 px
         // inset, 36 px rows on the item radius lit by the hover overlay,
         // Caption group labels — the same rows the Field overlay draws.

@@ -432,7 +432,7 @@ impl Harness {
                         "provider open failed for a stale ask ({}): {error}",
                         provider_id.label()
                     );
-                    this.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+                    this.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
                     return;
                 }
                 // No switch is coming: release the session verbs waiting on
@@ -615,13 +615,13 @@ impl Harness {
                 provider_id.as_str()
             );
             provider.shutdown();
-            self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+            self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
             return;
         }
         // A waiting parcel's session just earned its id: key the parcel to
         // it before the view lands, so `activate` hands it over here — and
         // only here.
-        self.browser.update(cx, |browser, _| browser.key_pending_parcels(&session_id));
+        self.browser.update(cx, |browser, _| browser.agent.key_pending_parcels(&session_id));
         self.load_menu_sources(std::path::PathBuf::from(workspace.clone()), cx);
         // The terminal relay's route lands here too: the ack's session id
         // is what the lane serves from now on — for Codex that is the
@@ -859,7 +859,7 @@ impl Harness {
             provider_id.as_str(),
             cx,
         );
-        self.browser.update(cx, |browser, _| browser.key_pending_parcels(&request_id));
+        self.browser.update(cx, |browser, _| browser.agent.key_pending_parcels(&request_id));
         let host = SessionHost {
             provider_id: provider_id.as_str().to_owned(),
             workspace: workspace.clone(),
@@ -1134,7 +1134,7 @@ impl Harness {
         self.open_state.forget_opening(provisional);
         // A worktree move queued on it has no draft to move.
         let _ = self.take_queued_worktree(provisional);
-        self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+        self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
         let reason = failed.error.to_string();
         let Some(view) = self.find_view(provisional, cx) else {
             cx.notify();
@@ -1267,7 +1267,7 @@ impl Harness {
         self.open_state.switch_pending = false;
         // A failed open lands no session: a parcel waiting on it has
         // nowhere to go.
-        self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+        self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
         if let Some(id) = session_id.clone() {
             self.open_state.pending_id = Some(id.clone());
             self.restore_right_for_session(&id, cx);

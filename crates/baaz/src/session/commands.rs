@@ -596,7 +596,6 @@ impl SessionRuntime {
         self.submit(next.text, cx);
     }
 
-
     /// A-051: a message the provider queued itself (Muse, in plan mode or
     /// behind its memory tail) would start as the server's next turn once
     /// the stopped one ends. Each is reclaimed before the interrupt goes
@@ -662,8 +661,6 @@ impl SessionRuntime {
         self.turn.held.push(super::HeldSend { id: format!("{}t", super::HELD_ROW_PREFIX), text: text.to_owned(), stopped: false });
         cx.emit(SessionEvent::DraftChanged);
     }
-
-
 
     /// The agent card's ↩ (R3): steer `text` into the running turn, or send
     /// it as the next turn when nothing runs (queued while the session
@@ -1605,7 +1602,6 @@ impl SessionView {
 }
 
 impl SessionRuntime {
-
     pub(super) fn plan_block(&self, id: &str) -> Option<Block> {
         let session = self.session()?;
         session.turns.iter().find_map(|turn| match turn {

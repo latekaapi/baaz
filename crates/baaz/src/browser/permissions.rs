@@ -42,7 +42,7 @@ impl BrowserView {
     /// A browser-chat page can use Browse sign-ins while owned by an agent.
     pub(crate) fn uses_browse_permissions(&self, id: TabId) -> bool {
         self.tabs.get(id).is_some_and(|tab| tab.owner == Owner::Person)
-            && matches!(self.page_signins.get(&id), Some(baaz_browser_core::signins::SignIns::Browse))
+            && matches!(self.pages.page_signins.get(&id), Some(baaz_browser_core::signins::SignIns::Browse))
     }
 
     /// Route permission asks once per frame: an ask whose every kind has a
@@ -54,7 +54,7 @@ impl BrowserView {
     /// dismissal drops it with no Baaz state to clear.
     pub(super) fn route_browse_permissions(&mut self, shown: Option<TabId>, mark_background: bool, cx: &mut gpui::Context<Self>) {
         let live: Vec<(TabId, Vec<LiveAsk>)> = self
-            .states
+            .pages.states
             .iter()
             .map(|(id, state)| {
                 let asks = state
@@ -79,7 +79,7 @@ impl BrowserView {
                         baaz_browser_core::sites::Answer::Allow => PermissionDecision::Allow,
                         baaz_browser_core::sites::Answer::Block => PermissionDecision::Deny,
                     };
-                    if let Some(state) = self.states.get(id).cloned() {
+                    if let Some(state) = self.pages.states.get(id).cloned() {
                         state.update(cx, |state, cx| state.answer_permission(*ask, decision, cx));
                     }
                     answered.insert((*id, *ask));

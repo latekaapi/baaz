@@ -47,15 +47,15 @@ impl BrowserView {
     /// [`Self::selections`] on a later reconcile (soon: one is armed). A tab
     /// with no live page has no selection.
     pub(crate) fn ask_selection(&mut self, tab: TabId, cx: &mut Context<Self>) {
-        let Some(state) = self.states.get(&tab).cloned() else {
+        let Some(state) = self.pages.states.get(&tab).cloned() else {
             // Nothing redraws for this: the menu that asked reads it as it
             // draws.
-            self.selections.remove(&tab);
+            self.reads.selections.remove(&tab);
             return;
         };
-        let request = self.next_text_read;
-        self.next_text_read += 1;
-        self.selection_reads.insert(request, tab);
+        let request = self.reads.next_text_read;
+        self.reads.next_text_read += 1;
+        self.reads.selection_reads.insert(request, tab);
         state.update(cx, |state, _| state.eval_with_result(request, &aui_webview::agent_js::selection_text(SELECTION_MAX)));
         // A shown page's answer notifies and reconciles on its own; a hidden
         // one's (a background tab's menu) does not, so a reconcile is armed
@@ -71,8 +71,8 @@ impl BrowserView {
             .map(|text| text.trim().to_owned())
             .filter(|text| !text.is_empty());
         let changed = match text {
-            Some(text) => self.selections.insert(tab, text.clone()) != Some(text),
-            None => self.selections.remove(&tab).is_some(),
+            Some(text) => self.reads.selections.insert(tab, text.clone()) != Some(text),
+            None => self.reads.selections.remove(&tab).is_some(),
         };
         if changed {
             cx.notify();
@@ -102,11 +102,11 @@ impl Harness {
     pub(crate) fn tab_offers(&self, tab: TabId, cx: &gpui::App) -> MenuOffers {
         let browser = self.browser.read(cx);
         let Some(found) = browser.tabs.get(tab) else { return MenuOffers::default() };
-        let url = browser.states.get(&tab).map(|state| state.read(cx).url().to_string()).unwrap_or_else(|| found.url.clone());
+        let url = browser.pages.states.get(&tab).map(|state| state.read(cx).url().to_string()).unwrap_or_else(|| found.url.clone());
         let page = !tabs::is_blank_url(&url);
         MenuOffers {
             send_page: page,
-            send_selection: page && browser.selections.contains_key(&tab),
+            send_selection: page && browser.reads.selections.contains_key(&tab),
             keep: matches!(found.owner, Owner::Session(_)),
             collapse: false,
         }
@@ -155,12 +155,12 @@ impl Harness {
         let (title, url) = {
             let browser = self.browser.read(cx);
             let found = browser.tabs.get(tab);
-            match browser.states.get(&tab) {
+            match browser.pages.states.get(&tab) {
                 Some(state) => (state.read(cx).title().to_string(), state.read(cx).url().to_string()),
                 None => found.map(|t| (t.title.clone(), t.url.clone())).unwrap_or_default(),
             }
         };
-        let selection = if selection { self.browser.read(cx).selections.get(&tab).cloned() } else { None };
+        let selection = if selection { self.browser.read(cx).reads.selections.get(&tab).cloned() } else { None };
         self.send_parcel(Parcel::Page { title, url, selection }, window, cx);
         true
     }
@@ -184,11 +184,11 @@ impl Harness {
         }
         self.settle_page_signins(tab, cx);
         // The page is the person's now: the agent's routes to it go.
-        if let Some(state) = self.browser.read(cx).states.get(&tab).cloned() {
+        if let Some(state) = self.browser.read(cx).pages.states.get(&tab).cloned() {
             self.terminal_service.page_tools.register_tab_page(HOME_KEY, tab.0, state);
         }
-        self.browser.update(cx, |browser, _| browser.agent_tabs.retain(|_, id| *id != tab));
-        if self.browser.read(cx).browse_session_tab == Some(tab) {
+        self.browser.update(cx, |browser, _| browser.agent.agent_tabs.retain(|_, id| *id != tab));
+        if self.browser.read(cx).sidebar_drag.browse_session_tab == Some(tab) {
             self.browser.update(cx, |browser, cx| browser.set_session_tab(None, cx));
         }
         self.browser.update(cx, |browser, cx| browser.tabs_changed(cx));

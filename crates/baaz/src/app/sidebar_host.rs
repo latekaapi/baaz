@@ -156,7 +156,7 @@ impl Harness {
             .person_tabs(space.as_deref())
             .iter()
             .map(|tab| {
-                let page = self.browser.read(cx).states.get(&tab.id);
+                let page = self.browser.read(cx).pages.states.get(&tab.id);
                 let loading = match page {
                     Some(state) => {
                         let progress = state.read(cx).progress();
@@ -409,7 +409,7 @@ impl Harness {
             .map(|space| BrowseSpace { id: space.id.clone().into(), name: space.name.clone().into(), own_signins: space.own_signins })
             .collect();
         let current = self.browser.read(cx).tabs.spaces.iter().position(|s| s.id == space).unwrap_or(0);
-        let editing = self.browser.read(cx).browse_naming.clone().map(|target| BrowseEditing { target, draft: self.rename_input(cx).read(cx).value().to_string().into() });
+        let editing = self.browser.read(cx).sidebar_drag.browse_naming.clone().map(|target| BrowseEditing { target, draft: self.rename_input(cx).read(cx).value().to_string().into() });
         // The downloads button exists while downloads list; its dot
         // says one is running.
         let downloads = self.browser.read(cx).browse_downloads(cx);

@@ -130,7 +130,6 @@ struct Waiting {
 }
 
 impl SessionRuntime {
-
     /// The mode, as a provider's notification would set it.
     #[cfg(test)]
     pub(crate) fn set_mode_for_test(&mut self, mode: PermissionMode) {
@@ -311,7 +310,6 @@ impl SessionRuntime {
         }
         true
     }
-
 
     /// Take an answered card down. It is a turn of its own, after the one
     /// that asked, so what it settled to stood under that turn's final answer; the agent's own tool row says what ran, or that it was refused.

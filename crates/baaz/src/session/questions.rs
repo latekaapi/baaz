@@ -318,8 +318,6 @@ impl SessionRuntime {
         cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
     }
 
-
-
     /// The person answered the escalation card: it settles here, and the
     /// window hears it ([`SessionEvent::EscalationAnswered`]).
     pub(crate) fn answer_escalation(&mut self, card_id: &str, answer: aui_protocol::Answer, cx: &mut Context<Self>) {

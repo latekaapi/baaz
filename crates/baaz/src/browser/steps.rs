@@ -355,7 +355,7 @@ impl Harness {
             return Err("no tab is shown in Browse".into());
         }
         self.open_browse_find(window, cx);
-        let input = self.browser.read(cx).browse_find.clone().ok_or("the find strip did not open")?;
+        let input = self.browser.read(cx).address.browse_find.clone().ok_or("the find strip did not open")?;
         let query = query.to_owned();
         input.update(cx, |input, cx| input.set_value(query, window, cx));
         self.find_input_changed(cx);
@@ -411,7 +411,7 @@ impl Harness {
             return Err("no tab is shown in Browse".into());
         }
         self.overlays.update(cx, |o, cx| o.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::Downloads), cx));
-        self.browser.update(cx, |browser, _| browser.downloads_rendered = false);
+        self.browser.update(cx, |browser, _| browser.downloads.downloads_rendered = false);
         Ok(())
     }
 
@@ -482,7 +482,7 @@ impl Harness {
             return Err("no page is open in Browse".into());
         }
         self.browse_ask(text, window, cx);
-        if self.browser.read(cx).agent_window.card_ui == crate::app::agent_window::CardUi::Closed {
+        if self.browser.read(cx).agent.agent_window.card_ui == crate::app::agent_window::CardUi::Closed {
             return Err("the card did not open".into());
         }
         Ok(())
@@ -542,7 +542,7 @@ impl Harness {
         self.set_mode(crate::layout::Mode::Browse, window, cx);
         self.browse_sidebar_tab(tab, false, window, cx);
         self.leave_browse_address(window, cx);
-        if crate::layout::Layout::get(cx).mode != crate::layout::Mode::Browse || self.browser.read(cx).browse_session_tab.is_none() {
+        if crate::layout::Layout::get(cx).mode != crate::layout::Mode::Browse || self.browser.read(cx).sidebar_drag.browse_session_tab.is_none() {
             return Err("Browse does not show the session's tab".into());
         }
         Ok(())

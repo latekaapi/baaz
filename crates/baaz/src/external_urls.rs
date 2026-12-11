@@ -202,7 +202,7 @@ impl Harness {
         // Parked only while the shell is not on screen; a signed-out Muse
         // no longer holds every link from other apps (docs/50 P1).
         if !self.shell_up(cx) {
-            self.browser.update(cx, |browser, _| browser.pending_external_urls.extend(web));
+            self.browser.update(cx, |browser, _| browser.default_browser.pending_external_urls.extend(web));
             cx.notify();
             return;
         }
@@ -234,7 +234,7 @@ impl Harness {
     /// stays parked.
     pub(crate) fn flush_pending_external_urls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shell_up = self.shell_up(cx);
-        let queued = self.browser.update(cx, |browser, _| take_flushable_queue(shell_up, &mut browser.pending_external_urls));
+        let queued = self.browser.update(cx, |browser, _| take_flushable_queue(shell_up, &mut browser.default_browser.pending_external_urls));
         if !queued.is_empty() {
             self.open_external_tabs(&queued, window, cx);
         }
@@ -247,7 +247,7 @@ impl Harness {
     /// frame (task 4.5b).
     pub(crate) fn drain_external_soon(&mut self, cx: &mut Context<Self>) {
         let signed_in = self.shell_up(cx);
-        if external_queue_len() == 0 && (!signed_in || self.browser.read(cx).pending_external_urls.is_empty()) {
+        if external_queue_len() == 0 && (!signed_in || self.browser.read(cx).default_browser.pending_external_urls.is_empty()) {
             return;
         }
         let urls = drain_external_queue();
@@ -465,7 +465,7 @@ mod tests {
             let active = h.browser.read(cx).tabs.active_of(&Owner::Person, space.as_deref());
             let last = tabs.last().map(|tab| tab.id);
             assert_eq!(active, last, "the last URL ends active");
-            assert!(h.browser.read(cx).pending_external_urls.is_empty(), "nothing queues once signed in");
+            assert!(h.browser.read(cx).default_browser.pending_external_urls.is_empty(), "nothing queues once signed in");
         });
         restore_state(state);
     }
@@ -496,7 +496,7 @@ mod tests {
         vc.update(|_, cx| {
             let h = baaz.read(cx);
             assert_eq!(
-                h.browser.read(cx).pending_external_urls,
+                h.browser.read(cx).default_browser.pending_external_urls,
                 vec!["https://queued-one.example/".to_owned(), "https://queued-two.example/".to_owned()],
                 "pre-shell URLs wait"
             );
@@ -518,7 +518,7 @@ mod tests {
         // worker thread: under a loaded machine one `run_until_parked` can return
         // before it lands (the suite failed this test once that way), so wait
         // in real time, up to 10 s, for the queue to drain.
-        let drained = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).pending_external_urls.is_empty());
+        let drained = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).default_browser.pending_external_urls.is_empty());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         vc.run_until_parked();
         while !drained(vc) && std::time::Instant::now() < deadline {
@@ -527,7 +527,7 @@ mod tests {
         }
         vc.update(|_, cx| {
             let h = baaz.read(cx);
-            assert!(h.browser.read(cx).pending_external_urls.is_empty(), "the connect screen's Finish drains the queue");
+            assert!(h.browser.read(cx).default_browser.pending_external_urls.is_empty(), "the connect screen's Finish drains the queue");
             let space = h.browser.read(cx).browse_space();
             let tabs = h.browser.read(cx).tabs.ordered_tabs(&Owner::Person, space.as_deref());
             let got: Vec<&str> =

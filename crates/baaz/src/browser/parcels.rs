@@ -85,41 +85,10 @@ pub(crate) struct PendingParcel {
 }
 
 impl BrowserView {
-    /// Key the untargeted parcels to `session`: the id `new_session_in`
-    /// created (or the draft id it reused). Called on every path that opens
-    /// the new session, before its view lands — so `activate` hands them to
-    /// this session only.
-    pub(crate) fn key_pending_parcels(&mut self, session: &str) {
-        for pending in self.parcels.iter_mut().filter(|pending| pending.target.is_none()) {
-            pending.target = Some(session.to_owned());
-        }
-    }
-
-    /// Drop the untargeted parcels: every early return in `new_session_in`
-    /// (a switch already pending, no params, a failed or never-landing
-    /// provider open) drops them, so no unrelated landing ever takes them.
-    /// Parcels keyed to an existing session stay.
-    pub(crate) fn drop_untargeted_parcels(&mut self) {
-        self.parcels.retain(|pending| pending.target.is_some());
-    }
-
-    /// A provisional id became the provider's own: its parcels follow.
-    pub(crate) fn rekey_parcels(&mut self, old: &str, new: &str) {
-        for pending in self.parcels.iter_mut().filter(|pending| pending.target.as_deref() == Some(old)) {
-            pending.target = Some(new.to_owned());
-        }
-    }
-
     /// Take the parcels keyed to `session`, oldest first.
-    /// Hold `parcel` for `session`, whose view is not on screen: it lands
-    /// in that session's composer, unsent, when the person opens it.
-    pub(crate) fn hold_parcel_for(&mut self, session: &str, parcel: Parcel) {
-        self.parcels.push(PendingParcel { target: Some(session.to_owned()), parcel, announce: None });
-    }
-
     fn take_parcels_for(&mut self, session: &str) -> Vec<PendingParcel> {
-        let (mine, rest) = std::mem::take(&mut self.parcels).into_iter().partition(|pending| pending.target.as_deref() == Some(session));
-        self.parcels = rest;
+        let (mine, rest) = std::mem::take(&mut self.agent.parcels).into_iter().partition(|pending| pending.target.as_deref() == Some(session));
+        self.agent.parcels = rest;
         mine
     }
 }
@@ -183,7 +152,7 @@ impl Harness {
                 let title = self.parcel_session_title(&id, cx);
                 match self.find_view(&id, cx) {
                     Some(view) => self.apply_parcel(&view, parcel, window, cx),
-                    None => self.browser.update(cx, |browser, _| browser.hold_parcel_for(&id, parcel)),
+                    None => self.browser.update(cx, |browser, _| browser.agent.hold_parcel_for(&id, parcel)),
                 }
                 let headline = if noun == "Draft" { format!("Continued in {title}") } else { format!("{noun} added to {title}") };
                 self.overlays.update(cx, |o, cx| o.toast_open(headline, "Waiting in its composer, unsent.", &id, cx));
@@ -193,12 +162,12 @@ impl Harness {
                 let name = self.session_list.read(cx).projects.find(&project).map(|p| p.name.clone()).unwrap_or_default();
                 let headline = if noun == "Draft" { format!("Sent to a new session in {name}") } else { format!("{noun} added to a new session in {name}") };
                 let before = self.active_id(cx);
-                self.browser.update(cx, |browser, _| browser.parcels.push(PendingParcel { target: None, parcel, announce: Some(headline.clone()) }));
+                self.browser.update(cx, |browser, _| browser.agent.parcels.push(PendingParcel { target: None, parcel, announce: Some(headline.clone()) }));
                 self.new_session_in(Some(project), window, cx);
                 // Still waiting: keyed (its view not landed yet) or in
                 // flight. Gone: landed in the session now open, or dropped
                 // with a refused open (nothing new is open then).
-                let waiting = self.browser.read(cx).parcels.iter().find(|p| p.announce.as_deref() == Some(headline.as_str())).map(|p| p.target.clone());
+                let waiting = self.browser.read(cx).agent.parcels.iter().find(|p| p.announce.as_deref() == Some(headline.as_str())).map(|p| p.target.clone());
                 match waiting {
                     Some(target) => target,
                     None => self.active_id(cx).filter(|now| Some(now) != before.as_ref()),
@@ -297,5 +266,38 @@ impl Harness {
         } else if self.right_fills(cx) {
             self.toggle_right_maximised(window, cx);
         }
+    }
+}
+
+impl super::view_parts::AgentBridge {
+    /// Key the untargeted parcels to `session`: the id `new_session_in`
+    /// created (or the draft id it reused). Called on every path that opens
+    /// the new session, before its view lands — so `activate` hands them to
+    /// this session only.
+    pub(crate) fn key_pending_parcels(&mut self, session: &str) {
+        for pending in self.parcels.iter_mut().filter(|pending| pending.target.is_none()) {
+            pending.target = Some(session.to_owned());
+        }
+    }
+
+    /// Drop the untargeted parcels: every early return in `new_session_in`
+    /// (a switch already pending, no params, a failed or never-landing
+    /// provider open) drops them, so no unrelated landing ever takes them.
+    /// Parcels keyed to an existing session stay.
+    pub(crate) fn drop_untargeted_parcels(&mut self) {
+        self.parcels.retain(|pending| pending.target.is_some());
+    }
+
+    /// A provisional id became the provider's own: its parcels follow.
+    pub(crate) fn rekey_parcels(&mut self, old: &str, new: &str) {
+        for pending in self.parcels.iter_mut().filter(|pending| pending.target.as_deref() == Some(old)) {
+            pending.target = Some(new.to_owned());
+        }
+    }
+
+    /// Hold `parcel` for `session`, whose view is not on screen: it lands
+    /// in that session's composer, unsent, when the person opens it.
+    pub(crate) fn hold_parcel_for(&mut self, session: &str, parcel: Parcel) {
+        self.parcels.push(PendingParcel { target: Some(session.to_owned()), parcel, announce: None });
     }
 }

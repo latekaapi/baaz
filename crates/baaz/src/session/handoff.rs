@@ -64,8 +64,6 @@ impl SessionRuntime {
         None
     }
 
-
-
     /// Append the run's card to the transcript, in a turn of its own — the
     /// same client-authored write the plan card uses.
     pub(crate) fn append_handoff_card(&mut self, card_id: &str, card: Block, cx: &mut Context<Self>) {
@@ -111,11 +109,6 @@ impl SessionRuntime {
     pub(crate) fn has_handoff_prefix(&self) -> bool {
         !self.handoff.handoff_prefix().is_empty()
     }
-
-
-
-
-
 
     /// The pack turn's terminal on this destination: when the first user
     /// turn matching the submitted pack is followed by an assistant turn

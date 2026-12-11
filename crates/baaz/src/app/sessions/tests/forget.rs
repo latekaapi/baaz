@@ -52,8 +52,8 @@ fn session_tab(vc: &mut gpui::VisualTestContext, baaz: &Entity<Harness>, id: &st
             let tab = h.browser.update(cx, |b, _| b.tabs.open(space, Owner::Session(id.to_owned()), "https://example.com/", None));
             h.browser.update(cx, |b, cx| b.tabs_changed(cx));
             h.ensure_tab_page(id, tab, window, cx);
-            h.browser.update(cx, |b, _| b.agent_tabs.insert(id.to_owned(), tab));
-            h.terminal_service.page_tools.register_browser(id, h.browser.read(cx).states.get(&tab).cloned().expect("the page"));
+            h.browser.update(cx, |b, _| b.agent.agent_tabs.insert(id.to_owned(), tab));
+            h.terminal_service.page_tools.register_browser(id, h.browser.read(cx).pages.states.get(&tab).cloned().expect("the page"));
             tab
         })
     })
@@ -140,7 +140,7 @@ fn live_holders(harness: &Harness, id: &str, token: &str, cx: &gpui::App) -> Vec
         held.push("bridge token".into());
     }
     let browser = harness.browser.read(cx);
-    if browser.agent_window.browser_handoffs.values().any(|(target, _, _)| target == id) {
+    if browser.agent.agent_window.browser_handoffs.values().any(|(target, _, _)| target == id) {
         held.push("handoff target".into());
     }
     let owner = Owner::Session(id.to_owned());
@@ -150,7 +150,7 @@ fn live_holders(harness: &Harness, id: &str, token: &str, cx: &gpui::App) -> Vec
     if browser.tabs.closed.iter().any(|tab| tab.owner == owner) {
         held.push("closed tabs".into());
     }
-    if browser.agent_tabs.contains_key(id) {
+    if browser.agent.agent_tabs.contains_key(id) {
         held.push("agent_tabs".into());
     }
     let orchestra = &harness.registry.orchestra;
@@ -218,7 +218,7 @@ fn deleting_a_session_leaves_nothing_keyed_by_its_id(cx: &mut gpui::TestAppConte
             h.registry.orchestra.workers.insert(id.clone(), "t-work".into());
             h.registry.orchestra.agent_opened.insert(id.clone());
             h.registry.orchestra.ending.insert(id.clone());
-            h.browser.update(cx, |b, _| b.agent_window.browser_handoffs.insert("chat".into(), (id.clone(), "session".into(), String::new())));
+            h.browser.update(cx, |b, _| b.agent.agent_window.browser_handoffs.insert("chat".into(), (id.clone(), "session".into(), String::new())));
         })
     });
     let tab = session_tab(vc, &baaz, &id);
@@ -252,7 +252,7 @@ fn deleting_a_session_leaves_nothing_keyed_by_its_id(cx: &mut gpui::TestAppConte
         assert_eq!(live_holders(h, &id, &token, cx), Vec::<String>::new(), "nothing live holds it");
         assert!(!provider::bridge_token::verify("req-forget", Some(&alias_token)), "nor the request id it opened under");
         assert_eq!(h.terminal_service.holders_of("req-forget"), Vec::<&str>::new());
-        assert!(!h.browser.read(cx).states.contains_key(&tab), "its page is gone");
+        assert!(!h.browser.read(cx).pages.states.contains_key(&tab), "its page is gone");
         assert!(h.browse_session_groups(cx).iter().all(|(session, _, _)| *session != id), "no task folder in Browse");
     });
     assert!(crate::download_notes::take(&id).is_empty(), "no download note waits for it");
@@ -287,7 +287,7 @@ fn archive_then_undo_brings_back_its_tabs_and_its_token(cx: &mut gpui::TestAppCo
         let h = baaz.read(cx);
         assert!(!provider::bridge_token::verify(&id, Some(&token)), "an archived session's token is refused");
         assert_eq!(h.terminal_service.holders_of(&id), Vec::<&str>::new(), "the service holds nothing for it");
-        assert!(!h.browser.read(cx).states.contains_key(&tab), "its page is let go");
+        assert!(!h.browser.read(cx).pages.states.contains_key(&tab), "its page is let go");
         assert_eq!(h.browser.read(cx).tabs.tabs_of(&Owner::Session(id.clone())).len(), 1, "its tab is kept for Undo");
     });
     assert!(!shown(vc), "no task folder while it is archived");
@@ -506,7 +506,7 @@ fn a_renamed_session_leaves_nothing_under_its_provisional_id(cx: &mut gpui::Test
     let (old, new) = ("req-rekey-1", "thread-rekey-9");
     let tab = session_tab(vc, &baaz, old);
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |b, _| b.flush_tabs_save())));
-    vc.update(|_, cx| baaz.read(cx).browser.clone().update(cx, |b, _| b.agent_window.browser_handoffs.insert("chat".into(), (old.into(), "session".into(), String::new()))));
+    vc.update(|_, cx| baaz.read(cx).browser.clone().update(cx, |b, _| b.agent.agent_window.browser_handoffs.insert("chat".into(), (old.into(), "session".into(), String::new()))));
     crate::download_notes::push(old, "a download".into());
     let picture = crate::sent::save_picture(old, "png", b"png").expect("a picture");
     let attachment = aui_protocol::Attachment {
@@ -545,7 +545,7 @@ fn a_renamed_session_leaves_nothing_under_its_provisional_id(cx: &mut gpui::Test
 
     let (handoff, page) = vc.update(|_, cx| {
         let h = baaz.read(cx);
-        (h.browser.read(cx).agent_window.browser_handoffs["chat"].0.clone(), h.terminal_service.page_tools.page_for(new, Some(tab.0)).ok().flatten().is_some())
+        (h.browser.read(cx).agent.agent_window.browser_handoffs["chat"].0.clone(), h.terminal_service.page_tools.page_for(new, Some(tab.0)).ok().flatten().is_some())
     });
     assert_eq!(left_on_disk(&state.2, old), Vec::<String>::new(), "nothing on disk names the provisional id (handoff {handoff}, registered page {page})");
     baaz_core::transcripts::with_store(&state.2, |conn| {
@@ -564,11 +564,11 @@ fn a_renamed_session_leaves_nothing_under_its_provisional_id(cx: &mut gpui::Test
     assert_eq!(baaz_core::memory::mark(&state.2, new).as_deref(), Some("stamp"));
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        assert_eq!(h.browser.read(cx).agent_window.browser_handoffs["chat"].0, new);
-        assert_eq!(h.terminal_service.page_tools.page_for(new, Some(tab.0)).unwrap(), h.browser.read(cx).states.get(&tab).cloned(),
+        assert_eq!(h.browser.read(cx).agent.agent_window.browser_handoffs["chat"].0, new);
+        assert_eq!(h.terminal_service.page_tools.page_for(new, Some(tab.0)).unwrap(), h.browser.read(cx).pages.states.get(&tab).cloned(),
             "the agent can still read its named tab");
-        assert_eq!(h.browser.read(cx).agent_tabs.get(new), Some(&tab), "the agent's tab follows");
-        assert!(!h.browser.read(cx).agent_tabs.contains_key(old));
+        assert_eq!(h.browser.read(cx).agent.agent_tabs.get(new), Some(&tab), "the agent's tab follows");
+        assert!(!h.browser.read(cx).agent.agent_tabs.contains_key(old));
         assert_eq!(h.browser.read(cx).tabs.tabs_of(&Owner::Session(new.to_owned())).len(), 1);
     });
     assert_eq!(crate::download_notes::take(new), vec!["a download".to_owned()], "the note waits for the real id");

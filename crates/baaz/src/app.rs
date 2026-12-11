@@ -1222,7 +1222,7 @@ impl Harness {
     fn arm_browser_url_focus(&mut self, cx: &mut App) {
         let layout = layout::Layout::get(cx);
         if layout.right_open && layout::right_kind(layout) == layout::RightKind::Browser {
-            self.browser.update(cx, |browser, _| browser.browser_url_focus_armed = true);
+            self.browser.update(cx, |browser, _| browser.address.browser_url_focus_armed = true);
         }
     }
 
@@ -2059,12 +2059,12 @@ impl Harness {
                         |this: &mut Self, _: &gpui::DragMoveEvent<ExternalPaths>, _, cx| {
                             // An external drag covers the browser pane —
                             // the native view hides while it lasts.
-                            this.browser.update(cx, |browser, _| browser.drop_cover = true);
+                            this.browser.update(cx, |browser, _| browser.sidebar_drag.drop_cover = true);
                             this.with_session(cx, |view, cx| view.note_drag_over(cx));
                         },
                     ))
                     .on_drop(cx.listener(|this: &mut Self, paths: &ExternalPaths, _, cx| {
-                        this.browser.update(cx, |browser, _| browser.drop_cover = false);
+                        this.browser.update(cx, |browser, _| browser.sidebar_drag.drop_cover = false);
                         this.with_session(cx, |view, cx| view.drop_external(paths, cx));
                     }))
                     .into_any_element()
@@ -2102,7 +2102,7 @@ impl Harness {
                 // stopped there (A-060). Off the composer, with a Peek open,
                 // it travels on to the Browse context's Open Peek as a tab.
                 let in_composer = this.active.as_ref().is_some_and(|view| view.read(cx).composer_focused(window, cx));
-                if !in_composer && this.browser.read(cx).peek.is_some() {
+                if !in_composer && this.browser.read(cx).peek_split.peek.is_some() {
                     cx.propagate();
                     return;
                 }
@@ -2228,7 +2228,7 @@ impl Harness {
     pub(crate) fn end_file_drag(&mut self, cx: &mut Context<Self>) {
         // No notify: gpui redraws the window after the exit or the drop,
         // and the root composes the overlay and the occlusion every frame.
-        self.browser.update(cx, |browser, _| browser.drop_cover = false);
+        self.browser.update(cx, |browser, _| browser.sidebar_drag.drop_cover = false);
         self.with_session(cx, |view, cx| view.end_drag_over(cx));
     }
 
@@ -2654,7 +2654,7 @@ impl Render for Harness {
         // drag ended — even where no element heard the exit — a cover with
         // no drag behind it comes off before this frame composes the
         // column's overlay and decides which pages show.
-        if self.browser.read(cx).drop_cover && !cx.has_active_drag() {
+        if self.browser.read(cx).sidebar_drag.drop_cover && !cx.has_active_drag() {
             self.end_file_drag(cx);
         }
         // The connect screen owns the whole window on a first run; the shell
