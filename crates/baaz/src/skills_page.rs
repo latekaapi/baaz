@@ -3104,6 +3104,36 @@ fn skill_scope_chip(skill: &Skill) -> String {
     }
 }
 
+/// The SKILL.md frontmatter as a small header over the rendered body
+/// (docs/95 3.7): `name` and `description`, Caption, in a 1 px well.
+fn skill_md_header(name: &str, description: &str, cx: &App) -> AnyElement {
+    let p = cx.aui().colors;
+    let line = |key: &'static str, value: String| {
+        h_flex()
+            .w_full()
+            .items_start()
+            .gap(px(scale::SP_2))
+            .child(div().flex_none().w(px(scale::SP_6 * 4.0)).mono(TextRole::Caption, cx).text_color(p.fg_muted).child(key))
+            .child(div().flex_1().min_w(px(0.0)).ui(TextRole::Caption, cx).text_color(p.fg).child(value))
+    };
+    let mut header = v_flex()
+        .id("skill-md-frontmatter")
+        .role(gpui::Role::Group)
+        .aria_label("SKILL.md frontmatter")
+        .w_full()
+        .gap(px(scale::SP_1))
+        .px(px(scale::SP_3))
+        .py(px(scale::SP_2))
+        .rounded(px(scale::R_MD))
+        .border_1()
+        .border_color(p.line)
+        .child(line("name", name.to_owned()));
+    if !description.trim().is_empty() {
+        header = header.child(line("description", description.to_owned()));
+    }
+    header.into_any_element()
+}
+
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
@@ -3356,34 +3386,4 @@ mod tests {
         assert_eq!(TargetScope::Project.label(), "This project");
         assert_eq!(TargetScope::Personal.label(), "Personal");
     }
-}
-
-/// The SKILL.md frontmatter as a small header over the rendered body
-/// (docs/95 3.7): `name` and `description`, Caption, in a 1 px well.
-fn skill_md_header(name: &str, description: &str, cx: &App) -> AnyElement {
-    let p = cx.aui().colors;
-    let line = |key: &'static str, value: String| {
-        h_flex()
-            .w_full()
-            .items_start()
-            .gap(px(scale::SP_2))
-            .child(div().flex_none().w(px(scale::SP_6 * 4.0)).mono(TextRole::Caption, cx).text_color(p.fg_muted).child(key))
-            .child(div().flex_1().min_w(px(0.0)).ui(TextRole::Caption, cx).text_color(p.fg).child(value))
-    };
-    let mut header = v_flex()
-        .id("skill-md-frontmatter")
-        .role(gpui::Role::Group)
-        .aria_label("SKILL.md frontmatter")
-        .w_full()
-        .gap(px(scale::SP_1))
-        .px(px(scale::SP_3))
-        .py(px(scale::SP_2))
-        .rounded(px(scale::R_MD))
-        .border_1()
-        .border_color(p.line)
-        .child(line("name", name.to_owned()));
-    if !description.trim().is_empty() {
-        header = header.child(line("description", description.to_owned()));
-    }
-    header.into_any_element()
 }
