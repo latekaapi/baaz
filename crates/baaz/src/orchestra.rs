@@ -2052,16 +2052,17 @@ fn steps_title(members: &[&Task], depth_of: &dyn Fn(&Task) -> usize) -> String {
     levels.iter().map(|(_, titles)| titles.join(", ")).collect::<Vec<_>>().join(" → ")
 }
 
-/// The lead's wake-up: its tasks, each with its state and criteria.
-/// Whether a task's verdict proved any of its criteria met. A task with no
-/// verdict, or a verdict without criteria, was passed by something other
-/// than the criteria check and counts as proven (A-066).
+/// Whether a task's verdict proved any of its criteria met (A-066). A task
+/// with no verdict, or a verdict with no `criteria` list, was passed by
+/// something other than the criteria check and counts as proven; an empty
+/// list proves nothing.
 fn some_criterion_proven(task: &Task) -> bool {
     task.verdict.as_ref().is_none_or(|verdict| {
         verdict.get("criteria").and_then(Value::as_array).is_none_or(|lines| lines.iter().any(|line| line["state"].as_str() == Some("met")))
     })
 }
 
+/// The lead's wake-up: its tasks, each with its state and criteria.
 pub(crate) fn wake_text(tasks: &[Task]) -> String {
     let mut out = String::from("From Baaz (not the user): your delegated tasks settled.\n");
     for task in tasks {
@@ -2086,7 +2087,7 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
             out.push_str("\n    it did not call report: its last reply was taken as its report");
         }
     }
-    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it (never by hand). If they want work that did not pass, task_land asks them on Baaz's card. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
+    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work (including work marked finished, not checked) with task_land if they asked for it (never by hand). If they want work that did not pass, task_land asks them on Baaz's card. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
     out
 }
 

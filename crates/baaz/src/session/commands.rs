@@ -1533,8 +1533,7 @@ impl SessionRuntime {
         crate::byline::excerpt_line(baaz_core::origin::words(&text))
     }
 
-    /// The text of the newest assistant text block, which is the plan reply.
-    /// The newest assistant text written after the last ask: the reply
+    /// The newest assistant text written after the last ask: the plan reply
     /// to it, never an earlier turn's.
     fn text_since_last_ask(&self) -> Option<String> {
         let session = self.session()?;
@@ -1555,6 +1554,7 @@ impl SessionRuntime {
         None
     }
 
+    /// The text of the newest assistant text block, in any turn.
     pub(crate) fn last_assistant_text(&self) -> Option<String> {
         let session = self.session()?;
         for turn in session.turns.iter().rev() {
