@@ -610,7 +610,7 @@ impl SessionView {
         if !crate::settings_providers::live_visible_provider_ids().contains(&picked) {
             self.toast(
                 format!("{} is disabled", picked.label()),
-                "Enable it in Settings → Providers first.",
+                "Turn on Offer in the composer in Settings → Providers first.",
                 cx,
             );
             self.close_menu(cx);

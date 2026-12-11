@@ -1517,14 +1517,36 @@ impl SettingsPage {
                 cx.emit(SettingsEvent::FlipProvider { id: provider, on: !enabled });
             });
             let name = status.provider.label();
-            // The switch, then the drill-in into the provider's page.
+            // The way forward (Sign in, Install…) while the provider cannot
+            // run, else the "Offer in the composer" switch (N-49); then the
+            // drill-in into the provider's page.
+            let lead: AnyElement = match crate::settings_providers::overview_control(status) {
+                crate::settings_providers::OverviewControl::Action(def) => {
+                    let intent = cx.listener(|this: &mut Self, intent: &aui::screens::ProviderIntent, _, cx| this.provider_intent(intent.clone(), cx));
+                    let action = def.action();
+                    let id: SharedString = wire.clone().into();
+                    let mut b = button(SharedString::from(format!("settings-provider-action-{wire}")), def.label.clone())
+                        .accessibility_label(format!("{} {name}", def.label));
+                    if def.style == aui::screens::ActionStyle::Primary {
+                        b = b.primary();
+                    }
+                    b.on_click(move |_, window, cx| intent(&aui::screens::ProviderIntent { id: id.clone(), action }, window, cx)).into_any_element()
+                }
+                crate::settings_providers::OverviewControl::Offer(on) => h_flex()
+                    .gap(px(scale::SP_2))
+                    .items_center()
+                    .child(div().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child("Offer in the composer"))
+                    .child(
+                        switch(SharedString::from(format!("settings-enable-{wire}")), on, false)
+                            .accessibility_label(SharedString::from(format!("Offer {name} in the composer")))
+                            .on_intent(move |intent, window, cx| flip(&intent, window, cx)),
+                    )
+                    .into_any_element(),
+            };
             let control = h_flex()
                 .gap(px(scale::SP_3))
-                .child(
-                    switch(SharedString::from(format!("settings-enable-{wire}")), enabled, false)
-                        .accessibility_label(SharedString::from(format!("Enable {name}")))
-                        .on_intent(move |intent, window, cx| flip(&intent, window, cx)),
-                )
+                .items_center()
+                .child(lead)
                 .child(
                     icon_button(SharedString::from(format!("settings-provider-open-{wire}")), IconName::Chevron)
                         .ghost()

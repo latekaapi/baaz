@@ -65,6 +65,33 @@ pub(crate) fn actions_for(status: &ProviderStatus) -> Vec<ProviderActionDef> {
     actions
 }
 
+/// What a provider's row on the Providers overview carries at its right
+/// (N-49, docs/95 3.3).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum OverviewControl {
+    /// The one way forward for a provider that cannot run yet: Sign in,
+    /// Install (or "Get Muse ↗"), Update.
+    Action(ProviderActionDef),
+    /// The "Offer in the composer" switch, at this value: a usable
+    /// provider, or one the person switched off.
+    Offer(bool),
+}
+
+/// The overview control for `status`: a provider the person turned off
+/// keeps its switch (off), so it can be turned back on; an enabled one that
+/// needs signing in, installing or updating shows that action instead of a
+/// switch reading "on" beside "Signed out"; the rest show the switch.
+pub(crate) fn overview_control(status: &ProviderStatus) -> OverviewControl {
+    if !status.enabled {
+        return OverviewControl::Offer(false);
+    }
+    actions_for(status)
+        .into_iter()
+        .find(|def| def.style == aui::screens::ActionStyle::Primary || def.external)
+        .map(OverviewControl::Action)
+        .unwrap_or(OverviewControl::Offer(true))
+}
+
 /// The full card data for one status: the status line ("Connected ·
 /// email · plan", an API key said with a warning dot, too old, Not
 /// installed…) and the state actions. While Codex signs in from here its
@@ -433,7 +460,7 @@ pub(crate) fn providers_section() -> SettingsSection {
     for status in &statuses {
         rows.push(SettingsRow::Switch {
             id: SharedString::from(format!("provider-enabled:{}", status.provider.as_str())),
-            label: SharedString::from(format!("Enable {}", status.provider.label())),
+            label: SharedString::from(format!("Offer {} in the composer", status.provider.label())),
             detail: Some(SharedString::from(status.headline_text())),
             on: status.enabled,
         });
@@ -985,6 +1012,25 @@ mod tests {
         assert_eq!(settled_toast(&connected(), true).0, "Codex still reads signed in");
         let out = status(ProviderId::Codex, Installed::yes("0.153.2", "/bin/codex"), Auth::SignedOut, true);
         assert_eq!(settled_toast(&out, true).0, "Signed out of Codex");
+    }
+
+    /// N-49: a switch reading "on" beside "Signed out" or "Not installed"
+    /// said two things at once. Such a row offers its one way forward; the
+    /// switch, which offers the provider in the composer, comes once it is
+    /// usable — and stays for a provider the person switched off.
+    #[test]
+    fn the_overview_offers_the_way_forward_before_the_switch() {
+        let label = |c: OverviewControl| match c {
+            OverviewControl::Action(def) => format!("action {}", def.label),
+            OverviewControl::Offer(on) => format!("offer {on}"),
+        };
+        assert_eq!(label(overview_control(&connected())), "offer true");
+        let out = status(ProviderId::ClaudeCode, Installed::yes("2.1.276", "/bin/claude"), Auth::SignedOut, true);
+        assert_eq!(label(overview_control(&out)), "action Sign in");
+        let missing = status(ProviderId::Codex, Installed::No, Auth::Unknown, true);
+        assert_eq!(label(overview_control(&missing)), "action Install");
+        let off = status(ProviderId::ClaudeCode, Installed::yes("2.1.276", "/bin/claude"), Auth::SignedOut, false);
+        assert_eq!(label(overview_control(&off)), "offer false", "switched off: the switch turns it back on");
     }
 
     #[test]
