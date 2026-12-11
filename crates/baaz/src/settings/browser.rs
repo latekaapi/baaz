@@ -1,216 +1,10 @@
+//! Settings › Browser: its groups (search, assistant, agents, data, sites, ad blocking, downloads, Chromium) and a site's own page.
 use super::*;
 
 impl SettingsPage {
-    /// Git & worktrees: the branch prefix a session's
-    /// worktree branch starts with as a one-line field, where
-    /// the per-project worktree default lives, and archiving a session when
-    /// its pull request merges. Moved here from General.
-    pub(super) fn settings_git_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let field = aui::data::field_frame("settings-branch-prefix", &self.branch_prefix, window, cx)
-            .flex_none()
-            .w(px(SHORTCUT_SEARCH_W))
-            .role(gpui::Role::TextInput)
-            .aria_label("Worktree branch prefix")
-            .child(
-                gpui_kit::component::input::Textarea::new(&self.branch_prefix)
-                    .appearance(false)
-                    .bordered(false)
-                    .role_size(TextRole::Body, cx)
-                    .h_auto()
-                    .whitespace_nowrap()
-                    .into_any_element(),
-            );
-        let prefix = div().debug_selector(|| "settings-branch-prefix-row".into()).child(
-            settings_row("Branch prefix")
-                .description("A session in its own worktree works on a new branch named with this prefix.")
-                .control(field),
-        );
-        let pull_requests = vec![self.settings_switch_row(
-            "archive_on_merge",
-            ARCHIVE_ON_MERGE_LABEL,
-            ARCHIVE_ON_MERGE_DETAIL,
-            crate::layout::Layout::get(cx).archive_on_merge,
-            cx,
-        )];
-        settings_sections_stack()
-            .child(
-                section("Worktrees")
-                    .rows(vec![prefix.into_any_element()])
-                    .note("Whether a project's new sessions start in their own worktree is set per project, from its ⋯ menu in the sidebar."),
-            )
-            .child(self.settings_group("Pull requests", pull_requests, cx))
-            .into_any_element()
-    }
-
-    /// General: the three model-spending switches under "Model
-    /// housekeeping", the transcript's fold and where files open. The
-    /// worktree and pull-request rows live on Git & worktrees (8.8), so the
-    /// page fits the window without scrolling.
-    pub(super) fn settings_general_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = vec![
-            self.settings_switch_row(
-                "auto_title",
-                "Name sessions automatically",
-                "Each of these spends one short call on the cheapest model. Naming runs after a session's first message.",
-                crate::layout::Layout::get(cx).auto_title,
-                cx,
-            ),
-            self.settings_switch_row(
-                "auto_summary",
-                "Summarise sessions in the sidebar",
-                "Show the last request beside the last reply; rewrite poor ones.",
-                crate::layout::Layout::get(cx).auto_summary,
-                cx,
-            ),
-            self.settings_switch_row(
-                "handoff_model_summary",
-                "Summarise when a session continues in another provider",
-                "A cheap model writes the summary the next provider reads (one short turn).",
-                crate::layout::Layout::get(cx).handoff_model_summary,
-                cx,
-            ),
-        ];
-        let transcript = vec![self.settings_switch_row(
-            "fold_finished_turns",
-            "Fold finished turns",
-            "When a turn ends, its tool calls and in-between notes fold into one \"Worked for …\" row above the answer.",
-            crate::layout::Layout::get(cx).fold_finished_turns,
-            cx,
-        )];
-        settings_sections_stack()
-            .child(self.settings_group("Model housekeeping", rows, cx))
-            .child(self.settings_group("Transcript", transcript, cx))
-            .child(self.settings_editor_group(cx))
-            .into_any_element()
-    }
-
-    /// Appearance: the theme (task 2.9), text size and density (task 2.10,
-    /// through `TextRole` and `Metrics`), and the sidebar's summary line
-    /// (moved here from Sidebar: it changes how the list looks, not what
-    /// it holds).
-    pub(super) fn settings_appearance_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::layout::{DensityPref, TextSizePref, ThemePref};
-        let active = ThemePref::ALL.iter().position(|pref| *pref == crate::layout::Layout::get(cx).theme).unwrap_or(0);
-        let set = cx.listener(|_: &mut Self, index: &usize, _, cx| {
-            if let Some(pref) = ThemePref::ALL.get(*index) {
-                cx.emit(SettingsEvent::Theme(*pref));
-            }
-        });
-        let theme = settings_row("Theme")
-            .description("System follows macOS as it switches between light and dark.")
-            .control(
-                div().debug_selector(|| "settings-theme".into()).child(
-                    segmented("settings-theme", ThemePref::ALL.iter().map(|pref| SharedString::from(pref.label())).collect(), active)
-                        .accessibility_label("Theme")
-                        .on_select(move |index, window, cx| set(&index, window, cx)),
-                ),
-            )
-            .into_any_element();
-        let size_active = TextSizePref::ALL.iter().position(|pref| *pref == crate::layout::Layout::get(cx).text_size).unwrap_or(0);
-        let set_size = cx.listener(|_: &mut Self, index: &usize, _, cx| {
-            if let Some(pref) = TextSizePref::ALL.get(*index) {
-                cx.emit(SettingsEvent::TextSize(*pref));
-            }
-        });
-        let text_size = settings_row("Text size")
-            .description("Large sets every piece of text one step up.")
-            .control(
-                div().debug_selector(|| "settings-text-size".into()).child(
-                    segmented("settings-text-size", TextSizePref::ALL.iter().map(|pref| SharedString::from(pref.label())).collect(), size_active)
-                        .accessibility_label("Text size")
-                        .on_select(move |index, window, cx| set_size(&index, window, cx)),
-                ),
-            )
-            .into_any_element();
-        let density_active = DensityPref::ALL.iter().position(|pref| *pref == crate::layout::Layout::get(cx).density).unwrap_or(0);
-        let set_density = cx.listener(|_: &mut Self, index: &usize, _, cx| {
-            if let Some(pref) = DensityPref::ALL.get(*index) {
-                cx.emit(SettingsEvent::Density(*pref));
-            }
-        });
-        let density = settings_row("Density")
-            .description("Compact uses smaller text and shorter rows.")
-            .control(
-                div().debug_selector(|| "settings-density".into()).child(
-                    segmented("settings-density", DensityPref::ALL.iter().map(|pref| SharedString::from(pref.label())).collect(), density_active)
-                        .accessibility_label("Density")
-                        .on_select(move |index, window, cx| set_density(&index, window, cx)),
-                ),
-            )
-            .into_any_element();
-        let summary = self.settings_switch_row(
-            "summary_line",
-            SUMMARY_LINE_LABEL,
-            SUMMARY_LINE_DETAIL,
-            crate::layout::Layout::get(cx).summary_line,
-            cx,
-        );
-        settings_sections_stack()
-            .child(self.settings_group("Window", vec![theme, text_size, density], cx))
-            .child(self.settings_group("Sidebar", vec![summary], cx))
-            .into_any_element()
-    }
-
-
-
-    /// General › Files: "Open files in" — Default app plus
-    /// each editor found in `/Applications` and `~/Applications`, as a chip
-    /// whose menu lists them. The file preview's open button, a Changes
-    /// row's and the session ⋯ menu's "Open project in …" all follow it.
-    fn settings_editor_group(&self, cx: &mut Context<Self>) -> AnyElement {
-        use aui::composer::{model_menu, PickerRow};
-        let p = cx.aui().colors;
-        let open = self.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::EditorMenu);
-        let label = crate::open_in::choice_label(cx);
-        let chip = button("settings-open-in", label.clone())
-            .trailing(aui_icons::icon(IconName::ChevronDown).size(px(scale::ICON_SM)).color(p.fg_muted))
-            .menu_open(open)
-            .accessibility_label(format!("Open files in, {label}. Change"))
-            .on_click(cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                let open = !this.overlays.read(cx).stack.is_open(crate::overlay_stack::LayerKind::EditorMenu);
-                this.set_menu(crate::overlay_stack::Layer::EditorMenu, open, cx);
-            }));
-        let mut anchor = div().relative().flex_none().child(div().debug_selector(|| "settings-open-in".into()).child(chip));
-        if open {
-            let found = crate::open_in::detected();
-            let mut rows = vec![PickerRow::new(baaz_core::editors::DEFAULT_APP, "Default app", "macOS picks by file type")];
-            rows.extend(found.iter().map(|f| PickerRow::new(f.editor.id, f.editor.name, f.app.to_string_lossy().into_owned())));
-            let selected = crate::open_in::chosen(cx)
-                .and_then(|c| found.iter().position(|f| f.editor.id == c.editor.id))
-                .map_or(0, |i| i + 1);
-            let pick = cx.entity().downgrade();
-            let close = pick.clone();
-            anchor = anchor.child(
-                model_menu("settings-open-in-menu", rows, selected, true)
-                    .align_end(true)
-                    .drop_down(true)
-                    .title("Open files in")
-                    .on_pick(move |row, _, cx| {
-                        let id = row.to_string();
-                        let _ = pick.update(cx, |this, cx| {
-                            crate::layout::Layout::stage(cx, |layout| {
-                                layout.open_in = (id != baaz_core::editors::DEFAULT_APP).then_some(id);
-                            });
-                            this.set_menu(crate::overlay_stack::Layer::EditorMenu, false, cx);
-                            crate::layout::Layout::save(cx);
-                        });
-                    })
-                    .on_close(move |_, cx| {
-                        let _ = close.update(cx, |this, cx| {
-                            this.set_menu(crate::overlay_stack::Layer::EditorMenu, false, cx);
-                        });
-                    }),
-            );
-        }
-        let row = settings_row("Open files in")
-            .description("Where a file preview, a Changes row and a session's folder open. An editor that takes a line opens at the selected line.")
-            .control(anchor);
-        self.settings_group("Files", vec![row.into_any_element()], cx)
-    }
-
     /// The Search group: the four engines as one segmented choice. The
     /// address field commits to the chosen one from the next Enter on.
-    fn settings_browser_search_group(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_browser_search_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let active = SearchEngine::ALL.iter().position(|e| *e == crate::layout::Layout::get(cx).search_engine).unwrap_or(0);
         let set = cx.listener(|_: &mut Self, index: &usize, _, cx| {
             if let Some(engine) = SearchEngine::ALL.get(*index) {
@@ -236,7 +30,7 @@ impl SettingsPage {
     /// the model's name, a chevron — whose menu lists every usable
     /// provider's models, the cheapest marked. The default (nothing
     /// stored) is the first connected provider's cheapest model.
-    fn settings_browser_assistant_group(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_browser_assistant_group(&self, cx: &mut Context<Self>) -> AnyElement {
         use aui::composer::{model_menu, PickerRow};
         let p = cx.aui().colors;
         let statuses = crate::provider_status::live_statuses();
@@ -306,7 +100,7 @@ impl SettingsPage {
     /// built in R3): Ask or Auto before acting on a page, what a chat may do
     /// with your own tabs, and the per-site rules — each rule one row with
     /// its remove button. "Always on this site" on an approval adds one.
-    fn settings_browser_agents_group(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_browser_agents_group(&self, cx: &mut Context<Self>) -> AnyElement {
         use crate::browser::agents::{ActMode, SiteRule, YourTabs};
         let row = |_id: &'static str, label: &'static str, detail: &'static str, control: AnyElement| -> AnyElement {
             settings_row(label).description(detail).control(control).into_any_element()
@@ -398,7 +192,7 @@ impl SettingsPage {
     /// R4 "Your data" (board R4Daily 2a): Import from Chrome and the sites
     /// history never records, each with Remove. History's size and Clear…
     /// moved to Settings › Data › History (8.8).
-    fn settings_browser_data_group(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_browser_data_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let import = cx.listener(|_: &mut Self, _: &gpui::ClickEvent, _, cx| cx.emit(SettingsEvent::ImportChrome));
         let mut rows = vec![
             settings_row("Import from Chrome")
@@ -439,7 +233,7 @@ impl SettingsPage {
 
     /// Browser › Site permissions: every site with a kept
     /// answer or zoom, each with Edit (its own page) and Remove.
-    fn settings_browser_sites_group(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_browser_sites_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let origins = self.facts.sites.origins();
         let mut rows = vec![settings_row("Sites")
             .description(if origins.is_empty() {
@@ -580,7 +374,7 @@ impl SettingsPage {
     }
 
     /// R4 Ad blocking: the switch and the sites ads are allowed on.
-    fn settings_browser_adblock_group(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_browser_adblock_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let prefs = crate::layout::Layout::get(cx).adblock.clone();
         let mut rows = vec![self.settings_switch_row(
             "adblock_enabled",
@@ -618,7 +412,7 @@ impl SettingsPage {
         self.settings_group("Ad blocking", rows, cx)
     }
 
-    fn settings_browser_downloads_group(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_browser_downloads_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let dir = browser_download_dir(crate::layout::Layout::get(cx));
         let row = div().debug_selector(|| "settings-browser-downloads".into()).child(
             settings_row("Downloads folder").description(tilde_path(&dir)).control(
@@ -637,7 +431,7 @@ impl SettingsPage {
     /// The Chromium row: everything Chromium owns — passwords, cookies,
     /// site settings — lives at `chrome://settings`, opened in a Browse
     /// tab.
-    fn settings_browser_chromium_group(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn settings_browser_chromium_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let open = cx.listener(|_: &mut Self, _: &gpui::ClickEvent, _, cx| {
             cx.emit(SettingsEvent::OpenChromiumSettings);
         });
@@ -700,196 +494,5 @@ impl SettingsPage {
                 .note("Links from other apps open as person tabs in Browse."),
         )
         .into_any_element()
-    }
-
-    /// Data: where Baaz keeps its data (the folder, with
-    /// Reveal in Finder, and what each file holds), Export (a new folder
-    /// of the person's own data, [`baaz_core::data_export`]), and the two
-    /// histories with Clear…, each through its confirm dialog that names
-    /// what goes.
-    pub(super) fn settings_data_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let reveal = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.reveal_data_folder(cx));
-        // The size, as plain text: Baaz keeps it small by
-        // itself, so there is nothing to press.
-        let place_text = match self.facts.storage {
-            Some(size) => format!(
-                "{} · uses {}, of which session text and search {}",
-                data_folder_label(),
-                baaz_core::store::human_bytes(size.total),
-                baaz_core::store::human_bytes(size.search)
-            ),
-            None => data_folder_label(),
-        };
-        let place = settings_row("Baaz folder")
-            .description(place_text)
-            .control(
-                button("settings-data-reveal", "Reveal in Finder")
-                    .accessibility_label("Reveal the Baaz folder in Finder")
-                    .on_click(reveal),
-            )
-            .into_any_element();
-        let export = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.export_data(cx));
-        let export = settings_row("Export your data")
-            .description("A new folder with your sessions, prompt history, projects, settings, shortcuts and the browser's history and bookmarks. Never sign-ins, cookies or keys.")
-            .control(
-                button("settings-data-export", "Export…")
-                    .accessibility_label("Export your Baaz data to a folder")
-                    .on_click(export),
-            )
-            .into_any_element();
-        let pages = self.facts.history_pages;
-        let browsing = format!(
-            "{} · kept {} days · never from an agent’s tabs",
-            if pages == 1 { "1 page".to_owned() } else { format!("{pages} pages") },
-            crate::browser::history::KEEP_DAYS
-        );
-        let clear_browsing = cx.listener(|_: &mut Self, _: &gpui::ClickEvent, _, cx| cx.emit(SettingsEvent::ClearHistory));
-        let clear_prompts = cx.listener(|_: &mut Self, _: &gpui::ClickEvent, _, cx| cx.emit(SettingsEvent::ClearPromptHistory));
-        let histories = vec![
-            settings_row("Browsing history")
-                .description(browsing)
-                .control(
-                    button("settings-history-clear", "Clear…")
-                        .accessibility_label("Clear browsing history")
-                        .on_click(clear_browsing),
-                )
-                .into_any_element(),
-            settings_row("Prompt history")
-                .description("The messages you sent, kept per project for ↑ in the composer. Sessions stay.")
-                .control(
-                    button("settings-prompt-history-clear", "Clear…")
-                        .accessibility_label("Clear prompt history")
-                        .on_click(clear_prompts),
-                )
-                .into_any_element(),
-        ];
-        // The last crash report, when Baaz kept one: shown in
-        // Finder or copied to pass on. Nothing is ever sent.
-        let mut where_rows = vec![place];
-        // What an update set aside (A-069): told once at launch, kept here.
-        if let Some(kept) = &self.facts.kept {
-            let restore = cx.listener(|_: &mut Self, _: &gpui::ClickEvent, _, cx| cx.emit(SettingsEvent::RestoreKept));
-            where_rows.push(
-                settings_row("Earlier Baaz data")
-                    .description(crate::dialogs::kept_detail(kept))
-                    .control(
-                        button("settings-data-restore", "Bring it back…")
-                            .accessibility_label("Bring back the Baaz data an update set aside")
-                            .on_click(restore),
-                    )
-                    .into_any_element(),
-            );
-        }
-        if let Some(report) = self.facts.last_crash.clone() {
-            let when = std::fs::metadata(&report)
-                .and_then(|meta| meta.modified())
-                .ok()
-                .map(|at| chrono::DateTime::<chrono::Local>::from(at).format("%-d %b %Y, %H:%M").to_string())
-                .unwrap_or_default();
-            let reveal_report = report.clone();
-            let reveal = cx.listener(move |_: &mut Self, _: &gpui::ClickEvent, _, _| {
-                if !crate::runtime::captures() {
-                    crate::open_in::reveal_folder(reveal_report.clone());
-                }
-            });
-            let copy = cx.listener(move |_: &mut Self, _: &gpui::ClickEvent, _, cx| {
-                let text = std::fs::read_to_string(&report).unwrap_or_default();
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-            });
-            where_rows.push(
-                settings_row("Last crash report")
-                    .description(format!("{when} \u{b7} kept on this Mac, never sent"))
-                    .control(
-                        h_flex()
-                            .gap(px(scale::SP_2))
-                            .child(button("settings-crash-copy", "Copy").accessibility_label("Copy the last crash report").on_click(copy))
-                            .child(button("settings-crash-reveal", "Reveal").accessibility_label("Reveal the last crash report in Finder").on_click(reveal)),
-                    )
-                    .into_any_element(),
-            );
-        }
-        settings_sections_stack()
-            .child(section("Where it lives").rows(where_rows).note(
-                "baaz.db holds sessions, prompt history and usage; layout.json your settings; projects.json your projects; \
-                 Browser/browser.db the browser's history, bookmarks and site settings; transcript.db each session's text and the search index. \
-                 Providers keep their transcripts in their own folders.",
-            ))
-            .child(self.settings_group("Export", vec![export], cx))
-            .child(self.settings_group("History", histories, cx))
-            .into_any_element()
-    }
-
-    /// Sidebar: the branch name — plus the note that grouping and
-    /// sort live in the sidebar's view menu (the summary line lives on
-    /// Appearance). The active
-    /// session's project marks itself with an accent bar in every mode; no
-    /// switch gates it anymore.
-    pub(super) fn settings_sidebar_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = vec![
-            self.settings_switch_row(
-                "group_branch",
-                "Branch name",
-                "Show each project's git branch on its row.",
-                crate::layout::Layout::get(cx).group_branch,
-                cx,
-            ),
-        ];
-        settings_sections_stack()
-            .child(
-                section("Project rows")
-                    .rows(rows)
-                    .note("Grouping and sort live in the sidebar's view menu."),
-            )
-            .into_any_element()
-    }
-
-    /// Notifications (task 3.3, 3.5, docs/90 9.6): when macOS has Baaz's
-    /// notifications off — refused, or the alert never answered — a row
-    /// says so with Open System Settings; then which moves post a Mac notification,
-    /// the sound, and the Dock badge. macOS asks permission the first time
-    /// one fires; the note says so, since the switches cannot.
-    pub(super) fn settings_notifications_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let prefs = crate::layout::Layout::get(cx).notify_prefs();
-        // docs/90 9.6: when macOS will not show them, the page says
-        // so above the switches, with the way to turn them on.
-        let off = crate::attention::Notifier::authorization().off().then(|| {
-            settings_row(NOTIFICATIONS_OFF)
-                .description("Baaz's switches below take effect once macOS allows them.")
-                .control(
-                    div().debug_selector(|| "settings-notifications-open-system".into()).child(
-                        button("settings-notifications-open-system", "Open System Settings")
-                            .accessibility_label("Open the Notifications settings for Baaz in System Settings")
-                            .on_click(|_, _, cx| cx.open_url(&notification_settings_url())),
-                    ),
-                )
-                .into_any_element()
-        });
-        let events = vec![
-            self.settings_switch_row("notify_needs_you", "Needs you", "A session waits for your approval or answer.", prefs.needs_you, cx),
-            self.settings_switch_row("notify_done", "Finished", "A turn finished while you were in another session or app.", prefs.done, cx),
-            self.settings_switch_row("notify_failed", "Failed", "A turn stopped with an error.", prefs.failed, cx),
-        ];
-        // MacOS has a switch of its own for the badge.
-        let badge = if prefs.badge && crate::attention::Notifier::badge_hidden() {
-            "macOS hides it. Turn on “Badge application icon” for Baaz in System Settings › Notifications."
-        } else {
-            "Count the sessions that need you on the Dock icon."
-        };
-        let extras = vec![
-            self.settings_switch_row("notify_sound", "Sound", "Play a short sound with each notification.", prefs.sound, cx),
-            self.settings_switch_row("notify_badge", "Dock badge", badge, prefs.badge, cx),
-        ];
-        let mut stack = settings_sections_stack();
-        if let Some(off) = off {
-            stack = stack.child(section("macOS").rows(vec![off]));
-        }
-        stack
-            .child(
-                section("Notify me when")
-                    .rows(events)
-                    .note("Nothing is sent for the session you are looking at. macOS asks once, when Baaz starts, whether to allow notifications."),
-            )
-            .child(section("Also").rows(extras))
-            .into_any_element()
     }
 }
