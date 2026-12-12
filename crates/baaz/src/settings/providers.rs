@@ -172,6 +172,9 @@ impl SettingsPage {
             }
             None => card,
         };
-        settings_sections_stack().child(card).into_any_element()
+        let stack = settings_sections_stack().child(card);
+        // docs/93: Claude Code's added accounts, under its card.
+        let stack = if id == ProviderId::ClaudeCode { stack.child(self.claude_accounts_section(window, cx)) } else { stack };
+        stack.into_any_element()
     }
 }

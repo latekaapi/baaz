@@ -197,6 +197,8 @@ settings-browser
 settings-card-api-key
 settings-card-details
 settings-card-import
+settings-claude-account-add
+settings-claude-accounts
 settings-data
 settings-data-crash
 settings-data-kept

@@ -491,6 +491,7 @@ impl Harness {
             }
             SettingsEvent::OpenConnect => self.open_connect_screen(cx),
             SettingsEvent::OpenImportSheet => self.open_import_sheet(cx),
+            SettingsEvent::SignInClaudeAccount(line) => self.open_account_sign_in(line.clone(), window, cx),
             SettingsEvent::Unarchive(id) => self.unarchive_session(id.clone(), cx),
             SettingsEvent::ClearHistory => self.ask_clear_history(cx),
             SettingsEvent::ClearSessionSignIns => self.ask_clear_session_signins(cx),

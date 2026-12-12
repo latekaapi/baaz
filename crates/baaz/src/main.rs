@@ -146,6 +146,7 @@ mod settings;
 mod skill_folders;
 mod usage_page;
 mod settings_providers;
+mod settings_claude_accounts;
 mod settings_mcp;
 mod settings_agents;
 mod setup;

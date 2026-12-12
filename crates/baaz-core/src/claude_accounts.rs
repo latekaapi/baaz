@@ -100,6 +100,18 @@ pub fn set_colour(conn: &Connection, id: &str, colour: &str) -> rusqlite::Result
     Ok(conn.execute("UPDATE claude_account SET colour = ?2 WHERE id = ?1", params![id, colour])? == 1)
 }
 
+/// Put an account in with a known id: the capture fixture's rows
+/// (`accounts-fixture`), whose ids its scripted statuses key on.
+pub fn insert_with_id(conn: &Connection, id: &str, name: &str, colour: &str, now: i64) -> rusqlite::Result<()> {
+    crate::db::check_writer("add an account");
+    let position: i64 = conn.query_row("SELECT COALESCE(MAX(position), -1) + 1 FROM claude_account", [], |row| row.get(0))?;
+    conn.execute(
+        "INSERT OR REPLACE INTO claude_account(id, position, name, colour, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, position, name, colour, now],
+    )?;
+    Ok(())
+}
+
 /// How many sessions run on `id`: Remove asks first when any do.
 pub fn sessions_on(conn: &Connection, id: &str) -> rusqlite::Result<i64> {
     conn.query_row("SELECT count(*) FROM session WHERE account_id = ?1", params![id], |row| row.get(0))
@@ -182,6 +194,80 @@ pub fn bind_session(conn: &Connection, provider_session_id: &str, account: Optio
     )? == 1)
 }
 
+/// What `claude auth status --json` says in an added account's folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AccountStatus {
+    pub signed_in: bool,
+    pub email: Option<String>,
+    /// The plan in the app's words ("Max", "Pro").
+    pub plan: Option<String>,
+}
+
+/// Decode `claude auth status --json` (a signed-out CLI exits 1 with
+/// `{"loggedIn": false}`: the JSON decides, as for the default account).
+pub fn parse_status(stdout: &str) -> Option<AccountStatus> {
+    crate::provider_status::claude_account_status(stdout)
+}
+
+/// The two variables that make `claude` use an added account's folder and
+/// its own Keychain item (docs/93 4.2).
+pub fn folder_env(folder: &Path) -> [(&'static str, String); 2] {
+    let folder = folder.to_string_lossy().into_owned();
+    [("CLAUDE_CONFIG_DIR", folder.clone()), ("CLAUDE_SECURESTORAGE_CONFIG_DIR", folder)]
+}
+
+/// The line the sign-in terminal gets typed (not run): today's sign-in
+/// with the account's folder kept instead of stripped (docs/93 4.3).
+pub fn sign_in_line(folder: &Path) -> String {
+    let [(a, x), (b, y)] = folder_env(folder);
+    format!("{a}={} {b}={} claude auth login", shell_quote(&x), shell_quote(&y))
+}
+
+fn shell_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+/// Run `claude <args>` in an added account's folder. Blocking: off the UI
+/// thread. Never in a test or a capture (rule 4): those read
+/// [`scripted_status`].
+fn run_in(program: &Path, folder: &Path, args: &[&str]) -> Option<String> {
+    if cfg!(test) || crate::runtime::providers_scripted() {
+        return None;
+    }
+    let mut command = provider::child_env::child_command(program);
+    command.args(args);
+    for (key, value) in folder_env(folder) {
+        command.env(key, value);
+    }
+    provider::runtime::probe::run(&command, std::time::Duration::from_secs(15)).ok().map(|output| output.stdout)
+}
+
+/// Read an added account's sign-in (`claude auth status --json` in its
+/// folder). Blocking.
+pub fn read_status(program: &Path, folder: &Path) -> AccountStatus {
+    if cfg!(test) || crate::runtime::providers_scripted() {
+        return scripted_status(folder);
+    }
+    run_in(program, folder, &["auth", "status", "--json"]).as_deref().and_then(parse_status).unwrap_or_default()
+}
+
+/// Sign an added account out in its folder (Remove does this first).
+/// Blocking; best-effort.
+pub fn sign_out(program: &Path, folder: &Path) {
+    let _ = run_in(program, folder, &["auth", "logout"]);
+}
+
+/// The offline status a capture or test reads: an account whose folder
+/// name ends in `-out` is signed out, any other is signed in with a
+/// fixture email made from its name.
+pub fn scripted_status(folder: &Path) -> AccountStatus {
+    let id = folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if id.ends_with("-out") {
+        return AccountStatus::default();
+    }
+    AccountStatus { signed_in: true, email: Some(format!("{id}@example.com")), plan: Some("Max".into()) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +316,26 @@ mod tests {
             assert_eq!(session_account(&conn, "s-1").unwrap(), SessionAccount::Removed(work.id.clone()), "never silently moved");
             assert_eq!(default_account(&conn).unwrap(), None, "the default goes back to the default account");
         });
+    }
+
+    #[test]
+    fn a_status_reads_signed_in_email_and_plan_or_signed_out() {
+        let signed_in = r#"{"loggedIn":true,"authMethod":"claude.ai","email":"work@acme.com","subscriptionType":"max"}"#;
+        let status = parse_status(signed_in).unwrap();
+        assert!(status.signed_in);
+        assert_eq!(status.email.as_deref(), Some("work@acme.com"));
+        assert!(status.plan.is_some());
+        assert_eq!(parse_status(r#"{"loggedIn":false}"#), Some(AccountStatus::default()));
+        assert_eq!(parse_status("not json"), None);
+    }
+
+    #[test]
+    fn the_sign_in_line_keeps_the_folder_and_its_keychain_item() {
+        let line = sign_in_line(Path::new("/s/claude-accounts/a b"));
+        assert_eq!(line, "CLAUDE_CONFIG_DIR='/s/claude-accounts/a b' CLAUDE_SECURESTORAGE_CONFIG_DIR='/s/claude-accounts/a b' claude auth login");
+        assert!(sign_in_line(Path::new("/it's")).contains(r"'/it'\''s'"));
+        assert!(read_status(Path::new("/no/claude"), Path::new("/s/claude-accounts/x")).signed_in, "a test never runs the CLI");
+        assert!(!read_status(Path::new("/no/claude"), Path::new("/s/claude-accounts/x-out")).signed_in);
     }
 
     #[test]

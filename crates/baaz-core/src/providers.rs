@@ -724,6 +724,12 @@ impl Registry {
     }
 }
 
+/// Prepare an added Claude account's folder like the Baaz home (docs/93
+/// 4.2), before its first sign-in.
+pub fn ensure_claude_account_home(owner_home: &Path, state_dir: &Path, id: &str) -> std::io::Result<PathBuf> {
+    provider_claude_code::home::ensure_account_home(owner_home, state_dir, id)
+}
+
 /// A new-session choice naming a Claude account rather than an ACP agent:
 /// `claude-code:<account id>`, or `claude-code:` for the default account.
 pub const CLAUDE_ACCOUNT_CHOICE: &str = "claude-code:";

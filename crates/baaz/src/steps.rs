@@ -174,6 +174,7 @@
 //! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches": no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
 //! | `skills-folders-fixture` | the shared skill folders read three fixture skills for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
 //! | `notify-auth:<off\|denied\|allowed>` | stub macOS's answer about Baaz's notifications (docs/90 9.6): `off` is the never-answered alert; Settings › Notifications reads it; free |
+//! | `accounts-fixture` | two added Claude accounts in the capture's own baaz.db (Work, signed in and the default; Personal, whose scripted status reads signed out) for Settings › Providers › Claude Code; run before opening the page, free |
 //! | `usage-fixture` | thirty days of fixture turns (three providers, four models, two projects) in the capture's own baaz.db for Settings › Usage; captures only (fails the step otherwise), free |
 //! | `goal-fixture:<running\|met\|paused\|offer>` | the open session's goal pill in that state, or the offer chip (15.1): a fixture goal (14 minutes, 6 turns, 212k tokens, `cargo test`), no turn sent, no row written; keep-awake follows as it would (15.5; held only outside a capture); no open session or an unknown word fails the step, free |
 //! | `run` | press Run on the open session: the folder's `.baaz/project.toml` `run` starts in a terminal tab of the session's own, listed in Tasks; a Run that still runs is shown, not started again; no session or no `run` declared fails the step — **starts a real process** (captures: a static server in a fixture folder only) |
@@ -251,7 +252,7 @@
 //! | `agent-column` | Browse: dock the card as a column, or undock it (⌘⇧E, R3); outside Browse fails the step, free |
 //! | `browser-chat-fixture:<answer\|steps\|draft>` | Browse: a read-only browser chat with a canned transcript made the card's chat, and the card opened on it — `answer` a one-step answer, `steps` a multi-step chat, `draft` a landed "Draft a reply" (R3), free: no turn |
 //! | `handoff-picker` | open the agent card's handoff picker (R3 board 3a), free |
-//! | `setup:<provider>:<install\|signin\|update>` | open the D5 setup sheet as its button would (`claude-code`, `codex`); deterministic runs show a scripted terminal with the typed command, never a shell; a kind the provider has no command for fails the step, free |
+//! | `setup:<provider>:<install\|signin\|update\|account>` | open the D5 setup sheet as its button would (`claude-code`, `codex`; `account`: Claude Code's sign-in for an added account, a fixed fixture folder); deterministic runs show a scripted terminal with the typed command, never a shell; a kind the provider has no command for fails the step, free |
 //! | `connect-menu` | open the "New sessions start in" menu: the connect screen's footer, else Settings › Providers' (fails when neither is up), free |
 //! | `connect-continue` | the connect screen's Continue as its button does: on a first run, on to "Where will you work?"; the screen down, already on that step, or no provider Connected fails the step, free |
 //! | `first-run-folder:<path>` | drop the folder `path` on the first run's folder step: it becomes the current project and a new session opens in it on the default provider (no turn); the step not showing or a path that is no folder fails the step, free |
@@ -501,6 +502,8 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "workers-pane", run: |this, _, window, cx| this.step_workers_pane(window, cx) },
     WindowVerb { verb: "goal-fixture", run: |this, rest, _, cx| this.step_goal_fixture(rest, cx) },
     WindowVerb { verb: "usage-fixture", run: |_, _, _, _| crate::usage_page::step_usage_fixture() },
+    // docs/93: two added Claude accounts (one signed out) in the capture's store.
+    WindowVerb { verb: "accounts-fixture", run: |_, _, _, _| crate::settings_claude_accounts::step_accounts_fixture() },
     // docs/90 9.6: stub macOS's notification answer (`off`, `denied`,
     // `allowed`) — a capture reads none.
     WindowVerb { verb: "notify-auth", run: |_, rest, _, _| step_notify_auth(rest) },

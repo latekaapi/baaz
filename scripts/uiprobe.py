@@ -588,6 +588,14 @@ ENTRIES = {
     # `settings-providers`: offline, idempotent, deterministic. No
     # baseline yet — generate on main after merge, never to silence a
     # finding.
+    # docs/93 (plan 95 8.3): Claude Code's page with two added accounts
+    # under its card (Work signed in and the default; Personal signed out),
+    # and Add account's sign-in sheet over it (the folder's two variables
+    # and `claude auth login` typed, not run).
+    "settings-claude-accounts": {"shot": ["--no-connect", "--login", "signed-in",
+                                          "--steps", "accounts-fixture;settings:providers/claude-code;wait:800"]},
+    "settings-claude-account-add": {"shot": ["--no-connect", "--login", "signed-in",
+                                             "--steps", "accounts-fixture;settings:providers/claude-code;setup:claude-code:account"]},
     "settings-provider-codex": {"shot": ["--no-connect", "--login", "signed-in",
                                          "--steps", "settings:providers/codex"],
                                 "env": {"BAAZ_PROVIDER_STATUS_SCRIPT":

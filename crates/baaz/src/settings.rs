@@ -721,6 +721,9 @@ pub(crate) enum SettingsEvent {
     OpenChromiumSettings,
     /// Browser › Agents: clear the sessions' sign-ins; a confirm asks first.
     ClearSessionSignIns,
+    /// Providers › Claude Code › an added account: the sign-in terminal
+    /// with this line typed (docs/93 4.3).
+    SignInClaudeAccount(String),
 }
 
 /// The Settings page (task 4.4): a region entity that owns its route
@@ -759,6 +762,8 @@ pub(crate) struct SettingsPage {
     /// Settings › MCP's servers added in Baaz, their Add / Edit sheet and
     /// an armed Remove (docs/90 4.6; read on open and after each change).
     pub(crate) mcp_added: crate::settings_mcp::McpAdded,
+    /// Providers › Claude Code's added accounts (docs/93).
+    pub(crate) claude_accounts: crate::settings_claude_accounts::ClaudeAccountsUi,
     pub(crate) agents: crate::settings_agents::AgentsSettings,
     /// The provider cards whose Details are open (closed by default).
     pub(crate) details_open: HashSet<ProviderId>,
@@ -817,6 +822,7 @@ impl SettingsPage {
             details_open: HashSet::new(),
             mcp: Vec::new(),
             mcp_added: Default::default(),
+            claude_accounts: Default::default(),
             agents: Default::default(),
             overlays,
             facts: SettingsFacts::default(),
@@ -841,6 +847,9 @@ impl SettingsPage {
         self.recording = None;
         self.state.open(target, active);
         self.agents.dismiss();
+        if provider_subpage_id(&self.state.section) == Some(ProviderId::ClaudeCode) {
+            self.reload_claude_accounts(cx);
+        }
         if self.state.section == "mcp" {
             self.mcp = crate::settings_providers::read_mcp_listings();
             self.mcp_added.reload();

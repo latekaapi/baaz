@@ -633,6 +633,17 @@ pub fn binary_path(id: ProviderId) -> Option<PathBuf> {
     default_resolve(id)
 }
 
+/// An added Claude account's `auth status --json` (docs/93), decoded the
+/// way the default account's is below: the JSON decides, not the exit code.
+pub fn claude_account_status(stdout: &str) -> Option<crate::claude_accounts::AccountStatus> {
+    let parsed = provider_claude_code::auth_status::parse_auth_status(stdout)?;
+    Some(crate::claude_accounts::AccountStatus {
+        signed_in: parsed.logged_in,
+        plan: parsed.plan_label().as_deref().map(crate::tier::plan_words),
+        email: parsed.email.filter(|_| parsed.logged_in),
+    })
+}
+
 /// Run `program` with `args`, waiting at most `timeout`. Read-only by
 /// construction: the callers only ever ask for `--version` and
 /// `auth status --json`. Blocking; call it off the UI thread.
