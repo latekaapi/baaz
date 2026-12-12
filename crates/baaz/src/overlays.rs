@@ -299,6 +299,32 @@ pub struct Overlays {
     /// (session id, query). The landing seeds that session's find bar; a
     /// later pick replaces it, and the session leaving the list drops it.
     pub(crate) pending_find: Option<(String, String)>,
+    /// The latest thing worth saying aloud (a toast, a turn finished, an
+    /// approval waiting), drawn by the window as one live region
+    /// ([`aui::feedback::announcer`]). Each [`Self::announce`] is a new
+    /// node, so the same words said twice are heard twice.
+    pub(crate) spoken: Option<Spoken>,
+}
+
+/// One announcement: its sequence number (the region's id), its words, and
+/// whether it interrupts current speech.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Spoken {
+    pub(crate) seq: u64,
+    pub(crate) text: gpui::SharedString,
+    pub(crate) assertive: bool,
+}
+
+impl Spoken {
+    /// The live region that says it, at no size.
+    pub(crate) fn region(&self) -> gpui_kit::component::live_region::LiveRegion {
+        let id = gpui::ElementId::NamedInteger("announce".into(), self.seq);
+        if self.assertive {
+            aui::feedback::announcer_assertive(id, self.text.clone())
+        } else {
+            aui::feedback::announcer(id, self.text.clone())
+        }
+    }
 }
 
 /// A shell menu's anchor ([`Overlays::note_anchor`]).
@@ -457,11 +483,30 @@ impl Overlays {
         }
     }
 
+    /// Say `text` to assistive technology without moving focus; an
+    /// `assertive` one interrupts what is being read. Empty text says
+    /// nothing.
+    pub(crate) fn announce(&mut self, text: impl Into<String>, assertive: bool, cx: &mut gpui::Context<Self>) {
+        let text = text.into();
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let seq = self.spoken.as_ref().map_or(1, |s| s.seq + 1);
+        self.spoken = Some(Spoken { seq, text: text.to_owned().into(), assertive });
+        cx.notify();
+    }
+
     /// Stack the toast `make` builds under the next id, and return the id.
+    /// A toast is also said aloud: a warning interrupts, a note waits.
     fn push_toast(&mut self, make: impl FnOnce(String) -> ToastData, cx: &mut gpui::Context<Self>) -> String {
         self.next_toast += 1;
         let id = format!("toast-{}", self.next_toast);
-        self.toasts.push(make(id.clone()));
+        let toast = make(id.clone());
+        let words = spoken_toast(&toast.title, &toast.body);
+        let warn = matches!(toast.kind, ToastKind::Warn);
+        self.toasts.push(toast);
+        self.announce(words, warn, cx);
         cx.notify();
         // A note nobody dismisses used to stay for ever ("Data exported" was
         // still up 20 minutes later, and notes queue behind it). Every toast
@@ -941,9 +986,28 @@ pub fn effort_detail(effort: Option<ReasoningEffort>) -> &'static str {
     }
 }
 
+/// A toast's words as one sentence: its title, then its body when it says
+/// more.
+pub(crate) fn spoken_toast(title: &str, body: &str) -> String {
+    let (title, body) = (title.trim(), body.trim());
+    match (title.is_empty(), body.is_empty()) {
+        (_, true) => title.to_owned(),
+        (true, false) => body.to_owned(),
+        (false, false) => format!("{}. {body}", title.trim_end_matches('.')),
+    }
+}
+
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_toast_is_said_as_one_sentence() {
+        assert_eq!(super::spoken_toast("Data exported", "Saved to Downloads"), "Data exported. Saved to Downloads");
+        assert_eq!(super::spoken_toast("Saved.", "3 files"), "Saved. 3 files");
+        assert_eq!(super::spoken_toast("Copied", "  "), "Copied");
+        assert_eq!(super::spoken_toast("", "Only body"), "Only body");
+    }
+
     use super::*;
 
     #[test]
@@ -1027,3 +1091,4 @@ mod tests {
         });
     }
 }
+

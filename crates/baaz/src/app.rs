@@ -3137,17 +3137,13 @@ impl Render for Harness {
                 .children(right_views)
                 .children(project_menu)
                 .children(files_menu)
+                // What a screen reader should hear (toasts, turns ending,
+                // approvals waiting): one live region, drawn at no size.
+                .children(self.overlays.read(cx).spoken.as_ref().map(|s| s.region()))
                 // Painted last: the whole-frame instrument's end. Zero-size,
                 // paints nothing, takes no space — captures are unaffected.
                 .child(session::draw_end_marker()),
         );
-        // B2a-H3b: while in Browse the window wears `BaazBrowse` on an
-        // ancestor of the focus-root div below (which owns `track_focus`
-        // and `AuiRoot`), never in Sessions. Focus resting on the root —
-        // the first frame, after overlays close, after a routed page key —
-        // still carries both contexts, so ⌘W closes a tab in Browse and
-        // the window in Sessions; a child wrapper would sit below the
-        // focused node and never apply.
         root.into_any_element()
     }
 }

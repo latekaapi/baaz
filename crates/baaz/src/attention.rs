@@ -47,6 +47,13 @@ pub(crate) struct Look {
     pub states: HashMap<String, SessionState>,
     /// How many sessions need the person: the Dock badge.
     pub needs_you: usize,
+    /// What a screen reader hears, in row order: every move a post would
+    /// report, for the session in front too and whatever the notification
+    /// settings say (those are about macOS banners, not speech).
+    pub spoken: Vec<String>,
+    /// Whether one of those is a failure: said at once, not after the
+    /// current speech.
+    pub urgent: bool,
 }
 
 /// The rows a person can see: not hidden, archived or a throwaway side
@@ -82,8 +89,8 @@ pub(crate) fn transitions<'a>(
             continue;
         }
         let was_live = matches!(was, SessionState::Working | SessionState::NeedsYou(_));
-        let body = match now {
-            SessionState::NeedsYou(kind) if !matches!(was, SessionState::NeedsYou(_)) && prefs.needs_you => match kind {
+        let (body, notify) = match now {
+            SessionState::NeedsYou(kind) if !matches!(was, SessionState::NeedsYou(_)) => (match kind {
                 NeedKind::Approval => "Waiting for your approval".to_owned(),
                 NeedKind::Question => row
                     .pending_question
@@ -92,12 +99,16 @@ pub(crate) fn transitions<'a>(
                     .filter(|q| !q.is_empty())
                     .map(|q| format!("Asks: {q}"))
                     .unwrap_or_else(|| "Has a question for you".to_owned()),
-            },
-            SessionState::DoneUnread if was_live && prefs.done => "Finished".to_owned(),
-            SessionState::Failed if was_live && prefs.failed => "Stopped with an error".to_owned(),
+            }, prefs.needs_you),
+            SessionState::DoneUnread if was_live => ("Finished".to_owned(), prefs.done),
+            SessionState::Failed if was_live => {
+                look.urgent = true;
+                ("Stopped with an error".to_owned(), prefs.failed)
+            }
             _ => continue,
         };
-        if app_active && front == Some(row.id.as_str()) {
+        look.spoken.push(format!("{}: {body}", row.label));
+        if !notify || (app_active && front == Some(row.id.as_str())) {
             continue;
         }
         look.posts.push(Post { session_id: row.id.clone(), title: row.label.clone(), body });
@@ -331,6 +342,10 @@ impl Harness {
         notifier.badge = Some(badge);
         if badge_changed {
             set_dock_badge(badge);
+        }
+        if !first && !look.spoken.is_empty() {
+            let (words, urgent) = (look.spoken.join(". "), look.urgent);
+            self.overlays.update(cx, |overlays, cx| overlays.announce(words, urgent, cx));
         }
         // The first look only learns (a launch announces nothing), and asks
         // macOS once for permission to notify — see [`ask_permission`].
@@ -688,6 +703,31 @@ mod tests {
         let working = states(&[("w", SessionState::Working)]);
         assert!(transitions(&working, [&waiting], Some("w"), true, NotifyPrefs::default()).posts.is_empty(), "the person is looking at it");
         assert_eq!(transitions(&working, [&waiting], Some("w"), false, NotifyPrefs::default()).posts.len(), 1, "the app is behind another one");
+    }
+
+    /// 7.5: every move is said aloud — the session in front of an active
+    /// app and a move whose banner is switched off too — and a failure
+    /// interrupts; a first sighting and a quiet look say nothing.
+    #[test]
+    fn every_move_is_spoken() {
+        let working = states(&[("w", SessionState::Working), ("f", SessionState::Working)]);
+        let mut waiting = entry("w");
+        waiting.label = "Fix the header".into();
+        waiting.attention = vec![Attention::ApprovalPending];
+        let quiet = NotifyPrefs { needs_you: false, ..NotifyPrefs::default() };
+        let look = transitions(&working, [&waiting], Some("w"), true, quiet);
+        assert!(look.posts.is_empty(), "no banner: switched off, and in front");
+        assert_eq!(look.spoken, ["Fix the header: Waiting for your approval"]);
+        assert!(!look.urgent);
+        let mut failed = entry("f");
+        failed.label = "Tests".into();
+        failed.last_error = Some("boom".into());
+        let look = transitions(&working, [&failed], None, false, NotifyPrefs::default());
+        assert_eq!(look.spoken, ["Tests: Stopped with an error"]);
+        assert!(look.urgent, "a failure interrupts");
+        assert!(transitions(&HashMap::new(), [&waiting], None, false, NotifyPrefs::default()).spoken.is_empty());
+        let still = states(&[("w", SessionState::NeedsYou(NeedKind::Approval))]);
+        assert!(transitions(&still, [&waiting], None, false, NotifyPrefs::default()).spoken.is_empty());
     }
 
     /// ⌘⇧J walks the waiting sessions in order and wraps; from a session

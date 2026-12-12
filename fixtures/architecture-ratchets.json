@@ -4,7 +4,7 @@
   "fields.SessionRuntime": 29,
   "fields.BrowserView": 24,
   "big_files": {
-    "crates/baaz/src/app.rs": 3200,
+    "crates/baaz/src/app.rs": 3196,
     "crates/baaz/src/right_changes.rs": 2253,
     "crates/baaz/src/session.rs": 2698,
     "crates/baaz/src/session/lane.rs": 2004,
