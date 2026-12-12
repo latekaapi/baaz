@@ -534,7 +534,7 @@ impl Harness {
                 // docs/93 4.4: with an added account, which one this
                 // project's new Claude Code sessions take (rule 14: the
                 // rows name the provider they belong to). Short, as
-                // "Claude Code: <account>": the menu is 240 wide and the
+                // "Claude Code · <account>", as the composer's menu: 240 wide and the
                 // longer "New Claude Code sessions on …" cut all three
                 // rows to the same words (Stage 8 capture, 13 Dec).
                 let accounts = crate::settings_claude_accounts::accounts_now();
@@ -543,7 +543,7 @@ impl Harness {
                     let default = crate::settings_claude_accounts::default_account_name();
                     for (account, name) in std::iter::once((None, default)).chain(accounts.into_iter().map(|a| (Some(a.id), a.name))) {
                         let checked = pin.as_deref() == Some(account.as_deref().unwrap_or(""));
-                        let label = format!("{}: {name}", crate::providers::ProviderId::ClaudeCode.label());
+                        let label = format!("{} \u{b7} {name}", crate::providers::ProviderId::ClaudeCode.label());
                         push(MenuRow::Toggle { label: label.into(), checked }, Some(ProjectMenuAction::ClaudeAccount(account)));
                     }
                 }
