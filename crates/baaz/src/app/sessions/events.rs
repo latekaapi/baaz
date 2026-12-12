@@ -312,7 +312,9 @@ impl Harness {
                     self.show_agent_handoff_confirm(runtime.read(cx).session_id.clone(), agent.clone(), cx);
                 } else {
                     let (mode, effort) = runtime.read(cx).draft_settings();
-                    self.replace_unsent_draft(runtime, ProviderId::Acp, (mode, effort, None), Some(agent.clone()), cx);
+                    // An ACP agent or a Claude account (docs/93).
+                    let lane = crate::providers::choice_lane(agent);
+                    self.replace_unsent_draft(runtime, lane, (mode, effort, None), Some(agent.clone()), cx);
                 }
             }
             // A model picked before the first turn on a provider whose

@@ -194,6 +194,24 @@ pub struct UsageSnapshot {
     pub unofficial: bool,
 }
 
+impl UsageSnapshot {
+    /// A lane's usage report as a snapshot, stamped with its wire time
+    /// (else now).
+    pub fn from_report(id: ProviderId, report: &provider::UsageReport) -> Self {
+        UsageSnapshot {
+            unofficial: report.unofficial,
+            provider: id.as_str().into(),
+            plan: report.plan.as_deref().map(crate::tier::plan_words),
+            windows: report
+                .windows
+                .iter()
+                .map(|window| UsageWindow { label: window.label.clone(), used_fraction: window.used_fraction, resets_at: window.resets_at })
+                .collect(),
+            as_of: report.observed_at.unwrap_or_else(|| crate::clock::unix_secs() as i64),
+        }
+    }
+}
+
 /// One provider's status: installed, auth, the person's switch, an
 /// advisory, when it was last checked, and the latest usage snapshot.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -987,20 +1005,7 @@ impl Service {
     /// cache write instead of re-stamping the age or writing every turn.
     pub fn record_lane_usage(&mut self, id: ProviderId, report: &provider::UsageReport) -> bool {
         let observed_at = report.observed_at;
-        let candidate = UsageSnapshot { unofficial: report.unofficial,
-            provider: id.as_str().into(),
-            plan: report.plan.as_deref().map(crate::tier::plan_words),
-            windows: report
-                .windows
-                .iter()
-                .map(|window| UsageWindow {
-                    label: window.label.clone(),
-                    used_fraction: window.used_fraction,
-                    resets_at: window.resets_at,
-                })
-                .collect(),
-            as_of: observed_at.unwrap_or_else(|| crate::clock::unix_secs() as i64),
-        };
+        let candidate = UsageSnapshot::from_report(id, report);
         let Some(status) = self.statuses.get_mut(&id) else {
             return false;
         };

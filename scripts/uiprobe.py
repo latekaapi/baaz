@@ -596,6 +596,16 @@ ENTRIES = {
                                           "--steps", "accounts-fixture;settings:providers/claude-code;wait:800"]},
     "settings-claude-account-add": {"shot": ["--no-connect", "--login", "signed-in",
                                              "--steps", "accounts-fixture;settings:providers/claude-code;setup:claude-code:account"]},
+    # docs/93 4.4: with added accounts, the composer's provider menu has one
+    # Claude Code row per account; and a session on Work names it beside
+    # its title and on its chip.
+    "composer-menu-accounts": {"shot": ["--no-connect", "--login", "signed-in",
+                                        "--steps", "accounts-fixture;new;setprovider:claude-code;wait:800;provider"]},
+    "account-usage-accounts": {"shot": ["--no-connect", "--login", "signed-in",
+                                        "--steps", "accounts-fixture;account"],
+                               "env": {"BAAZ_PROVIDER_STATUS_SCRIPT": json.dumps(_usage_script())}},
+    "session-account-mark": {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "accounts-fixture;new;setprovider:claude-code;wait:800;accounts-fixture:bind;wait:300"]},
     "settings-provider-codex": {"shot": ["--no-connect", "--login", "signed-in",
                                          "--steps", "settings:providers/codex"],
                                 "env": {"BAAZ_PROVIDER_STATUS_SCRIPT":
@@ -1535,6 +1545,9 @@ ENTRIES.update({
     # its Delete… confirm, naming what goes. `composer-continue-in`: the
     # row menu's Continue in… on the open session (the replay, which has
     # turns) — its provider menu reads "Continue in…". No baselines yet.
+    # docs/93 4.4: with an added account, the project menu offers which
+    # account the project's new Claude Code sessions take.
+    "project-menu-accounts":   _populated("accounts-fixture;" + _PROJECTS + ";project-menu:acme-web"),
     "sidebar-row-menu":        _populated(_PROJECTS + ";fixture-record:p-int-2;sidebar-hover:p-int-2;row-menu:p-int-2"),
     "sidebar-delete-confirm":  _populated(_PROJECTS + ";fixture-record:p-int-2;row-action:p-int-2,delete"),
     # The confirm's own Delete button: the row is gone from the sidebar.

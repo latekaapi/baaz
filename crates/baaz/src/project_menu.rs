@@ -47,6 +47,9 @@ enum ProjectMenuAction {
     Remove,
     /// The unfiled row: adopt through the Projects palette.
     AddAsProject,
+    /// docs/93 4.4: pin the menu's project's new Claude Code sessions to an
+    /// account (`None`: the default account); the checked row again unpins.
+    ClaudeAccount(Option<String>),
 }
 
 impl Harness {
@@ -522,6 +525,19 @@ impl Harness {
                         Some(ProjectMenuAction::WorktreeDefault),
                     );
                 }
+                // docs/93 4.4: with an added account, which one this
+                // project's new Claude Code sessions take (rule 14: the
+                // rows name the provider they belong to).
+                let accounts = crate::settings_claude_accounts::accounts_now();
+                if !accounts.is_empty() {
+                    let pin = self.session_list.read(cx).projects.find(&id).and_then(|p| p.claude_account.clone());
+                    let default = crate::settings_claude_accounts::default_account_name();
+                    for (account, name) in std::iter::once((None, default)).chain(accounts.into_iter().map(|a| (Some(a.id), a.name))) {
+                        let checked = pin.as_deref() == Some(account.as_deref().unwrap_or(""));
+                        let label = format!("New {} sessions on {name}", crate::providers::ProviderId::ClaudeCode.label());
+                        push(MenuRow::Toggle { label: label.into(), checked }, Some(ProjectMenuAction::ClaudeAccount(account)));
+                    }
+                }
                 push(MenuRow::Toggle { label: "Rename project".into(), checked: false }, Some(ProjectMenuAction::Rename));
                 push(
                     MenuRow::Toggle {
@@ -583,6 +599,20 @@ impl Harness {
                 Some(ProjectMenuAction::Remove) => {
                     if let Some(id) = target_for.clone() {
                         this.open_remove_project_dialog(id, cx);
+                    }
+                }
+                Some(ProjectMenuAction::ClaudeAccount(account)) => {
+                    if let Some(id) = target_for.clone() {
+                        // The pin stores the account id, "" for the default
+                        // account; the checked row clears it.
+                        let chosen = account.unwrap_or_default();
+                        this.session_list.update(cx, |list, _| {
+                            if let Some(project) = list.projects.projects.iter_mut().find(|p| p.id == id) {
+                                project.claude_account = (project.claude_account.as_deref() != Some(chosen.as_str())).then_some(chosen);
+                            }
+                        });
+                        projects::write(&this.session_list.read(cx).projects);
+                        this.invalidate_list(cx);
                     }
                 }
                 Some(ProjectMenuAction::AddAsProject) => {

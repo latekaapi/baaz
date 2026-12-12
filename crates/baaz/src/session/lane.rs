@@ -1452,7 +1452,7 @@ impl SessionRuntime {
                     // view closes before the menu next opens. A peek only
                     // — no wire call — and skipped while the lane is busy.
                     if let Some(report) = self.lane_usage() {
-                        crate::provider_status::record_observed_usage(self.provider_kind(), &report);
+                        crate::account_usage::record_lane_reading(self.provider_kind(), &self.session_id, &report);
                     }
                 }
                 Delta::TurnRemoved { turn_id } => {

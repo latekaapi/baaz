@@ -13,7 +13,7 @@ use aui::data::{button, settings_row, ButtonSize};
 use aui::util::{h_flex, v_flex};
 use aui_tokens::{scale, ActiveAui};
 use baaz_core::claude_accounts::{self, Account, AccountStatus};
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Window};
+use gpui::{prelude::*, px, AnyElement, Context, Entity, SharedString, Window};
 use gpui_kit::base::input::TextareaState;
 
 use crate::settings::{SettingsEvent, SettingsPage};
@@ -54,24 +54,6 @@ fn claude_program() -> std::path::PathBuf {
     crate::provider_status::binary_path(crate::providers::ProviderId::ClaudeCode).unwrap_or_else(|| "claude".into())
 }
 
-/// The account's colour, from the palette's accent ramp by token name
-/// (rule 16: no literal).
-pub(crate) fn account_colour(colour: &str, cx: &gpui::App) -> gpui::Hsla {
-    let c = cx.aui().colors;
-    match colour {
-        "green" => c.success,
-        "amber" => c.warning,
-        "purple" | "pink" => c.danger,
-        "teal" => c.fg_muted,
-        _ => c.accent,
-    }
-}
-
-/// A small filled dot in an account's colour.
-pub(crate) fn account_dot(colour: &str, cx: &gpui::App) -> gpui::Div {
-    div().flex_none().size(px(scale::SP_2)).rounded_full().bg(account_colour(colour, cx))
-}
-
 /// One read of the accounts and the default from the store (blocking, a
 /// small table).
 pub(crate) fn read_accounts() -> (Vec<Account>, Option<String>) {
@@ -79,6 +61,61 @@ pub(crate) fn read_accounts() -> (Vec<Account>, Option<String>) {
         (claude_accounts::list(&db.conn).unwrap_or_default(), claude_accounts::default_account(&db.conn).ok().flatten())
     })
     .unwrap_or_default()
+}
+
+/// The added accounts, from the cache once anything has read them, else
+/// one store read (which fills the cache).
+pub(crate) fn accounts_now() -> Vec<Account> {
+    claude_accounts::cached().unwrap_or_else(|| read_accounts().0)
+}
+
+/// The default account's word: its email's local part, as an added
+/// account's name is made, else "Default".
+pub(crate) fn default_account_name() -> String {
+    crate::provider_status::live_statuses()
+        .iter()
+        .find(|status| status.provider == crate::providers::ProviderId::ClaudeCode)
+        .and_then(|status| match &status.auth {
+            crate::provider_status::Auth::SignedIn { email: Some(email), .. } => Some(claude_accounts::suggested_name(email)),
+            _ => None,
+        })
+        .unwrap_or_else(|| "Default".to_owned())
+}
+
+/// What a Claude Code session's chip and rows call its account, once the
+/// owner has added one: `None` with only the default account (the row and
+/// chip stay plain, docs/93 4.4). `account` is `None` for the default.
+pub(crate) fn account_word(account: Option<&str>) -> Option<String> {
+    let accounts = accounts_now();
+    if accounts.is_empty() {
+        return None;
+    }
+    Some(match account {
+        None => default_account_name(),
+        Some(id) => accounts.iter().find(|a| a.id == id).map_or_else(|| "removed account".to_owned(), |a| a.name.clone()),
+    })
+}
+
+/// A Claude Code session's account beside its title in the header, as a
+/// dot and its name, muted, once the owner has added an account (docs/93
+/// 4.4); `None` otherwise.
+pub(crate) fn account_mark(rt: &crate::session::SessionRuntime, cx: &gpui::App) -> Option<AnyElement> {
+    if rt.provider_kind() != crate::providers::ProviderId::ClaudeCode {
+        return None;
+    }
+    let account = rt.claude_account();
+    let word = account_word(account.as_deref())?;
+    Some(
+        h_flex()
+            .flex_none()
+            .gap(px(scale::SP_1))
+            .items_center()
+            .text_color(cx.aui().colors.fg_muted)
+            .font_weight(gpui::FontWeight::NORMAL)
+            .debug_selector(|| "session-account-mark".to_owned())
+            .child(word)
+            .into_any_element(),
+    )
 }
 
 impl SettingsPage {
@@ -298,13 +335,7 @@ impl SettingsPage {
         } else {
             description
         };
-        h_flex()
-            .w_full()
-            .gap(px(scale::SP_2))
-            .items_center()
-            .child(account_dot(&account.colour, cx))
-            .child(div().flex_1().min_w_0().child(settings_row(name).description(description).control(controls)))
-            .into_any_element()
+        settings_row(name).description(description).control(controls).into_any_element()
     }
 }
 
@@ -312,8 +343,27 @@ impl SettingsPage {
 /// Work (signed in, the default for new sessions) and Personal (its folder
 /// id ends `-out`, so the scripted status reads it signed out). Run before
 /// opening the page, which reads them.
+/// `accounts-fixture:bind` puts the open Claude Code session on Work, as a
+/// lane opened on it would; no open Claude Code session fails the step.
 #[cfg(feature = "probe")]
-pub(crate) fn step_accounts_fixture() -> crate::steps::StepResult {
+pub(crate) fn step_accounts_fixture(this: &crate::app::Harness, rest: &str, cx: &gpui::App) -> crate::steps::StepResult {
+    if rest == "bind" {
+        let rt = this.active.as_ref().ok_or("no open session")?.read(cx).rt(cx);
+        if rt.provider_kind() != crate::providers::ProviderId::ClaudeCode {
+            return Err(format!("the open session is not a {} session", crate::providers::ProviderId::ClaudeCode.label()));
+        }
+        let session = rt.session_id.clone();
+        return crate::db::call(crate::db::path(), move |db| {
+            baaz_core::db::sessions::ensure_session(&db.conn, "claude-code", &session, baaz_core::db::sessions::ORIGIN_BAAZ)?;
+            claude_accounts::bind_session(&db.conn, &session, Some("work"))
+        })
+        .ok_or("no state store")?
+        .map_err(|error| format!("accounts-fixture:bind: {error}"))
+        .and_then(|bound| if bound { Ok(()) } else { Err("accounts-fixture:bind: no session row".into()) });
+    }
+    if !rest.is_empty() {
+        return Err(format!("accounts-fixture: unknown payload {rest:?} (expected none or `bind`)"));
+    }
     crate::db::call(crate::db::path(), |db| {
         claude_accounts::insert_with_id(&db.conn, "work", "Work", "green", 1)?;
         claude_accounts::insert_with_id(&db.conn, "personal-out", "Personal", "amber", 2)?;

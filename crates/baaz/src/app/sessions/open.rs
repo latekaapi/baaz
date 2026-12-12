@@ -1020,7 +1020,7 @@ impl Harness {
             if !due.contains(&id) {
                 continue;
             }
-            if let Some(report) = seen.rt(cx).lane_usage() {
+            if let Some(report) = seen.rt(cx).lane_usage().filter(|report| !crate::account_usage::kept_by_account(id, &seen.rt(cx).session_id, report)) {
                 lanes.push((id, report));
             }
         }

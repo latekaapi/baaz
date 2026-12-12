@@ -343,6 +343,16 @@ impl SessionView {
     /// keeps its lane and the plain pick starts a new session on the
     /// other backend instead.
     pub(super) fn pick_provider(&mut self, id: &str, cx: &mut Context<Self>) {
+        // docs/93 4.4: a Claude account row. A fresh session reopens on that
+        // account; one with turns keeps its account (moving is Continue in…).
+        if id.starts_with(crate::providers::CLAUDE_ACCOUNT_CHOICE) {
+            let rt = self.runtime.read(cx);
+            if rt.provider_choice_id() != id && !rt.has_turns() {
+                cx.emit(SessionEvent::PickAgent { agent: id.to_owned() });
+            }
+            self.close_menu(cx);
+            return;
+        }
         if let Some(agent_id) = id.strip_prefix("acp:") {
             if self.runtime.read(cx).provider_choice_id() != id
                 && crate::runtime::acp_agents().and_then(|catalog| catalog.select(Some(agent_id))).is_some()
@@ -453,6 +463,28 @@ impl SessionRuntime {
             has_turns,
             &crate::settings_providers::live_visible_provider_ids(),
         );
+        // docs/93 4.4: with an added Claude account, one Claude Code row per
+        // account (`claude-code:<id>`, `claude-code:` for the default).
+        let accounts = crate::settings_claude_accounts::accounts_now();
+        if !accounts.is_empty() {
+            if let Some(at) = rows.iter().position(|row| row.id == ProviderId::ClaudeCode.as_str()) {
+                let label = |word: String| format!("{} · {word}", ProviderId::ClaudeCode.label());
+                let mut claude = vec![ProviderRow {
+                    id: crate::providers::CLAUDE_ACCOUNT_CHOICE.to_owned(),
+                    label: label(crate::settings_claude_accounts::default_account_name()),
+                    detail: String::new(),
+                }];
+                // Signed-in accounts only (§4.4): one whose last status read
+                // says signed out has no row until it signs in again.
+                let signed_out = |id: &str| baaz_core::claude_accounts::status_for(id).is_some_and(|status| !status.signed_in);
+                claude.extend(accounts.into_iter().filter(|account| !signed_out(&account.id)).map(|account| ProviderRow {
+                    id: format!("{}{}", crate::providers::CLAUDE_ACCOUNT_CHOICE, account.id),
+                    label: label(account.name),
+                    detail: String::new(),
+                }));
+                rows.splice(at..=at, claude);
+            }
+        }
         if let Some(catalog) = crate::runtime::acp_agents() {
             let agents = catalog.list();
             if !agents.is_empty() {

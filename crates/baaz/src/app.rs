@@ -1732,7 +1732,7 @@ impl Harness {
                     )
                     .child(div().flex_1());
             } else {
-                title = title.child(div().flex_1().min_w_0().truncate().child(label));
+                title = title.child(div().min_w_0().truncate().child(label)).children(self.active.as_ref().and_then(|view| crate::settings_claude_accounts::account_mark(view.read(cx).rt(cx), cx))).child(div().flex_1());
             }
         }
         title.into_any_element()

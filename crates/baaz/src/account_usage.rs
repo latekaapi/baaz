@@ -45,7 +45,73 @@ pub fn usage_rows(
     let refreshing: HashSet<ProviderId> =
         crate::provider_status::usage_refreshing().into_iter().collect();
     let muse_stale = crate::provider_status::muse_unavailable_now();
-    usage_rows_with(statuses, muse, now, &refreshing, muse_stale)
+    let rows = usage_rows_with(statuses, muse, now, &refreshing, muse_stale);
+    let accounts = crate::settings_claude_accounts::accounts_now();
+    let default_name = (!accounts.is_empty()).then(crate::settings_claude_accounts::default_account_name);
+    with_account_rows(rows, statuses, &accounts, default_name.as_deref(), now, |id| {
+        (baaz_core::claude_accounts::usage_for(id), baaz_core::claude_accounts::status_for(id))
+    })
+}
+
+/// A lane's usage reading for the account it ran on (docs/93 4.5): an
+/// added Claude account keeps its own; `false` leaves it to the
+/// provider's status (the default account, every other provider).
+pub fn kept_by_account(id: ProviderId, session_id: &str, report: &provider::UsageReport) -> bool {
+    if id != ProviderId::ClaudeCode {
+        return false;
+    }
+    let Some(account) = baaz_core::claude_accounts::cached_session(session_id).flatten() else { return false };
+    baaz_core::claude_accounts::record_usage(&account, crate::provider_status::UsageSnapshot::from_report(id, report));
+    true
+}
+
+/// Record a lane's reading where it belongs: its added account, else the
+/// provider's status (persisted, as before accounts).
+pub fn record_lane_reading(id: ProviderId, session_id: &str, report: &provider::UsageReport) {
+    if !kept_by_account(id, session_id, report) {
+        crate::provider_status::record_observed_usage(id, report);
+    }
+}
+
+/// With added Claude accounts (docs/93 4.5), the Claude row names the
+/// default account beside its plan, and one row per added account follows
+/// it: its windows from its last running child, else its plan and "No
+/// usage read yet" ("Signed out" when its status says so). The account's
+/// name rides the plan slot ("Work · Max"): the row already names the
+/// provider. With no added account the rows are unchanged.
+fn with_account_rows(
+    mut rows: Vec<UsageRowData>,
+    statuses: &[ProviderStatus],
+    accounts: &[baaz_core::claude_accounts::Account],
+    default_name: Option<&str>,
+    now: i64,
+    reading: impl Fn(&str) -> (Option<crate::provider_status::UsageSnapshot>, Option<baaz_core::claude_accounts::AccountStatus>),
+) -> Vec<UsageRowData> {
+    let (Some(default_name), Some(claude)) = (default_name, statuses.iter().find(|s| s.provider == ProviderId::ClaudeCode)) else {
+        return rows;
+    };
+    let mark = ProviderId::ClaudeCode.icon();
+    let Some(at) = rows.iter().position(|row| row.provider == mark) else { return rows };
+    let named = |name: &str, plan: Option<&str>| plan.map_or_else(|| name.to_owned(), |plan| format!("{name} · {plan}"));
+    let default_plan = rows[at].plan.as_ref().map(|plan| plan.to_string());
+    rows[at].plan = Some(named(default_name, default_plan.as_deref()).into());
+    let added = accounts.iter().map(|account| {
+        let (usage, status) = reading(&account.id);
+        let plan = usage.as_ref().and_then(|u| u.plan.clone()).or_else(|| status.as_ref().and_then(|s| s.plan.clone()));
+        let mut row = match usage {
+            Some(snapshot) if !snapshot.windows.is_empty() => {
+                let mut held = claude.clone();
+                held.usage = Some(snapshot);
+                connected_row(&held, now, false)
+            }
+            _ if status.as_ref().is_some_and(|s| !s.signed_in) => UsageRowData::new(mark, UsageRowState::Unavailable("Signed out".into())),
+            _ => UsageRowData::new(mark, UsageRowState::Unavailable("No usage read yet".into())),
+        };
+        row.plan = Some(named(&account.name, plan.as_deref().map(plan_shown).as_deref()).into());
+        row
+    });
+    rows.splice(at + 1..at + 1, added.collect::<Vec<_>>());
+    rows
 }
 
 /// [`usage_rows`] with an explicit refreshing set and Muse staleness flag,
@@ -443,6 +509,36 @@ mod tests {
             UsageRowState::Unavailable(reason) => reason.as_ref(),
             other => panic!("expected an unavailable row, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn each_added_claude_account_rows_its_own_usage_beside_the_default() {
+        // docs/93 4.5: the default row names its account; Work rows its own
+        // reading; Personal, signed out, says so; Spare has no reading yet.
+        let account = |id: &str, name: &str| baaz_core::claude_accounts::Account {
+            id: id.into(), name: name.into(), colour: "green".into(), created_at: 1,
+        };
+        let accounts = [account("work", "Work"), account("personal", "Personal"), account("spare", "Spare")];
+        let mut claude = status(ProviderId::ClaudeCode);
+        claude.usage = Some(snapshot("claude-code", 1700000000));
+        let statuses = vec![status(ProviderId::Codex), claude];
+        let rows = usage_rows_with(&statuses, None, 1700000100, &HashSet::new(), false);
+        let plain = with_account_rows(rows.clone(), &statuses, &[], None, 1700000100, |_| (None, None));
+        assert_eq!(plain, rows, "no added account: the rows are unchanged");
+        let rows = with_account_rows(rows, &statuses, &accounts, Some("me"), 1700000100, |id| match id {
+            "work" => (Some(snapshot("claude-code", 1700000050)), None),
+            "personal" => (None, Some(baaz_core::claude_accounts::AccountStatus::default())),
+            _ => (None, None),
+        });
+        let claude_rows: Vec<_> = rows.iter().filter(|row| row.provider == ProviderId::ClaudeCode.icon()).collect();
+        let plans: Vec<_> = claude_rows.iter().map(|row| row.plan.as_deref().unwrap_or("")).collect();
+        assert_eq!(plans[0].split(" · ").next(), Some("me"), "the default row names its account");
+        assert_eq!(plans[1].split(" · ").next(), Some("Work"));
+        assert!(matches!(claude_rows[1].state, UsageRowState::Windows(..)), "Work rows its own windows");
+        assert_eq!(unavailable_text(claude_rows[2]), "Signed out");
+        assert_eq!(plans[3], "Spare");
+        assert_eq!(unavailable_text(claude_rows[3]), "No usage read yet");
+        assert_eq!(rows.len(), 5, "Codex, then four Claude rows");
     }
 
     #[test]

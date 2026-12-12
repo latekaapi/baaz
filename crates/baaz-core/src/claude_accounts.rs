@@ -55,11 +55,94 @@ pub fn suggested_name(email: &str) -> String {
     }
 }
 
-/// Every added account, in the owner's order.
+/// The last [`list`] read, for drawing without a store read: the composer's
+/// rows and chip, the session header. `None` until the first read.
+static ACCOUNTS: std::sync::RwLock<Option<Vec<Account>>> = std::sync::RwLock::new(None);
+
+/// Which account each Claude Code session is on, as the store last said
+/// ([`session_account`], [`bind_session`]): `Some(None)` is the default
+/// account. A holder keyed by session id (rule 10).
+static SESSION_ACCOUNTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Option<String>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Each added account's last usage reading (docs/93 4.5), from the last
+/// running child on it: the default account's stays on the provider's own
+/// status. In memory: after a relaunch an account reads "no usage read
+/// yet" until a session on it runs.
+static ACCOUNT_USAGE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, crate::provider_status::UsageSnapshot>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Each added account's last sign-in status read ([`read_status`]).
+static ACCOUNT_STATUS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, AccountStatus>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Keep an added account's newest usage reading.
+pub fn record_usage(account: &str, snapshot: crate::provider_status::UsageSnapshot) {
+    ACCOUNT_USAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(account.to_owned(), snapshot);
+}
+
+/// An added account's last usage reading, if a session on it read one.
+pub fn usage_for(account: &str) -> Option<crate::provider_status::UsageSnapshot> {
+    ACCOUNT_USAGE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(account).cloned()
+}
+
+/// An added account's last status read, if one happened.
+pub fn status_for(account: &str) -> Option<AccountStatus> {
+    ACCOUNT_STATUS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(account).cloned()
+}
+
+/// The accounts as last read, if any read happened.
+pub fn cached() -> Option<Vec<Account>> {
+    ACCOUNTS.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+/// The account a session was last known to be on: `None` when unknown,
+/// `Some(None)` for the default account.
+pub fn cached_session(provider_session_id: &str) -> Option<Option<String>> {
+    SESSION_ACCOUNTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(provider_session_id).cloned()
+}
+
+fn remember_session(provider_session_id: &str, account: Option<String>) {
+    SESSION_ACCOUNTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(provider_session_id.to_owned(), account);
+}
+
+/// A fork runs on its source's account (docs/93): bind `fork` to the
+/// account `source` is on. Nothing to do when the source is on the
+/// default account. Returns whether a binding was written.
+pub fn inherit(conn: &Connection, source: &str, fork: &str) -> rusqlite::Result<bool> {
+    let id: Option<String> = conn
+        .query_row(
+            "SELECT account_id FROM session WHERE provider_key = 'claude-code' AND provider_session_id = ?1",
+            params![source],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(id) = id else { return Ok(false) };
+    crate::db::sessions::ensure_session(conn, "claude-code", fork, crate::db::sessions::ORIGIN_BAAZ)?;
+    bind_session(conn, fork, Some(&id))
+}
+
+/// A provisional session id became its minted one: its account follows.
+pub fn rekey_session(old: &str, new: &str) {
+    let mut held = SESSION_ACCOUNTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(account) = held.remove(old) {
+        held.entry(new.to_owned()).or_insert(account);
+    }
+}
+
+/// Forget a deleted session's account.
+pub fn forget_session(provider_session_id: &str) {
+    SESSION_ACCOUNTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(provider_session_id);
+}
+
+/// Every added account, in the owner's order (and the cache's new value).
 pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Account>> {
     let mut stmt = conn.prepare("SELECT id, name, colour, created_at FROM claude_account ORDER BY position")?;
     let rows = stmt.query_map([], |row| Ok(Account { id: row.get(0)?, name: row.get(1)?, colour: row.get(2)?, created_at: row.get(3)? }))?;
-    rows.collect()
+    let accounts: Vec<Account> = rows.collect::<rusqlite::Result<_>>()?;
+    *ACCOUNTS.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(accounts.clone());
+    Ok(accounts)
 }
 
 /// Add an account at the end of the list. Its colour is the first of
@@ -74,6 +157,7 @@ pub fn add(conn: &Connection, name: &str, now: i64) -> rusqlite::Result<Account>
         "INSERT INTO claude_account(id, position, name, colour, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![account.id, position, account.name, account.colour, account.created_at],
     )?;
+    list(conn)?;
     Ok(account)
 }
 
@@ -88,7 +172,9 @@ pub fn rename(conn: &Connection, id: &str, name: &str) -> rusqlite::Result<bool>
     if name.trim().is_empty() {
         return Ok(false);
     }
-    Ok(conn.execute("UPDATE claude_account SET name = ?2 WHERE id = ?1", params![id, name.trim()])? == 1)
+    let done = conn.execute("UPDATE claude_account SET name = ?2 WHERE id = ?1", params![id, name.trim()])? == 1;
+    list(conn)?;
+    Ok(done)
 }
 
 /// Give an account another of [`COLOURS`]; any other word is refused.
@@ -97,7 +183,9 @@ pub fn set_colour(conn: &Connection, id: &str, colour: &str) -> rusqlite::Result
     if !COLOURS.contains(&colour) {
         return Ok(false);
     }
-    Ok(conn.execute("UPDATE claude_account SET colour = ?2 WHERE id = ?1", params![id, colour])? == 1)
+    let done = conn.execute("UPDATE claude_account SET colour = ?2 WHERE id = ?1", params![id, colour])? == 1;
+    list(conn)?;
+    Ok(done)
 }
 
 /// Put an account in with a known id: the capture fixture's rows
@@ -109,6 +197,7 @@ pub fn insert_with_id(conn: &Connection, id: &str, name: &str, colour: &str, now
         "INSERT OR REPLACE INTO claude_account(id, position, name, colour, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![id, position, name, colour, now],
     )?;
+    list(conn)?;
     Ok(())
 }
 
@@ -127,7 +216,9 @@ pub fn remove(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     if default_account(conn)?.as_deref() == Some(id) {
         conn.execute("DELETE FROM meta WHERE key = ?1", params![DEFAULT_KEY])?;
     }
-    Ok(conn.execute("DELETE FROM claude_account WHERE id = ?1", params![id])? == 1)
+    let done = conn.execute("DELETE FROM claude_account WHERE id = ?1", params![id])? == 1;
+    list(conn)?;
+    Ok(done)
 }
 
 /// The account new sessions take when their project pins none: an added
@@ -175,6 +266,7 @@ pub fn session_account(conn: &Connection, provider_session_id: &str) -> rusqlite
         )
         .optional()?
         .flatten();
+    remember_session(provider_session_id, id.clone());
     let Some(id) = id else { return Ok(SessionAccount::Default) };
     let account = conn
         .query_row("SELECT id, name, colour, created_at FROM claude_account WHERE id = ?1", params![id], |row| {
@@ -188,6 +280,7 @@ pub fn session_account(conn: &Connection, provider_session_id: &str) -> rusqlite
 /// A session keeps its account for life; moving to another is a hand-off.
 pub fn bind_session(conn: &Connection, provider_session_id: &str, account: Option<&str>) -> rusqlite::Result<bool> {
     crate::db::check_writer("bind a session to an account");
+    remember_session(provider_session_id, account.map(str::to_owned));
     Ok(conn.execute(
         "UPDATE session SET account_id = ?2 WHERE provider_key = 'claude-code' AND provider_session_id = ?1",
         params![provider_session_id, account],
@@ -245,10 +338,15 @@ fn run_in(program: &Path, folder: &Path, args: &[&str]) -> Option<String> {
 /// Read an added account's sign-in (`claude auth status --json` in its
 /// folder). Blocking.
 pub fn read_status(program: &Path, folder: &Path) -> AccountStatus {
-    if cfg!(test) || crate::runtime::providers_scripted() {
-        return scripted_status(folder);
+    let status = if cfg!(test) || crate::runtime::providers_scripted() {
+        scripted_status(folder)
+    } else {
+        run_in(program, folder, &["auth", "status", "--json"]).as_deref().and_then(parse_status).unwrap_or_default()
+    };
+    if let Some(id) = folder.file_name() {
+        ACCOUNT_STATUS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id.to_string_lossy().into_owned(), status.clone());
     }
-    run_in(program, folder, &["auth", "status", "--json"]).as_deref().and_then(parse_status).unwrap_or_default()
+    status
 }
 
 /// Sign an added account out in its folder (Remove does this first).
@@ -309,7 +407,11 @@ mod tests {
             let work = add(&conn, "Work", 1).unwrap();
             assert!(bind_session(&conn, "s-1", Some(&work.id)).unwrap());
             assert_eq!(session_account(&conn, "s-1").unwrap(), SessionAccount::Added(work.clone()));
-            assert_eq!(sessions_on(&conn, &work.id).unwrap(), 1);
+            assert_eq!(cached_session("s-1"), Some(Some(work.id.clone())), "drawing reads it without the store");
+            assert!(inherit(&conn, "s-1", "s-1-fork").unwrap(), "a fork of a Work session runs on Work");
+            assert_eq!(session_account(&conn, "s-1-fork").unwrap(), SessionAccount::Added(work.clone()));
+            assert!(cached().is_some_and(|all| all.iter().any(|a| a.id == work.id)));
+            assert_eq!(sessions_on(&conn, &work.id).unwrap(), 2, "s-1 and its fork");
             set_default(&conn, Some(&work.id)).unwrap();
             assert_eq!(default_account(&conn).unwrap(), Some(work.id.clone()));
             assert!(remove(&conn, &work.id).unwrap());

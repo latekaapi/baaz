@@ -2340,8 +2340,8 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         for (anchor, menu) in self.render_pickers(cx) {
             element = element.chip_menu(anchor, menu);
         }
-        if let Some(agent) = agent {
-            crate::providers::with_agent_name(agent.name, || gpui::RenderOnce::render(element, window, cx).into_any_element())
+        if let Some((mark, name)) = agent.map(|agent| (ProviderId::Acp.icon(), agent.name)).or_else(|| self.runtime.read(cx).claude_chip_name().map(|name| (ProviderId::ClaudeCode.icon(), name))) {
+            crate::providers::with_provider_name(mark, name, || gpui::RenderOnce::render(element, window, cx).into_any_element())
         } else {
             element.into_any_element()
         }

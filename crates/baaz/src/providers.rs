@@ -49,7 +49,12 @@ pub fn name_marks() {
 
 /// Render a library component that reads its mark's label during render.
 pub(crate) fn with_agent_name<T>(name: String, render: impl FnOnce() -> T) -> T {
-    let mark = ProviderId::Acp.icon();
+    with_provider_name(ProviderId::Acp.icon(), name, render)
+}
+
+/// [`with_agent_name`] for any mark: Claude Code's chip names the account
+/// a session runs on once the owner has added one (docs/93 4.4).
+pub(crate) fn with_provider_name<T>(mark: aui_icons::Provider, name: String, render: impl FnOnce() -> T) -> T {
     struct Restore(aui_icons::Provider, gpui::SharedString);
     impl Drop for Restore {
         fn drop(&mut self) {

@@ -174,7 +174,7 @@
 //! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches": no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
 //! | `skills-folders-fixture` | the shared skill folders read three fixture skills for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
 //! | `notify-auth:<off\|denied\|allowed>` | stub macOS's answer about Baaz's notifications (docs/90 9.6): `off` is the never-answered alert; Settings › Notifications reads it; free |
-//! | `accounts-fixture` | two added Claude accounts in the capture's own baaz.db (Work, signed in and the default; Personal, whose scripted status reads signed out) for Settings › Providers › Claude Code; run before opening the page, free |
+//! | `accounts-fixture`, `accounts-fixture:bind` | two added Claude accounts in the capture's own baaz.db (Work, signed in and the default; Personal, whose scripted status reads signed out) for Settings › Providers › Claude Code; run before opening the page; `:bind` puts the open Claude Code session on Work (no such session fails the step), free |
 //! | `usage-fixture` | thirty days of fixture turns (three providers, four models, two projects) in the capture's own baaz.db for Settings › Usage; captures only (fails the step otherwise), free |
 //! | `goal-fixture:<running\|met\|paused\|offer>` | the open session's goal pill in that state, or the offer chip (15.1): a fixture goal (14 minutes, 6 turns, 212k tokens, `cargo test`), no turn sent, no row written; keep-awake follows as it would (15.5; held only outside a capture); no open session or an unknown word fails the step, free |
 //! | `run` | press Run on the open session: the folder's `.baaz/project.toml` `run` starts in a terminal tab of the session's own, listed in Tasks; a Run that still runs is shown, not started again; no session or no `run` declared fails the step — **starts a real process** (captures: a static server in a fixture folder only) |
@@ -503,7 +503,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "goal-fixture", run: |this, rest, _, cx| this.step_goal_fixture(rest, cx) },
     WindowVerb { verb: "usage-fixture", run: |_, _, _, _| crate::usage_page::step_usage_fixture() },
     // docs/93: two added Claude accounts (one signed out) in the capture's store.
-    WindowVerb { verb: "accounts-fixture", run: |_, _, _, _| crate::settings_claude_accounts::step_accounts_fixture() },
+    WindowVerb { verb: "accounts-fixture", run: |this, rest, _, cx| crate::settings_claude_accounts::step_accounts_fixture(this, rest, cx) },
     // docs/90 9.6: stub macOS's notification answer (`off`, `denied`,
     // `allowed`) — a capture reads none.
     WindowVerb { verb: "notify-auth", run: |_, rest, _, _| step_notify_auth(rest) },

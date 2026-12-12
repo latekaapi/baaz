@@ -301,7 +301,9 @@ impl Harness {
     /// The Claude account `project` pins for its new sessions, if any
     /// (docs/93 4.4).
     fn project_claude_account(&self, project: Option<&str>, cx: &gpui::App) -> Option<String> {
-        self.session_list.read(cx).projects.find(project?)?.claude_account.clone()
+        // A pin on a removed account no longer applies: the global default does.
+        let pin = self.session_list.read(cx).projects.find(project?)?.claude_account.clone()?;
+        (pin.is_empty() || crate::settings_claude_accounts::accounts_now().iter().any(|a| a.id == pin)).then_some(pin)
     }
 
     /// The mode a new `provider_id` session opens in: the flag, else that
@@ -1724,7 +1726,10 @@ impl Harness {
         let registered = session_id.clone();
         let mut landing = origin.clone();
         let work = move || -> Result<ProviderOpen, provider::ProviderError> {
-            let provider = factory.open(provider_id)?;
+            // docs/93: a Claude fork runs on its source's account, whose
+            // folder holds the transcript it forks.
+            let claude = provider_id == ProviderId::ClaudeCode;
+            let provider = if claude { factory.open_existing(provider_id, &session_id)? } else { factory.open(provider_id)? };
             #[cfg(not(all(test, feature = "probe")))]
             let (provider, events) = conn::gate(provider);
             let ack = provider.send(provider::Command::ResumeSession {
@@ -1742,6 +1747,10 @@ impl Harness {
             #[cfg(feature = "probe")]
             #[cfg(test)]
             let (provider, events) = conn::gate_sync(provider);
+            if let (true, provider::Ack::Session { session_id: fork, .. }) = (claude, &ack) {
+                let (source, fork) = (session_id.clone(), fork.clone());
+                crate::db::call(crate::db::path(), move |db| baaz_core::claude_accounts::inherit(&db.conn, &source, &fork));
+            }
             match ack {
                 provider::Ack::Session { session_id, title, .. } => Ok(ProviderOpen {
                     provider_id,

@@ -393,8 +393,27 @@ impl SessionRuntime {
     }
 
     pub(crate) fn provider_choice_id(&self) -> String {
+        if self.provider_kind() == ProviderId::ClaudeCode && !crate::settings_claude_accounts::accounts_now().is_empty() {
+            return format!("{}{}", crate::providers::CLAUDE_ACCOUNT_CHOICE, self.claude_account().unwrap_or_default());
+        }
         crate::providers::configured_acp_agent_id(&self.session_id)
             .map_or_else(|| self.provider_kind().as_str().to_owned(), |id| format!("acp:{id}"))
+    }
+
+    /// The added account this Claude Code session runs on (`None`: the
+    /// default account, or not yet known), docs/93.
+    pub(crate) fn claude_account(&self) -> Option<String> {
+        baaz_core::claude_accounts::cached_session(&self.session_id).flatten()
+    }
+
+    /// The chip's name for a Claude Code session once accounts exist:
+    /// "Claude Code · Work" (rule 14: the provider's own chip).
+    pub(crate) fn claude_chip_name(&self) -> Option<String> {
+        if self.provider_kind() != ProviderId::ClaudeCode {
+            return None;
+        }
+        let word = crate::settings_claude_accounts::account_word(self.claude_account().as_deref())?;
+        Some(format!("{} · {word}", ProviderId::ClaudeCode.label()))
     }
 
     pub(crate) fn agent_modes(&self) -> Option<provider::SessionModes> {

@@ -519,6 +519,7 @@ pub(crate) fn forget(conn: &mut Connection, front: &mut FrontState, provider: &s
     front.owned.remove(id);
     front.meta.remove(id);
     front.records.remove(id);
+    crate::claude_accounts::forget_session(id);
     Ok(gone)
 }
 
@@ -570,6 +571,10 @@ pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str,
             super::exec(&tx, sql, params![old, new])?;
         }
     }
+    // docs/93: the minted row keeps the account the provisional one was on.
+    if let (Some(from), Some(to)) = (exact_row(&tx, provider, old)?, exact_row(&tx, provider, new)?) {
+        super::exec(&tx, "UPDATE session SET account_id = COALESCE(account_id, (SELECT account_id FROM session WHERE id = ?1)) WHERE id = ?2", params![from, to])?;
+    }
     if let Some(from) = exact_row(&tx, provider, old)? {
         super::exec(&tx, 
             "DELETE FROM session WHERE id = ?1
@@ -578,5 +583,7 @@ pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str,
             params![from],
         )?;
     }
-    tx.commit()
+    tx.commit()?;
+    crate::claude_accounts::rekey_session(old, new);
+    Ok(())
 }
