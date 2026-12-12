@@ -277,6 +277,28 @@ fn undo_this_turn_through_the_confirm_restores_its_files_and_tells_the_provider(
     cleanup(&root, state);
 }
 
+/// The `undo-confirm` step presses the confirm's own Undo (J5, 13 Dec: ⏎
+/// rightly never presses a dialog that changes something, so the journey's
+/// Enter left the confirm up): with none open it fails; with one open the
+/// turn's files go back and the confirm closes.
+#[gpui::test]
+fn the_undo_confirm_step_presses_the_confirms_own_button(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("undo-confirm-step");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory();
+    let (baaz, vc, id) = session_with(cx, &root, factory);
+    let refused = vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.step_undo_confirm(cx)));
+    assert!(refused.is_err_and(|why| why.contains("no Undo confirm")), "no confirm open fails the step");
+    turn(&baaz, vc, &id, "h-1", || std::fs::write(root.join("a.txt"), "one\nTWO\n").expect("edit"));
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.step_undo_turn("last", cx))).expect("the confirm is up");
+    vc.run_until_parked();
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.step_undo_confirm(cx))).expect("Undo pressed");
+    vc.run_until_parked();
+    assert_eq!(read(&root, "a.txt"), "one\ntwo\n", "a.txt as before the turn");
+    assert!(dialog(&baaz, vc).is_none(), "the confirm closed");
+    cleanup(&root, state);
+}
+
 /// No Undo while a turn runs in the session, nor on a turn
 /// without checkpoints (a folder outside git); asking anyway changes
 /// nothing.

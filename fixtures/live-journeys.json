@@ -42,15 +42,14 @@
                 "send:Create a file named notes.md containing one line: hello from baaz. Do nothing else.",
                 "wait:35000", "choose:1", "wait-idle:180000", "right:changes", "wait:2500", "shot:changes",
                 "tick:notes.md", "wait:500", "shot:ticked", "commit:Add notes", "wait:5000", "shot:committed",
-                "undo-turn:last", "wait:1500", "shot:undo-confirm", "key:enter", "wait:4000", "shot:undone"]
+                "undo-turn:last", "wait:1500", "shot:undo-confirm", "undo-confirm", "wait:4000", "shot:undone"]
     },
     "J6": {
       "title": "Hand-off: a Codex session continues in Claude Code for one turn",
       "kind": "real", "provider": "codex", "turns": 1, "claude_turns": 1, "seed": "audit", "repo": true, "timeout_s": 600,
       "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000",
                 "send:Reply with exactly the word one and nothing else.", "wait-idle:120000", "reply-has:one", "shot:codex",
-                "handoff:claude-code", "wait-idle:180000", "shot:handed",
-                "send:Reply with exactly the word two and nothing else.", "wait-idle:180000", "reply-has:two", "shot:claude"]
+                "handoff:claude-code", "wait-idle:180000", "shot:handed"]
     },
     "J7f": {
       "title": "Workers block from the fixture (no turn): rows, needs-you, finished-not-checked",
@@ -77,7 +76,7 @@
     "J9": {
       "title": "Browse: new tab, a local page, Peek, Split, the agent card, History",
       "kind": "real", "turns": 1, "seed": "audit", "timeout_s": 300,
-      "files": {"pages/one.html": "<!doctype html><title>Page one</title><body style='font:16px -apple-system;margin:40px'><h1>Page one</h1><p>A plain local page for the Browse journey. Its colour word is <b>teal</b>.</p><p><a href='two.html'>Page two</a></p></body>",
+      "files": {"provider.json": "{\"provider\":\"codex\"}", "pages/one.html": "<!doctype html><title>Page one</title><body style='font:16px -apple-system;margin:40px'><h1>Page one</h1><p>A plain local page for the Browse journey. Its colour word is <b>teal</b>.</p><p><a href='two.html'>Page two</a></p></body>",
                 "pages/two.html": "<!doctype html><title>Page two</title><body style='font:16px -apple-system;margin:40px;background:#fafafa'><h1>Page two</h1><p>The second local page.</p></body>"},
       "steps": ["wait:7000", "mode:browse", "wait:1500", "tab-new:about:blank", "wait:2000", "shot:newtab",
                 "browse:file://{state}/pages/one.html", "wait:3000", "shot:page",

@@ -182,7 +182,11 @@ def count_turns(state):
         for f in files:
             if f.endswith(".jsonl"):
                 with open(os.path.join(root, f), errors="replace") as fh:
-                    turns["codex"] += sum(1 for l in fh if '"type":"user_message"' in l)
+                    # One turn = one `task_started` (current rollouts) or one
+                    # `user_message` (older ones that wrote no task events).
+                    lines = fh.readlines()
+                    started = sum(1 for l in lines if '"type":"task_started"' in l)
+                    turns["codex"] += started or sum(1 for l in lines if '"type":"user_message"' in l)
     for root, _, files in os.walk(os.path.join(state, "claude-home", "projects")):
         for f in files:
             if f.endswith(".jsonl"):

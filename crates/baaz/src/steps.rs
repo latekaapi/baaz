@@ -152,6 +152,7 @@
 //! | `select-md:<path>:<words>` | hold a selection (docs/90 10.1) over the first place `<words>` are drawn in one block of the open rendered Markdown preview of `path`, as a drag would; fails, holding nothing, on empty words, no rendered preview of `path`, or words not drawn in one block, free |
 //! | `md-comment:<note>` | the selection bar's Comment, saved with `<note>`: the selected words, their file and source lines and the note go to the open session's composer as one chip; fails on an empty note, no held selection, its preview closed, or no session open, free |
 //! | `undo-turn:last` | the confirm for the open session's newest undoable turn, through the session menu's path; a capture (which takes no checkpoints and runs in the owner's repository) puts up the confirm from fixture data — the newest agent turn that edited files — and its button cannot apply; no session, another payload or nothing to undo fails the step, free |
+//! | `undo-confirm` | the open Undo / Revert confirm's Undo button, as its click does (⏎ never presses a dialog that changes something); no such confirm open, or an undo the session refuses, fails the step, free |
 //! | `revert-file:<path>` | the confirm for that changed file in All changes, back to `HEAD`, through the row's path; a capture puts it up from fixture data and its button cannot apply; no session or project, or no such changed row, fails the step, free |
 //! | `tick:<path>` | tick that changed file for the commit in All changes (a setter, never a toggle); no tree read or no such changed row fails the step, free |
 //! | `untick:<path>` | untick it (the same setter, off); the same failures, free |
@@ -530,6 +531,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "run", run: |this, _, _, cx| this.step_run(cx) },
     WindowVerb { verb: "run-wait-preview", run: |this, _, _, cx| this.step_run_wait_preview(cx) },
     WindowVerb { verb: "undo-turn", run: |this, rest, _, cx| this.step_undo_turn(rest, cx) },
+    WindowVerb { verb: "undo-confirm", run: |this, _, _, cx| this.step_undo_confirm(cx) },
     WindowVerb { verb: "revert-file", run: |this, rest, _, cx| this.step_revert_file(rest, cx) },
     WindowVerb { verb: "files-reveal", run: |this, rest, _, cx| this.step_files_reveal(rest, cx) },
     WindowVerb { verb: "row-detail", run: |this, rest, _, cx| this.step_row_detail(rest, cx) },
