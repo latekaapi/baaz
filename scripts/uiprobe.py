@@ -1487,6 +1487,10 @@ ENTRIES.update({
     # the load a runtime does when it opens; its pill offers Resume, Stop.
     "goal-paused-relaunch":    _populated("goal-fixture:relaunch", replay=True, sidebar=False),
     "workers-block":           _populated("workers-fixture:running", replay=True, sidebar=False),
+    # docs/95 8.2: the workers' combined spend in the block's header, and
+    # on the goal pill beside the lead's own tokens (fixture totals).
+    "workers-block-cost":      _populated("workers-fixture:cost", replay=True, sidebar=False),
+    "goal-cost":               _populated("goal-fixture:running;workers-fixture:cost", replay=True, sidebar=False),
     # docs/90 1.6: a worker waiting on an approval reads Needs you on its
     # lead's Workers row.
     "workers-needs-you":       _populated("workers-fixture:needs-you", replay=True, sidebar=False),

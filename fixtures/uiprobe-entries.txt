@@ -90,6 +90,7 @@ field-commands
 field-history
 first-run-folder
 first-run-regions
+goal-cost
 goal-met
 goal-offer
 goal-paused
@@ -169,8 +170,8 @@ right-page-narrow
 right-page-recent
 right-page-terminal
 right-pr-details
-right-pr-merged
 right-pr-fix-ci
+right-pr-merged
 right-preview-select
 right-tasks
 right-tasks-empty
@@ -272,6 +273,7 @@ transcript-stress
 transcript-toolshapes
 undo-turn-confirm
 workers-block
+workers-block-cost
 workers-needs-you
 workers-pane
 workers-sidebar

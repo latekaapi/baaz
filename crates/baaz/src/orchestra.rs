@@ -531,6 +531,19 @@ struct CallerFacts {
 mod needs_you_tests {
     use super::*;
 
+    /// docs/95 8.2: the workers' spend as the block and the goal pill word
+    /// it — billed dollars, an estimate at API prices, unpriced turns as
+    /// A-056 says; nothing before any worker turn finished.
+    #[test]
+    fn the_workers_spend_reads_as_tokens_and_cost() {
+        use baaz_core::db::usage_daily::Totals;
+        let t = |turns, tokens, billed, estimate, unpriced| Totals { key: String::new(), turns, tokens_in: tokens, tokens_out: 0, cache_read: 0, cost_usd: billed, estimate_usd: estimate, unpriced_turns: unpriced };
+        assert_eq!(workers::cost_words(&t(0, 0, 0.0, 0.0, 0)), None);
+        assert_eq!(workers::cost_words(&t(9, 1_234_000, 3.4, 0.0, 0)).as_deref(), Some("1.2M tokens \u{b7} $3.40"));
+        assert_eq!(workers::cost_words(&t(2, 48_000, 0.0, 1.25, 0)).as_deref(), Some("48k tokens \u{b7} \u{2248} $1.25 at API prices"));
+        assert_eq!(workers::cost_words(&t(1, 950, 0.0, 0.0, 1)).as_deref(), Some("950 tokens \u{b7} billed \u{b7} amount not reported"));
+    }
+
     /// docs/90 6.7: a brief file is read from the session's folder
     /// (relative or absolute) or /tmp, and refused anywhere else, empty or
     /// missing; inline words come first when both are given.

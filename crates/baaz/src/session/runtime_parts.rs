@@ -160,6 +160,10 @@ pub(crate) struct Delegation {
     /// Pushed by orchestration; empty for a session that delegated nothing.
     pub(crate) workers: Vec<aui::transcript::WorkerRow>,
     pub(crate) delegated: Vec<aui::transcript::CriteriaTask>,
+    /// What the workers spent together, as words (`1.2M tokens · $3.40`):
+    /// the block's header and the goal pill show it. `None` before any
+    /// worker turn finished (docs/95 8.2).
+    pub(crate) workers_cost: Option<String>,
     /// The person folded or unfolded the block (`None`: it folds itself
     /// once every worker has settled).
     pub(crate) workers_open: Option<bool>,

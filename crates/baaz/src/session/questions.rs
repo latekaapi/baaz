@@ -488,6 +488,15 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::Changed);
     }
 
+    /// The workers' combined spend, re-read after each finished worker turn
+    /// ([`crate::orchestra`]'s `refresh_workers`).
+    pub(crate) fn set_workers_cost(&mut self, cost: Option<String>, cx: &mut Context<Self>) {
+        if self.delegation.workers_cost != cost {
+            self.delegation.workers_cost = cost;
+            cx.emit(RuntimeEvent::Changed);
+        }
+    }
+
     /// The person has moved on from work that settled: the summary folds
     /// into the block's one line, which opens both again (it took a
     /// fifth of the chat for the rest of the session).
@@ -519,7 +528,11 @@ impl SessionView {
         let settled = rt.delegation.workers.iter().all(|w| w.state.settled());
         let open = rt.delegation.workers_open.unwrap_or(!settled);
         let runtime = self.runtime.clone();
-        let block = aui::transcript::workers_block("workers-block", rt.delegation.workers.clone(), open).on_action(move |action, _, cx| match action {
+        let mut block = aui::transcript::workers_block("workers-block", rt.delegation.workers.clone(), open);
+        if let Some(cost) = rt.delegation.workers_cost.clone() {
+            block = block.cost(cost);
+        }
+        let block = block.on_action(move |action, _, cx| match action {
             aui::transcript::WorkersAction::Toggle => runtime.update(cx, |rt, cx| {
                 rt.delegation.workers_open = Some(!open);
                 cx.emit(RuntimeEvent::Changed);

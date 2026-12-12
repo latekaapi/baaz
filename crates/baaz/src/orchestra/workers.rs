@@ -91,7 +91,18 @@ impl Harness {
         let lead = lead.to_owned();
         cx.spawn(async move |this, cx| {
             let key = lead.clone();
-            let tasks = cx.background_spawn(async move { with_db(move |conn| crate::db::tasks::for_lead(conn, &key).unwrap_or_default()).unwrap_or_default() }).await;
+            // The tasks, and what their workers (past ones too) spent.
+            let (tasks, spent) = cx
+                .background_spawn(async move {
+                    with_db(move |conn| {
+                        let tasks = crate::db::tasks::for_lead(conn, &key).unwrap_or_default();
+                        let ids: Vec<String> = tasks.iter().flat_map(|t| t.worker_session.iter().chain(t.past_workers.iter()).cloned()).collect();
+                        let spent = baaz_core::db::usage_daily::sessions_totals(conn, &ids).ok();
+                        (tasks, spent)
+                    })
+                    .unwrap_or_default()
+                })
+                .await;
             let (tasks, unsaved) = with_unsaved(tasks);
             let _ = this.update(cx, |this, cx| {
                 let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) else { return };
@@ -99,7 +110,10 @@ impl Harness {
                 let live = this.workers_live(&tasks, cx);
                 let (mut rows, summary) = workers_view(&tasks, now(), &waiting, &live);
                 mark_unsaved(&mut rows, &tasks, &unsaved);
-                runtime.update(cx, |rt, cx| rt.set_workers(rows, summary, cx));
+                runtime.update(cx, |rt, cx| {
+                    rt.set_workers(rows, summary, cx);
+                    rt.set_workers_cost(spent.as_ref().and_then(cost_words), cx);
+                });
             });
         })
         .detach();
@@ -208,7 +222,9 @@ impl Harness {
     }
 
     /// docs/90 1.6: a worker's approvals moved — its lead's Workers row
-    /// re-reads them. The lead is the one whose block lists the worker.
+    /// re-reads them; and (docs/95 8.2) a worker's finished turn reached
+    /// the ledger — the block's spend re-reads. The lead is the one whose
+    /// block lists the worker.
     pub(crate) fn worker_attention_changed(&mut self, worker: &str, cx: &mut Context<Self>) {
         if !self.registry.orchestra.workers.contains_key(worker) {
             return;
@@ -271,9 +287,14 @@ impl Harness {
         let (settled, asking) = match rest.trim() {
             "" | "running" => (false, false),
             "settled" => (true, false),
-            "needs-you" => (false, true),
-            other => return Err(format!("workers-fixture: `{other}` is not running, settled or needs-you")),
+            "needs-you" | "cost" => (false, rest.trim() == "needs-you"),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, needs-you or cost")),
         };
+        // `cost` (docs/95 8.2): the running fixture with what its workers
+        // spent, as the ledger would add it up — nothing is read or written.
+        let spent = (rest.trim() == "cost").then(|| baaz_core::db::usage_daily::Totals {
+            key: String::new(), turns: 9, tokens_in: 1_150_000, tokens_out: 84_000, cache_read: 0, cost_usd: 3.4, estimate_usd: 0.0, unpriced_turns: 0,
+        });
         let lead_view = self.active.clone().ok_or("no open session to lead")?;
         let lead = lead_view.read(cx).rt(cx).session_id.clone();
         let project = self.session_list.read(cx).sessions.iter().find(|row| row.id == lead).and_then(|row| row.project.clone());
@@ -356,6 +377,7 @@ impl Harness {
         let runtime = lead_view.read(cx).runtime().clone();
         runtime.update(cx, |rt, cx| {
             rt.set_workers(rows, summary, cx);
+            rt.set_workers_cost(spent.as_ref().and_then(cost_words), cx);
             rt.delegation.workers_open = Some(true);
         });
         Ok(())
@@ -409,6 +431,17 @@ pub(crate) enum WorkerLive {
 }
 
 /// [`WorkerLive`] for a worker's runtime.
+/// What the workers spent, as the block and the goal pill word it:
+/// `1.2M tokens · $3.40`, an estimate at API prices on a subscription,
+/// "billed · amount not reported" for a per-token turn that reported
+/// none (A-056). `None` before any worker turn finished.
+pub(crate) fn cost_words(spent: &baaz_core::db::usage_daily::Totals) -> Option<String> {
+    (spent.turns > 0).then(|| {
+        let tokens = crate::usage_page::tokens_words(spent.tokens_in + spent.tokens_out);
+        format!("{tokens} tokens \u{b7} {}", crate::usage_page::cost_words(spent.cost_usd, spent.estimate_usd, spent.unpriced_turns))
+    })
+}
+
 pub(crate) fn worker_live(rt: &crate::session::SessionRuntime) -> WorkerLive {
     if rt.last_assistant_text().is_none() && rt.session().is_none_or(|session| !session.turns.iter().any(|turn| !turn.blocks().is_empty())) {
         WorkerLive::Starting

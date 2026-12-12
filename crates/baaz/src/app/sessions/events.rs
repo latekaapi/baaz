@@ -707,7 +707,10 @@ impl Harness {
         // anything blocks on. The `(session_id, turn_id)` key makes
         // a replayed turn a no-op insert rather than a duplicate, and a
         // batch is one write.
-        self.wire_call(cx, move || crate::usage::record_backfilled(&rows), |_this, (), _cx| {});
+        // Once a worker's turn is in the ledger, its lead's Workers block
+        // re-reads what the workers spent (docs/95 8.2).
+        let ledgered = session_id.clone();
+        self.wire_call(cx, move || crate::usage::record_backfilled(&rows), move |this, (), cx| this.worker_attention_changed(&ledgered, cx));
         // Baaz's own transcript store: the session's turns
         // from the earliest settled one's ask on — only that tail is cloned
         // off the UI thread, and the store writes it when it already holds

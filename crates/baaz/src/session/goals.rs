@@ -735,6 +735,7 @@ pub(crate) fn pill_model(goal: &Goal, now: i64, session_total: u64) -> Option<au
         turns: goal.turns,
         tokens: token_words(goal.shown_tokens(session_total)).into(),
         check: check.map(Into::into),
+        workers: None,
         criteria: Vec::new(),
     })
 }
@@ -748,7 +749,8 @@ impl super::SessionView {
         let rt = self.runtime.read(cx);
         let runtime = self.runtime.clone();
         let session_total = rt.store_totals();
-        let element = if let Some(model) = rt.delegation.goal.as_ref().and_then(|g| pill_model(g, now(), session_total)) {
+        let element = if let Some(mut model) = rt.delegation.goal.as_ref().and_then(|g| pill_model(g, now(), session_total)) {
+            model.workers = rt.delegation.workers_cost.clone().map(Into::into);
             aui::transcript::goal_pill("goal-pill", model)
                 .on_action(move |action, _, cx| {
                     runtime.update(cx, |rt, cx| match action {
