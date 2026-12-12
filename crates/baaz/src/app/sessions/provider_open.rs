@@ -98,9 +98,16 @@ fn provider_open_work(
     cancelled: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<ProviderOpen, crate::app::OpenFailed> {
     let OpenExtras { model_provider, mode, model, agent } = extras;
-    let provider = match agent {
-        Some(agent) => factory.open_acp_agent(&agent)?,
-        None => factory.open(provider_id)?,
+    // docs/93: a Claude lane opens on one account, named here so the
+    // session can be bound to it once it has an id.
+    let account = (provider_id == ProviderId::ClaudeCode).then(|| match agent.as_deref() {
+        Some(choice) => crate::providers::choice_account(choice).map(str::to_owned),
+        None => crate::db::read(crate::db::path(), |db| baaz_core::claude_accounts::default_account(&db.conn).ok().flatten()).flatten(),
+    });
+    let provider = match (&account, agent) {
+        (Some(account), _) => factory.open_claude_account(account.as_deref())?,
+        (None, Some(agent)) => factory.open_acp_agent(&agent)?,
+        (None, None) => factory.open(provider_id)?,
     };
     let fresh_thread_model = provider_id.has(provider::ProviderTrait::ModelAtThreadStart).then(|| model.clone());
     #[cfg(not(all(test, feature = "probe")))]
@@ -139,6 +146,13 @@ fn provider_open_work(
     if cancelled.is_some_and(|cancelled| cancelled.load(std::sync::atomic::Ordering::SeqCst)) {
         provider.shutdown();
         return Err(provider::ProviderError::Unavailable { reason: "Baaz is quitting".into() }.into());
+    }
+    if let (provider::Ack::Session { session_id, .. }, Some(Some(account))) = (&ack, &account) {
+        let (session, account) = (session_id.clone(), account.clone());
+        crate::db::call(crate::db::path(), move |db| {
+            let _ = baaz_core::db::sessions::ensure_session(&db.conn, "claude-code", &session, baaz_core::db::sessions::ORIGIN_BAAZ);
+            let _ = baaz_core::claude_accounts::bind_session(&db.conn, &session, Some(&account));
+        });
     }
     match ack {
         provider::Ack::Session { session_id, title, .. } => Ok(ProviderOpen {
@@ -284,6 +298,12 @@ impl Harness {
         OpenExtras { model_provider, mode, model: None, agent: None }
     }
 
+    /// The Claude account `project` pins for its new sessions, if any
+    /// (docs/93 4.4).
+    fn project_claude_account(&self, project: Option<&str>, cx: &gpui::App) -> Option<String> {
+        self.session_list.read(cx).projects.find(project?)?.claude_account.clone()
+    }
+
     /// The mode a new `provider_id` session opens in: the flag, else that
     /// provider's stored mode for the project (per project
     /// per provider), else the seam's default.
@@ -413,7 +433,12 @@ impl Harness {
         // calls at the lane's browser and tabs.
         let alias_from = request_id.clone();
         let mut extras = self.open_extras(provider_id, mode, Some(&workspace), project.as_deref(), cx);
-        extras.agent = agent;
+        // docs/93 4.4: a Claude session with no account picked takes its
+        // project's pin, else the global default (read in the open).
+        extras.agent = agent.or_else(|| {
+            (provider_id == ProviderId::ClaudeCode).then(|| self.project_claude_account(project.as_deref(), cx)).flatten()
+                .map(|id| format!("{}{id}", crate::providers::CLAUDE_ACCOUNT_CHOICE))
+        });
         extras.model = thread_start_model(provider_id, self.start_model(provider_id, project.as_deref(), cx));
         let cancelled = std::sync::Arc::clone(&self.open_state.provider_opens_cancelled);
         let work = move || {

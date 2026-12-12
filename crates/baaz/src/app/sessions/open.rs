@@ -217,7 +217,7 @@ impl Harness {
     /// files as Unfiled like the draft did. The current project is not
     /// touched.
     fn new_unfiled_for_switch(&mut self, folder: String, epoch: u64, agent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(wanted) = agent.as_ref().map(|_| ProviderId::Acp).or_else(|| self.new_provider_id(cx)) else {
+        let Some(wanted) = agent.as_deref().map(crate::providers::choice_lane).or_else(|| self.new_provider_id(cx)) else {
             crate::baaz_log!("new session refused: no provider `{}` is registered", self.new_provider(cx));
             return;
         };
@@ -286,7 +286,7 @@ impl Harness {
         // In its own worktree or in the project root: a pick
         // made for this start, else the project's default.
         let worktree = self.take_worktree_plan(current.as_deref(), switch, cx);
-        let Some(wanted) = agent.as_ref().map(|_| ProviderId::Acp).or_else(|| self.new_provider_id(cx)) else {
+        let Some(wanted) = agent.as_deref().map(crate::providers::choice_lane).or_else(|| self.new_provider_id(cx)) else {
             crate::baaz_log!("new session refused: no provider `{}` is registered", self.new_provider(cx));
             return;
         };

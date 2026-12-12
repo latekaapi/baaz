@@ -259,6 +259,29 @@ pub fn repo_skills_dir(state_dir: &Path, cwd: &Path, taken: &[PathBuf]) -> std::
     Ok(Some(folder))
 }
 
+/// The folder under the state dir holding one config folder per added
+/// Claude account (docs/93 4.2).
+pub const ACCOUNTS_DIR: &str = "claude-accounts";
+
+/// `<state_dir>/claude-accounts/<id>`: an added account's config folder.
+pub fn account_dir(state_dir: &Path, id: &str) -> PathBuf {
+    state_dir.join(ACCOUNTS_DIR).join(id)
+}
+
+/// Whether `home` is an added account's folder, which keeps its sign-in in
+/// its own Keychain item rather than the owner's shared one.
+pub fn is_account_dir(home: &Path) -> bool {
+    home.parent().and_then(Path::file_name).is_some_and(|name| name == ACCOUNTS_DIR)
+}
+
+/// Every added account's folder that exists, for history lookup.
+pub fn account_dirs(state_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(state_dir.join(ACCOUNTS_DIR)) else { return Vec::new() };
+    let mut dirs: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect();
+    dirs.sort();
+    dirs
+}
+
 /// `<state_dir>/claude-home`.
 pub fn home_dir(state_dir: &Path) -> PathBuf {
     state_dir.join(HOME_DIR_NAME)
@@ -283,7 +306,17 @@ pub fn owner_config_dir(owner_home: &Path) -> PathBuf {
 /// `plugins/` ([`ensure_plugins_dir`]). Never writes inside
 /// the owner's home. Returns the home path.
 pub fn ensure_home(owner_home: &Path, state_dir: &Path) -> std::io::Result<PathBuf> {
-    let home = home_dir(state_dir);
+    prepare(owner_home, home_dir(state_dir))
+}
+
+/// [`ensure_home`] for an added account: its folder is prepared exactly
+/// like `claude-home` (same links, same `settings.json` copy, own
+/// `plugins/`, `projects/` and `sessions/`), docs/93 4.2.
+pub fn ensure_account_home(owner_home: &Path, state_dir: &Path, id: &str) -> std::io::Result<PathBuf> {
+    prepare(owner_home, account_dir(state_dir, id))
+}
+
+fn prepare(owner_home: &Path, home: PathBuf) -> std::io::Result<PathBuf> {
     ensure_entries(&home, &owner_config_dir(owner_home))?;
     ensure_skills_dir(&home, &skill_sources(owner_home))?;
     Ok(home)
@@ -362,14 +395,18 @@ pub fn memory_dir(cwd: &Path, owner_config: &Path, redirected_state: Option<&Pat
 }
 
 /// The child environment additions for a claude child rooted at `home`:
-/// `CLAUDE_CONFIG_DIR` naming the Baaz home plus an empty
-/// `CLAUDE_SECURESTORAGE_CONFIG_DIR` so the child keeps the owner's
-/// existing Keychain login. Applied on top of the
-/// [`provider::child_env`] scrub — never instead of it.
+/// `CLAUDE_CONFIG_DIR` naming the home, and `CLAUDE_SECURESTORAGE_CONFIG_DIR`
+/// empty for the Baaz home (the child keeps the owner's existing Keychain
+/// login) or naming an added account's folder, so that account's token
+/// lives in its own Keychain item (docs/93 4.2, checked live 10 Dec on
+/// 2.1.276). Applied on top of the [`provider::child_env`] scrub — never
+/// instead of it.
 pub fn child_env(home: &Path) -> Vec<(String, String)> {
+    let home_text = home.to_string_lossy().into_owned();
+    let keychain = if is_account_dir(home) { home_text.clone() } else { String::new() };
     vec![
-        ("CLAUDE_CONFIG_DIR".to_owned(), home.to_string_lossy().into_owned()),
-        ("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_owned(), String::new()),
+        ("CLAUDE_CONFIG_DIR".to_owned(), home_text),
+        ("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_owned(), keychain),
     ]
 }
 
@@ -869,6 +906,40 @@ mod tests {
             env.contains(&("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_owned(), String::new())),
             "empty, not unset — the shared Keychain item: {env:?}"
         );
+    }
+
+    /// docs/93 4.2: an added account's child keeps its token in that
+    /// folder's own Keychain item; the Baaz home keeps the shared one.
+    #[test]
+    fn an_added_account_names_its_own_folder_for_secure_storage() {
+        let folder = account_dir(Path::new("/tmp/baaz-state"), "acc-1");
+        assert_eq!(folder, PathBuf::from("/tmp/baaz-state/claude-accounts/acc-1"));
+        assert!(is_account_dir(&folder));
+        assert!(!is_account_dir(&home_dir(Path::new("/tmp/baaz-state"))));
+        let env = child_env(&folder);
+        let value = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+        assert_eq!(value("CLAUDE_CONFIG_DIR").as_deref(), Some("/tmp/baaz-state/claude-accounts/acc-1"));
+        assert_eq!(value("CLAUDE_SECURESTORAGE_CONFIG_DIR").as_deref(), Some("/tmp/baaz-state/claude-accounts/acc-1"));
+    }
+
+    #[test]
+    fn an_account_folder_is_prepared_like_the_baaz_home_and_listed() {
+        let root = temp_root("account");
+        let owner = root.join("owner-home");
+        let state = root.join("state");
+        std::fs::create_dir_all(owner.join(".claude").join("skills")).expect("owner skills");
+        std::fs::write(owner.join(".claude").join("settings.json"), "{\"model\":\"sonnet\"}").expect("settings");
+        let home = ensure_home(&owner, &state).expect("home");
+        let account = ensure_account_home(&owner, &state, "acc-1").expect("account");
+        assert_eq!(account, state.join("claude-accounts").join("acc-1"));
+        let entries = |dir: &Path| {
+            let mut names: Vec<_> = std::fs::read_dir(dir).expect("dir").flatten().map(|e| e.file_name()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(entries(&account), entries(&home), "same links, same copies, own plugins/");
+        assert_eq!(account_dirs(&state), vec![account]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -51,7 +51,7 @@ pub fn suggested_name(email: &str) -> String {
     let mut chars = word.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => "Claude".to_owned(),
+        None => "Account".to_owned(),
     }
 }
 
@@ -65,7 +65,7 @@ pub fn list(conn: &Connection) -> rusqlite::Result<Vec<Account>> {
 /// Add an account at the end of the list. Its colour is the first of
 /// [`COLOURS`] no other account wears (cycling once all are taken).
 pub fn add(conn: &Connection, name: &str, now: i64) -> rusqlite::Result<Account> {
-    crate::db::check_writer("add a Claude account");
+    crate::db::check_writer("add an account");
     let taken = list(conn)?;
     let colour = COLOURS.iter().find(|c| !taken.iter().any(|a| a.colour == **c)).unwrap_or(&COLOURS[taken.len() % COLOURS.len()]);
     let account = Account { id: uuid::Uuid::new_v4().to_string(), name: clean_name(name), colour: (*colour).to_owned(), created_at: now };
@@ -79,12 +79,12 @@ pub fn add(conn: &Connection, name: &str, now: i64) -> rusqlite::Result<Account>
 
 fn clean_name(name: &str) -> String {
     let name = name.trim();
-    if name.is_empty() { "Claude".to_owned() } else { name.to_owned() }
+    if name.is_empty() { "Account".to_owned() } else { name.to_owned() }
 }
 
 /// Rename an account; an empty name is refused.
 pub fn rename(conn: &Connection, id: &str, name: &str) -> rusqlite::Result<bool> {
-    crate::db::check_writer("rename a Claude account");
+    crate::db::check_writer("rename an account");
     if name.trim().is_empty() {
         return Ok(false);
     }
@@ -93,7 +93,7 @@ pub fn rename(conn: &Connection, id: &str, name: &str) -> rusqlite::Result<bool>
 
 /// Give an account another of [`COLOURS`]; any other word is refused.
 pub fn set_colour(conn: &Connection, id: &str, colour: &str) -> rusqlite::Result<bool> {
-    crate::db::check_writer("recolour a Claude account");
+    crate::db::check_writer("recolour an account");
     if !COLOURS.contains(&colour) {
         return Ok(false);
     }
@@ -111,7 +111,7 @@ pub fn sessions_on(conn: &Connection, id: &str) -> rusqlite::Result<i64> {
 /// not silently continued on another. The default, if it was this one,
 /// goes back to the default account.
 pub fn remove(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
-    crate::db::check_writer("remove a Claude account");
+    crate::db::check_writer("remove an account");
     if default_account(conn)?.as_deref() == Some(id) {
         conn.execute("DELETE FROM meta WHERE key = ?1", params![DEFAULT_KEY])?;
     }
@@ -130,7 +130,7 @@ pub fn default_account(conn: &Connection) -> rusqlite::Result<Option<String>> {
 
 /// Make `id` (`None`: the default account) what new sessions take.
 pub fn set_default(conn: &Connection, id: Option<&str>) -> rusqlite::Result<()> {
-    crate::db::check_writer("set the default Claude account");
+    crate::db::check_writer("set the default account");
     match id {
         Some(id) => conn.execute("INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![DEFAULT_KEY, id])?,
         None => conn.execute("DELETE FROM meta WHERE key = ?1", params![DEFAULT_KEY])?,
@@ -175,7 +175,7 @@ pub fn session_account(conn: &Connection, provider_session_id: &str) -> rusqlite
 /// Bind a Claude Code session to `account` (`None`: the default account).
 /// A session keeps its account for life; moving to another is a hand-off.
 pub fn bind_session(conn: &Connection, provider_session_id: &str, account: Option<&str>) -> rusqlite::Result<bool> {
-    crate::db::check_writer("bind a session to a Claude account");
+    crate::db::check_writer("bind a session to an account");
     Ok(conn.execute(
         "UPDATE session SET account_id = ?2 WHERE provider_key = 'claude-code' AND provider_session_id = ?1",
         params![provider_session_id, account],
@@ -191,8 +191,8 @@ mod tests {
         assert_eq!(suggested_name("work@acme.com"), "Work");
         assert_eq!(suggested_name("ada.lovelace@example.com"), "Ada");
         assert_eq!(suggested_name("bob+claude@example.com"), "Bob");
-        assert_eq!(suggested_name(""), "Claude");
-        assert_eq!(suggested_name("@example.com"), "Claude");
+        assert_eq!(suggested_name(""), "Account");
+        assert_eq!(suggested_name("@example.com"), "Account");
     }
 
     #[test]

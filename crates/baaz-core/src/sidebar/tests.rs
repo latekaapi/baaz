@@ -343,6 +343,7 @@ fn join_cached_matches_join_and_reads_each_root_once() {
         added_at: "2026-09-13T10:00:00Z".into(),
         last_opened_at: "2026-09-13T10:00:00Z".into(),
         defaults: crate::projects::ProjectDefaults::default(),
+        claude_account: None,
     };
     let mut store = crate::projects::Projects::default();
     store.projects = vec![adopted("p-a", root_a.clone()), adopted("p-b", root_b.clone())];

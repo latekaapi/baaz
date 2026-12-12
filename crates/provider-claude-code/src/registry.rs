@@ -103,7 +103,7 @@ impl ProviderFactory for ClaudeCodeFactory {
         // Baaz's Claude home does not read: read (never written) at each
         // opted-in launch and passed beside the bridge.
         adapter.set_owner_mcp_source(spawn.owner_home.as_deref().map(|home| home.join(".claude.json")));
-        pin_home(&adapter, &spawn.state_dir, spawn.owner_home.as_deref());
+        pin_home(&adapter, &spawn.state_dir, spawn.owner_home.as_deref(), spawn.account.as_deref());
         let mut provider = Provider::new(adapter);
         provider.connect(&spawn.client)?;
         Ok(provider)
@@ -111,6 +111,7 @@ impl ProviderFactory for ClaudeCodeFactory {
 
     fn homes(&self, state_dir: &Path, owner_home: Option<&Path>) -> Vec<PathBuf> {
         let mut homes = vec![crate::home::home_dir(state_dir)];
+        homes.extend(crate::home::account_dirs(state_dir));
         homes.extend(owner_home.map(crate::home::owner_config_dir));
         homes
     }
@@ -142,13 +143,18 @@ fn not_installed() -> ProviderError {
 /// this process's own env names another config dir. Best-effort: a failure
 /// is logged and the adapter keeps its default resolution (the same path),
 /// so the open still proceeds.
-fn pin_home(adapter: &ClaudeCodeAdapter, state_dir: &Path, owner_home: Option<&Path>) {
+fn pin_home(adapter: &ClaudeCodeAdapter, state_dir: &Path, owner_home: Option<&Path>, account: Option<&str>) {
     // Adapter setup runs on the startup path: capture the launched-under-
     // a-desktop-agent fact before any provider thread spawns, so every
     // later per-`Command` scrub replays the launch value.
     provider::child_env::capture_startup_entrypoint();
     let Some(owner) = owner_home else { return };
-    match crate::home::ensure_home(owner, state_dir) {
+    let home = match account {
+        // docs/93: an added account's session runs in that account's folder.
+        Some(id) => crate::home::ensure_account_home(owner, state_dir, id),
+        None => crate::home::ensure_home(owner, state_dir),
+    };
+    match home {
         Ok(home) => adapter.set_config_dir(home),
         Err(error) => eprintln!("baaz: could not prepare the Baaz Claude home: {error}"),
     }
