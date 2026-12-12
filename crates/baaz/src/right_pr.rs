@@ -14,7 +14,7 @@
 //! - **Send to agent** on a failing check or a comment puts a quote into
 //!   the open session's composer through the pane's one quote event
 //!   ([`RightPaneEvent::Quote`]); it sends nothing by itself.
-//! - **Fix failing checks** (the card, while a check fails) reads each
+//! - **Fix checks** (the card, while a check fails) reads each
 //!   failed Actions job's log through `gh`, trimmed and scrubbed, and
 //!   sends the open session — the one on this branch — one message: what
 //!   failed, the logs, fix and push ([`git_ops::fix_checks_message`]).
@@ -259,25 +259,27 @@ impl RightPane {
     }
 }
 
-/// The card's View: the PR (or a check's page) in Browse.
-fn view_action(id: impl Into<SharedString>, url: String, label: &str, cx: &mut Context<RightPane>) -> AnyElement {
+/// The card's View: the PR (or a check's page) in Browse. `glyph_only`: the ↗ alone (its label
+/// unchanged), where Fix checks leaves no room for the word (main baseline pass, 13 Dec: "Vie").
+fn view_action(id: impl Into<SharedString>, url: String, label: &str, glyph_only: bool, cx: &mut Context<RightPane>) -> AnyElement {
     let id: SharedString = id.into();
-    text_action(id, "View", Some(IconName::External), scale::H_SM, cx)
+    text_action(id, if glyph_only { "" } else { "View" }, Some(IconName::External), scale::H_SM, cx)
         .aria_label(label.to_owned())
         .on_click(cx.listener(move |_, _, _, cx| cx.emit(RightPaneEvent::ViewPullRequest(url.clone()))))
         .into_any_element()
 }
 
-/// The card at the Changes foot (and under Details): Fix failing checks
+/// The card at the Changes foot (and under Details): Fix checks
 /// while a check fails (with a session open), Details and View, or, once
 /// merged, Archive this session (with a session open) and View. Under
 /// Details (`in_details`) the Details action is not repeated. `fixing`:
 /// the failed logs are being read.
 pub(crate) fn pr_card_element(pr: &PullRequest, root: &Path, in_details: bool, can_act: bool, fixing: bool, cx: &mut Context<RightPane>) -> AnyElement {
     let mut actions = h_flex().items_center();
-    if can_act && offers_fix(pr) {
+    let fix = can_act && offers_fix(pr);
+    if fix {
         let (r, held) = (root.to_path_buf(), pr.clone());
-        let label = if fixing { "Reading the logs…" } else { "Fix failing checks" };
+        let label = if fixing { "Reading logs…" } else { "Fix checks" };
         actions = actions.child(
             text_action("right-pr-fix-ci", label, None, scale::H_SM, cx)
                 .role(gpui::Role::Button)
@@ -299,7 +301,7 @@ pub(crate) fn pr_card_element(pr: &PullRequest, root: &Path, in_details: bool, c
                 .on_click(cx.listener(move |this, _, _, cx| this.set_pr_details(&r, true, cx))),
         );
     }
-    actions = actions.child(view_action("right-pr-view", pr.url.clone(), "View the pull request", cx));
+    actions = actions.child(view_action("right-pr-view", pr.url.clone(), "View the pull request", fix, cx));
     pr_card("right-pr", pr.title.clone(), pr.number, pr_state(pr.state), pr.checks, actions, cx).into_any_element()
 }
 
