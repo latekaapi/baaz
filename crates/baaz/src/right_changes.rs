@@ -45,7 +45,7 @@ const SKELETON_KIND_W: f32 = 10.0;
 const SKELETON_WIDTHS: [f32; 5] = [90.0, 120.0, 70.0, 110.0, 84.0];
 const SKELETON_STAT_W: f32 = 44.0;
 /// The commit and description editors' line height.
-const EDITOR_LH: f32 = 22.0;
+const EDITOR_LH: f32 = aui_tokens::scale::LH_QUOTE;
 /// The base-branch menu's narrowest width.
 const BASE_MENU_MIN_W: f32 = 160.0;
 

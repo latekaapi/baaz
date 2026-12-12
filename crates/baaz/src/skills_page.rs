@@ -107,7 +107,7 @@ pub(crate) fn skills_column(detail_open: bool) -> (f32, f32) {
 
 /// The header row's own height (the search field and the Add button), so
 /// the Add menu opens just under it.
-const SKILLS_HEADER_ROW_H: f32 = 36.0;
+const SKILLS_HEADER_ROW_H: f32 = aui_tokens::scale::ROW_SECTION_HEAD;
 
 /// One way the list can show ([`SkillsPage::set_list_option`]).
 pub(crate) enum ListOption {

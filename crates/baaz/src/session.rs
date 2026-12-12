@@ -176,7 +176,7 @@ pub const TRANSCRIPT_COPY_KEYS: &str =
 /// (a tool card, a short paragraph). The list is one item per block, not per
 /// turn, so the hint is a block's, and the error on any one row is small
 /// enough that a flick over unmeasured rows lands where it should.
-pub(crate) const ROW_HEIGHT_HINT: f32 = 72.0;
+pub(crate) const ROW_HEIGHT_HINT: f32 = aui_tokens::scale::ROW_ESTIMATE;
 /// The trailing spacer's row id in `row_counts`: one fixed-height row below
 /// the final block. No turn carries this id, so the one
 /// frame where the list runs ahead of its cache still renders it as the
