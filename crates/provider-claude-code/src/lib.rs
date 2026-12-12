@@ -222,7 +222,7 @@ impl ClaudeCodeAdapter {
     /// unless [`Self::set_use_own_mcp`] opted the session into the
     /// owner's own servers).
     pub fn set_terminal_relay(&self, relay: TerminalRelay) {
-        *self.terminal.lock().expect("terminal mutex") = Some(relay);
+        *self.terminal.lock_or_recover() = Some(relay);
     }
 
     /// Whether the account bills by API key, as the app's last sign-in
@@ -467,7 +467,7 @@ impl ClaudeCodeAdapter {
 
     fn queue_control(&self, line: &str, pending: PendingControl, limit: std::time::Duration) -> Option<provider::runtime::PendingWrite> {
         #[cfg(test)]
-        self.sent_control.lock().expect("sent control mutex").push(line.to_owned());
+        self.sent_control.lock_or_recover().push(line.to_owned());
         self.hub.track(pending);
         self.hub.current_writer().map(|writer| writer.enqueue_with_deadline(line.to_owned(), limit))
     }
@@ -682,7 +682,7 @@ impl ClaudeCodeAdapter {
         let on = wanted == PermissionMode::DenyUnmatched;
         let (line, reply) = self.hub.send_read_only_layer(request_id.clone(), wanted);
         #[cfg(test)]
-        self.sent_control.lock().expect("sent control mutex").push(line);
+        self.sent_control.lock_or_recover().push(line);
         #[cfg(not(test))]
         let _ = line;
         let delivered = match reply {
@@ -814,7 +814,7 @@ impl ClaudeCodeAdapter {
     /// Control lines addressed so far, in order (see [`Self::send_control`]).
     #[cfg(test)]
     fn sent_control_lines(&self) -> Vec<String> {
-        self.sent_control.lock().expect("sent control mutex").clone()
+        self.sent_control.lock_or_recover().clone()
     }
 
     /// Spawn `launch` under its session's home ([`Self::spawn_config_for`]):
@@ -997,7 +997,7 @@ impl ClaudeCodeAdapter {
     /// dir (one did, 25 Nov 2026).
     fn note_state_dir(&self) -> PathBuf {
         #[cfg(test)]
-        if self.config_override.lock().expect("config mutex").is_none() && self.home_override.is_none() {
+        if self.config_override.lock_or_recover().is_none() && self.home_override.is_none() {
             return std::env::temp_dir().join(format!("baaz-test-notes-{}", std::process::id()));
         }
         let home = self.resolved_config_dir();
