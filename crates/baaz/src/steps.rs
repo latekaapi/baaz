@@ -1110,8 +1110,13 @@ extern "C" {
 /// since the wait began (`answers > before`) or a turn seen running since
 /// then has ended. The second arm is the reply after an approval, which
 /// lands in the answer that asked rather than adding one.
-fn wait_idle_settled(before: usize, seen_running: bool, answers: usize, sending: bool) -> bool {
-    !sending && (answers > before || seen_running)
+/// Whether `wait-idle` is done: nothing running, and either an answer
+/// arrived or a turn ran since the step began, or the latest message was
+/// already answered when it began (a turn that ended before the step:
+/// J7 on 12 Dec, whose lead answered "done" before its 60 s shot, waited
+/// out the whole bound).
+fn wait_idle_settled(before: usize, seen_running: bool, answers: usize, sending: bool, answered_at_start: bool) -> bool {
+    !sending && (answers > before || seen_running || answered_at_start)
 }
 
 #[cfg(test)]
@@ -1122,18 +1127,26 @@ mod wait_idle_tests {
     fn a_reply_after_an_approval_settles_without_a_new_answer() {
         // Running at the start (waiting on the approval), then done: the
         // answer count never moved, the turn ended.
-        assert!(!wait_idle_settled(1, true, 1, true));
-        assert!(wait_idle_settled(1, true, 1, false));
+        assert!(!wait_idle_settled(1, true, 1, true, false));
+        assert!(wait_idle_settled(1, true, 1, false, false));
     }
 
     #[test]
     fn the_gap_before_a_turn_starts_never_settles() {
         // Sent, not yet running, no new answer: still waiting.
-        assert!(!wait_idle_settled(0, false, 0, false));
+        assert!(!wait_idle_settled(0, false, 0, false, false));
         // A new answer with nothing sending settles, as before.
-        assert!(wait_idle_settled(0, false, 1, false));
+        assert!(wait_idle_settled(0, false, 1, false, false));
         // A new answer still streaming does not.
-        assert!(!wait_idle_settled(0, true, 1, true));
+        assert!(!wait_idle_settled(0, true, 1, true, false));
+    }
+
+    #[test]
+    fn a_turn_that_ended_before_the_step_settles_at_once() {
+        // J7, 12 Dec: the lead answered before the step began; nothing runs.
+        assert!(wait_idle_settled(1, false, 1, false, true));
+        // But a send the step began behind still waits for its turn.
+        assert!(!wait_idle_settled(1, false, 1, true, true));
     }
 }
 
@@ -1481,16 +1494,20 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                 let probe = |this: &Harness, cx: &gpui::App| {
                     this.active.as_ref().map(|view| {
                         let rt = view.read(cx).rt(cx);
-                        let answers = rt.session().map(|s| s.turns.iter().filter(|t| matches!(t, aui_protocol::Turn::Assistant { .. })).count()).unwrap_or(0);
-                        (answers, rt.turn.busy())
+                        let turns = rt.session().map(|s| s.turns.as_slice()).unwrap_or_default();
+                        let answers = turns.iter().filter(|t| matches!(t, aui_protocol::Turn::Assistant { .. })).count();
+                        let answered = matches!(turns.last(), Some(aui_protocol::Turn::Assistant { .. }));
+                        let busy = rt.turn.busy();
+                        // Answered and idle: no turn of this step's to wait for.
+                        (answers, busy, answered && !busy)
                     })
                 };
-                let (before, mut seen_running) =
-                    this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten().unwrap_or((0, false));
+                let (before, mut seen_running, answered_at_start) =
+                    this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten().unwrap_or((0, false, false));
                 let mut settled = false;
                 while start.elapsed() < bound {
-                    if let Some((answers, sending)) = this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten() {
-                        if wait_idle_settled(before, seen_running, answers, sending) {
+                    if let Some((answers, sending, _)) = this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten() {
+                        if wait_idle_settled(before, seen_running, answers, sending, answered_at_start) {
                             settled = true;
                             break;
                         }
