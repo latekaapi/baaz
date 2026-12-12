@@ -2949,8 +2949,8 @@ impl Render for Harness {
                 .size_full()
                 .relative()
                 // Browse adds its context on the SAME node as `AuiRoot`, so
-                // both sit at one depth and the later table row wins (⌘W =
-                // close tab after ⌘W = close window). An ancestor wrapper
+                // both sit at one depth; install order never decides a chord
+                // there (6.4: close-window binds Sessions-only). An ancestor wrapper
                 // lost to the deeper `AuiRoot` binding; a child wrapper was
                 // never on the focused path.
                 .key_context(if crate::layout::Layout::get(cx).mode == layout::Mode::Browse {

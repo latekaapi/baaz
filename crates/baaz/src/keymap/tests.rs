@@ -627,7 +627,8 @@ fn browse_toggle_is_bound_and_claimed_at_the_root() {
 /// B2a-H3: every Browse tab shortcut is a table row in the right
 /// context — ⌘T at the root (so it fires from Sessions too, where
 /// the handler switches to Browse first), the rest in `BaazBrowse`
-/// (so Sessions keeps ⌘W closing the window and ⌘N untouched).
+/// (so Sessions keeps ⌘W closing the window — its row binds Sessions-only —
+/// and ⌘N untouched).
 #[test]
 fn browse_tab_shortcuts_are_bound_in_their_contexts() {
     let browse = Some(crate::app::BROWSE_CONTEXT);
@@ -670,7 +671,9 @@ fn browse_tab_shortcuts_are_bound_in_their_contexts() {
         .iter()
         .find(|row| row.action == "CloseWindow")
         .expect("a CloseWindow row");
-    assert_eq!((close.keystroke, close.context), ("cmd-w", root));
+    // Sessions only (docs/95 6.4): Browse's root wears `AuiRoot` too, and
+    // ⌘W there is the tab's, not decided by install order.
+    assert_eq!((close.keystroke, close.context), ("cmd-w", Some(crate::app::SESSIONS_ROOT_CONTEXT)));
 }
 
 /// B2a-H3: every Browse chord is claimed while a page holds the
@@ -926,4 +929,107 @@ fn a_rebind_replaces_the_default_and_a_taken_chord_says_why() {
         }
         other => panic!("a chord Changes holds is refused, saying so: {other:?}"),
     }
+}
+
+/// docs/95 6.4: no two actions share a chord in overlapping contexts.
+///
+/// Every installed binding (the libraries' and Baaz's, through the real
+/// `aui::init` and the table) is matched against the focus paths Baaz
+/// actually renders, each node wearing the contexts its element sets. For
+/// each path and chord, the bindings that match at the deepest depth are
+/// the contenders gpui orders by registration alone; two different actions
+/// there are a collision — which one fires is an accident of install order.
+///
+/// `DELIBERATE` lists the ties that are designed, each with why: a
+/// fall-through (the first handler `propagate`s when it has nothing to do,
+/// and gpui tries the next binding), or a field twin that overrides the
+/// text field's own caret key on purpose ([`super::field_twin`]).
+#[gpui::test]
+fn no_two_actions_share_a_chord_in_overlapping_contexts(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        aui::init(aui_tokens::ThemeKind::Dark, cx);
+        cx.bind_keys(super::build_bindings());
+    });
+    let bindings: Vec<gpui::KeyBinding> = cx.update(|cx| cx.key_bindings().borrow().bindings().cloned().collect());
+    let ctx = |source: &str| gpui::KeyContext::parse(source).expect("a context");
+    let root = aui::keys::ROOT_CONTEXT;
+    let browse = crate::app::BROWSE_ROOT_CONTEXT;
+    let composer = crate::app::COMPOSER_CONTEXT;
+    let mut paths: Vec<(String, Vec<gpui::KeyContext>)> = Vec::new();
+    for top in [root, browse] {
+        let mut add = |name: &str, nodes: &[&str]| {
+            let mut stack = vec![ctx(top)];
+            stack.extend(nodes.iter().map(|node| ctx(node)));
+            paths.push((format!("{top} › {name}"), stack));
+        };
+        add("root", &[]);
+        for flags in ["", " menu", " field", " histup", " histdown", " histup histdown", " AuiApproval", " menu histup"] {
+            let node = format!("{composer}{flags}");
+            add(&format!("composer[{}]", flags.trim()), &[&node]);
+            add(&format!("composer[{}] › field", flags.trim()), &[&node, "Input"]);
+        }
+        add("palette", &[aui::keys::MENU_CONTEXT]);
+        add("palette › query", &[aui::keys::MENU_CONTEXT, "Input"]);
+        add("approval", &[aui::keys::APPROVAL_CONTEXT]);
+        add("right pane", &["RightPane"]);
+        add("files", &["RightPane", "RightFiles"]);
+        add("commit message", &["RightPane", "CommitMessage"]);
+        add("commit message › field", &["RightPane", "CommitMessage", "Input"]);
+        add("settings", &[crate::app::SETTINGS_CONTEXT]);
+        add("settings › field", &[crate::app::SETTINGS_CONTEXT, "Input"]);
+        add("skills", &[crate::skills_page::SKILLS_CONTEXT]);
+        add("skills › field", &[crate::skills_page::SKILLS_CONTEXT, "Input"]);
+        add("rename", &[crate::app::RENAME_CONTEXT, "Input"]);
+        add("terminal", &[crate::app::TERMINAL_CONTEXT]);
+        add("terminal menu", &["BaazTerminal menu"]);
+        add("field", &["Input"]);
+    }
+    // (chord, actions in the tie, why it is designed).
+    const DELIBERATE: &[(&str, &[&str], &str)] = &[
+        ("escape", &["Cancel", "ClosePeek"], "ClosePeek closes an open Peek, else propagates to the root's Cancel"),
+    ];
+    let name = |binding: &gpui::KeyBinding| action_name(binding).to_string();
+    let mut chords: Vec<String> = bindings.iter().map(key_id).collect();
+    chords.sort();
+    chords.dedup();
+    let mut found = Vec::new();
+    for (path, stack) in &paths {
+        for chord in &chords {
+            let matching: Vec<(usize, &gpui::KeyBinding)> = bindings
+                .iter()
+                .filter(|binding| key_id(binding) == *chord)
+                .filter_map(|binding| match binding.predicate() {
+                    Some(predicate) => predicate.depth_of(stack).map(|depth| (depth, binding)),
+                    None => Some((0, binding)),
+                })
+                .collect();
+            let Some(deepest) = matching.iter().map(|(depth, _)| *depth).max() else { continue };
+            let mut actions: Vec<String> =
+                matching.iter().filter(|(depth, _)| *depth == deepest).map(|(_, binding)| name(binding)).collect();
+            actions.sort();
+            actions.dedup();
+            if actions.len() < 2 {
+                continue;
+            }
+            let designed = DELIBERATE.iter().any(|(key, tie, _)| {
+                key == chord && actions.iter().all(|action| tie.contains(&action.as_str()))
+            });
+            // A field twin ties the text field's own binding at its depth on
+            // purpose and wins by registration order (`field_twin`).
+            let tied: Vec<&gpui::KeyBinding> =
+                matching.iter().filter(|(depth, _)| *depth == deepest).map(|(_, binding)| *binding).collect();
+            let is_twin = |binding: &gpui::KeyBinding| context_text(binding).is_some_and(|text| text.contains("> Input"));
+            let mut twin_actions: Vec<String> =
+                tied.iter().filter(|binding| is_twin(binding)).map(|binding| name(binding)).collect();
+            twin_actions.dedup();
+            let twin = twin_actions.len() == 1
+                && tied.iter().filter(|binding| !is_twin(binding)).all(|binding| context_text(binding).as_deref() == Some("Input"));
+            if !designed && !twin {
+                found.push(format!("{path}: `{chord}` → {}", actions.join(" / ")));
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    assert!(found.is_empty(), "chords decided by install order alone:\n{}", found.join("\n"));
 }
