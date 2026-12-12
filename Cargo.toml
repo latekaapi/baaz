@@ -5,10 +5,9 @@ members = ["crates/baaz", "crates/provider", "crates/provider-runtime", "crates/
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.100"
 license = "MIT"
 authors = ["latekaapi"]
-description = "A native macOS workspace for coding agents — Claude Code, Codex and Muse Code — built with gpui and the aui component library."
 readme = "README.md"
 repository = "https://github.com/latekaapi/baaz"
 keywords = ["agent", "claude-code", "codex", "gpui", "macos"]
@@ -34,9 +33,9 @@ zip = "2"
 # gpui, pinned to the exact version agentic-ui resolves, so `cargo tree -d` shows
 # one gpui-pre and one gpui-kit here and the two repositories build the same
 # library code. agentic-ui states `^0.3.1`; its lock is 0.3.3.
-gpui = { package = "gpui-pre", version = "=0.3.12" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12" }
-gpui-kit = "=0.9.1"
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15" }
+gpui-kit = "=0.12.0"
 
 # The aui component library, pinned to a tag rather than tracked on a branch:
 # `aui` is pre-1.0 and breaks between minor versions, so a moving `main`

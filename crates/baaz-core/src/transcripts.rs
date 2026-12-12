@@ -685,7 +685,7 @@ pub const FINGERPRINT_TAIL: u64 = 64 * 1024;
 /// about the shape of a real coding session's turns.
 pub fn synthetic_turn(n: usize) -> aui_protocol::Turn {
     use aui_protocol::{Block, Turn, TurnMeta};
-    if n % 2 == 0 {
+    if n.is_multiple_of(2) {
         Turn::User { id: format!("u{n}"), text: format!("Please look at module {n} and fix the failing test there."), attachments: Vec::new(), mentions: Vec::new(), timestamp: None }
     } else {
         Turn::Assistant {
@@ -706,7 +706,7 @@ mod tests {
     use aui_protocol::{Block, Turn, TurnMeta};
 
     fn turn(n: usize) -> Turn {
-        if n % 2 == 0 {
+        if n.is_multiple_of(2) {
             Turn::User { id: format!("u{n}"), text: format!("ask {n}"), attachments: Vec::new(), mentions: Vec::new(), timestamp: None }
         } else {
             Turn::Assistant {

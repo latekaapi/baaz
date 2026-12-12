@@ -195,7 +195,7 @@ impl Worker {
         let clock = self.clock;
         let opened = self.open.get_mut(path)?;
         opened.last_used = clock;
-        if clock % CHECKPOINT_EVERY == 0 {
+        if clock.is_multiple_of(CHECKPOINT_EVERY) {
             let _ = opened.conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         }
         Some(opened)
