@@ -539,8 +539,16 @@ fn each_palette_says_what_its_empty_list_means() {
     let plain = |kind| PaletteDelegate::new(kind, PaletteRows::Plain(Vec::new()), false).empty_text().map(|text| text.to_string());
     assert_eq!(plain(PaletteKind::Resume).as_deref(), Some("No sessions yet"));
     assert_eq!(plain(PaletteKind::Fork).as_deref(), Some("No completed turns yet"));
-    let search = PaletteDelegate::new(PaletteKind::Search, PaletteRows::Search { rows: Vec::new(), status: "No matches".into() }, false);
-    assert_eq!(search.empty_text(), None);
+    let search = |empty: Option<&str>| {
+        PaletteDelegate::new(PaletteKind::Search, PaletteRows::Search { rows: Vec::new(), status: "No matches".into(), empty: empty.map(Into::into) }, false)
+            .empty_text()
+            .map(|text| text.to_string())
+    };
+    // The words were only the palette's accessible label (J11, 13 Dec):
+    // an empty search list now says them.
+    assert_eq!(search(Some("No matches")).as_deref(), Some("No matches"));
+    assert_eq!(search(Some("Searching\u{2026}")).as_deref(), Some("Searching\u{2026}"));
+    assert_eq!(search(None), None, "no query: no empty words");
 }
 
 /// ↑/↓ reach the palette list past its query field.

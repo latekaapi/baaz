@@ -139,7 +139,7 @@
       "branch": "fix-checkout",
       "env": {"BAAZ_LOGIN_PATH": "{harness}/fixtures/gh/shim:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
       "timeout_s": 360,
-      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000", "setmode:auto", "wait:500", "right:changes", "wait:8000", "shot:card", "pr-fix", "wait:6000", "shot:sent", "wait-idle:240000", "shot:answered"]
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000", "setmode:auto", "wait:500", "right:changes", "wait:8000", "shot:card", "pr-fix", "wait:6000", "shot:sent", "wait:40000", "shot:working", "key:ctrl-c", "wait:4000", "shot:stopped"]
     },
     "V1": {"title": "Replay: transcript full", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
            "variants": ["dark", "light", "compact", "large"],

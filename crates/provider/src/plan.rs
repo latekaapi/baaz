@@ -30,9 +30,26 @@ pub fn steps(reply: &str) -> (Vec<String>, Vec<PlanSection>) {
     // clean label to show instead of the heading's raw markdown line
     // (finding `support-18`).
     let mut headings: Vec<String> = Vec::new();
+    // A line straight after a step that is neither a heading, a step nor
+    // blank continues it (markdown's lazy continuation): dropped, a step
+    // ended mid-sentence ("…; also", checkpoint C's J14). Code fences are
+    // the plan's own example, never steps.
+    let mut continues = false;
+    let mut in_fence = false;
     for line in reply.lines() {
         let line = line.trim();
-        if let Some(rest) = heading(line) {
+        if line.starts_with("```") || line.starts_with("~~~") {
+            in_fence = !in_fence;
+            continues = false;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if line.is_empty() {
+            continues = false;
+        } else if let Some(rest) = heading(line) {
+            continues = false;
             // A heading replaces an earlier one that gathered no items rather
             // than stacking on it: the later heading is the one in force.
             sections.retain(|s: &PlanSection| s.first_item < items.len());
@@ -40,6 +57,12 @@ pub fn steps(reply: &str) -> (Vec<String>, Vec<PlanSection>) {
             headings.push(rest.to_owned());
         } else if let Some(rest) = list_item(line) {
             items.push(rest.to_owned());
+            continues = true;
+        } else if continues {
+            if let Some(last) = items.last_mut() {
+                last.push(' ');
+                last.push_str(line);
+            }
         }
     }
     // A trailing heading covers nothing at all.
@@ -107,6 +130,19 @@ mod tests {
             vec![
                 PlanSection { label: "Read the code".into(), first_item: 0 },
                 PlanSection { label: "Prove it".into(), first_item: 2 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_step_that_wraps_onto_the_next_line_keeps_its_words_and_fences_are_not_steps() {
+        let reply = "1. **Verify**: run `pytest` and confirm all three tests pass; also\n   check the README still builds.\n2. Create `src/greet.py`:\n   ```python\n   - not a step\n   ```\n\nA closing note.";
+        let (items, _) = steps(reply);
+        assert_eq!(
+            items,
+            vec![
+                "**Verify**: run `pytest` and confirm all three tests pass; also check the README still builds.".to_owned(),
+                "Create `src/greet.py`:".to_owned(),
             ]
         );
     }

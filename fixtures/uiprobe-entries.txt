@@ -118,6 +118,7 @@ muse-sheet
 palette
 palette-continue
 palette-no-match
+search-no-match
 palette-page
 palette-populated
 palette-populated-light

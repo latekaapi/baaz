@@ -384,6 +384,15 @@ def run_one(stage, jid, journey, variant, args):
             sweep(binary)
     result["wall_s"] = round(time.time() - started, 1)
     result["turns"] = count_turns(state)
+    # A failed journey keeps what the agents wrote (their rollouts and
+    # project logs): the app quits on the failed step, so no shot shows
+    # the moment (J8/J15, 13 Dec: two turns "still running" and nothing to
+    # say why).
+    if result["failure"]:
+        for home, sub_dir in (("codex-home", "sessions"), ("claude-home", "projects")):
+            src = os.path.join(state, home, sub_dir)
+            if os.path.isdir(src):
+                shutil.copytree(src, os.path.join(out, "provider-logs", home), dirs_exist_ok=True)
     if os.path.exists(os.path.join(state, "logs", "baaz.log")):
         shutil.copy2(os.path.join(state, "logs", "baaz.log"), os.path.join(out, "baaz.log"))
     expected = sum(1 for p in phases_of(journey) for k, _ in expand_steps(p["steps"], variant)[1] if k == "shot")

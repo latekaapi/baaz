@@ -2077,7 +2077,7 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
         }
         Foot::Push { ahead } => {
             let r = root_buf.clone();
-            let suffix = push_suffix(ahead);
+            let suffix = push_suffix(ahead, default);
             // On the default branch the foot leads with New branch… and
             // Push names where it goes: never a silent push to the default
             // branch.
@@ -2108,11 +2108,10 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
     }
 }
 
-/// The Push foot's suffix after the branch: short, with the commit box's
-/// `↑n`, so a worktree branch (`baaz/s-c967e9`) and Push fit one line
-/// (A-068: "· 2 commits not pushed" was cut short).
-fn push_suffix(ahead: u32) -> SharedString {
-    format!("↑{ahead} not pushed").into()
+/// The Push foot's suffix: `↑n not pushed` (A-068), and only `↑n` on the default branch, whose
+/// "Push to <branch>" says the rest (checkpoint C J5: cut to "↑1 no", the branch gone).
+fn push_suffix(ahead: u32, default: bool) -> SharedString {
+    if default { format!("↑{ahead}").into() } else { format!("↑{ahead} not pushed").into() }
 }
 
 /// The foot's branch line: the branch and `suffix`, then New branch… (a
@@ -2478,8 +2477,8 @@ mod tests {
     #[test]
     fn the_push_suffix_fits_beside_a_worktree_branch() {
         // A-068: "baaz/s-c967e9 · 2 commits not…" was cut short in the foot.
-        assert_eq!(push_suffix(2).as_ref(), "↑2 not pushed");
-        assert_eq!(push_suffix(1).as_ref(), "↑1 not pushed");
+        assert_eq!(push_suffix(2, false).as_ref(), "↑2 not pushed");
+        assert_eq!((push_suffix(1, false).as_ref(), push_suffix(1, true).as_ref()), ("↑1 not pushed", "↑1"));
     }
 
     #[test]

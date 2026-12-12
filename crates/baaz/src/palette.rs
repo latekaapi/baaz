@@ -80,8 +80,9 @@ pub(crate) enum PaletteRows {
     /// `/resume` and `/fork`: id, label, detail — no query.
     Plain(Vec<(SharedString, SharedString, SharedString)>),
     /// The search palette: session hits then file hits (id, label, detail,
-    /// the project badge), and the status line its query row shows.
-    Search { rows: Vec<(SharedString, SharedString, SharedString, Option<SharedString>)>, status: SharedString },
+    /// the project badge), the status (the palette's accessible label), and
+    /// what an empty list says under a query ("Searching…", "No matches").
+    Search { rows: Vec<(SharedString, SharedString, SharedString, Option<SharedString>)>, status: SharedString, empty: Option<SharedString> },
     /// The Projects palette's candidates, narrowed by its query field.
     Projects(Vec<ProjectRow>),
 }
@@ -289,14 +290,20 @@ impl PickerDelegate for PaletteDelegate {
         .into()
     }
 
-    /// Empty-state copy for command queries, resume and fork. Search has
-    /// a separate status line, and Projects always offers the Add card.
+    /// Empty-state copy for command queries, resume and fork; a search
+    /// with a query shows its status words there ("Searching…", "No matches"),
+    /// which was only ever its accessible label (checkpoint C, J11: an
+    /// empty list under "test"). Projects always offers the Add card.
     fn empty_text(&self) -> Option<SharedString> {
         match self.kind {
             PaletteKind::Commands if !self.query.trim().is_empty() => Some("Nothing matches".into()),
+            PaletteKind::Search => match &self.rows {
+                PaletteRows::Search { empty, .. } => empty.clone(),
+                _ => None,
+            },
             PaletteKind::Resume => Some("No sessions yet".into()),
             PaletteKind::Fork => Some("No completed turns yet".into()),
-            PaletteKind::Commands | PaletteKind::Projects | PaletteKind::Search => None,
+            PaletteKind::Commands | PaletteKind::Projects => None,
         }
     }
 
@@ -539,6 +546,7 @@ impl Harness {
                         .collect()
                 },
                 status: self.search_palette(cx).read(cx).status(self.current_project(cx).map(|p| p.name.clone()).unwrap_or_default(), cx),
+                empty: self.search_palette(cx).read(cx).empty_words(cx),
             },
             PaletteKind::Projects => PaletteRows::Projects(self.project_candidates(cx)),
         }

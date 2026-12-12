@@ -13,7 +13,7 @@ use crate::wire::WireCall;
 /// What decides the search card's status line: whether the query is blank,
 /// how many sessions and files came back, and the
 /// scope it was queried in — a narrowed palette names its project.
-type SearchStatusKey = (bool, usize, usize, bool, String);
+type SearchStatusKey = (bool, usize, usize, bool, String, bool);
 
 pub(crate) enum SearchEvent {
     QueryChanged,
@@ -25,6 +25,9 @@ pub(crate) struct SearchPalette {
     sessions: Vec<SessionHit>,
     files: Vec<FileHit>,
     epoch: u64,
+    /// The epoch whose results have landed: behind `epoch` while a search
+    /// runs, so an empty list says "Searching…", not "No matches".
+    answered: u64,
     status: RefCell<Option<(SearchStatusKey, SharedString)>>,
     tasks: Vec<Task<()>>,
     _input: Subscription,
@@ -51,6 +54,7 @@ impl SearchPalette {
             sessions: Vec::new(),
             files: Vec::new(),
             epoch: 0,
+            answered: 0,
             status: RefCell::new(None),
             tasks: Vec::new(),
             _input: input,
@@ -104,6 +108,7 @@ impl SearchPalette {
             }
             this.sessions = sessions;
             this.files = files;
+            this.answered = epoch;
             cx.emit(SearchEvent::ResultsChanged);
         });
     }
@@ -159,17 +164,30 @@ impl SearchPalette {
     /// Three facts decide it — whether the query is blank and how many
     /// sessions and files came back — so it is built when one of them changes
     /// and not on every frame the palette is open.
+    /// What the empty list says under a query: "Searching…" until this
+    /// query's results land, then "No matches"; nothing with no query.
+    pub(crate) fn empty_words(&self, cx: &gpui::App) -> Option<SharedString> {
+        if self.field.read(cx).value().trim().is_empty() {
+            None
+        } else if self.answered != self.epoch {
+            Some("Searching\u{2026}".into())
+        } else {
+            Some("No matches".into())
+        }
+    }
+
     pub(crate) fn status(&self, project: String, cx: &gpui::App) -> SharedString {
         let blank = self.field.read(cx).value().trim().is_empty();
         let scoped = !crate::layout::Layout::get(cx).search_all_projects;
-        let key = (blank, self.sessions.len(), self.files.len(), scoped, project.clone());
+        let searching = self.answered != self.epoch;
+        let key = (blank, self.sessions.len(), self.files.len(), scoped, project.clone(), searching);
         let mut cache = self.status.borrow_mut();
         if let Some((cached, status)) = cache.as_ref() {
             if *cached == key {
                 return status.clone();
             }
         }
-        let (_, sessions, files, _, _) = key;
+        let (_, sessions, files, _, _, _) = key;
         let status: SharedString = if blank {
             // A palette narrowed to the current project says whose.
             if scoped && !project.is_empty() {
@@ -177,6 +195,8 @@ impl SearchPalette {
             } else {
                 "Search sessions and created files".into()
             }
+        } else if sessions + files == 0 && searching {
+            "Searching\u{2026}".into()
         } else if sessions + files == 0 {
             "No matches".into()
         } else {

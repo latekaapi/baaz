@@ -486,6 +486,11 @@ ENTRIES = {
     # generate on main after merge, never to silence a finding.
     "palette-no-match":     {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "palette:zzqxj"]},
+    # The search palette under a query nothing matches: the list says
+    # "No matches" (checkpoint C J11: it was only the accessible label, so
+    # the list stood empty). No baseline yet.
+    "search-no-match":      {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "search:zzqxj;wait:1500"]},
     # The Settings page's Shortcuts section: the live keymap rows grouped
     # by category with the Reserved group folded to one row. `settings:`
     # is a window-only steps verb, so it runs with no session open. No
