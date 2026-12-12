@@ -1123,9 +1123,7 @@ impl SessionView {
     /// names Sonnet while the chip read Default (recommended).
     pub(super) fn sync_model_menu_check(&mut self, cx: &mut Context<Self>) {
         let checked = self.runtime.read(cx).model_menu_checked().unwrap_or(self.runtime.read(cx).picks.models.len());
-        if let Some(picker) = self.model_picker(cx) {
-            picker.update(cx, |picker, cx| picker.select(checked, cx));
-        }
+        self.check_chip(super::pickers::Chip::Model, checked, cx);
     }
 }
 

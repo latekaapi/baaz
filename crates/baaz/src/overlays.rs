@@ -8,7 +8,7 @@
 //! window-wide rather than per-session. The elements themselves are drawn by
 //! whoever anchors them. A dialog, a sheet, a palette and a picker are their
 //! own views (plan 4.6: [`crate::dialogs::DialogView`], the sheets, the
-//! [`crate::picker::Picker`]s), held by their stack entry and dismissed
+//! [`aui::picker::Picker`]s), held by their stack entry and dismissed
 //! through it; the root seats them and draws the toast stack; the composer's
 //! chip menus, caret popovers and `+` menu are seated by
 //! [`crate::session::SessionView`], because the design rule is that a picker
@@ -162,15 +162,11 @@ pub enum MenuKind {
     Plus,
 }
 
-/// An open menu: which one, where the keyboard is, and what has been typed.
+/// An open menu: which one, and where it hangs. A composer menu's rows,
+/// selection and query are its picker's (`session::pickers`).
 pub struct Menu {
     /// Which popover.
     pub kind: MenuKind,
-    /// The highlighted row, across all sections in order.
-    pub selected: usize,
-    /// What has been typed after the `/` or the `@`. The chip pickers do not
-    /// filter, so it stays empty for them.
-    pub filter: String,
     /// Byte offset in the draft where the `/` or `@` sits, so the caret popovers
     /// know exactly what to replace when a row is picked.
     pub at: usize,
@@ -201,37 +197,24 @@ impl Menu {
         self
     }
 
-    /// Move the selection by `delta` rows within `count`, wrapping; whether
-    /// it moved.
-    pub fn step(&mut self, delta: isize, count: usize) -> bool {
-        let before = self.selected;
-        if count == 0 {
-            self.selected = 0;
-        } else {
-            let count = count as isize;
-            self.selected = (((self.selected as isize + delta) % count + count) % count) as usize;
-        }
-        self.selected != before
-    }
-
-    /// A chip picker with the selection on `selected`.
-    pub fn picker(kind: MenuKind, selected: usize) -> Self {
-        Self { kind, selected, filter: String::new(), at: 0, project: None, project_header: false, session: None, point: None, composer: None }
+    /// A menu hung from its control (a chip, a button).
+    pub fn picker(kind: MenuKind) -> Self {
+        Self { kind, at: 0, project: None, project_header: false, session: None, point: None, composer: None }
     }
 
     /// A caret popover that started at byte `at` in the draft.
     pub fn caret(kind: MenuKind, at: usize) -> Self {
-        Self { kind, selected: 0, filter: String::new(), at, project: None, project_header: false, session: None, point: None, composer: None }
+        Self { kind, at, project: None, project_header: false, session: None, point: None, composer: None }
     }
 
     /// A project menu for `project` (`None` is Unfiled).
     pub fn project(project: Option<String>, from_header: bool) -> Self {
-        Self { kind: MenuKind::Project, selected: 0, filter: String::new(), at: 0, project, project_header: from_header, session: None, point: None, composer: None }
+        Self { kind: MenuKind::Project, at: 0, project, project_header: from_header, session: None, point: None, composer: None }
     }
 
     /// A sidebar session row's `⋯` menu for `session`.
     pub fn session_row(session: String) -> Self {
-        Self { session: Some(session), ..Self::picker(MenuKind::SessionRow, 0) }
+        Self { session: Some(session), ..Self::picker(MenuKind::SessionRow) }
     }
 
     /// The same row menu, opened by a right-click at `point`.
@@ -402,17 +385,6 @@ impl Overlays {
         self.stack.menu()
     }
 
-    /// Change the open popover of `kind` (its submenu flag, its selection),
-    /// if that is the open one: `edit` returns whether it changed anything.
-    pub(crate) fn edit_menu(&mut self, kind: Option<MenuKind>, edit: impl FnOnce(&mut Menu) -> bool, cx: &mut gpui::Context<Self>) {
-        let Some(menu) = self.stack.menu_mut().filter(|menu| kind.is_none_or(|kind| menu.kind == kind)) else {
-            return;
-        };
-        if edit(menu) {
-            cx.notify();
-        }
-    }
-
     /// Change the open import sheet's content: `change` answers `None` when
     /// it changed nothing (and nothing is redrawn).
     pub(crate) fn edit_import_sheet<R>(
@@ -462,11 +434,6 @@ impl Overlays {
     /// Whether `kind` is the open menu.
     pub fn is_open(&self, kind: MenuKind) -> bool {
         self.menu().is_some_and(|m| m.kind == kind)
-    }
-
-    /// Move the selection by `delta` rows within `count`, wrapping.
-    pub fn move_selection(&mut self, delta: isize, count: usize, cx: &mut gpui::Context<Self>) {
-        self.edit_menu(None, |menu| menu.step(delta, count), cx);
     }
 
     /// Show a note. Toasts are informational here — a compaction that did
@@ -990,27 +957,11 @@ mod tests {
             action: DialogAction::Dismiss,
             archive_target: None,
         })));
-        overlays.stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Model, 0))));
+        overlays.stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Model))));
         assert!(overlays.stack.pop().is_some());
         assert!(overlays.menu().is_none() && overlays.dialog().is_some());
         assert!(overlays.stack.pop().is_some());
         assert!(overlays.stack.pop().is_none());
-    }
-
-    #[test]
-    fn the_selection_wraps_both_ways() {
-        let mut menu = Menu::picker(MenuKind::Effort, 0);
-        assert!(menu.step(-1, 3));
-        assert_eq!(menu.selected, 2);
-        assert!(menu.step(1, 3));
-        assert_eq!(menu.selected, 0);
-    }
-
-    #[test]
-    fn an_empty_menu_keeps_the_selection_at_zero() {
-        let mut menu = Menu::caret(MenuKind::Command, 0);
-        assert!(!menu.step(1, 0));
-        assert_eq!(menu.selected, 0);
     }
 
     #[test]

@@ -1204,7 +1204,7 @@ impl Harness {
         if let Some(view) = self.palette_view(cx) {
             let kind = view.read(cx).delegate.kind;
             let mut rows = crate::palette::PaletteDelegate::new(kind, self.palette_facts(kind, cx), true);
-            crate::picker::PickerDelegate::update_matches(&mut rows, &view.read(cx).query(cx));
+            aui::picker::PickerDelegate::update_matches(&mut rows, &view.read(cx).query(cx));
             format!("{kind:?}").hash(&mut hasher);
             rows.ids().hash(&mut hasher);
             rows.status().hash(&mut hasher);

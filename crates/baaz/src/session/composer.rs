@@ -23,47 +23,23 @@ impl SessionView {
         }
         let (draft, caret) = self.draft_and_caret(cx);
         let token = caret_token(&draft, caret);
-        let composer = self.composer_focus_handle(cx);
         let caret_menu = matches!(self.own_menu(cx).map(|m| m.kind), Some(MenuKind::Command) | Some(MenuKind::Mention));
         match token {
-            Some((kind, at, filter)) => {
-                let same = self.own_menu(cx).is_some_and(|m| m.kind == kind && m.at == at);
-                if same {
-                    // The `@` picker narrows to what is typed, its selection
-                    // back on the head; the `/` menu keeps its own.
-                    if let Some(picker) = self.mention_picker(cx) {
-                        picker.update(cx, |picker, cx| picker.set_query(&filter, cx));
-                    }
-                    self.overlays.update(cx, |overlays, cx| {
-                        overlays.edit_menu(
-                            None,
-                            |menu| {
-                                let changed = menu.filter != filter || menu.selected != 0;
-                                menu.filter = filter;
-                                menu.selected = 0;
-                                changed
-                            },
-                            cx,
-                        );
-                    });
-                } else if kind == MenuKind::Mention {
-                    self.open_mention_picker(at, filter, cx);
-                } else {
-                    let mut menu = Menu::caret(kind, at).of(self.composer.entity_id());
-                    menu.filter = filter;
-                    self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(menu, composer, cx));
+            // The open `/` or `@` menu narrows to what is typed, its
+            // selection back on the head.
+            Some((kind, at, filter)) if self.own_menu(cx).is_some_and(|m| m.kind == kind && m.at == at) => {
+                if let Some(picker) = self.menu_picker(cx) {
+                    picker.set_query(&filter, cx);
                 }
             }
+            Some((kind, at, filter)) => self.open_caret_picker(kind, at, &filter, cx),
             None if caret_menu => self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx)),
             None => {}
         }
-        if let Some(filter) = self
-            .own_menu(cx)
-            .filter(|menu| menu.kind == MenuKind::Mention)
-            .map(|menu| menu.filter.clone())
-        {
+        if let Some(filter) = self.mention_picker(cx).map(|picker| picker.read(cx).query(cx)) {
             self.refresh_mentions(filter, cx);
         }
+        self.push_caret_rows(None, cx);
         cx.notify();
     }
 
@@ -79,7 +55,7 @@ impl SessionView {
             self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
         } else {
             let composer = self.composer_focus_handle(cx);
-            let menu = Menu::picker(MenuKind::Plus, 0).of(self.composer.entity_id());
+            let menu = Menu::picker(MenuKind::Plus).of(self.composer.entity_id());
             self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(menu, composer, cx));
         }
         cx.notify();
@@ -107,210 +83,8 @@ impl SessionView {
         true
     }
 
-    /// Open (or close) one of the chip pickers.
-    pub fn toggle_picker(&mut self, kind: MenuKind, cx: &mut Context<Self>) {
-        let open = self.own_menu(cx).is_some_and(|menu| menu.kind == kind);
-        if open {
-            self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
-            cx.notify();
-            return;
-        }
-        let selected = match kind {
-            MenuKind::Model => {
-                self.runtime.update(cx, |rt, cx| rt.load_models(cx));
-                // The check follows the chip, not the catalog's active
-                // flag: `model_menu_checked` names the row, or no row.
-                self.runtime.read(cx).model_menu_checked().unwrap_or(self.runtime.read(cx).picks.models.len())
-            }
-            MenuKind::Effort => match self.runtime.read(cx).effort_options() {
-                EffortOptions::Unavailable(_) => 0,
-                listed => {
-                    listed.options().and_then(|options| {
-                        options.iter().position(|option| option.effort == self.runtime.read(cx).picks.effort)
-                    })
-                    .unwrap_or(0)
-                }
-            },
-            MenuKind::Mode => self.runtime.read(cx).mode_menu_selection(),
-            MenuKind::Provider => {
-                let rt = self.runtime.read(cx);
-                let rows = self.provider_choices(cx);
-                rows.iter().position(|row| row.id == rt.provider_choice_id()).unwrap_or(rows.len())
-            }
-            _ => 0,
-        };
-        if kind == MenuKind::Model {
-            self.open_model_picker(selected, cx);
-        } else {
-            let composer = self.composer_focus_handle(cx);
-            let menu = Menu::picker(kind, selected).of(self.composer.entity_id());
-            self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(menu, composer, cx));
-        }
-        cx.notify();
-    }
-
-    /// Where the open composer menu's selection is: the picker's, for the
-    /// model and `@` pickers, else the menu's own.
-    pub(crate) fn menu_selected(&self, cx: &gpui::App) -> Option<usize> {
-        if let Some(picker) = self.model_picker(cx) {
-            return Some(picker.read(cx).selected());
-        }
-        if let Some(picker) = self.mention_picker(cx) {
-            return Some(picker.read(cx).selected());
-        }
-        if let Some(picker) = self.folder_picker(cx) {
-            return Some(picker.read(cx).selected());
-        }
-        self.own_menu(cx).map(|menu| menu.selected)
-    }
-
-    /// ↑ / ↓ in the open composer menu, wrapping over the rows it has.
-    pub fn move_menu(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if let Some(picker) = self.model_picker(cx) {
-            picker.update(cx, |picker, cx| picker.move_selection(delta, cx));
-            return;
-        }
-        if let Some(picker) = self.mention_picker(cx) {
-            picker.update(cx, |picker, cx| picker.move_selection(delta, cx));
-            return;
-        }
-        if let Some(picker) = self.folder_picker(cx) {
-            picker.update(cx, |picker, cx| picker.move_selection(delta, cx));
-            return;
-        }
-        let rows = self.menu_rows(cx);
-        self.overlays.update(cx, |overlays, cx| overlays.move_selection(delta, rows, cx));
-        cx.notify();
-    }
-
-    /// How many rows the open menu has, which is what the arrow keys wrap on.
-    /// An unanswerable catalog still counts its reason row: zero rows is a
-    /// failure, not an empty state, and Enter must land somewhere that acts.
-    pub fn menu_rows(&self, cx: &gpui::App) -> usize {
-        let menu = self.own_menu(cx);
-        match menu.map(|m| m.kind) {
-            Some(MenuKind::Model) if self.runtime.read(cx).picks.models.is_empty() && self.runtime.read(cx).picks.models_error.is_some() => 1,
-            Some(MenuKind::Model) => self.runtime.read(cx).picks.models.len(),
-            Some(MenuKind::Effort) => match self.runtime.read(cx).effort_options().options() {
-                Some(options) => options.len(),
-                // The reason row, like the model picker's: zero rows is a
-                // failure, not an empty state.
-                None => 1,
-            },
-            Some(MenuKind::Mode) => self.runtime.read(cx).agent_modes().map_or_else(|| self.runtime.read(cx).modes().len(), |modes| modes.available.len()),
-            Some(MenuKind::Provider) => self.provider_choices(cx).len(),
-            Some(MenuKind::Command) => {
-                let filter = menu.map(|m| m.filter.clone()).unwrap_or_default();
-                let (commands, skill_rows) = self.command_rows(&filter, cx);
-                commands.len() + skill_rows.len()
-            }
-            Some(MenuKind::Mention) => {
-                let filter = menu.map(|m| m.filter.clone()).unwrap_or_default();
-                self.mention_rows(&filter, cx).len()
-            }
-            Some(MenuKind::Folder) => self.folder_picker(cx).map_or(0, |picker| picker.read(cx).delegate.rows.len()),
-            // The shell's own menus are rendered and driven by the window,
-            // not by the composer: no rows here, no Enter here.
-            Some(
-                MenuKind::Overflow
-                | MenuKind::ViewOptions
-                | MenuKind::Account
-                | MenuKind::Project
-                | MenuKind::SessionRow
-                | MenuKind::RightViews
-                | MenuKind::Plus,
-            ) => 0,
-            None => 0,
-        }
-    }
-
-    /// Enter on the open menu.
-    pub fn confirm_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((kind, selected, filter)) = self
-            .own_menu(cx)
-            .map(|m| (m.kind, m.selected, m.filter.clone()))
-        else {
-            return;
-        };
-        match kind {
-            MenuKind::Model => {
-                let selected = self.menu_selected(cx).unwrap_or(selected);
-                if let Some(model) = self.runtime.read(cx).picks.models.get(selected).map(|m| m.model_id.clone()) {
-                    self.pick_model(&model, cx);
-                } else if let Some(reason) = self.runtime.read(cx).picks.models_error.clone() {
-                    // The reason row: restates why there is no catalog,
-                    // then closes. Every row acts on click; none goes dead.
-                    self.toast("Models unavailable", reason, cx);
-                    self.close_menu(cx);
-                }
-            }
-            // The slider sets the effort live (D4): Enter only closes.
-            MenuKind::Effort if !self.runtime.read(cx).effort_levels().is_empty() => self.close_menu(cx),
-            MenuKind::Effort => {
-                let listed = self.runtime.read(cx).effort_options();
-                if let Some(option) =
-                    listed.options().and_then(|options| options.get(selected))
-                {
-                    let effort = option.effort;
-                    self.pick_effort(effort, cx);
-                } else if let EffortOptions::Unavailable(reason) = listed {
-                    // The reason row: restates why there is no control,
-                    // then closes. Every row acts on click; none goes dead.
-                    self.toast("Effort unavailable", reason, cx);
-                    self.close_menu(cx);
-                }
-            }
-            MenuKind::Mode => {
-                if let Some(modes) = self.runtime.read(cx).agent_modes() {
-                    if let Some(mode) = modes.available.get(selected) {
-                        self.pick_agent_mode(mode.id.clone(), cx);
-                    }
-                } else if let Some(mode) = self.runtime.read(cx).modes().get(selected).copied() {
-                    self.pick_mode(mode, cx);
-                }
-            }
-            MenuKind::Provider => {
-                let rows = self.provider_choices(cx);
-                if let Some(row) = rows.get(selected) {
-                    self.pick_provider(&row.id.clone(), cx);
-                }
-            }
-            MenuKind::Command => {
-                let (commands, skill_rows) = self.command_rows(&filter, cx);
-                if let Some(command) = commands.get(selected).copied() {
-                    self.run_command(command, window, cx);
-                } else if let Some(skill) = skill_rows.get(selected.saturating_sub(commands.len())) {
-                    // a provider that loads no skill folder
-                    // gets the skill itself, pasted (capped); docs/90 4.11:
-                    // otherwise the mention this provider runs.
-                    let insertion = crate::skill_folders::insertion(self.runtime.read(cx).provider_kind().as_str(), skill);
-                    self.replace_token(&insertion, window, cx);
-                }
-            }
-            MenuKind::Mention => {
-                let selected = self.menu_selected(cx).unwrap_or(selected);
-                let rows = self.mention_rows(&filter, cx);
-                if let Some(path) = rows.get(selected).cloned() {
-                    self.replace_token(&format!("@{path} "), window, cx);
-                }
-            }
-            MenuKind::Folder => {
-                if let Some(picker) = self.folder_picker(cx) {
-                    picker.update(cx, |picker, cx| picker.confirm(window, cx));
-                }
-            }
-            // Click-driven by the window; Enter stays with the composer.
-            MenuKind::Overflow
-            | MenuKind::ViewOptions
-            | MenuKind::Account
-            | MenuKind::Project
-                | MenuKind::SessionRow
-                | MenuKind::RightViews
-                | MenuKind::Plus => {}
-        }
-    }
-
-    /// A click on a `/` menu row, which names itself rather than its index.
+    /// A pick on the `/` menu (a click, or ↩ on the highlighted row): the
+    /// row names itself.
     pub(super) fn select_command(&mut self, id: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(command) = Command::parse(id.as_ref()) {
             self.run_command(command, window, cx);
@@ -484,12 +258,7 @@ impl SessionView {
     /// chip no longer names.
     pub(super) fn sync_mode_menu_check(&mut self, cx: &mut Context<Self>) {
         let checked = self.runtime.read(cx).mode_menu_selection();
-        if self.own_menu(cx).is_none() {
-            return;
-        }
-        self.overlays.update(cx, |overlays, cx| {
-            overlays.edit_menu(Some(MenuKind::Mode), |menu| std::mem::replace(&mut menu.selected, checked) != checked, cx);
-        });
+        self.check_chip(super::pickers::Chip::Mode, checked, cx);
     }
 }
 
@@ -778,9 +547,7 @@ impl SessionView {
                 cx.emit(SessionEvent::Status { detail });
             }
             Command::Help => {
-                let composer = self.composer_focus_handle(cx);
-                let menu = Menu::caret(MenuKind::Command, 0).of(self.composer.entity_id());
-                self.overlays.update(cx, |overlays, cx| overlays.open_composer_menu(menu, composer, cx));
+                self.open_caret_picker(MenuKind::Command, 0, "", cx);
                 cx.notify();
             }
             // `/fork` with nothing named opens the turn picker; `/fork <n>`

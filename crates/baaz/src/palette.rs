@@ -24,7 +24,7 @@ use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Focusable as _, Sh
 use crate::app::Harness;
 use crate::overlay_stack::{Entry, Layer, LayerKind};
 use crate::overlays::{Command, Palette, PaletteKind};
-use crate::picker::{Picked, Picker, PickerDelegate, PickerFrame};
+use aui::picker::{Picked, Picker, PickerDelegate, PickerFrame};
 
 /// The palette view.
 pub(crate) type PaletteView = Picker<PaletteDelegate>;
@@ -278,6 +278,17 @@ impl PickerDelegate for PaletteDelegate {
         Some(PalettePick::Row(id.clone()))
     }
 
+    fn label(&self) -> SharedString {
+        match self.kind {
+            PaletteKind::Commands => "Command palette",
+            PaletteKind::Resume => "Resume a session",
+            PaletteKind::Fork => "Fork from a turn",
+            PaletteKind::Search => "Search",
+            PaletteKind::Projects => "Projects",
+        }
+        .into()
+    }
+
     /// Empty-state copy for command queries, resume and fork. Search has
     /// a separate status line, and Projects always offers the Add card.
     fn empty_text(&self) -> Option<SharedString> {
@@ -371,6 +382,7 @@ impl PickerDelegate for PaletteDelegate {
         };
         let (select, dismiss) = (frame.select.clone(), frame.dismiss.clone());
         let mut card = command_palette("palette", "", sections, frame.selected)
+            .label(frame.label.clone())
             .placeholder(placeholder)
             .on_select(move |id, window, cx| select(id, window, cx))
             .on_dismiss(move |window, cx| dismiss(window, cx));

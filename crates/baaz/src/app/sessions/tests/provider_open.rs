@@ -625,7 +625,7 @@ fn opening_a_session_closes_an_open_menu(cx: &mut gpui::TestAppContext) {
         });
     });
     let open_menu = |vc: &mut gpui::VisualTestContext| {
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.overlays.update(cx, |o, cx| o.open(Menu::picker(MenuKind::Account, 0), cx))));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.overlays.update(cx, |o, cx| o.open(Menu::picker(MenuKind::Account), cx))));
         assert!(vc.update(|_, cx| baaz.read(cx).overlays.read(cx).is_open(MenuKind::Account)));
     };
     open_menu(vc);
