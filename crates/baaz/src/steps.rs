@@ -1106,6 +1106,37 @@ extern "C" {
     fn CFRelease(cf: *const std::ffi::c_void);
 }
 
+/// `wait-idle`'s rule: nothing is sending, and either an answer has landed
+/// since the wait began (`answers > before`) or a turn seen running since
+/// then has ended. The second arm is the reply after an approval, which
+/// lands in the answer that asked rather than adding one.
+fn wait_idle_settled(before: usize, seen_running: bool, answers: usize, sending: bool) -> bool {
+    !sending && (answers > before || seen_running)
+}
+
+#[cfg(test)]
+mod wait_idle_tests {
+    use super::wait_idle_settled;
+
+    #[test]
+    fn a_reply_after_an_approval_settles_without_a_new_answer() {
+        // Running at the start (waiting on the approval), then done: the
+        // answer count never moved, the turn ended.
+        assert!(!wait_idle_settled(1, true, 1, true));
+        assert!(wait_idle_settled(1, true, 1, false));
+    }
+
+    #[test]
+    fn the_gap_before_a_turn_starts_never_settles() {
+        // Sent, not yet running, no new answer: still waiting.
+        assert!(!wait_idle_settled(0, false, 0, false));
+        // A new answer with nothing sending settles, as before.
+        assert!(wait_idle_settled(0, false, 1, false));
+        // A new answer still streaming does not.
+        assert!(!wait_idle_settled(0, true, 1, true));
+    }
+}
+
 /// Post a down-and-up keypress for a virtual-key code with flags, into
 /// Baaz's own pid — no new crate, just the framework. macOS only; elsewhere
 /// the `key:` step logs and presses nothing.
@@ -1435,10 +1466,14 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                     );
                 }
             }
-            // `wait-idle:<ms>`: a new agent answer lands in
-            // the open session and nothing is sending, within `<ms>`. Not
-            // "sending went false": between a send's admission and its
-            // turn starting nothing reads as sending (found live, 26 Nov).
+            // `wait-idle:<ms>`: within `<ms>`, nothing is sending and either a
+            // new agent answer has landed in the open session or a turn seen
+            // running (at the start or since) has ended. Not "sending went
+            // false" alone: between a send's admission and its turn starting
+            // nothing reads as sending (found live, 26 Nov). And not "a new
+            // answer" alone: a reply after an approval lands in the answer
+            // that asked, so the count never grows (docs/95 L3-B: J2 and J5
+            // waited out their bound on a finished turn).
             if let Some(ms) = step.strip_prefix("wait-idle:") {
                 STEPS_RAN.fetch_add(1, Ordering::Relaxed);
                 let start = std::time::Instant::now();
@@ -1450,14 +1485,16 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                         (answers, rt.turn.busy())
                     })
                 };
-                let before = this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten().map(|(n, _)| n).unwrap_or(0);
+                let (before, mut seen_running) =
+                    this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten().unwrap_or((0, false));
                 let mut settled = false;
                 while start.elapsed() < bound {
                     if let Some((answers, sending)) = this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten() {
-                        if answers > before && !sending {
+                        if wait_idle_settled(before, seen_running, answers, sending) {
                             settled = true;
                             break;
                         }
+                        seen_running |= sending;
                     }
                     cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                 }
