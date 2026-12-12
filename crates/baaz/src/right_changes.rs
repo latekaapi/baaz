@@ -98,9 +98,10 @@ pub(crate) struct ChangesUi {
     pub pr: Option<Option<PullRequest>>,
     pub pr_read_at: Option<Instant>,
     pub pr_reading: bool,
-    /// Details stands open over Changes: the PR's checks and review
-    /// comments ([`crate::right_pr`]).
+    /// Details (the PR's checks and comments) stands open over Changes.
     pub pr_details: bool,
+    /// Fix failing checks is reading the logs ([`crate::right_pr`]).
+    pub fixing_checks: bool,
     /// `origin/HEAD`'s branch, read once per root.
     pub default_branch: Option<String>,
     /// Commits the remote lacks when the branch has no upstream.
@@ -108,8 +109,7 @@ pub(crate) struct ChangesUi {
     pub form: Option<PrForm>,
     /// The transcript's chip opened these files: they flash 9 % once.
     pub flash: Option<(Instant, Vec<String>)>,
-    /// What the list is a diff of, and the checkpoints behind the choices
-    /// ([`crate::right_scopes`]).
+    /// What the list is a diff of, and the checkpoints behind the choices ([`crate::right_scopes`]).
     pub scopes: crate::right_scopes::ScopeState,
     pub scroll: ScrollHandle,
     /// The person's ticks over the default ([`ticked_paths`]), per path;
@@ -1603,7 +1603,7 @@ pub(crate) fn changes_screen(
         return pr_form_view(ui, &root_buf, &tree, base_menu, window, cx);
     }
     if let (true, Some(Some(pr))) = (ui.pr_details, &ui.pr) {
-        return crate::right_pr::pr_detail_view(pr, &root_buf, cache.line_select.can_quote, window, cx);
+        return crate::right_pr::pr_detail_view(pr, &root_buf, cache.line_select.can_quote, ui.fixing_checks, window, cx);
     }
     let expanded = cache.changes_expanded_for(root);
     let p = cx.aui().colors;
@@ -2104,7 +2104,7 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
             commit_frame(false, cx).child(branch_line(ui, &root_buf, tree, level, false, Some(create.into_any_element()), window, cx)).into_any_element()
         }
         Foot::Level => commit_frame(false, cx).child(branch_line(ui, &root_buf, tree, level, default, None, window, cx)).into_any_element(),
-        Foot::Pr(pr) => crate::right_pr::pr_card_element(&pr, root, false, can_act, cx),
+        Foot::Pr(pr) => crate::right_pr::pr_card_element(&pr, root, false, can_act, ui.fixing_checks, cx),
     }
 }
 

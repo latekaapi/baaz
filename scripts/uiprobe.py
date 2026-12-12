@@ -1573,6 +1573,9 @@ ENTRIES.update({
     # No baselines yet.
     "right-pr-details":        _populated("right-width:440;pr-details:failing", replay=True),
     "right-pr-merged":         _populated("right-width:440;pr-fixture:merged", replay=True),
+    # 8.1: a failing check puts Fix failing checks first on the card at the
+    # Changes foot. Never pressed in a capture (it would send a turn).
+    "right-pr-fix-ci":         _populated("right-width:440;pr-fixture:failing", replay=True),
     # The row: p-int-2 (Audit log export) sits on fix-checkout in
     # acme-internal, the pane's project; its summary line and hover card
     # carry the PR after the branch.

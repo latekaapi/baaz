@@ -171,6 +171,9 @@ pub(crate) enum RightPaneEvent {
     DraftOnSide { root: PathBuf, kind: crate::right_changes::DraftKind, prompt: String },
     /// The PR card's View (or a check's page): the URL in Browse.
     ViewPullRequest(String),
+    /// Fix failing checks: send this message to the open session, as if
+    /// typed (`crate::right_pr`).
+    SendToAgent(String),
     /// A PR read landed for `root` on the feature branch `branch`: the rows' book takes it, and a merged one may settle the
     /// session.
     PullRequestRead { root: PathBuf, branch: String, pr: Option<crate::git_ops::PullRequest> },
@@ -1377,6 +1380,7 @@ impl Harness {
             RightPaneEvent::ViewPullRequest(url) => self.view_pull_request(url.clone(), window, cx),
             RightPaneEvent::PullRequestRead { root, branch, pr } => self.pull_request_read(root, branch, pr.clone(), window, cx),
             RightPaneEvent::ArchiveSession => self.archive_open_session(window, cx),
+            RightPaneEvent::SendToAgent(text) => self.send_to_open_session(text.clone(), cx),
             RightPaneEvent::OpenViewsMenu => self.open_menu(crate::overlays::MenuKind::RightViews, cx),
             RightPaneEvent::OpenTerminalTab(tab) => {
                 if !self.settings_open(cx) {

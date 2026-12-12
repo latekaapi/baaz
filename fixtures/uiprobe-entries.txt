@@ -170,6 +170,7 @@ right-page-recent
 right-page-terminal
 right-pr-details
 right-pr-merged
+right-pr-fix-ci
 right-preview-select
 right-tasks
 right-tasks-empty
