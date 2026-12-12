@@ -38,6 +38,28 @@ use super::*;
 /// Drawing the page reads no skill folder and no switch file: what it
 /// shows is the state its last re-list (opening, a project switch, the
 /// window's focus, a change Baaz made) loaded off the UI thread.
+/// Settings draws over the Skills page, so opening Skills from there
+/// (`/skills`, an agent's skill link, the `skills:` step) leaves Settings:
+/// J10, 13 Dec — the step opened the page behind it in every run since
+/// stage 0 and the shot showed Data.
+#[gpui::test]
+fn opening_skills_from_settings_leaves_settings(cx: &mut gpui::TestAppContext) {
+    let state = crate::test_support::hermetic_state("skills-from-settings");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = crate::test_support::boot_harness(vc, &state.2);
+    vc.update(|_, cx| cx.set_global(SkillsOffered { offered: true, managed_missing: true }));
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("data", cx)));
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| baaz.read(cx).settings_open(cx)), "Settings is up");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_skills(cx)));
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        assert!(!baaz.read(cx).settings_open(cx), "Settings gave way");
+        assert!(baaz.read(cx).skills_open(cx), "the Skills page shows");
+    });
+}
+
 #[gpui::test]
 fn drawing_the_page_reads_no_skill_folder(cx: &mut gpui::TestAppContext) {
     let state = crate::test_support::hermetic_state("skills-draw-no-scan");

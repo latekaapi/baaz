@@ -49,7 +49,8 @@
       "kind": "real", "provider": "codex", "turns": 1, "claude_turns": 1, "seed": "audit", "repo": true, "timeout_s": 600,
       "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000",
                 "send:Reply with exactly the word one and nothing else.", "wait-idle:120000", "reply-has:one", "shot:codex",
-                "handoff:claude-code", "wait-idle:180000", "shot:handed"]
+                "handoff:claude-code", "wait-idle:180000", "shot:handed",
+                "send:Reply with exactly the word two and nothing else.", "wait-idle:180000", "reply-has:two", "shot:claude"]
     },
     "J7f": {
       "title": "Workers block from the fixture (no turn): rows, needs-you, finished-not-checked",

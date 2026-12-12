@@ -31,6 +31,11 @@ impl Harness {
     /// Open the page (the sidebar's Skills row, ⌘K "Skills", `/skills`):
     /// re-list on open ([`SkillsPage::open_skills`]).
     pub(crate) fn open_skills(&mut self, cx: &mut Context<Self>) {
+        // Settings draws over the page: opened from there (`/skills`, an
+        // agent's skill link or open-skill), the page is the destination.
+        if self.settings_open(cx) {
+            self.exit_settings_for_navigation(cx);
+        }
         self.with_skills_page(cx, |page, cx| page.open_skills(cx));
     }
 
@@ -56,6 +61,9 @@ impl Harness {
     #[cfg(feature = "probe")]
     /// The `skills[:…]` step verb ([`SkillsPage::step_skills`]).
     pub(crate) fn step_skills(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        if self.settings_open(cx) {
+            self.exit_settings_for_navigation(cx);
+        }
         self.with_skills_page(cx, |page, cx| page.step_skills(rest, window, cx))
     }
 
