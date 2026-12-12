@@ -2033,9 +2033,8 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
             let commit = primary_action("right-commit", label, None, busy == Some(GitBusy::Committing), disabled || busy.is_some(), cx)
                 .when(!disabled && busy.is_none(), |b| b.on_click(cx.listener(move |this, _, _, cx| this.commit_changes(&r, cx))));
             let amend_el = ui.amendable.then(|| amend_row(amend, &root_buf, cx));
-            // A-042: what the branch offers beyond this commit stays in
-            // reach while other files are uncommitted — a quiet action
-            // before Commit.
+            // A-042: what the branch offers beyond this commit stays in reach while other files are
+            // uncommitted — a quiet action before Commit.
             let beside_el = beside.map(|beside| {
                 let r = root_buf.clone();
                 match beside {
@@ -2053,9 +2052,11 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
                         .into_any_element(),
                 }
             });
-            let primary = h_flex().gap(px(scale::SP_2)).items_center().children(beside_el).child(commit).into_any_element();
-            let line = branch_line(ui, &root_buf, tree, ahead_behind(tree.ahead, behind), default, Some(primary), window, cx);
-            let box_el = commit_frame(focused, cx).child(message_el).children(amend_el).child(line);
+            // Push or Create PR beside Commit: a row of their own (on the branch line they ran off, D J5).
+            let (two_rows, primary) = (beside_el.is_some(), h_flex().gap(px(scale::SP_2)).items_center().children(beside_el).child(commit).into_any_element());
+            let (on_line, own_row) = if two_rows { (None, Some(h_flex().justify_end().child(primary))) } else { (Some(primary), None) };
+            let line = branch_line(ui, &root_buf, tree, ahead_behind(tree.ahead, behind), default, on_line, window, cx);
+            let box_el = commit_frame(focused, cx).child(message_el).children(amend_el).child(line).children(own_row);
             match hook {
                 Some(lines) => {
                     let who = agent;
