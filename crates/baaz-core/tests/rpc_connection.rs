@@ -321,7 +321,8 @@ fn version_probe_ends_a_sleeping_process_group() {
     assert!(started.elapsed() < Duration::from_secs(10), "version waited past its deadline");
     assert!(result.unwrap_err().to_string().contains("timed out"));
     let pid: i32 = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
-    // Signal zero checks the recorded descendant without sending it a signal.
+    // SAFETY: kill with signal zero sends nothing; it only checks the
+    // recorded descendant's pid.
     assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the sleeping descendant survived the timeout");
     assert_eq!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
     std::fs::remove_dir_all(dir).unwrap();

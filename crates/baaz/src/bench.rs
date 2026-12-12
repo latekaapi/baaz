@@ -524,10 +524,12 @@ fn sweep_frac(index: usize, total: usize) -> f32 {
 /// Peak resident set size of this process, in bytes.
 fn peak_rss_bytes() -> u64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    // SAFETY: `usage` is writable storage for one rusage.
     let ok = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) } == 0;
     if !ok {
         return 0;
     }
+    // SAFETY: getrusage returned 0, so it filled `usage`.
     let usage = unsafe { usage.assume_init() };
     #[cfg(target_os = "macos")]
     {

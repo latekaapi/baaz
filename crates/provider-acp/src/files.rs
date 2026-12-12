@@ -112,10 +112,12 @@ impl Request {
 }
 
 fn open_at(dir: &File, name: &CStr, flags: libc::c_int, mode: libc::mode_t) -> io::Result<File> {
-    // The held directory and NUL-terminated single component outlive this call.
+    // SAFETY: the held directory's descriptor and the NUL-terminated single
+    // component outlive this call.
     let fd = unsafe { libc::openat(dir.as_raw_fd(), name.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK, mode as libc::c_int) };
     if fd < 0 { return Err(io::Error::last_os_error()); }
-    // A successful openat transfers ownership of the new descriptor.
+    // SAFETY: a successful openat returned a fresh descriptor that nothing
+    // else owns; the File takes ownership of it.
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
@@ -130,7 +132,8 @@ fn regular_at(dir: &File, name: &CStr) -> io::Result<File> {
 
 #[cfg(target_os = "macos")]
 fn keep_file_metadata(source: &File, destination: &File) -> io::Result<()> {
-    // Both descriptors refer to the files already opened without following links.
+    // SAFETY: both descriptors are open (held by the borrowed Files) for the
+    // call, and a null state pointer is allowed.
     let status = unsafe {
         libc::fcopyfile(source.as_raw_fd(), destination.as_raw_fd(), std::ptr::null_mut(),
             libc::COPYFILE_ACL | libc::COPYFILE_XATTR)
@@ -143,8 +146,9 @@ fn keep_file_metadata(source: &File, destination: &File) -> io::Result<()> {
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn keep_file_metadata(source: &File, _destination: &File) -> io::Result<()> {
-    // A null buffer queries the size of the attribute list. This includes
-    // the system attributes that represent POSIX ACLs.
+    // SAFETY: the descriptor is open for the call, and a null buffer with
+    // size 0 only queries the attribute list's size (it includes the system
+    // attributes that represent POSIX ACLs).
     let size = unsafe { libc::flistxattr(source.as_raw_fd(), std::ptr::null_mut(), 0) };
     match size {
         0 => Ok(()),
@@ -169,19 +173,24 @@ fn write_at(dir: &File, name: &CStr, text: &str) -> io::Result<()> {
     let temp = CString::new(format!(".baaz-{}", provider::new_request_id()))?;
     let mut file = open_at(dir, &temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o600)?;
     let result = file.write_all(text.as_bytes()).and_then(|()| {
+        // SAFETY: `file` is an open descriptor this function owns for the call.
         // Set the exact ordinary permission bits, including on an existing file.
         if unsafe { libc::fchmod(file.as_raw_fd(), mode) } < 0 { return Err(io::Error::last_os_error()); }
         if let Some(source) = &existing {
             keep_file_metadata(source, &file)?;
         }
-        // Rename replaces the entry itself, even if it was changed into a symlink.
+        // SAFETY: `dir` is held open and both names are NUL-terminated CStrs that
+        // outlive the call. Rename replaces the entry itself, even if it was
+        // changed into a symlink.
         if unsafe { libc::renameat(dir.as_raw_fd(), temp.as_ptr(), dir.as_raw_fd(), name.as_ptr()) } < 0 {
             return Err(io::Error::last_os_error());
         }
         Ok(())
     });
     if result.is_err() {
-        // Clean up only the temporary entry this operation created.
+        // SAFETY: `dir` is held open and `temp` is a NUL-terminated CStr; the
+        // result is ignored on purpose (best-effort cleanup of only the temporary
+        // entry this operation created).
         unsafe { libc::unlinkat(dir.as_raw_fd(), temp.as_ptr(), 0); }
     }
     result
@@ -200,7 +209,8 @@ mod tests {
         let name = c"com.example.baaz-metadata";
         let fd = File::open(&path).unwrap();
         let value = b"metadata";
-        // The attribute name and byte buffer live across the call.
+        // SAFETY: the descriptor is open, and the attribute name and byte buffer
+        // live across the call.
         assert_eq!(unsafe { libc::fsetxattr(fd.as_raw_fd(), name.as_ptr(), value.as_ptr().cast(), value.len(), 0, 0) }, 0);
         assert!(std::process::Command::new("/bin/chmod")
             .args(["+a", "everyone allow readattr"]).arg(&path).status().unwrap().success());
@@ -216,7 +226,8 @@ mod tests {
         write_at(&dir, c"note.txt", "replacement").unwrap();
         let replacement = File::open(&path).unwrap();
         let mut actual = [0; 8];
-        // The destination buffer can hold the full expected attribute.
+        // SAFETY: the descriptor is open, and the destination buffer is writable
+        // for its full length.
         let size = unsafe { libc::fgetxattr(replacement.as_raw_fd(), name.as_ptr(), actual.as_mut_ptr().cast(), actual.len(), 0, 0) };
         let kept_acl = acl();
         let text = std::fs::read_to_string(&path).unwrap();

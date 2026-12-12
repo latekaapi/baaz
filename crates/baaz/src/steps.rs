@@ -1111,6 +1111,9 @@ extern "C" {
 /// the `key:` step logs and presses nothing.
 #[cfg(target_os = "macos")]
 fn post_key_event(code: u16, flags: u64) {
+    // SAFETY: CGEventCreateKeyboardEvent takes a null source; each event is
+    // checked non-null before use, posted to this process's own pid and
+    // released once (it was created here, under the Create rule).
     unsafe {
         let pid = libc::getpid();
         for key_down in [true, false] {
