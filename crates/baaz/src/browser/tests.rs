@@ -509,7 +509,7 @@ fn entering_browse_focuses_the_new_tab_field(cx: &mut gpui::TestAppContext) {
     vc.run_until_parked();
     let focused = vc.update(|window, cx| {
         let harness = baaz.read(cx);
-        harness.browser.read(cx).browse_address.as_ref().is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+        harness.browser.read(cx).address.browse_address.as_ref().is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
     });
     assert!(focused, "the new-tab field holds the keyboard after entering Browse");
     vc.update(|window, cx| {
@@ -518,7 +518,7 @@ fn entering_browse_focuses_the_new_tab_field(cx: &mut gpui::TestAppContext) {
     vc.run_until_parked();
     let focused = vc.update(|window, cx| {
         let harness = baaz.read(cx);
-        harness.browser.read(cx).browse_address.as_ref().is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
+        harness.browser.read(cx).address.browse_address.as_ref().is_some_and(|input| input.read(cx).focus_handle(cx).is_focused(window))
     });
     assert!(focused, "the new-tab field holds the keyboard after ⌘T");
 }
@@ -741,10 +741,10 @@ fn browse_sidebar_tab_routes_session_tabs_by_owner(cx: &mut gpui::TestAppContext
             let owner = super::Owner::Session("owner-probe".to_owned());
             let tab = harness.browser.update(cx, |browser, _| browser.tabs.open(None, owner, "https://a.example/", None));
             harness.browse_sidebar_tab(tab, false, window, cx);
-            assert_eq!(harness.browser.read(cx).browse_session_tab, Some(tab), "a session tab selects into the centre");
+            assert_eq!(harness.browser.read(cx).sidebar_drag.browse_session_tab, Some(tab), "a session tab selects into the centre");
             harness.browse_sidebar_tab(tab, true, window, cx);
             assert!(harness.browser.read(cx).tabs.get(tab).is_none(), "a session tab closes");
-            assert_eq!(harness.browser.read(cx).browse_session_tab, None, "closing the shown session tab clears the centre");
+            assert_eq!(harness.browser.read(cx).sidebar_drag.browse_session_tab, None, "closing the shown session tab clears the centre");
         });
     });
 }
@@ -774,7 +774,7 @@ fn two_session_tabs_hold_two_pages_with_one_live(cx: &mut gpui::TestAppContext) 
             let page_second = harness.ensure_tab_page("tab-probe", second, window, cx);
             assert!(page_first != page_second, "each tab holds its own page");
             assert_eq!(
-                harness.browser.read(cx).states.len(),
+                harness.browser.read(cx).pages.states.len(),
                 2,
                 "two tabs in one session are two live pages"
             );
@@ -811,7 +811,7 @@ fn two_session_tabs_hold_two_pages_with_one_live(cx: &mut gpui::TestAppContext) 
             // its URL, and showing it again rebuilds at that URL.
             harness.discard_hidden_tabs(true, Some(first), None, cx);
             assert_eq!(
-                harness.browser.read(cx).states.len(),
+                harness.browser.read(cx).pages.states.len(),
                 1,
                 "the hidden page is discarded, the shown page kept"
             );
@@ -827,7 +827,7 @@ fn two_session_tabs_hold_two_pages_with_one_live(cx: &mut gpui::TestAppContext) 
             harness.select_tab("tab-probe", first, window, cx);
             harness.step_tab_discard_now(window, cx).expect("tab-discard-now runs");
             assert_eq!(
-                harness.browser.read(cx).states.len(),
+                harness.browser.read(cx).pages.states.len(),
                 1,
                 "tab-discard-now drops hidden pages, never the agent's tab"
             );
@@ -896,8 +896,8 @@ fn closing_tabs_follows_only_the_active_tab(cx: &mut gpui::TestAppContext) {
             // Closing the background tab: its page drops, and nothing
             // else moves — no rebuild, no re-registration.
             harness.close_tab("tab-close", first, window, cx);
-            assert!(!harness.browser.read(cx).states.contains_key(&first));
-            assert_eq!(harness.browser.read(cx).states.len(), 1);
+            assert!(!harness.browser.read(cx).pages.states.contains_key(&first));
+            assert_eq!(harness.browser.read(cx).pages.states.len(), 1);
             assert_eq!(harness.browser.read(cx).tabs.active_of(&owner, None), Some(second));
             assert_eq!(
                 harness.terminal_service.page_tools.test_browser_state("tab-close"),
@@ -907,7 +907,7 @@ fn closing_tabs_follows_only_the_active_tab(cx: &mut gpui::TestAppContext) {
             // Closing the active last tab: the agent tools lose the
             // session's page.
             harness.close_tab("tab-close", second, window, cx);
-            assert!(harness.browser.read(cx).states.is_empty());
+            assert!(harness.browser.read(cx).pages.states.is_empty());
             assert!(
                 harness
                     .terminal_service
@@ -965,7 +965,7 @@ fn closing_a_person_tab_from_another_space_follows_its_own_space(
                 "the model neighbours within the tab's own space"
             );
             assert_eq!(
-                harness.browser.read(cx).agent_tabs.get("home"),
+                harness.browser.read(cx).agent.agent_tabs.get("home"),
                 Some(&first),
                 "the neighbour takes the agent registration even closed from another space"
             );
@@ -1036,26 +1036,67 @@ fn peek_answers_cmd_enter_and_escape_from_inside(cx: &mut gpui::TestAppContext) 
         vc.run_until_parked();
         vc.update(|window, cx| window.simulate_next_frame(cx));
         vc.run_until_parked();
-        assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_some()), "Peek stands open");
+        assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek_split.peek.is_some()), "Peek stands open");
     };
     let tabs = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).tabs.tabs_of(&Owner::Person).len());
     let before = tabs(vc);
     open_peek(vc);
     vc.simulate_keystrokes("cmd-enter");
     vc.run_until_parked();
-    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_none()), "⌘↩ ends the Peek");
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek_split.peek.is_none()), "⌘↩ ends the Peek");
     assert_eq!(tabs(vc), before + 1, "as a tab");
     open_peek(vc);
     vc.simulate_keystrokes("escape");
     vc.run_until_parked();
-    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_none()), "Esc closes the Peek");
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek_split.peek.is_none()), "Esc closes the Peek");
     assert_eq!(tabs(vc), before + 1, "and opens nothing");
     // The page's router: the native page held the keyboard.
     open_peek(vc);
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.deliver_cef_keystroke("cmd-enter", window, cx)));
     vc.run_until_parked();
-    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_none()), "a routed ⌘↩ ends the Peek");
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek_split.peek.is_none()), "a routed ⌘↩ ends the Peek");
     assert_eq!(tabs(vc), before + 2, "as a tab");
+    restore_state(state);
+}
+
+/// docs/95 5.8: closing a Peek gives the keyboard back to what had it —
+/// the page beneath — by the overlay rule.
+#[gpui::test]
+fn closing_a_peek_gives_the_keyboard_back_to_the_page_beneath(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("peek-focus");
+    let (baaz, vc) = rooted_browse(cx, &state.2, "https://example.org/");
+    let page = vc.update(|window, cx| {
+        let opener = baaz.read(cx).browser.read(cx).browse_centre_shown(cx).expect("a tab in front");
+        let page = baaz.read(cx).browser.read(cx).pages.states.get(&opener).expect("the tab has a page").read(cx).focus_handle().clone();
+        window.focus(&page, cx);
+        (opener, page)
+    });
+    let (opener, page) = page;
+    vc.run_until_parked();
+    let peek = |vc: &mut gpui::VisualTestContext, url: &str| {
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.open_peek(opener, url, window, cx)));
+        vc.run_until_parked();
+        vc.update(|window, cx| window.simulate_next_frame(cx));
+        vc.run_until_parked();
+    };
+    let focused_page = |vc: &mut gpui::VisualTestContext| vc.update(|window, cx| page.is_focused(window) && window.focused(cx).is_some());
+    peek(vc, "https://www.iana.org/");
+    assert!(!focused_page(vc), "the Peek took the keyboard");
+    vc.simulate_keystrokes("escape");
+    vc.run_until_parked();
+    vc.update(|window, cx| window.simulate_next_frame(cx));
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek_split.peek.is_none()), "Esc closed it");
+    assert!(focused_page(vc), "the page beneath has the keyboard again");
+    // A Peek opened over an open Peek (same sign-ins) navigates it and
+    // keeps what the first took: one Esc still gives the page back.
+    peek(vc, "https://www.iana.org/");
+    peek(vc, "https://example.com/");
+    vc.simulate_keystrokes("escape");
+    vc.run_until_parked();
+    vc.update(|window, cx| window.simulate_next_frame(cx));
+    vc.run_until_parked();
+    assert!(focused_page(vc), "back to the page, not the first Peek's");
     restore_state(state);
 }
 

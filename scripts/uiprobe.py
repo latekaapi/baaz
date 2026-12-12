@@ -195,10 +195,10 @@ def _p6_sidebar_fixture(name="projects.json"):
 P6_SIDEBAR = ["--sidebar-fixture", _p6_sidebar_fixture()]
 
 
-def _p6_statuses(claude_auth):
+def _p6_statuses(claude_auth, muse_auth=None):
     return json.dumps([
         {"provider": "muse", "installed": {"Yes": {"version": "1.4.13", "path": "/Users/ada/.local/bin/muse"}},
-         "auth": {"SignedIn": {"email": "ada@example.com", "plan": "Pro", "method": "account"}},
+         "auth": muse_auth or {"SignedIn": {"email": "ada@example.com", "plan": "Pro", "method": "account"}},
          "enabled": True, "advisory": "None", "checked_at": 1790000000, "usage": None},
         {"provider": "claude-code", "installed": {"Yes": {"version": "2.1.276", "path": "/Users/ada/.local/bin/claude"}},
          "auth": claude_auth, "enabled": True, "advisory": "None", "checked_at": 1790000000, "usage": None},
@@ -486,6 +486,11 @@ ENTRIES = {
     # generate on main after merge, never to silence a finding.
     "palette-no-match":     {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "palette:zzqxj"]},
+    # The search palette under a query nothing matches: the list says
+    # "No matches" (checkpoint C J11: it was only the accessible label, so
+    # the list stood empty). No baseline yet.
+    "search-no-match":      {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "search:zzqxj;wait:1500"]},
     # The Settings page's Shortcuts section: the live keymap rows grouped
     # by category with the Reserved group folded to one row. `settings:`
     # is a window-only steps verb, so it runs with no session open. No
@@ -588,6 +593,24 @@ ENTRIES = {
     # `settings-providers`: offline, idempotent, deterministic. No
     # baseline yet — generate on main after merge, never to silence a
     # finding.
+    # docs/93 (plan 95 8.3): Claude Code's page with two added accounts
+    # under its card (Work signed in and the default; Personal signed out),
+    # and Add account's sign-in sheet over it (the folder's two variables
+    # and `claude auth login` typed, not run).
+    "settings-claude-accounts": {"shot": ["--no-connect", "--login", "signed-in",
+                                          "--steps", "accounts-fixture;settings:providers/claude-code;wait:800"]},
+    "settings-claude-account-add": {"shot": ["--no-connect", "--login", "signed-in",
+                                             "--steps", "accounts-fixture;settings:providers/claude-code;setup:claude-code:account"]},
+    # docs/93 4.4: with added accounts, the composer's provider menu has one
+    # Claude Code row per account; and a session on Work names it beside
+    # its title and on its chip.
+    "composer-menu-accounts": {"shot": ["--no-connect", "--login", "signed-in",
+                                        "--steps", "accounts-fixture;new;setprovider:claude-code;wait:800;provider"]},
+    "account-usage-accounts": {"shot": ["--no-connect", "--login", "signed-in",
+                                        "--steps", "accounts-fixture;account"],
+                               "env": {"BAAZ_PROVIDER_STATUS_SCRIPT": json.dumps(_usage_script())}},
+    "session-account-mark": {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "accounts-fixture;new;setprovider:claude-code;wait:800;accounts-fixture:bind;wait:300"]},
     "settings-provider-codex": {"shot": ["--no-connect", "--login", "signed-in",
                                          "--steps", "settings:providers/codex"],
                                 "env": {"BAAZ_PROVIDER_STATUS_SCRIPT":
@@ -732,6 +755,10 @@ ENTRIES = {
     # --no-connect` runs it with no session open.
     "skills-page":          {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "skills:page"]},
+    # docs/95 3.7: a disk skill's SKILL.md as Markdown under its
+    # frontmatter header (fixture body).
+    "skills-skill-md":      {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "skills:skill-md"]},
     "skills-empty":         {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "skills:empty"]},
     # the shared skill folders across providers (fixture
@@ -910,7 +937,11 @@ ENTRIES.update({
     # menu flag both share). Two Connected, so the menu lists two.
     "settings-default-menu":   _d5("settings:providers;connect-menu", D5_TWO_CONNECTED, login="signed-in"),
     # B5 · the signed-out banner above the composer
-    "signed-out-banner":       _d5("new;signed-out", login="signed-in"),
+    # The scripted statuses tell the banner's story too (docs/95 3.9):
+    # every provider signed out, so the footer says no provider is
+    # connected beside Claude Code's signed-out banner.
+    "signed-out-banner":       _d5("new;signed-out", script=json.dumps([
+        {**status, "auth": "SignedOut"} for status in json.loads(_p6_statuses("SignedOut"))]), login="signed-in"),
 })
 
 # P7 import (docs/72, the approved P7Import board): a fixture owner home
@@ -1109,6 +1140,11 @@ D5_ENTRIES = [
 # on the composer and covered them), and without a banner 8 above the
 # composer. A short fixture on purpose: a list with rows it has not measured
 # (the 300-turn stress) cannot say it left its end, and draws no pill.
+def _with_env(entry, **env):
+    """`entry` with `env` laid over its own environment."""
+    return {**entry, "env": {**entry.get("env", {}), **env}}
+
+
 def _jump_entry(*extra, steps="wait:1500;wheel:300;wait:800"):
     return {"shot": ["--no-connect", "--login", "signed-in",
                      "--replay", "fixtures/msp/synthetic-markdown.jsonl",
@@ -1262,9 +1298,15 @@ ENTRIES.update({
     # the Muse-only "plan unknown" banner is gone; the banner
     # under the pill is now the one billing hold (the tier went unknown
     # since a send on a subscription). Rebaseline on main after merge.
-    "jump-pill-plan-banner":   _jump_entry("--tier", "unknown",
+    "jump-pill-plan-banner":   _with_env(_jump_entry("--tier", "unknown",
                                            steps="wait:1500;billing-last:muse:subscription;"
                                                  "send-held:Ship it;wait:800;wheel:300;wait:800"),
+                                         # The hold reads Muse's login, not `--tier`: a login
+                                         # with no method or plan is an unknown billing mode.
+                                         # The signed-in sample (3.9) names a plan, so the send
+                                         # left unheld.
+                                         BAAZ_PROVIDER_STATUS_SCRIPT=_p6_statuses(
+                                             _P6_CLAUDE, {"SignedIn": {"email": "ada@example.com", "plan": None, "method": None}})),
     "jump-pill-signed-out":    _jump_entry("--tier", "subscription",
                                            # One wheel once the banner has settled: two
                                            # wheels while it was still growing landed ~10 px
@@ -1468,6 +1510,10 @@ ENTRIES.update({
     # the load a runtime does when it opens; its pill offers Resume, Stop.
     "goal-paused-relaunch":    _populated("goal-fixture:relaunch", replay=True, sidebar=False),
     "workers-block":           _populated("workers-fixture:running", replay=True, sidebar=False),
+    # docs/95 8.2: the workers' combined spend in the block's header, and
+    # on the goal pill beside the lead's own tokens (fixture totals).
+    "workers-block-cost":      _populated("workers-fixture:cost", replay=True, sidebar=False),
+    "goal-cost":               _populated("goal-fixture:running;workers-fixture:cost", replay=True, sidebar=False),
     # docs/90 1.6: a worker waiting on an approval reads Needs you on its
     # lead's Workers row.
     "workers-needs-you":       _populated("workers-fixture:needs-you", replay=True, sidebar=False),
@@ -1504,6 +1550,9 @@ ENTRIES.update({
     # its Delete… confirm, naming what goes. `composer-continue-in`: the
     # row menu's Continue in… on the open session (the replay, which has
     # turns) — its provider menu reads "Continue in…". No baselines yet.
+    # docs/93 4.4: with an added account, the project menu offers which
+    # account the project's new Claude Code sessions take.
+    "project-menu-accounts":   _populated("accounts-fixture;" + _PROJECTS + ";pointer:225,517;wait:300;project-menu:acme-web"),
     "sidebar-row-menu":        _populated(_PROJECTS + ";fixture-record:p-int-2;sidebar-hover:p-int-2;row-menu:p-int-2"),
     "sidebar-delete-confirm":  _populated(_PROJECTS + ";fixture-record:p-int-2;row-action:p-int-2,delete"),
     # The confirm's own Delete button: the row is gone from the sidebar.
@@ -1554,6 +1603,9 @@ ENTRIES.update({
     # No baselines yet.
     "right-pr-details":        _populated("right-width:440;pr-details:failing", replay=True),
     "right-pr-merged":         _populated("right-width:440;pr-fixture:merged", replay=True),
+    # 8.1: a failing check puts Fix failing checks first on the card at the
+    # Changes foot. Never pressed in a capture (it would send a turn).
+    "right-pr-fix-ci":         _populated("right-width:440;pr-fixture:failing", replay=True),
     # The row: p-int-2 (Audit log export) sits on fix-checkout in
     # acme-internal, the pane's project; its summary line and hover card
     # carry the PR after the branch.
@@ -1647,6 +1699,26 @@ ENTRIES.update({
 # assumed. Populated twins go through `_populated(theme=...)`; the rest take
 # the same `--theme light` the populated ones do, on a fresh state dir so no
 # dark run's store leaks in. Offline, nothing sends a turn.
+def entry_environment(name):
+    """The probe's environment with the entry's own on top.
+
+    A `--login signed-in` entry that scripts no provider statuses gets the
+    signed-in sample (`_p6_statuses`, the populated entries' own): with
+    nothing scripted every provider stays Checking for good offline (the
+    capture never probes), and the footer read "Checking providers…" on
+    nearly every capture (docs/95 3.9). Live probes end in 8 s, so this is
+    the capture's own artefact. `connect-checking` (login connect) keeps
+    its deliberate all-Checking.
+    """
+    spec = ENTRIES[name]
+    env = {**PROBE_ENV, **spec.get("env", {})}
+    shot = spec.get("shot", [])
+    signed_in = any(shot[i] == "--login" and shot[i + 1] == "signed-in" for i in range(len(shot) - 1))
+    if signed_in and "BAAZ_PROVIDER_STATUS_SCRIPT" not in env:
+        env["BAAZ_PROVIDER_STATUS_SCRIPT"] = _p6_statuses(_P6_CLAUDE)
+    return env
+
+
 def _light(entry):
     spec = dict(ENTRIES[entry])
     spec["shot"] = ["--theme", "light"] + list(spec["shot"])
@@ -1805,7 +1877,7 @@ def main():
     # cannot KeyError.
     def merged_env(verb):
         boot(a.entry, verb)
-        return {**PROBE_ENV, **ENTRIES[a.entry].get("env", {})}
+        return entry_environment(a.entry)
 
     if (a.probe_shot or a.probe_idle) and test_build():
         sys.stderr.write("uiprobe: target/debug/baaz is a test build (cargo test leaves one); "
@@ -1823,7 +1895,7 @@ def main():
         cmd = boot(a.entry, "shot") + extra
         # Per-entry scripted environment (provider statuses for the connect
         # entries): merged over the deterministic base, entry only.
-        env = {**PROBE_ENV, **ENTRIES[a.entry].get("env", {})}
+        env = entry_environment(a.entry)
         # Capture twice and require the two to agree. With BAAZ_DETERMINISTIC
         # set they always should, so this is cheap; when they do not, the screen
         # is genuinely still animating and reporting that beats baselining an
@@ -1866,7 +1938,7 @@ def main():
         # `--bench` already measures frames drawn at rest and writes
         # `idle_frames_2s`. Translate it onto the contract's shape.
         out = os.path.join(tempfile.mkdtemp(), "bench.json")
-        entry_env = {**PROBE_ENV, **ENTRIES[a.entry].get("env", {})}
+        entry_env = entry_environment(a.entry)
         p = subprocess.run(cmd + ["--bench-frames", "60", "--bench-out", out],
                            cwd=REPO, capture_output=True, text=True, timeout=180,
                            env=entry_env)

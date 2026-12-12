@@ -29,7 +29,7 @@ fn a_branch_forks_through_the_answer_nests_and_counts(cx: &mut gpui::TestAppCont
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.branch_from("u-1", cx)));
     vc.run_until_parked();
     assert!(sent.lock().unwrap().iter().any(|s| s.0 == "fork:a-1"), "the fork cuts at the first message's answer: {:?}", sent.lock().unwrap());
-    let (counts, leads) = vc.update(|_, cx| (rt.read(cx).branch_counts.clone(), baaz.read(cx).session_list.read(cx).worker_leads.clone()));
+    let (counts, leads) = vc.update(|_, cx| (rt.read(cx).folder.branch_counts.clone(), baaz.read(cx).session_list.read(cx).worker_leads.clone()));
     assert_eq!(counts.get("u-1"), Some(&1));
     let branch = leads.iter().find(|(_, s)| **s == source).map(|(b, _)| b.clone()).expect("the branch nests under its source");
     let src = source.clone();
@@ -38,11 +38,11 @@ fn a_branch_forks_through_the_answer_nests_and_counts(cx: &mut gpui::TestAppCont
     assert_ne!(branch, source);
     // A message whose answer is still running has nothing to branch from.
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.branch_from("u-9", cx)));
-    let banner = vc.update(|_, cx| rt.read(cx).banner_text().map(str::to_owned));
+    let banner = vc.update(|_, cx| rt.read(cx).notices.banner_text().map(str::to_owned));
     assert!(banner.unwrap_or_default().contains("nothing to branch from"));
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.delete_provider_session(&branch, cx)));
     vc.run_until_parked();
-    vc.update(|_, cx| assert_eq!(rt.read(cx).branch_counts.get("u-1").copied().unwrap_or_default(), 0, "deleting the branch updates its parent"));
+    vc.update(|_, cx| assert_eq!(rt.read(cx).folder.branch_counts.get("u-1").copied().unwrap_or_default(), 0, "deleting the branch updates its parent"));
     cleanup(&root, state);
 }
 
@@ -138,7 +138,7 @@ fn a_branch_in_a_folder_without_git_shares_it(cx: &mut gpui::TestAppContext) {
     let seen = sent.lock().unwrap().clone();
     let fork = seen.iter().find(|s| s.0 == "fork:a-1").expect("the branch forks");
     assert!(fork.1.is_empty(), "no worktree: the branch shares the folder: {seen:?}");
-    assert!(vc.update(|_, cx| rt.read(cx).branches_share_folder()), "the chip says so");
+    assert!(vc.update(|_, cx| rt.read(cx).folder.branches_share_folder()), "the chip says so");
     cleanup(&root, state);
 }
 
@@ -222,7 +222,7 @@ fn branch_lands_named(cx: &mut gpui::TestAppContext, provider_id: ProviderId, na
     let marks = vc.update(|_, cx| {
         let h = baaz.read(cx);
         let parked = h.registry.find_runtime(h.active.as_ref(), &source, cx).expect("the source is still open");
-        (parked.read(cx).branch_counts.clone(), h.session_list.read(cx).branch_counts.get(&source).cloned())
+        (parked.read(cx).folder.branch_counts.clone(), h.session_list.read(cx).branch_counts.get(&source).cloned())
     });
     assert_eq!(Some(marks.0), marks.1, "the source's own rows count it at once");
     // On its source's model and effort, its history drawn, and

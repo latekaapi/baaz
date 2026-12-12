@@ -92,7 +92,7 @@ fn fake_backend_only_behind_the_boot_flag() {
 #[test]
 fn per_session_state_and_verbs_are_wired() {
     let browser = browser_source();
-    let state = source("browser/view.rs");
+    let state = source("browser/view_parts.rs");
     assert!(state.contains("states: HashMap<TabId"), "live pages are keyed by tab");
     assert!(browser.contains("register_tab_page"), "agent tools follow the active tab");
     let tabs = source("browser/tabs.rs");

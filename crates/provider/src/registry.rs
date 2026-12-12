@@ -586,12 +586,16 @@ pub struct SessionSpawn {
     /// The account bills by API key, as the last sign-in probe read it: such an account's prompt cache defaults to five
     /// minutes, so an adapter may ask for longer. `false` when unknown.
     pub bills_by_key: bool,
+    /// The added account this session runs on, for a provider that keeps
+    /// several (docs/93: Claude Code); `None` is the provider's default
+    /// account.
+    pub account: Option<String>,
 }
 
 impl SessionSpawn {
     /// A spawn as `client` under `state_dir`, with nothing else set.
     pub fn new(client: ConnectInfo, state_dir: PathBuf) -> Self {
-        Self { client, program: None, configured_agent: None, state_dir, owner_home: None, mcp_servers: Vec::new(), inherit_owner_mcp: false, added_mcp: Default::default(), bills_by_key: false }
+        Self { client, program: None, configured_agent: None, state_dir, owner_home: None, mcp_servers: Vec::new(), inherit_owner_mcp: false, added_mcp: Default::default(), bills_by_key: false, account: None }
     }
 }
 

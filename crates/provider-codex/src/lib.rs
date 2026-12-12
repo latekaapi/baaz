@@ -28,6 +28,7 @@ pub mod registry;
 pub mod terminal;
 pub mod worktree_git;
 
+use provider::runtime::LockOrRecover;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -245,7 +246,7 @@ impl CodexAdapter {
     /// mcp_servers.baaz.…`), process-scoped — the owner's config file is
     /// never touched.
     pub fn set_terminal_relay(&self, relay: TerminalRelay) {
-        *self.terminal.lock().expect("terminal mutex") = Some(relay);
+        *self.terminal.lock_or_recover() = Some(relay);
     }
 
     /// Let the session inherit the owner's own MCP servers and plugins:
@@ -254,13 +255,13 @@ impl CodexAdapter {
     /// while the bridge still rides when a relay is set; install
     /// suggestions stay off. Off by default.
     pub fn set_use_own_mcp(&self, use_own: bool) {
-        *self.use_own_mcp.lock().expect("use-own-mcp mutex") = use_own;
+        *self.use_own_mcp.lock_or_recover() = use_own;
     }
 
     /// The servers the person added in Baaz (docs/90 4.6): every spawn
     /// after this carries them.
     pub fn set_added_mcp(&self, added: provider::added_mcp::AddedMcp) {
-        *self.added_mcp.lock().expect("added-mcp mutex") = added;
+        *self.added_mcp.lock_or_recover() = added;
     }
 
     /// Pin the state dir the Baaz-owned Codex home lives under: the host
@@ -268,19 +269,19 @@ impl CodexAdapter {
     /// even when this process's own env names another `CODEX_HOME`.
     /// Tests pin a temp dir instead of the real Application Support dir.
     pub fn set_state_dir(&self, dir: std::path::PathBuf) {
-        *self.state_override.lock().expect("state mutex") = Some(dir);
+        *self.state_override.lock_or_recover() = Some(dir);
     }
 
     /// The state dir for this adapter: the pin first, else this run's
     /// state dir (which honours `BAAZ_STATE_DIR`).
     fn resolved_state_dir(&self) -> std::path::PathBuf {
-        self.state_override.lock().expect("state mutex").clone().unwrap_or_else(provider::child_env::state_dir)
+        self.state_override.lock_or_recover().clone().unwrap_or_else(provider::child_env::state_dir)
     }
 
     /// Baaz's appended note as this build composes it: the
     /// bridge's tools are named only when the bridge rides the session.
     fn compose_note(&self) -> String {
-        let bridge = self.terminal.lock().expect("terminal mutex").is_some();
+        let bridge = self.terminal.lock_or_recover().is_some();
         provider::note::compose(provider::note::NoteTools { bridge })
     }
 
@@ -310,7 +311,7 @@ impl CodexAdapter {
     /// (`OpenSession.env`), then `CODEX_HOME` for the Baaz home, applied on
     /// top of the [`provider::child_env`] scrub.
     fn child_env(&self) -> Vec<(String, String)> {
-        let mut env = self.session_env.lock().expect("session env mutex").clone();
+        let mut env = self.session_env.lock_or_recover().clone();
         env.extend(crate::home::child_env(&self.resolved_home()));
         env.extend(self.added_mcp_env());
         env
@@ -319,7 +320,7 @@ impl CodexAdapter {
     /// The bridge's token for `session_id`'s child, when the relay rides
     /// its argv ([`crate::terminal::bridge_env`]).
     fn bridge_env(&self, session_id: &str) -> Option<(String, String)> {
-        self.terminal.lock().expect("terminal mutex").is_some().then(|| crate::terminal::bridge_env(session_id))
+        self.terminal.lock_or_recover().is_some().then(|| crate::terminal::bridge_env(session_id))
     }
 
     /// A-009: Baaz's `open` first on the `PATH` of `session_id`'s child,
@@ -328,7 +329,7 @@ impl CodexAdapter {
     /// The script lives in the state dir (a unit test that pinned none: a
     /// temp folder, like the notes).
     fn open_env(&self, session_id: &str) -> Vec<(String, String)> {
-        let Some(relay) = self.terminal.lock().expect("terminal mutex").clone() else { return Vec::new() };
+        let Some(relay) = self.terminal.lock_or_recover().clone() else { return Vec::new() };
         let path = provider::env_path::child_path_for(std::path::Path::new(&self.program));
         provider::open_shim::child_env(&self.note_state_dir(), &relay.bridge, &relay.socket, session_id, &path)
     }
@@ -336,7 +337,7 @@ impl CodexAdapter {
     /// The added servers' values as the child variables
     /// [`crate::terminal::added_overrides`] names (docs/90 4.6).
     fn added_mcp_env(&self) -> Vec<(String, String)> {
-        self.added_mcp.lock().expect("added-mcp mutex").child_env()
+        self.added_mcp.lock_or_recover().child_env()
     }
 
     /// Build the resume environment for the source of this session.
@@ -345,7 +346,7 @@ impl CodexAdapter {
             // A pin at another owner home (a fixture, docs/72) points the
             // child at that home's `.codex`; the real `HOME` needs none.
             // The session's own variables ride either way.
-            let mut env = self.session_env.lock().expect("session env mutex").clone();
+            let mut env = self.session_env.lock_or_recover().clone();
             env.extend(
                 crate::home::import_override(session_id)
                     .map(|owner| crate::home::child_env(&crate::home::owner_home_dir(&owner)))
@@ -402,8 +403,8 @@ impl CodexAdapter {
     /// [`crate::terminal::server_overrides`] — so tests drive this
     /// without spending the owner's money.
     pub fn spawn_args_for(&self, session_id: &str) -> Vec<String> {
-        let relay = self.terminal.lock().expect("terminal mutex").clone();
-        let use_own = *self.use_own_mcp.lock().expect("use-own-mcp mutex");
+        let relay = self.terminal.lock_or_recover().clone();
+        let use_own = *self.use_own_mcp.lock_or_recover();
         let mut args = match relay {
             Some(relay) => {
                 crate::terminal::server_overrides(&relay.bridge, &relay.socket, session_id)
@@ -424,9 +425,9 @@ impl CodexAdapter {
         }
         // docs/88 C.4: Baaz cannot act on an install suggestion.
         args.extend(crate::terminal::tool_suggest_off());
-        let added = self.added_mcp.lock().expect("added-mcp mutex").clone();
+        let added = self.added_mcp.lock_or_recover().clone();
         let config = if crate::home::imported(session_id) {
-            let env = self.session_env.lock().expect("session env mutex");
+            let env = self.session_env.lock_or_recover();
             let child_var = |name| env.iter().rev().find(|(key, _)| key == name)
                 .map(|(_, value)| std::path::PathBuf::from(value))
                 .or_else(|| std::env::var_os(name).map(std::path::PathBuf::from));
@@ -459,7 +460,7 @@ impl CodexAdapter {
         }
         // docs/90 5.15: a linked worktree's git dirs, so a commit on its own
         // branch needs no ask.
-        if let Some(roots) = worktree_git::writable_roots_override(&self.git_roots.lock().expect("git roots mutex")) {
+        if let Some(roots) = worktree_git::writable_roots_override(&self.git_roots.lock_or_recover()) {
             args.extend(roots);
         }
         // docs/90 4.6: the servers the person added in Baaz, last, so they
@@ -472,11 +473,11 @@ impl CodexAdapter {
     /// what its sandbox's extra git roots are read from (docs/90 5.15).
     pub fn set_workspace(&self, workspace: Option<&str>) {
         let roots = workspace.map(|folder| worktree_git::linked_worktree_git_roots(std::path::Path::new(folder))).unwrap_or_default();
-        *self.git_roots.lock().expect("git roots mutex") = roots;
+        *self.git_roots.lock_or_recover() = roots;
     }
 
     fn require_child(&self) -> Result<(), ProviderError> {
-        if self.child.lock().expect("child mutex").is_some() {
+        if self.child.lock_or_recover().is_some() {
             Ok(())
         } else {
             Err(ProviderError::Unavailable { reason: "no session child is running".into() })
@@ -484,7 +485,7 @@ impl CodexAdapter {
     }
 
     fn check_session(&self, session_id: &str) -> Result<(), ProviderError> {
-        match self.session_id.lock().expect("session mutex").as_deref() {
+        match self.session_id.lock_or_recover().as_deref() {
             Some(held) if held == session_id => Ok(()),
             Some(held) => Err(ProviderError::Rejected {
                 reason: format!("this adapter holds session {held}, not {session_id}"),
@@ -529,7 +530,7 @@ impl CodexAdapter {
         model: Option<&str>,
         mode: Option<PermissionMode>,
     ) -> Result<Ack, ProviderError> {
-        if self.child.lock().expect("child mutex").is_some() {
+        if self.child.lock_or_recover().is_some() {
             return Err(ProviderError::Rejected {
                 reason: "this adapter already holds a session child; fork or resume instead"
                     .into(),
@@ -572,24 +573,24 @@ impl CodexAdapter {
             })?;
         provider::note::store(&self.note_state_dir(), &session_id, &note);
         let held = child::reported_mode(&started).or(mode);
-        *self.thread_mode.lock().expect("mode mutex") = held;
-        *self.pending_turn_mode.lock().expect("mode mutex") = None;
+        *self.thread_mode.lock_or_recover() = held;
+        *self.pending_turn_mode.lock_or_recover() = None;
         self.announce_mode(&session_id, held);
-        *self.session_id.lock().expect("session mutex") = Some(session_id.clone());
+        *self.session_id.lock_or_recover() = Some(session_id.clone());
         // The session's own thread: a native subagent's is any other (2.11b).
-        self.fold.lock().expect("fold mutex").set_root_thread(&thread_id);
-        *self.thread_id.lock().expect("thread mutex") = Some(thread_id);
-        *self.sent_effort.lock().expect("effort mutex") = None;
-        *self.model.lock().expect("model mutex") = Some(resolved.clone());
-        self.fold.lock().expect("fold mutex").set_model(&resolved);
+        self.fold.lock_or_recover().set_root_thread(&thread_id);
+        *self.thread_id.lock_or_recover() = Some(thread_id);
+        *self.sent_effort.lock_or_recover() = None;
+        *self.model.lock_or_recover() = Some(resolved.clone());
+        self.fold.lock_or_recover().set_model(&resolved);
         // The gated MCP tools run in this cwd, and their elicitation
         // approvals name it — the requests themselves carry none.
-        self.fold.lock().expect("fold mutex").set_workspace(cwd);
+        self.fold.lock_or_recover().set_workspace(cwd);
         // The lane is up: ask its own server for the rate limits before
         // handing over the child, so the usage card has a reading from
         // the first frame rather than waiting on the first push.
         self.refresh_rate_limits(&running);
-        *self.child.lock().expect("child mutex") = Some(Arc::new(running));
+        *self.child.lock_or_recover() = Some(Arc::new(running));
         Ok(Ack::Session { session_id, title: None })
     }
 
@@ -620,7 +621,7 @@ impl CodexAdapter {
     }
 
     fn running(&self) -> Result<Arc<RunningChild>, ProviderError> {
-        self.child.lock().expect("child mutex").clone().ok_or_else(|| ProviderError::Unavailable {
+        self.child.lock_or_recover().clone().ok_or_else(|| ProviderError::Unavailable {
             reason: "no session child is running".into(),
         })
     }
@@ -641,7 +642,7 @@ impl CodexAdapter {
     /// refetch on every turn.
     fn model_default(&self, model: &str) -> Result<Option<String>, ProviderError> {
         self.await_effort_lookup();
-        if let Some(defaults) = self.model_defaults.lock().expect("defaults mutex").as_ref() {
+        if let Some(defaults) = self.model_defaults.lock_or_recover().as_ref() {
             return Ok(defaults.get(model).cloned().flatten());
         }
         // Another session's child already read the catalog in this run:
@@ -651,7 +652,7 @@ impl CodexAdapter {
         let home = self.resolved_home();
         if let Some(defaults) = Self::cached_catalog(&home) {
             let found = defaults.get(model).cloned().flatten();
-            *self.model_defaults.lock().expect("defaults mutex") = Some(defaults);
+            *self.model_defaults.lock_or_recover() = Some(defaults);
             return Ok(found);
         }
         let rows = Self::fetch_catalog(self.running()?.as_ref()).unwrap_or_default();
@@ -669,7 +670,7 @@ impl CodexAdapter {
     /// Wait for a resume's background effort lookup, when one is still
     /// running ([`Self::settle_effort_later`]). Bounded like any request.
     fn await_effort_lookup(&self) {
-        let pending = self.effort_lookup.lock().expect("lookup mutex").take();
+        let pending = self.effort_lookup.lock_or_recover().take();
         if let Some(done) = pending {
             let _ = done.recv_timeout(provider::runtime::deadlines::APP_SERVER);
         }
@@ -686,7 +687,7 @@ impl CodexAdapter {
         default: Option<String>,
     ) {
         if default.as_deref() != Some(level.as_str()) {
-            *sent_effort.lock().expect("effort mutex") = Some(level.clone());
+            *sent_effort.lock_or_recover() = Some(level.clone());
             let _ = tx.send(ProviderEvent::EffortInForce { session_id: session_id.to_owned(), effort: Some(level) });
         }
     }
@@ -701,11 +702,11 @@ impl CodexAdapter {
         let answer = self.running().map(|running| running.request_detached("model/list", first["params"].clone()));
         let Ok(Ok(answer)) = answer else {
             // The child is gone or unwritable: the next read reports that.
-            *self.sent_effort.lock().expect("effort mutex") = Some(level);
+            *self.sent_effort.lock_or_recover() = Some(level);
             return;
         };
         let (done_tx, done_rx) = crossbeam_channel::bounded::<()>(0);
-        *self.effort_lookup.lock().expect("lookup mutex") = Some(done_rx);
+        *self.effort_lookup.lock_or_recover() = Some(done_rx);
         let (sent_effort, model_defaults, tx) =
             (Arc::clone(&self.sent_effort), Arc::clone(&self.model_defaults), self.tx.clone());
         let (home, session_id, model) = (self.resolved_home(), session_id.to_owned(), model.to_owned());
@@ -718,7 +719,7 @@ impl CodexAdapter {
                     if let Ok(mut cached) = CATALOG_DEFAULTS.lock() {
                         cached.get_or_insert_with(HashMap::new).insert(home, defaults.clone());
                     }
-                    *model_defaults.lock().expect("defaults mutex") = Some(defaults);
+                    *model_defaults.lock_or_recover() = Some(defaults);
                     Self::settle_effort(&sent_effort, &tx, &session_id, level, default);
                 }
                 // A paged catalog, a failed read, or no answer: the level
@@ -728,7 +729,7 @@ impl CodexAdapter {
             }
         });
         if spawned.is_err() {
-            self.effort_lookup.lock().expect("lookup mutex").take();
+            self.effort_lookup.lock_or_recover().take();
         }
     }
 
@@ -738,7 +739,7 @@ impl CodexAdapter {
         if let Ok(mut cached) = CATALOG_DEFAULTS.lock() {
             cached.get_or_insert_with(HashMap::new).insert(self.resolved_home(), defaults.clone());
         }
-        *self.model_defaults.lock().expect("defaults mutex") = Some(defaults);
+        *self.model_defaults.lock_or_recover() = Some(defaults);
     }
 
     /// Tell the chip the level `session_id` actually runs at.
@@ -782,7 +783,7 @@ impl CodexAdapter {
         metadata_only: bool,
         workspace: Option<&str>,
     ) -> Result<Ack, ProviderError> {
-        if self.child.lock().expect("child mutex").is_some() {
+        if self.child.lock_or_recover().is_some() {
             return Err(ProviderError::Rejected {
                 reason: "this adapter already holds a session child; fork or resume instead"
                     .into(),
@@ -821,14 +822,14 @@ impl CodexAdapter {
             })?;
         let turns = child::resume_turns(&answer);
         let deltas = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             fold.set_model(&model);
             // Same as an open: elicitation approvals raised after a resume
             // name the thread's cwd, never an empty "Runs in".
             if let Some(cwd) = child::resume_cwd(&answer) {
                 let is_dir = |folder: &str| std::path::Path::new(folder).is_dir();
                 let moved = workspace.filter(|folder| !is_dir(&cwd) && is_dir(folder));
-                *self.pending_turn_cwd.lock().expect("cwd mutex") = moved.map(str::to_owned);
+                *self.pending_turn_cwd.lock_or_recover() = moved.map(str::to_owned);
                 fold.set_workspace(moved.unwrap_or(&cwd));
             }
             let mut deltas = fold.apply(&crate::frame::Frame::Notification(
@@ -844,22 +845,22 @@ impl CodexAdapter {
             }
             deltas
         };
-        *self.session_id.lock().expect("session mutex") = Some(resumed_session.clone());
+        *self.session_id.lock_or_recover() = Some(resumed_session.clone());
         let held = child::reported_mode(&answer).or(mode);
-        *self.thread_mode.lock().expect("mode mutex") = held;
-        *self.pending_turn_mode.lock().expect("mode mutex") = None;
+        *self.thread_mode.lock_or_recover() = held;
+        *self.pending_turn_mode.lock_or_recover() = None;
         self.announce_mode(&resumed_session, held);
         // The session's own thread: a native subagent's is any other (2.11b).
-        self.fold.lock().expect("fold mutex").set_root_thread(&thread_id);
-        *self.thread_id.lock().expect("thread mutex") = Some(thread_id);
-        *self.sent_effort.lock().expect("effort mutex") = None;
-        *self.model.lock().expect("model mutex") = Some(model.clone());
-        *self.model_defaults.lock().expect("defaults mutex") = None;
+        self.fold.lock_or_recover().set_root_thread(&thread_id);
+        *self.thread_id.lock_or_recover() = Some(thread_id);
+        *self.sent_effort.lock_or_recover() = None;
+        *self.model.lock_or_recover() = Some(model.clone());
+        *self.model_defaults.lock_or_recover() = None;
         // A resumed lane reconnects its server: re-read the limits the
         // same way an open does, best-effort.
         self.refresh_rate_limits(&running);
 
-        *self.child.lock().expect("child mutex") = Some(Arc::new(running));
+        *self.child.lock_or_recover() = Some(Arc::new(running));
         // The level the thread runs at, which an earlier session's pick may
         // have left above or below the model's default: it stands until a
         // turn changes it, so the chip reads it and a Default turn resets
@@ -869,7 +870,7 @@ impl CodexAdapter {
             match Self::cached_catalog(&self.resolved_home()) {
                 Some(defaults) => {
                     let default = defaults.get(&model).cloned().flatten();
-                    *self.model_defaults.lock().expect("defaults mutex") = Some(defaults);
+                    *self.model_defaults.lock_or_recover() = Some(defaults);
                     Self::settle_effort(&self.sent_effort, &self.tx, &resumed_session, level, default);
                 }
                 None => self.settle_effort_later(&resumed_session, &model, level),
@@ -927,7 +928,7 @@ impl CodexAdapter {
     /// Whether the held child died under the session (its stdout ended on
     /// its own): the next send, or a `FollowSession`, revives it.
     fn child_lost(&self) -> bool {
-        match self.child.lock().expect("child mutex").as_ref() {
+        match self.child.lock_or_recover().as_ref() {
             Some(running) => running.is_lost(),
             None => self.revive_owed.load(std::sync::atomic::Ordering::SeqCst),
         }
@@ -945,7 +946,7 @@ impl CodexAdapter {
         }
         // The dead child goes first: its pump already settled what it
         // asked, and its retirement keeps a late end of stream quiet.
-        if let Some(dead) = self.child.lock().expect("child mutex").take() {
+        if let Some(dead) = self.child.lock_or_recover().take() {
             dead.shutdown();
         }
         self.revive_owed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -955,7 +956,7 @@ impl CodexAdapter {
         }
         let extra = self.spawn_args_for(session_id);
         let running = self.spawn_handshaken(&extra, &env)?;
-        let mode = self.fold.lock().expect("fold mutex").permission_mode();
+        let mode = self.fold.lock_or_recover().permission_mode();
         let note = self.note_for(session_id);
         let answer = running
             .send_frame(child::thread_resume_request(running.next_request_id(), session_id, mode, Some(&note)))
@@ -964,12 +965,12 @@ impl CodexAdapter {
             reason: "thread/resume answered without thread ids".into(),
         })?;
         // The session's own thread: a native subagent's is any other (2.11b).
-        self.fold.lock().expect("fold mutex").set_root_thread(&thread_id);
-        *self.thread_id.lock().expect("thread mutex") = Some(thread_id);
+        self.fold.lock_or_recover().set_root_thread(&thread_id);
+        *self.thread_id.lock_or_recover() = Some(thread_id);
         // A new child knows no catalog yet: a Default reset reads it again.
-        *self.model_defaults.lock().expect("defaults mutex") = None;
+        *self.model_defaults.lock_or_recover() = None;
         self.refresh_rate_limits(&running);
-        *self.child.lock().expect("child mutex") = Some(Arc::new(running));
+        *self.child.lock_or_recover() = Some(Arc::new(running));
         self.revive_owed.store(false, std::sync::atomic::Ordering::SeqCst);
         let _ = self.tx.send(ProviderEvent::ConnectionRestored);
         Ok(true)
@@ -980,7 +981,7 @@ impl CodexAdapter {
     /// known announces nothing — the chip is never told a guess.
     fn announce_mode(&self, session_id: &str, mode: Option<PermissionMode>) {
         let Some(mode) = mode else { return };
-        if self.fold.lock().expect("fold mutex").note_permission_mode(mode) {
+        if self.fold.lock_or_recover().note_permission_mode(mode) {
             let _ = self.tx.send(ProviderEvent::ApprovalModeChanged {
                 session_id: session_id.to_owned(),
                 mode,
@@ -993,19 +994,19 @@ impl CodexAdapter {
     /// pick stays pending, so the next `turn/start` still carries it;
     /// nothing pending sends nothing.
     fn remode_thread(&self, thread_id: &str) -> Result<(), ProviderError> {
-        let Some(mode) = *self.pending_turn_mode.lock().expect("mode mutex") else { return Ok(()) };
-        let roots = self.git_roots.lock().expect("git roots mutex").clone();
+        let Some(mode) = *self.pending_turn_mode.lock_or_recover() else { return Ok(()) };
+        let roots = self.git_roots.lock_or_recover().clone();
         let running = self.running()?;
         let mut frame = child::thread_settings_update_request(running.next_request_id(), thread_id, mode);
         worktree_git::with_writable_roots(&mut frame, &roots);
         running.send_frame(frame).map_err(Self::unavailable)?;
-        *self.thread_mode.lock().expect("mode mutex") = Some(mode);
+        *self.thread_mode.lock_or_recover() = Some(mode);
         Ok(())
     }
 
     fn thread_and_model(&self) -> Result<(String, String), ProviderError> {
-        let thread = self.thread_id.lock().expect("thread mutex").clone();
-        let model = self.model.lock().expect("model mutex").clone();
+        let thread = self.thread_id.lock_or_recover().clone();
+        let model = self.model.lock_or_recover().clone();
         match (thread, model) {
             (Some(thread), Some(model)) => Ok((thread, model)),
             _ => Err(ProviderError::Unavailable { reason: "no session child is running".into() }),
@@ -1034,12 +1035,12 @@ impl CodexAdapter {
     fn answer_ask(&self, session_id: &str, question: &str, answers: &[(String, String)]) -> Result<Ack, ProviderError> {
         self.check_session(session_id)?;
         let (thread_id, _) = self.thread_and_model()?;
-        let message = self.fold.lock().expect("fold mutex").answer_message(question, answers);
+        let message = self.fold.lock_or_recover().answer_message(question, answers);
         let Some((turn, words)) = message else {
             return Err(ProviderError::Rejected { reason: format!("no question is waiting on {question}") });
         };
         // Recorded before it leaves: the echo may beat this thread.
-        let deltas = self.fold.lock().expect("fold mutex").answered_asks(answers, &words);
+        let deltas = self.fold.lock_or_recover().answered_asks(answers, &words);
         let Some(turn) = turn else {
             let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id.to_owned()), deltas });
             return self.submit_text(session_id, &words, &[], None, None);
@@ -1067,7 +1068,7 @@ impl CodexAdapter {
         // A turn sent before a resume's effort lookup landed reads the
         // level it settles, never a half-known one.
         self.await_effort_lookup();
-        let sticky = self.sent_effort.lock().expect("effort mutex").clone();
+        let sticky = self.sent_effort.lock_or_recover().clone();
         let picked = effort.filter(|level| !level.is_empty());
         // A reset, or a pick the thread may already hold at its model's
         // default, reads the catalog — once per child.
@@ -1077,15 +1078,15 @@ impl CodexAdapter {
             None
         };
         let wire_effort = child::turn_effort(picked, sticky.as_deref(), model_default.as_deref());
-        let mode = self.pending_turn_mode.lock().expect("mode mutex").take();
+        let mode = self.pending_turn_mode.lock_or_recover().take();
         // The bubble's words are recorded before the request leaves: the server may echo the user message before this thread
         // reads its answer, and the echo folds with what is recorded then.
         // Keyed by the full text here; by the turn once the answer names it.
         if let Some(display) = display_text {
-            self.fold.lock().expect("fold mutex").record_display_text(None, text, display);
+            self.fold.lock_or_recover().record_display_text(None, text, display);
         }
-        let roots = self.git_roots.lock().expect("git roots mutex").clone();
-        let cwd = self.pending_turn_cwd.lock().expect("cwd mutex").clone();
+        let roots = self.git_roots.lock_or_recover().clone();
+        let cwd = self.pending_turn_cwd.lock_or_recover().clone();
         let turn = self.running().and_then(|running| {
             let mut frame = turn_start_request(
                 running.next_request_id(),
@@ -1106,7 +1107,7 @@ impl CodexAdapter {
         // the server answered with an error, or its answer named no turn:
         // the next one carries it instead, unless a newer pick replaced it.
         let keep_mode = || {
-            let mut pending = self.pending_turn_mode.lock().expect("mode mutex");
+            let mut pending = self.pending_turn_mode.lock_or_recover();
             if pending.is_none() {
                 *pending = mode;
             }
@@ -1123,16 +1124,16 @@ impl CodexAdapter {
             return Err(ProviderError::Unavailable { reason: "turn/start answered without a turn id".into() });
         };
         // The thread keeps the folder it was moved to.
-        *self.pending_turn_cwd.lock().expect("cwd mutex") = None;
+        *self.pending_turn_cwd.lock_or_recover() = None;
         // The mode override this turn carried is the thread's now.
         if mode.is_some() {
-            *self.thread_mode.lock().expect("mode mutex") = mode;
+            *self.thread_mode.lock_or_recover() = mode;
         }
         // The level now standing: a pick that was sent stands; a pick the
         // thread already held changes nothing; a reset that landed clears
         // it; a reset with no known default leaves it for the next turn.
         if wire_effort.is_some() {
-            *self.sent_effort.lock().expect("effort mutex") = picked.map(str::to_owned);
+            *self.sent_effort.lock_or_recover() = picked.map(str::to_owned);
         } else if let (None, Some(level)) = (picked, sticky) {
             // Default with no level to reset to: the earlier level still
             // runs, so the chip says so rather than Default.
@@ -1143,7 +1144,7 @@ impl CodexAdapter {
         // to the model; the bubble shows the display text when one rode
         // the submit, now also keyed by the turn this submit created.
         if let Some(display) = display_text {
-            self.fold.lock().expect("fold mutex").record_display_text(Some(&turn_id), text, display);
+            self.fold.lock_or_recover().record_display_text(Some(&turn_id), text, display);
         }
         Ok(Ack::TurnAccepted { turn_id, queued: false })
     }
@@ -1326,12 +1327,12 @@ impl ProviderAdapter for CodexAdapter {
     }
 
     fn connect(&mut self, _client: &ConnectInfo) -> Result<Handshake, ProviderError> {
-        if *self.connected.lock().expect("connected mutex") {
+        if *self.connected.lock_or_recover() {
             return Err(ProviderError::Rejected { reason: "already connected".into() });
         }
         let version = provider::version::checked(&self.program, "codex", "Codex", "codex-cli", CODEX_VERSION_FLOOR)?;
-        *self.connected.lock().expect("connected mutex") = true;
-        *self.version.lock().expect("version mutex") = Some(version.clone());
+        *self.connected.lock_or_recover() = true;
+        *self.version.lock_or_recover() = Some(version.clone());
         Ok(Handshake { provider: ProviderId::Codex, agent_name: "codex".into(), agent_version: version })
     }
 
@@ -1342,12 +1343,12 @@ impl ProviderAdapter for CodexAdapter {
     fn dispatch(&self, command: Command) -> Result<Ack, ProviderError> {
         match command {
             Command::OpenSession { request_id, workspace, model, mode, env, .. } => {
-                *self.session_env.lock().expect("session env mutex") = env;
+                *self.session_env.lock_or_recover() = env;
                 self.set_workspace(workspace.as_deref());
                 self.open_session(&request_id, workspace.as_deref(), model.as_deref(), mode)
             }
             Command::ResumeSession { session_id, fork, mode, env, metadata_only, workspace, .. } => {
-                *self.session_env.lock().expect("session env mutex") = env;
+                *self.session_env.lock_or_recover() = env;
                 self.set_workspace(workspace.as_deref());
                 self.resume_session(&session_id, fork, mode, metadata_only, workspace.as_deref())
             }
@@ -1360,7 +1361,7 @@ impl ProviderAdapter for CodexAdapter {
                 self.check_session(&session_id)?;
                 let (thread_id, _) = self.thread_and_model()?;
                 if let Some(turn) = &through_turn {
-                    if !self.fold.lock().expect("fold mutex").has_boundary(&thread_id, turn) {
+                    if !self.fold.lock_or_recover().has_boundary(&thread_id, turn) {
                         return Err(ProviderError::Rejected { reason: "the fork boundary is not a completed turn of this thread".into() });
                     }
                 }
@@ -1380,7 +1381,7 @@ impl ProviderAdapter for CodexAdapter {
             Command::CompactSession { session_id, .. } => {
                 self.check_session(&session_id)?;
                 let (thread_id, _) = self.thread_and_model()?;
-                if self.fold.lock().expect("fold mutex").turn_running() {
+                if self.fold.lock_or_recover().turn_running() {
                     return Err(ProviderError::Rejected { reason: "a turn is running; compact when it finishes".into() });
                 }
                 let running = self.running()?;
@@ -1402,7 +1403,7 @@ impl ProviderAdapter for CodexAdapter {
                 // first, and stays pending for the `turn/start` that
                 // follows. A refused update refuses the goal: its turn
                 // would run in a mode the chip does not show.
-                if objective.is_some() && !paused && !self.fold.lock().expect("fold mutex").turn_running() {
+                if objective.is_some() && !paused && !self.fold.lock_or_recover().turn_running() {
                     self.remode_thread(&thread_id)?;
                 }
                 let running = self.running()?;
@@ -1417,8 +1418,8 @@ impl ProviderAdapter for CodexAdapter {
                 self.check_session(&session_id)?;
                 // Admission only: the running turn keeps its model; the next
                 // turn/start carries the new one.
-                *self.model.lock().expect("model mutex") = Some(model.clone());
-                self.fold.lock().expect("fold mutex").set_model(&model);
+                *self.model.lock_or_recover() = Some(model.clone());
+                self.fold.lock_or_recover().set_model(&model);
                 Ok(Ack::Accepted)
             }
             Command::SelectApprovalMode { session_id, mode, .. } => {
@@ -1429,9 +1430,9 @@ impl ProviderAdapter for CodexAdapter {
                 // what it took. A pick of the mode the thread already runs
                 // under queues nothing (docs/88 C.6), and drops an earlier
                 // pick still waiting.
-                let held = *self.thread_mode.lock().expect("mode mutex");
+                let held = *self.thread_mode.lock_or_recover();
                 let moves = held != Some(mode);
-                *self.pending_turn_mode.lock().expect("mode mutex") = moves.then_some(mode);
+                *self.pending_turn_mode.lock_or_recover() = moves.then_some(mode);
                 self.announce_mode(&session_id, Some(mode));
                 Ok(if moves { Ack::FromNextTurn } else { Ack::Accepted })
             }
@@ -1487,8 +1488,8 @@ impl ProviderAdapter for CodexAdapter {
                 let active = session
                     .as_deref()
                     .and_then(|session| {
-                        (Some(session) == self.session_id.lock().expect("session mutex").as_deref())
-                            .then(|| self.model.lock().expect("model mutex").clone())
+                        (Some(session) == self.session_id.lock_or_recover().as_deref())
+                            .then(|| self.model.lock_or_recover().clone())
                             .flatten()
                     })
                     .unwrap_or_default();
@@ -1540,18 +1541,27 @@ impl ProviderAdapter for CodexAdapter {
                 // from what the person chose (a decline reads Denied, never
                 // "Not run"), not from the error text the wire reports back.
                 // Taken back if the answer never reached the child.
-                self.fold.lock().expect("fold mutex").record_decision(&approval, &choice);
-                let answered = running.answer_approval(&approval, &answer).map_err(|error| ProviderError::Unavailable {
-                    reason: format!("the session child is unreachable: {error}"),
+                self.fold.lock_or_recover().record_decision(&approval, &choice);
+                // An answer that never reached the agent says so (N-03):
+                // the card keeps its buttons (the decision is forgotten
+                // below and the request kept), and the banner says why.
+                let answered = running.answer_approval(&approval, &answer).map_err(|error| {
+                    ProviderError::Refused(provider::Refusal {
+                        hint: provider::RefusalHint::None,
+                        title: "The agent did not receive your answer".into(),
+                        reason: format!("Its process stopped reading ({error}). Open the session again to answer"),
+                        severity: provider::Severity::Banner,
+                        session_scoped: true,
+                    })
                 });
                 if !matches!(answered, Ok(true)) {
-                    self.fold.lock().expect("fold mutex").forget_decision(&approval);
+                    self.fold.lock_or_recover().forget_decision(&approval);
                 }
                 if !answered? {
                     return Err(ProviderError::unknown_approval(&approval, "it may have resolved"));
                 }
                 // The answer is written: the card leaves its buttons now, not when the item ends.
-                let deltas = self.fold.lock().expect("fold mutex").decided(&approval, &choice);
+                let deltas = self.fold.lock_or_recover().decided(&approval, &choice);
                 if !deltas.is_empty() {
                     let _ = self.tx.send(ProviderEvent::Deltas { session_id: Some(session_id), deltas });
                 }
@@ -1561,7 +1571,7 @@ impl ProviderAdapter for CodexAdapter {
                 self.check_session(&session_id)?;
                 let running = self.running()?;
                 let (approvals, questions) = (running.pending_approvals(), running.pending_questions());
-                let asked = self.fold.lock().expect("fold mutex").pending_asks();
+                let asked = self.fold.lock_or_recover().pending_asks();
                 Ok(Ack::PendingWork {
                     approvals: approvals
                         .into_iter()
@@ -1617,7 +1627,7 @@ impl ProviderAdapter for CodexAdapter {
             Command::ReadUsage => Ok(Ack::Usage { report: self.read_usage() }),
             Command::ReadAccount => {
                 let label =
-                    self.fold.lock().expect("fold mutex").account().label().clone();
+                    self.fold.lock_or_recover().account().label().clone();
                 // `codex --version` succeeds whether or not the CLI is
                 // authenticated, so `connect()` proves nothing about auth.
                 // The only auth evidence this adapter ever observes is a

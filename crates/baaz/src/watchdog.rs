@@ -195,8 +195,12 @@ pub fn run_loop(
 #[cfg(target_os = "macos")]
 fn main_cpu_ms(port: libc::mach_port_t) -> Option<u64> {
     #[allow(deprecated)]
+    // SAFETY: `thread_basic_info` is plain integers, so all-zero is a valid
+    // value.
     let mut info: libc::thread_basic_info = unsafe { std::mem::zeroed() };
     let mut count = libc::THREAD_BASIC_INFO_COUNT;
+    // SAFETY: `info` is writable for `count` integers, the size thread_info
+    // expects for THREAD_BASIC_INFO.
     let status = unsafe {
         libc::thread_info(
             port,
@@ -227,6 +231,9 @@ pub fn stall_line(silent_ms: u64, active: bool, cpu_ms: Option<u64>, crumb: &str
 pub fn start(logs: std::path::PathBuf, cx: &mut gpui::App) {
     #[cfg(target_os = "macos")]
     #[allow(deprecated)]
+    // SAFETY: mach_thread_self has no preconditions; it returns a send right
+    // for the calling (main) thread, which the watchdog keeps for the app's
+    // life.
     let main_port = unsafe { libc::mach_thread_self() };
     #[cfg(target_os = "macos")]
     let cpu_of_main = move || main_cpu_ms(main_port);

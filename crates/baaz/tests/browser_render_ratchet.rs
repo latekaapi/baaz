@@ -110,7 +110,7 @@ fn the_reconcile_follows_the_pages() {
     let browser = browser_source();
     let adopt = body(&browser, "fn adopt_page(");
     assert!(adopt.contains("cx.observe(&state, |this, _, cx| this.reconcile_pages(cx))"), "a page's change runs the reconcile");
-    assert!(adopt.contains("self.states.insert(id, state);"), "adopting is how a page joins the view");
+    assert!(adopt.contains("self.pages.states.insert(id, state);"), "adopting is how a page joins the view");
     let peek = body(&browser, "fn adopt_peek(");
     assert!(peek.contains("this.reconcile_pages(cx)"), "the Peek's page is followed too");
     // `adopt_page` is the one way in: no other `states.insert`.

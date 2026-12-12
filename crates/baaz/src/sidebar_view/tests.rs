@@ -769,7 +769,7 @@ fn browse_shortcuts_defer_to_the_shown_session_tab(cx: &mut TestAppContext) {
     });
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        assert!(h.browser.read(cx).browse_session_tab.is_some(), "the session show survives the move");
+        assert!(h.browser.read(cx).sidebar_drag.browse_session_tab.is_some(), "the session show survives the move");
         assert_eq!(
             h.browser.read(cx).tabs.generation, before,
             "the move touches no person tab while a session tab shows"
@@ -780,7 +780,7 @@ fn browse_shortcuts_defer_to_the_shown_session_tab(cx: &mut TestAppContext) {
     });
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        assert!(h.browser.read(cx).browse_session_tab.is_none(), "⌘W stops showing the session tab");
+        assert!(h.browser.read(cx).sidebar_drag.browse_session_tab.is_none(), "⌘W stops showing the session tab");
         let tabs = h.browser.read(cx).tabs.person_tabs(h.browser.read(cx).browse_space().as_deref());
         assert_eq!(tabs.len(), 2, "⌘W closes nothing while a session tab shows");
     });
@@ -897,24 +897,32 @@ fn row_detail_fails_for_a_row_that_is_not_laid_out(cx: &mut TestAppContext) {
     b3c_teardown(&dir, guard, old);
 }
 
-/// `project-menu` seats at the group row's tray `…`, which exists only
-/// while the row is hovered. With no bounds the step used to return Ok and
-/// draw nothing; it must fail, and open no menu.
+/// `project-menu:<name>` seats where the group's `…` click stood, else at
+/// the pointer, as a keyboard open does. With neither it used to return Ok
+/// and draw nothing; it must fail and open no menu. With the pointer in the
+/// window it opens there.
 #[gpui::test]
-fn project_menu_fails_when_the_group_row_has_reported_no_bounds(cx: &mut TestAppContext) {
+fn project_menu_seats_at_the_pointer_and_fails_with_none(cx: &mut TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let (dir, guard, old, args) = b3c_state("project-menu-bounds");
     let vc = cx.add_empty_window();
     let baaz = b3c_window(vc, args);
-    vc.update(|_, cx| {
+    let root = dir.join("proj-menu");
+    std::fs::create_dir_all(&root).expect("temp root");
+    let name = vc.update(|_, cx| baaz.update(cx, |h, cx| h.session_list.update(cx, |list, _| list.projects.add(&root).name.clone())));
+    vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
-            let root = dir.join("proj-menu");
-            std::fs::create_dir_all(&root).expect("temp root");
-            let name = h.session_list.update(cx, |list, _| list.projects.add(&root).name.clone());
-            let err = h.step_project_menu(&name, cx).expect_err("no tray bounds: no menu can seat");
-            assert!(err.contains("no `…` bounds"), "{err}");
+            let err = h.step_project_menu(&name, window, cx).expect_err("no click, no pointer: no menu can seat");
+            assert!(err.contains("pointer is not in the window"), "{err}");
             assert!(h.overlays.read(cx).menu().is_none(), "nothing was opened");
-            assert!(h.step_project_menu("no such project", cx).expect_err("unknown").contains("no project named"));
+            assert!(h.step_project_menu("no such project", window, cx).expect_err("unknown").contains("no project named"));
+        })
+    });
+    vc.simulate_mouse_move(gpui::point(gpui::px(120.0), gpui::px(200.0)), None, gpui::Modifiers::default());
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| {
+            h.step_project_menu(&name, window, cx).expect("the pointer is in the window");
+            assert!(h.overlays.read(cx).menu().is_some_and(|m| m.kind == crate::overlays::MenuKind::Project), "the project menu opened");
         })
     });
     b3c_teardown(&dir, guard, old);
@@ -2239,7 +2247,7 @@ fn a_page_count_opens_the_page_or_browse(cx: &mut TestAppContext) {
             let two = h.browser.update(cx, |browser, _| browser.tabs.open(None, owner.clone(), "https://b.example/", None));
             h.sidebar_intent(SidebarIntent::RowAction("s1".into(), RowAction::Pages), window, cx);
             assert_eq!(crate::layout::Layout::get(cx).mode, crate::layout::Mode::Browse, "several open in Browse");
-            assert_eq!(h.browser.read(cx).browse_session_tab, Some(two), "on the session's active page");
+            assert_eq!(h.browser.read(cx).sidebar_drag.browse_session_tab, Some(two), "on the session's active page");
             assert!(!h.open_session_pages("s0".into(), window, cx), "no pages: nothing opens");
         })
     });

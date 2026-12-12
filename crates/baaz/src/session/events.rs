@@ -105,7 +105,7 @@ impl SessionRuntime {
         let key = self.workspace.clone();
         self.wire_call(cx, move || history::read(&key), |this: &mut Self, entries, _cx| {
             // Nothing draws the cursor (only ↑/↓ read it): no redraw.
-            this.history.set(entries);
+            this.recall.history.set(entries);
         });
     }
 
@@ -120,7 +120,7 @@ impl SessionRuntime {
         }
         let key = self.workspace.clone();
         self.wire_call(cx, move || history::append(&key, &text), |this: &mut Self, entries, _cx| {
-            this.history.set(entries);
+            this.recall.history.set(entries);
         });
     }
 
@@ -139,7 +139,7 @@ impl SessionRuntime {
             crate::baaz_log!("restore_prompt: a framed message is not the person's; not restored");
             return;
         }
-        self.pending_prompt = Some(match self.pending_prompt.take() {
+        self.recall.pending_prompt = Some(match self.recall.pending_prompt.take() {
             Some(refused @ RestoredPrompt::Refused(_)) => RestoredPrompt::Refused(refused.with_draft(&text)),
             _ => RestoredPrompt::IfEmpty(text),
         });
@@ -150,8 +150,8 @@ impl SessionRuntime {
     pub(super) fn restore_refused_draft(&mut self, draft: Draft, annotations: Vec<crate::sent::SentAnnotations>, cx: &mut Context<Self>) {
         let text = self.attachments.restore(draft, annotations);
         if baaz_core::origin::parse(&text).is_none() {
-            let text = self.pending_prompt.take().map(|prompt| prompt.with_draft(&text)).unwrap_or(text);
-            self.pending_prompt = Some(RestoredPrompt::Refused(text));
+            let text = self.recall.pending_prompt.take().map(|prompt| prompt.with_draft(&text)).unwrap_or(text);
+            self.recall.pending_prompt = Some(RestoredPrompt::Refused(text));
         }
         cx.emit(SessionEvent::DraftChanged);
         cx.emit(RuntimeEvent::Changed);
@@ -440,7 +440,7 @@ for line in sys.stdin:
             ],
         );
         vc.update(|_, cx| {
-            assert!(view.read(cx).rt(cx).busy(), "the fixture turn is running");
+            assert!(view.read(cx).rt(cx).turn.busy(), "the fixture turn is running");
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.unqueue("t-q", why, queued_text.to_owned(), cx)));
         });
     }
@@ -459,7 +459,7 @@ for line in sys.stdin:
 
     fn pending_prompt_of(view: &Entity<SessionView>, vc: &mut gpui::VisualTestContext) -> Option<String> {
         vc.run_until_parked();
-        vc.update(|_, cx| view.read(cx).rt(cx).pending_prompt.as_deref().map(str::to_owned))
+        vc.update(|_, cx| view.read(cx).rt(cx).recall.pending_prompt.as_deref().map(str::to_owned))
     }
 
     /// The reported turn: queue a message, Steer it, the unqueue lands —
@@ -477,7 +477,7 @@ for line in sys.stdin:
         wait_for_wire(&stub, vc, "turn/steer");
         assert_eq!(stub.steer_texts(), vec!["the queued words".to_owned()]);
         assert_eq!(pending_prompt_of(&view, vc), None, "no duplicate in the composer");
-        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None));
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).notices.banner_text(), None));
     }
 
     /// The tick hazard: an unqueue without the command echo still steers,
@@ -517,7 +517,7 @@ for line in sys.stdin:
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(restored.as_deref(), Some("the queued words"));
-        vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner_text().is_some(), "the person sees why"));
+        vc.update(|_, cx| assert!(view.read(cx).rt(cx).notices.banner_text().is_some(), "the person sees why"));
     }
 
     /// The turn ended mid-reclaim: the steer has nowhere to go, so the words
@@ -531,7 +531,7 @@ for line in sys.stdin:
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.steer_text("the queued words".to_owned(), cx))));
         assert_eq!(pending_prompt_of(&view, vc).as_deref(), Some("the queued words"));
         vc.update(|_, cx| {
-            let banner = view.read(cx).rt(cx).banner_text().map(str::to_owned).unwrap_or_default();
+            let banner = view.read(cx).rt(cx).notices.banner_text().map(str::to_owned).unwrap_or_default();
             assert!(banner.contains("ended"), "the banner says why, got: {banner}");
         });
     }
@@ -621,7 +621,7 @@ for line in sys.stdin:
         assert_eq!(pending_prompt_of(&view, vc), None, "the words wait in the queue, not the composer");
         vc.update(|_, cx| {
             let rt = view.read(cx).rt(cx);
-            assert_eq!(rt.held.iter().map(|held| (held.text.as_str(), held.stopped)).collect::<Vec<_>>(), [("the queued words", true)]);
+            assert_eq!(rt.turn.held.iter().map(|held| (held.text.as_str(), held.stopped)).collect::<Vec<_>>(), [("the queued words", true)]);
         });
     }
 
@@ -645,7 +645,7 @@ for line in sys.stdin:
         );
         assert_eq!(pending_prompt_of(&view, vc), None);
         vc.update(|_, cx| {
-            assert_eq!(view.read(cx).rt(cx).banner_text(), None);
+            assert_eq!(view.read(cx).rt(cx).notices.banner_text(), None);
             assert_eq!(view.read(cx).rt(cx).store.side().queued.len(), 0, "the row leaves the strip");
         });
         std::thread::sleep(Duration::from_millis(300));
@@ -675,15 +675,15 @@ for line in sys.stdin:
         assert_eq!(pending_prompt_of(&view, vc).as_deref(), Some("bill me"), "the guard holds the words back");
         assert!(stub.saw("turn/start").is_none(), "nothing left while the guard blocks");
         assert!(
-            vc.update(|_, cx| view.read(cx).rt(cx).billing_hold.clone()).is_some_and(|hold| hold.text.ends_with("Send anyway?")),
+            vc.update(|_, cx| view.read(cx).rt(cx).notices.billing_hold.clone()).is_some_and(|hold| hold.text.ends_with("Send anyway?")),
             "a held send asks its one question, rather than reading as a dead button"
         );
         vc.update(|window, cx| view.update(cx, |view, cx| view.send_anyway(window, cx)));
         wait_for_wire(&stub, vc, "turn/start");
         let start = stub.saw("turn/start").expect("the press sent a turn");
         assert!(start.to_string().contains("bill me"), "the held-back words are the turn: {start}");
-        assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).banner_text().map(str::to_owned)), None, "the notice leaves with the send");
-        assert!(vc.update(|_, cx| view.read(cx).rt(cx).billing_hold.is_none()), "and so does the question");
+        assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).notices.banner_text().map(str::to_owned)), None, "the notice leaves with the send");
+        assert!(vc.update(|_, cx| view.read(cx).rt(cx).notices.billing_hold.is_none()), "and so does the question");
         let id = vc.update(|_, cx| view.read(cx).rt(cx).provider_kind());
         assert_eq!(baaz_core::billing::check(id), None, "per-token is the expected mode now: the next send is not held");
         baaz_core::billing::reset();

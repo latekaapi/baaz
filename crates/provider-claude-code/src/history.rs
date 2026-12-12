@@ -17,6 +17,7 @@
 //! and when the directory is absent it degrades to an honest
 //! empty/unavailable answer, never a guess at a different file.
 
+use provider::runtime::LockOrRecover;
 use std::path::{Path, PathBuf};
 use aui_protocol::Delta;
 use provider::ProviderError;
@@ -268,7 +269,7 @@ impl ClaudeCodeAdapter {
         // UUID, and none or several matches still refuse, so this never
         // serves a neighbor's.
         let config = self.config_dir_for(session_id);
-        let workspace = self.workspace.lock().expect("workspace mutex").clone();
+        let workspace = self.workspace.lock_or_recover().clone();
         workspace
             .and_then(|workspace| transcript_path_for_config(&workspace, session_id, &config))
             .filter(|candidate| candidate.is_file())
@@ -334,7 +335,7 @@ impl ClaudeCodeAdapter {
     pub(super) fn seed_history_echoes(&self, session_id: &str) -> usize {
         let Some(path) = self.find_stored(session_id) else { return 0 };
         let Ok(text) = std::fs::read_to_string(&path) else { return 0 };
-        let mut fold = self.fold.lock().expect("fold mutex");
+        let mut fold = self.fold.lock_or_recover();
         let mut marked = 0;
         for line in text.lines() {
             if line.trim().is_empty() {
@@ -380,7 +381,7 @@ impl ClaudeCodeAdapter {
         // The live fold holds this session's submit display map; the
         // replay fold is fresh, so it inherits the map before the stored
         // lines fold — a reopened handoff pack still bubbles its summary.
-        let seeded = self.fold.lock().expect("fold mutex").display_overrides();
+        let seeded = self.fold.lock_or_recover().display_overrides();
         fold.set_display_overrides(seeded);
         let mut deltas = Vec::new();
         for line in text.lines() {

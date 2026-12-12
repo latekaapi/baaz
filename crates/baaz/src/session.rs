@@ -176,7 +176,7 @@ pub const TRANSCRIPT_COPY_KEYS: &str =
 /// (a tool card, a short paragraph). The list is one item per block, not per
 /// turn, so the hint is a block's, and the error on any one row is small
 /// enough that a flick over unmeasured rows lands where it should.
-pub(crate) const ROW_HEIGHT_HINT: f32 = 72.0;
+pub(crate) const ROW_HEIGHT_HINT: f32 = aui_tokens::scale::ROW_ESTIMATE;
 /// The trailing spacer's row id in `row_counts`: one fixed-height row below
 /// the final block. No turn carries this id, so the one
 /// frame where the list runs ahead of its cache still renders it as the
@@ -254,6 +254,7 @@ pub(crate) mod find;
 mod handoff;
 mod lane;
 pub(crate) mod runtime;
+mod runtime_parts;
 pub(crate) mod pickers;
 pub(crate) mod own_ask;
 mod questions;
@@ -1153,7 +1154,7 @@ impl SessionRuntime {
     /// Tests: the turn Baaz sent and is waiting on, as a live send leaves it.
     #[cfg(test)]
     pub(crate) fn mark_running_for_test(&mut self, turn_id: &str) {
-        self.running = Some(Running { turn_id: turn_id.to_owned(), started: crate::clock::now_instant() });
+        self.turn.running = Some(Running { turn_id: turn_id.to_owned(), started: crate::clock::now_instant() });
     }
 
     /// A runtime over `session_id` with nothing live behind it: a replayed
@@ -1193,7 +1194,7 @@ impl SessionView {
     /// dropped (evicted) view is built again over the same session.
     pub fn over(runtime: Entity<SessionRuntime>, host: SessionHost, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let retry_view = cx.weak_entity();
-        runtime.update(cx, |rt, _| rt.retry_view = Some(retry_view));
+        runtime.update(cx, |rt, _| rt.recall.retry_view = Some(retry_view));
         let SessionHost { provider_id: _, workspace: _, overlays, capture, terminal_host } = host;
         let provider = runtime.read(cx).provider_kind();
         // The empty composer names the session's own provider: the person
@@ -1237,7 +1238,7 @@ impl SessionView {
         let events = cx.subscribe_in(&runtime, window, |this: &mut Self, _, event: &RuntimeEvent, window, cx| {
             this.on_runtime_event(event, window, cx);
         });
-        let parked = runtime.update(cx, |rt, _| rt.parked_card_drafts.take());
+        let parked = runtime.update(cx, |rt, _| rt.asks.parked_card_drafts.take());
         let mut view = Self {
             runtime,
             project_name: None,
@@ -1286,7 +1287,7 @@ impl SessionView {
             selections: std::mem::take(&mut self.selections),
             previews: std::mem::take(&mut self.previews),
         };
-        self.runtime.as_mut(cx).parked_card_drafts = Some(Box::new(drafts));
+        self.runtime.as_mut(cx).asks.parked_card_drafts = Some(Box::new(drafts));
     }
 
     fn restore_card_drafts(&mut self, drafts: ParkedCardDrafts, window: &mut Window, cx: &mut Context<Self>) {
@@ -1399,7 +1400,6 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-
     /// The cached Changes-pane edit list, if still current.
     pub fn fresh_session_edits(&self, cx: &gpui::App) -> Option<Vec<String>> {
         self.list.fresh_session_edits(self.runtime.read(cx))
@@ -1452,7 +1452,6 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-
     /// Recompute and cache the Changes-pane edit list.
     pub fn refresh_session_edits(&mut self, cx: &gpui::App) -> Vec<String> {
         self.list.refresh_session_edits(self.runtime.read(cx))
@@ -1493,7 +1492,7 @@ impl SessionView {
         self.draft_is_empty(cx)
             && !self.card_field_open()
             && (self.newest_pending_approval().is_some()
-                || !self.runtime.read(cx).external_approvals.pending().is_empty()
+                || !self.runtime.read(cx).asks.external_approvals.pending().is_empty()
                 || self.runtime.read(cx).newest_pending_question().is_some())
     }
 }
@@ -1502,7 +1501,7 @@ impl SessionRuntime {
     /// The approval waiting on the person, as one line for the agent card
     /// (R3): a provider's own headline, or a plain ask for the server's.
     pub(crate) fn pending_approval_line(&self) -> Option<String> {
-        if let Some(approval) = self.external_approvals.pending().last() {
+        if let Some(approval) = self.asks.external_approvals.pending().last() {
             // What it would do, not just the tool's name ("Bash (Bash)" told
             // the person nothing, seen live 8 Nov): the approval block's own
             // command, when its card carries one.
@@ -1528,17 +1527,6 @@ impl SessionRuntime {
         self.has_pending_approval_card().then(|| "This action needs your OK".to_owned())
     }
 
-    /// The provider's pending approvals, `(id, headline)`, oldest first.
-    pub(crate) fn pending_external_approvals(&self) -> Vec<(String, String)> {
-        self.external_approvals.pending().iter().map(|a| (a.id.clone(), a.headline.clone())).collect()
-    }
-
-    /// The answers the newest waiting card offers.
-    #[cfg(test)]
-    pub(crate) fn pending_answers(&self) -> Vec<provider::ApprovalAnswer> {
-        self.external_approvals.pending().last().map(|a| a.options.iter().map(|option| option.answer).collect()).unwrap_or_default()
-    }
-
     /// Answer the provider's pending approval `id` (the agent card's
     /// question names the newest; a browser chat auto-accepts its own
     /// browser tools).
@@ -1552,7 +1540,7 @@ impl SessionRuntime {
         };
         // The tap's typed options first, then the inline card's own
         // choices — never a choice id guessed from which provider asked.
-        let typed = self.external_approvals.get(id).and_then(|tap| {
+        let typed = self.asks.external_approvals.get(id).and_then(|tap| {
             wanted.iter().find_map(|answer| tap.options.iter().find(|option| option.answer == *answer)).map(|option| option.choice.clone())
         });
         let own = typed.or_else(|| {
@@ -1603,7 +1591,7 @@ impl SessionView {
             return true;
         }
         // A parked tap with no card: its typed options, in the vocabulary.
-        let Some(tap) = self.runtime.read(cx).external_approvals.pending().last().map(|tap| tap.options.clone()) else {
+        let Some(tap) = self.runtime.read(cx).asks.external_approvals.pending().last().map(|tap| tap.options.clone()) else {
             return false;
         };
         let wanted = if allow { provider::ApprovalAnswer::Once } else { provider::ApprovalAnswer::Deny };
@@ -1625,7 +1613,7 @@ impl SessionView {
 impl SessionRuntime {
     /// Whether plan mode is on, for the app's Shift+Tab.
     pub fn plan_mode(&self) -> bool {
-        self.plan
+        self.plan_mode.plan
     }
 }
 
@@ -1646,7 +1634,7 @@ impl SessionView {
     pub(crate) fn send_anyway(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.runtime.read(cx).provider_kind();
         baaz_core::billing::note_sent(id);
-        self.runtime.as_mut(cx).billing_hold = None;
+        self.runtime.as_mut(cx).notices.billing_hold = None;
         // A refused send restores its words on the next frame; a press
         // before that frame sends them from here rather than from an
         // empty composer.
@@ -1698,7 +1686,6 @@ impl SessionView {
             let _ = view.update(cx, |_, cx| cx.notify());
         });
     }
-
 
     /// Whether the transcript stands at its end — the person can see the
     pub(crate) fn at_transcript_end(&self) -> bool {
@@ -1897,19 +1884,6 @@ impl SessionRuntime {
         }
         self.set_initial_effort(effort, cx);
     }
-
-    /// Whether a turn is in flight on this view: submitted and no
-    /// `turn/started` yet, or the server says it runs. A sending view is no
-    /// draft, even before its row exists.
-    pub(crate) fn is_sending(&self) -> bool {
-        self.submitting || self.running.is_some()
-    }
-
-    /// Whether the server says a turn runs now (accepted, not finished):
-    /// what a steer needs (delivers into it).
-    pub(crate) fn turn_running(&self) -> bool {
-        self.running.is_some()
-    }
 }
 
 impl SessionView {
@@ -1918,7 +1892,7 @@ impl SessionView {
     /// words, then what the composer holds. `None` when there is neither.
     pub(crate) fn draft_to_keep(&self, cx: &gpui::App) -> Option<String> {
         let rt = self.runtime.read(cx);
-        let held = rt.held.iter().map(|held| held.text.clone());
+        let held = rt.turn.held.iter().map(|held| held.text.clone());
         let text = held.chain([self.words_in_hand(cx)]).filter(|text| !text.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
         let draft = Draft { text, quotes: rt.attachments.quotes.clone(), images: Vec::new(), files: rt.attachments.files.clone() };
         let empty = draft.text.trim().is_empty() && draft.quotes.is_empty() && draft.files.is_empty();
@@ -1948,7 +1922,7 @@ impl SessionView {
     /// field, and a view closed before that frame must not lose it.
     pub(crate) fn words_in_hand(&self, cx: &gpui::App) -> String {
         let draft = self.draft_text(cx);
-        self.rt(cx).pending_prompt.as_ref().map(|prompt| prompt.with_draft(&draft)).unwrap_or(draft)
+        self.rt(cx).recall.pending_prompt.as_ref().map(|prompt| prompt.with_draft(&draft)).unwrap_or(draft)
     }
 
     /// Put text in the composer. Only the scripted `--send` uses this; a person
@@ -2056,7 +2030,7 @@ impl SessionRuntime {
     pub(crate) fn has_pending_approval_card(&self) -> bool {
         self.session().is_some_and(|session| {
             session.turns.iter().rev().any(|turn| {
-                !self.turn_over(turn.id())
+                !self.turn.turn_over(turn.id())
                     && turn.blocks().iter().any(|block| {
                         matches!(block, Block::Approval { state: aui_protocol::ApprovalState::Pending, .. })
                     })
@@ -2069,12 +2043,12 @@ impl SessionRuntime {
     /// start still on the wire. Eviction never shuts such a runtime down — it
     /// may drop the view, never the runtime.
     pub(crate) fn must_stay_alive(&self) -> bool {
-        self.is_sending()
+        self.turn.busy()
             || self.is_starting()
-            || matches!(self.pending_prompt, Some(RestoredPrompt::Refused(_)))
+            || matches!(self.recall.pending_prompt, Some(RestoredPrompt::Refused(_)))
             || self.has_pending_approval_card()
-            || !self.external_approvals.pending().is_empty()
-            || !self.external_questions.is_empty()
+            || !self.asks.external_approvals.pending().is_empty()
+            || !self.asks.external_questions.is_empty()
             || self.newest_pending_question().is_some()
     }
 
@@ -2100,7 +2074,7 @@ impl SessionRuntime {
         if let Some(id) = &bubble {
             queue.bubbles.push(id.clone());
         }
-        self.submitting = true;
+        self.turn.submitting = true;
         if let Some(id) = bubble {
             // Nothing has spoken for the session yet: the bubble is the
             // first thing its transcript holds (the provider's header
@@ -2122,7 +2096,7 @@ impl SessionRuntime {
     /// comes back for Baaz's transcript store, so a reopen shows it. `None`
     /// when nothing runs.
     pub(crate) fn settle_for_quit(&mut self, cx: &mut Context<Self>) -> Option<Vec<Turn>> {
-        if !self.is_sending() {
+        if !self.turn.busy() {
             return None;
         }
         let marker = Block::Marker { kind: aui_protocol::MarkerKind::TurnCancelled, text: provider::facts::QUIT_TEXT.to_owned() };
@@ -2153,7 +2127,7 @@ impl SessionRuntime {
         let landed = self.store.apply_deltas(deltas);
         self.announce_landed(&landed, cx);
         self.clear_running();
-        self.submitting = false;
+        self.turn.submitting = false;
         cx.emit(RuntimeEvent::Changed);
         self.session().map(|session| session.turns.clone())
     }
@@ -2246,7 +2220,7 @@ impl SessionRuntime {
         // The busy state the queued sends held is theirs to set again:
         // a send refused on landing (the billing guard) must not leave it.
         if !queue.sends.is_empty() {
-            self.submitting = false;
+            self.turn.submitting = false;
         }
         // docs/90 7.8: each send folds its own bubble as it goes now.
         self.remove_start_bubbles(&queue.bubbles, cx);
@@ -2275,7 +2249,7 @@ impl SessionRuntime {
         if let StartState::Starting(queue) = std::mem::replace(&mut self.start, StartState::Failed) {
             self.remove_start_bubbles(&queue.bubbles, cx);
             if !queue.sends.is_empty() {
-                self.submitting = false;
+                self.turn.submitting = false;
                 self.restore_prompt(queue.sends.join("\n\n"), cx);
             }
         }
@@ -2284,13 +2258,8 @@ impl SessionRuntime {
 
     /// Lock the composer while a provider switch replaces this view (Y2b).
     pub(crate) fn set_input_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
-        self.input_locked = locked;
+        self.handoff.input_locked = locked;
         cx.emit(RuntimeEvent::Changed);
-    }
-
-    /// Whether sends are refused while the replacement opens.
-    pub(crate) fn is_input_locked(&self) -> bool {
-        self.input_locked
     }
 
     /// Show the switch's pick on the chip while this view is still drawn.
@@ -2311,7 +2280,7 @@ impl SessionRuntime {
     /// The new-session row's facts, when this session shows it: set for
     /// an unsent draft, and only while no turn has started or is moving.
     pub(crate) fn new_row(&self) -> Option<&pickers::NewRow> {
-        self.new_row.as_ref().filter(|_| !self.has_turns() && !self.is_sending())
+        self.new_row.as_ref().filter(|_| !self.has_turns() && !self.turn.busy())
     }
 
     /// Whether the draft is moving (a switch's replacement opening): the
@@ -2941,6 +2910,34 @@ pub(crate) fn clear_refused_models() {
     }
 }
 
+impl runtime_parts::TurnFlow {
+    /// Whether the server says a turn runs now (accepted, not finished):
+    /// what a steer needs (delivers into it).
+    pub(crate) fn turn_running(&self) -> bool {
+        self.running.is_some()
+    }
+}
+
+impl runtime_parts::Asks {
+    /// The provider's pending approvals, `(id, headline)`, oldest first.
+    pub(crate) fn pending_external_approvals(&self) -> Vec<(String, String)> {
+        self.external_approvals.pending().iter().map(|a| (a.id.clone(), a.headline.clone())).collect()
+    }
+
+    /// The answers the newest waiting card offers.
+    #[cfg(test)]
+    pub(crate) fn pending_answers(&self) -> Vec<provider::ApprovalAnswer> {
+        self.external_approvals.pending().last().map(|a| a.options.iter().map(|option| option.answer).collect()).unwrap_or_default()
+    }
+}
+
+impl runtime_parts::HandoffState {
+    /// Whether sends are refused while the replacement opens.
+    pub(crate) fn is_input_locked(&self) -> bool {
+        self.input_locked
+    }
+}
+
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
@@ -3280,7 +3277,7 @@ mod tests {
             view.update(cx, |view, cx| view.toggle_picker(MenuKind::Model, cx));
         });
         vc.update(|_, cx| {
-            let selected = view.read(cx).model_picker(cx).map(|picker| picker.read(cx).selected());
+            let selected = view.read(cx).menu_selected(cx);
             assert_eq!(selected, Some(1), "the menu checks the row the chip names");
             view.update(cx, |view, cx| view.close_menu(cx));
         });
@@ -3297,7 +3294,7 @@ mod tests {
             view.update(cx, |view, cx| view.toggle_picker(MenuKind::Model, cx));
         });
         vc.update(|_, cx| {
-            let selected = view.read(cx).model_picker(cx).map(|picker| picker.read(cx).selected());
+            let selected = view.read(cx).menu_selected(cx);
             assert_eq!(selected, Some(2), "with no match no row is checked");
         });
     }

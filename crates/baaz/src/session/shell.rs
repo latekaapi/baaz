@@ -33,7 +33,7 @@ impl SessionRuntime {
             self.set_banner(Some(Banner::plain(reason)), cx);
             return;
         }
-        if let Some(notice) = self.lease_notice.clone() {
+        if let Some(notice) = self.notices.lease_notice.clone() {
             self.set_banner(Some(Banner::plain(notice)), cx);
             return;
         }
@@ -64,7 +64,7 @@ impl SessionRuntime {
     /// starts on its own (D25), so a running turn is left alone: the card
     /// lands after it.
     pub(crate) fn run_local_shell(&mut self, command_text: String, cx: &mut Context<Self>) {
-        if let Some(notice) = self.lease_notice.clone() {
+        if let Some(notice) = self.notices.lease_notice.clone() {
             self.set_banner(Some(Banner::plain(notice)), cx);
             return;
         }
@@ -146,12 +146,12 @@ impl SessionRuntime {
         if let Some(through) = through_turn.clone() {
             if let Some(message) = self.message_before(&through) {
                 if self.provider_kind().has(provider::ProviderTrait::ForkIntoFolder) {
-                    if let Some(folder) = self.checkpoints.folder() {
+                    if let Some(folder) = self.folder.checkpoints.folder() {
                         cx.emit(SessionEvent::BranchIntoWorktree {
                             message,
                             through,
                             folder: folder.to_path_buf(),
-                            key: self.checkpoints.key().map(str::to_owned),
+                            key: self.folder.checkpoints.key().map(str::to_owned),
                             edit: false,
                         });
                         return;
@@ -220,7 +220,7 @@ impl SessionRuntime {
                 _ => None,
             })
         });
-        let running = self.running.as_ref().map(|r| r.turn_id.clone());
+        let running = self.turn.running.as_ref().map(|r| r.turn_id.clone());
         let Some(through) = answer.filter(|id| Some(id) != running.as_ref()) else {
             self.set_banner(Some(Banner::plain("This message has no finished answer yet, so there is nothing to branch from.")), cx);
             return false;
@@ -242,7 +242,7 @@ impl SessionRuntime {
             return false;
         }
         let Some(session) = self.session() else { return false };
-        let running = self.running.as_ref().map(|r| r.turn_id.as_str());
+        let running = self.turn.running.as_ref().map(|r| r.turn_id.as_str());
         let Some(through) = edit_point(&session.turns, message, running) else {
             self.set_banner(Some(Banner::plain("There is no finished answer before this message to branch from, so it can't be edited.")), cx);
             return false;
@@ -319,29 +319,18 @@ impl SessionRuntime {
     /// Edit's branch, whose composer takes the message back.
     fn branch_through(&mut self, message: &str, through: String, edit: bool, cx: &mut Context<Self>) {
         if self.provider_kind().has(provider::ProviderTrait::ForkIntoFolder) {
-            if let Some(folder) = self.checkpoints.folder() {
+            if let Some(folder) = self.folder.checkpoints.folder() {
                 cx.emit(SessionEvent::BranchIntoWorktree {
                     message: message.to_owned(),
                     through,
                     folder: folder.to_path_buf(),
-                    key: self.checkpoints.key().map(str::to_owned),
+                    key: self.folder.checkpoints.key().map(str::to_owned),
                     edit,
                 });
                 return;
             }
         }
         self.send_branch(message.to_owned(), through, None, edit, cx);
-    }
-
-    /// Whether this session's branches share its folder (docs/87 18.9).
-    pub(crate) fn branches_share_folder(&self) -> bool {
-        self.branches_share_folder
-    }
-
-    /// `branches-fixture:nongit`: a capture's folder reads as outside git.
-    #[cfg(feature = "probe")]
-    pub(crate) fn set_branches_share_folder_for_capture(&mut self) {
-        self.branches_share_folder = true;
     }
 
     /// Fork through `through` for the branch at `message`, in `workspace`
@@ -367,7 +356,7 @@ impl SessionRuntime {
             // comes from its own app-server, not this ack.
             Ok(Some((session_id, prepared))) => {
                 origin.prepared = prepared;
-                *this.branch_counts.entry(message.clone()).or_insert(0) += 1;
+                *this.folder.branch_counts.entry(message.clone()).or_insert(0) += 1;
                 cx.emit(SessionEvent::ForkedOnProvider { session_id, provider, workspace: workspace.clone(), origin: origin.clone() });
                 cx.emit(RuntimeEvent::Changed);
             }
@@ -386,7 +375,7 @@ impl SessionRuntime {
     /// user turns only lend their text to the row that follows them.
     pub fn fork_turns(&self) -> Vec<(String, String, String)> {
         let Some(session) = self.session() else { return Vec::new() };
-        let running = self.running.as_ref().map(|r| r.turn_id.as_str());
+        let running = self.turn.running.as_ref().map(|r| r.turn_id.as_str());
         // docs/90 10.5: a provider that resumes nothing before the
         // session's last compaction cannot branch from a turn before it; the
         // row says so, and the adapter refuses the pick with the reason.
@@ -473,7 +462,7 @@ impl SessionRuntime {
     /// The branch's first row, as [`Self::show_branch_origin`] put it up.
     #[cfg(test)]
     pub(crate) fn branch_origin_row(&self) -> Option<aui_protocol::Block> {
-        self.handoff_divider().and_then(|turn| turn.blocks().first().cloned())
+        self.handoff.handoff_divider().and_then(|turn| turn.blocks().first().cloned())
     }
 
     /// docs/90 10.5: the branch's first row — "Branched from <source> at
@@ -497,7 +486,7 @@ impl SessionRuntime {
         });
         // Read after the copies above: the writer runs them first.
         self.load_stored(cx);
-        if self.handoff_divider().is_some() {
+        if self.handoff.handoff_divider().is_some() {
             return;
         }
         let text = if origin.turn_label.is_empty() {
@@ -505,7 +494,7 @@ impl SessionRuntime {
         } else {
             format!("Forked from {} at {}", origin.source, origin.turn_label)
         };
-        self.set_branch_divider(aui_protocol::Turn::Assistant {
+        self.handoff.set_branch_divider(aui_protocol::Turn::Assistant {
             id: BRANCH_ORIGIN_ID.to_owned(),
             blocks: vec![aui_protocol::Block::Marker { kind: aui_protocol::MarkerKind::ForkedFrom, text }],
             meta: aui_protocol::TurnMeta::default(),
@@ -597,4 +586,17 @@ fn edit_point(turns: &[aui_protocol::Turn], message: &str, running: Option<&str>
         next.id().strip_prefix(answer.as_str()).is_some_and(|rest| rest.starts_with(super::lane::STEER_PART_MARK))
     });
     (Some(answer.as_str()) != running && !steered).then_some(answer)
+}
+
+impl super::runtime_parts::FolderState {
+    /// Whether this session's branches share its folder (docs/87 18.9).
+    pub(crate) fn branches_share_folder(&self) -> bool {
+        self.branches_share_folder
+    }
+
+    /// `branches-fixture:nongit`: a capture's folder reads as outside git.
+    #[cfg(feature = "probe")]
+    pub(crate) fn set_branches_share_folder_for_capture(&mut self) {
+        self.branches_share_folder = true;
+    }
 }

@@ -278,19 +278,31 @@ pub fn label_ladder<'a>(
     fn pick(value: Option<&str>) -> Option<&str> {
         value.map(str::trim).filter(|s| !s.is_empty())
     }
+    let stored = meta.map(crate::titles::TitleSources::of).unwrap_or_default();
     // Muse's own `name` is not here: Muse 1.4 gives every session a random
     // two-word name ("flax-deneb") and the list never says which were typed
     // by a person, so a name there labelled every untitled row with noise
     // (owner, 2026-11-12). Baaz's own rename is `meta.name`, above.
-    pick(meta.and_then(|m| m.name.as_deref()))
-        .or_else(|| pick(meta.and_then(|m| m.handoff_title.as_deref())))
-        .or_else(|| pick(meta.and_then(|m| m.generated_title.as_deref())))
-        .or_else(|| pick(wire.and_then(|w| w.title.as_deref())))
-        // A first message from a lead or from Baaz labels the row by its
-        // own words (docs/90 5.4).
-        .or_else(|| pick(wire.and_then(|w| w.first_user_prompt.as_deref()).map(crate::origin::words)))
-        .or_else(|| index.and_then(IndexEntry::label))
-        .or_else(|| pick(meta.and_then(|m| m.derived_title.as_deref())))
+    //
+    // The provider's title and the first prompt come as a pair from the
+    // freshest reader that says either: the wire row, else Muse's index (a
+    // cached copy, older than the wire), else the stored row. A first
+    // message from a lead or from Baaz labels the row by its own words
+    // (docs/90 5.4).
+    let wire_pair = (
+        pick(wire.and_then(|w| w.title.as_deref())),
+        pick(wire.and_then(|w| w.first_user_prompt.as_deref()).map(crate::origin::words)),
+    );
+    let index_pair = (
+        pick(index.map(|i| i.title.as_str())).filter(|t| !t.eq_ignore_ascii_case(UNNAMED)),
+        pick(index.and_then(|i| i.first_user_prompt.as_deref())),
+    );
+    let (provider, first_prompt) = [wire_pair, index_pair]
+        .into_iter()
+        .find(|pair| pair.0.is_some() || pair.1.is_some())
+        .unwrap_or((stored.provider, stored.first_prompt));
+    let sources = crate::titles::TitleSources { provider, first_prompt, ..stored };
+    crate::titles::shown_title(&sources).map(|(_, title)| title)
 }
 
 /// Whether Muse's index says another client made this session — the `muse`

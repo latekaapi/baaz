@@ -229,7 +229,7 @@ fn q4c_pending_pane_stays_neutral_and_saves_nothing(cx: &mut gpui::TestAppContex
                 "no webview is built for the still-open session while pending"
             );
             assert_eq!(
-                harness.browser.read(cx).browser_builds, 0,
+                harness.browser.read(cx).pages.browser_builds, 0,
                 "the pending frame builds no webview at all"
             );
             // A toggle flips only the live pane: neither session's
@@ -1116,7 +1116,7 @@ fn y2b_switch_keeps_old_view_until_open_lands_and_carries_draft(
             "the header still names the session mid-switch"
         );
         assert_eq!(harness.open_state.replacing_id(), Some(old.as_str()));
-        assert!(view.read(cx).rt(cx).is_input_locked(), "composer input disabled mid-switch");
+        assert!(view.read(cx).rt(cx).handoff.is_input_locked(), "composer input disabled mid-switch");
         assert_eq!(
             view.read(cx).rt(cx).display_provider(),
             ProviderId::ClaudeCode,
@@ -1130,7 +1130,7 @@ fn y2b_switch_keeps_old_view_until_open_lands_and_carries_draft(
         let view = harness.active.clone().expect("the replacement opened");
         assert_eq!(view.read(cx).rt(cx).provider_kind(), ProviderId::ClaudeCode);
         assert_eq!(view.read(cx).draft_text(cx), "hello unsent", "unsent draft carries across");
-        assert!(!view.read(cx).rt(cx).is_input_locked(), "the new view takes sends");
+        assert!(!view.read(cx).rt(cx).handoff.is_input_locked(), "the new view takes sends");
         assert!(harness.open_state.replacing_id().is_none(), "the marker clears on landing");
         let total = usize::from(harness.active.is_some()) + harness.registry.parked_len();
         assert_eq!(total, 1, "exactly one view exists after the swap");
@@ -1334,7 +1334,7 @@ fn a_draft_switch_draws_the_new_provider_before_its_child_answers(cx: &mut gpui:
         assert_eq!(view.rt(cx).display_provider(), ProviderId::ClaudeCode);
         assert_eq!(view.draft_text(cx), "carry me");
         assert_eq!(view.rt(cx).draft_settings(), (PermissionMode::DenyUnmatched, Some(ReasoningEffort::High)));
-        assert_eq!(view.rt(cx).banner_text(), None, "no old-provider banner");
+        assert_eq!(view.rt(cx).notices.banner_text(), None, "no old-provider banner");
         assert!(harness.registry.parked_len() == 0, "the old draft closed");
     });
     // The hang-up is a background step of its own: when the switch open

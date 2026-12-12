@@ -245,13 +245,13 @@ impl SessionRuntime {
     /// Whether Undo can act here now: this session takes checkpoints, its
     /// lane is live, nothing runs and no action is in flight.
     pub(crate) fn undo_ready(&self) -> bool {
-        !self.replay && !self.read_only && self.checkpoints.folder().is_some() && !self.working() && !self.undo.busy
+        !self.replay && !self.read_only && self.folder.checkpoints.folder().is_some() && !self.working() && !self.folder.undo.busy
     }
 
     /// The turns (by ref component) whose fold row offers "Undo turn":
     /// `None` while nothing can be undone now.
     pub(crate) fn undo_offered(&self) -> Option<Rc<HashSet<String>>> {
-        (self.undo_ready() && !self.undo.offered.is_empty()).then(|| Rc::clone(&self.undo.offered))
+        (self.undo_ready() && !self.folder.undo.offered.is_empty()).then(|| Rc::clone(&self.folder.undo.offered))
     }
 
     /// Whether the turn `turn_id` can be undone now.
@@ -266,25 +266,20 @@ impl SessionRuntime {
         self.assistant_turn_ids().into_iter().rev().find(|id| offered.contains(&crate::checkpoints::component(id)))
     }
 
-    /// The notes under undone turns, by turn id.
-    pub(crate) fn undone_notes(&self) -> Rc<HashMap<String, String>> {
-        Rc::clone(&self.undo.undone)
-    }
-
     /// Re-read which turns changed the folder between their two checkpoints (when the lane opens and
     /// when a turn's refs land). One read at a time.
     pub(super) fn refresh_undoable(&mut self, cx: &mut Context<Self>) {
-        let Some(folder) = self.checkpoints.folder().map(Path::to_path_buf) else { return };
+        let Some(folder) = self.folder.checkpoints.folder().map(Path::to_path_buf) else { return };
         if self.replay || self.read_only {
             return;
         }
-        if self.undo.reading {
-            self.undo.stale = true;
+        if self.folder.undo.reading {
+            self.folder.undo.stale = true;
             return;
         }
-        self.undo.reading = true;
-        self.undo.stale = false;
-        let known = self.checkpoints.key().map(str::to_owned);
+        self.folder.undo.reading = true;
+        self.folder.undo.stale = false;
+        let known = self.folder.checkpoints.key().map(str::to_owned);
         let (provider, id) = (self.provider_kind().as_str().to_owned(), self.session_id.clone());
         cx.spawn(async move |this, cx| {
             let finished = cx
@@ -295,13 +290,13 @@ impl SessionRuntime {
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
-                this.undo.reading = false;
+                this.folder.undo.reading = false;
                 if let Some(finished) = finished {
-                    this.undo.finished = finished;
-                    this.undo.reoffer();
+                    this.folder.undo.finished = finished;
+                    this.folder.undo.reoffer();
                     cx.emit(RuntimeEvent::Changed);
                 }
-                if std::mem::take(&mut this.undo.stale) {
+                if std::mem::take(&mut this.folder.undo.stale) {
                     this.refresh_undoable(cx);
                 }
             });
@@ -315,11 +310,11 @@ impl SessionRuntime {
         if !self.turn_undoable(turn_id) {
             return Err(format!("turn {turn_id} cannot be undone now"));
         }
-        let folder = self.checkpoints.folder().map(Path::to_path_buf).ok_or("no checkpoints here")?;
+        let folder = self.folder.checkpoints.folder().map(Path::to_path_buf).ok_or("no checkpoints here")?;
         let number = self.assistant_turn_ids().iter().position(|id| id == turn_id).map_or(0, |i| i + 1);
-        let known = self.checkpoints.key().map(str::to_owned);
+        let known = self.folder.checkpoints.key().map(str::to_owned);
         let (provider, id, turn) = (self.provider_kind().as_str().to_owned(), self.session_id.clone(), turn_id.to_owned());
-        self.undo.busy = true;
+        self.folder.undo.busy = true;
         cx.spawn(async move |this, cx| {
             let dir = folder.clone();
             let read = cx
@@ -331,7 +326,7 @@ impl SessionRuntime {
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
-                this.undo.busy = false;
+                this.folder.undo.busy = false;
                 match read {
                     Ok((action, files)) if !files.is_empty() => this.put_up_confirm(action, files, folder, None, cx),
                     Ok((action, _)) => this.undo_refused(&action, &crate::undo::Refusal::Nothing, cx),
@@ -388,7 +383,7 @@ impl SessionRuntime {
         waiter: std::sync::mpsc::Sender<Result<serde_json::Value, String>>,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        if self.replay || self.read_only || self.checkpoints.folder().is_none() || self.undo.busy {
+        if self.replay || self.read_only || self.folder.checkpoints.folder().is_none() || self.folder.undo.busy {
             return Err("Revert is not offered in this session now (no checkpoints here, or an undo is running)".into());
         }
         match turn {
@@ -401,15 +396,6 @@ impl SessionRuntime {
         Ok(())
     }
 
-    /// The confirm numbered `seq` was dismissed (Cancel, Escape, the
-    /// scrim): an agent waiting on it hears "declined". Nothing changed.
-    pub(crate) fn decline_undo(&mut self, seq: u64) {
-        if self.undo.asked.as_ref().is_some_and(|ask| ask.seq == seq) {
-            let ask = self.undo.asked.take().expect("checked");
-            ask.answer(Ok(serde_json::json!({"declined": true, "note": "the person said no; nothing was changed"})));
-        }
-    }
-
     /// Keep the ask and have the window put its dialog up.
     fn put_up_confirm(
         &mut self,
@@ -419,31 +405,31 @@ impl SessionRuntime {
         waiter: Option<std::sync::mpsc::Sender<Result<serde_json::Value, String>>>,
         cx: &mut Context<Self>,
     ) {
-        self.undo.seq += 1;
-        let seq = self.undo.seq;
+        self.folder.undo.seq += 1;
+        let seq = self.folder.undo.seq;
         let (title, detail, primary) = confirm_copy(&action, &files);
-        if let Some(old) = self.undo.asked.take() {
+        if let Some(old) = self.folder.undo.asked.take() {
             old.answer(Err("another confirm replaced this one; nothing was changed".into()));
         }
-        self.undo.asked = Some(UndoAsk { seq, action, folder, waiter });
+        self.folder.undo.asked = Some(UndoAsk { seq, action, folder, waiter });
         cx.emit(SessionEvent::UndoConfirm { session_id: self.session_id.clone(), seq, title, detail, primary });
     }
 
     /// The confirm's primary: run the ask numbered `seq`. `Err` when it is
     /// not the one waiting, or Undo cannot act now (a turn started).
     pub(crate) fn confirm_undo(&mut self, seq: u64, cx: &mut Context<Self>) -> Result<(), String> {
-        if self.undo.asked.as_ref().is_none_or(|ask| ask.seq != seq) {
+        if self.folder.undo.asked.as_ref().is_none_or(|ask| ask.seq != seq) {
             return Err("that confirm is no longer waiting".into());
         }
-        let ask = self.undo.asked.take().expect("checked");
-        let ready = if ask.by_agent() { !self.replay && !self.read_only && !self.undo.busy } else { self.undo_ready() };
+        let ask = self.folder.undo.asked.take().expect("checked");
+        let ready = if ask.by_agent() { !self.replay && !self.read_only && !self.folder.undo.busy } else { self.undo_ready() };
         if !ready {
             ask.answer(Err("Undo cannot act now; nothing was changed".into()));
             return Err("Undo cannot act now".into());
         }
-        let known = self.checkpoints.key().map(str::to_owned);
+        let known = self.folder.checkpoints.key().map(str::to_owned);
         let (provider, id) = (self.provider_kind().as_str().to_owned(), self.session_id.clone());
-        self.undo.busy = true;
+        self.folder.undo.busy = true;
         cx.emit(RuntimeEvent::Changed);
         cx.spawn(async move |this, cx| {
             let (action, folder) = (ask.action.clone(), ask.folder.clone());
@@ -458,7 +444,7 @@ impl SessionRuntime {
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
-                this.undo.busy = false;
+                this.folder.undo.busy = false;
                 match result {
                     Ok(applied) => {
                         ask.answer(Ok(serde_json::json!({"reverted": applied.files, "note": "the person can take it back from the toast"})));
@@ -482,19 +468,19 @@ impl SessionRuntime {
         let files = done.applied.files.clone();
         let n = done.applied.n;
         if let UndoAction::Turn { turn_id, .. } = &done.action {
-            Rc::make_mut(&mut self.undo.undone).insert(turn_id.clone(), undone_note(files.len()));
-            self.undo.reoffer();
+            Rc::make_mut(&mut self.folder.undo.undone).insert(turn_id.clone(), undone_note(files.len()));
+            self.folder.undo.reoffer();
         }
         if !by_agent {
-            self.undo.preface.push((n, preface_for(&done.action, &files)));
+            self.folder.undo.preface.push((n, preface_for(&done.action, &files)));
         }
         let (title, body) = landed_copy(&done.action, &files);
-        self.undo.done.retain(|old| old.applied.n != n);
-        self.undo.done.push(done);
+        self.folder.undo.done.retain(|old| old.applied.n != n);
+        self.folder.undo.done.push(done);
         let keep = crate::undo::KEEP;
-        if self.undo.done.len() > keep {
-            let extra = self.undo.done.len() - keep;
-            self.undo.done.drain(..extra);
+        if self.folder.undo.done.len() > keep {
+            let extra = self.folder.undo.done.len() - keep;
+            self.folder.undo.done.drain(..extra);
         }
         cx.emit(SessionEvent::UndoLanded { session_id: self.session_id.clone(), title, body, undo: Some(n) });
     }
@@ -508,19 +494,19 @@ impl SessionRuntime {
     /// The toast's Undo: take the action numbered `n` back. `Err` when it
     /// is not one done here, or Undo cannot act now.
     pub(crate) fn take_back(&mut self, n: u64, cx: &mut Context<Self>) -> Result<(), String> {
-        let Some(done) = self.undo.done.iter().find(|done| done.applied.n == n).cloned() else {
+        let Some(done) = self.folder.undo.done.iter().find(|done| done.applied.n == n).cloned() else {
             return Err(format!("no action {n} to take back"));
         };
-        if self.working() || self.undo.busy {
+        if self.working() || self.folder.undo.busy {
             return Err("Undo cannot act now".into());
         }
-        self.undo.busy = true;
+        self.folder.undo.busy = true;
         cx.emit(RuntimeEvent::Changed);
         cx.spawn(async move |this, cx| {
             let (folder, applied) = (done.folder.clone(), done.applied.clone());
             let result = cx.background_spawn(async move { crate::undo::restore(&folder, &applied) }).await;
             let _ = this.update(cx, |this: &mut Self, cx| {
-                this.undo.busy = false;
+                this.folder.undo.busy = false;
                 match result {
                     Ok(files) => this.taken_back(done, files, cx),
                     Err(refusal) => {
@@ -538,17 +524,17 @@ impl SessionRuntime {
 
     fn taken_back(&mut self, done: Done, files: Vec<String>, cx: &mut Context<Self>) {
         let n = done.applied.n;
-        self.undo.done.retain(|old| old.applied.n != n);
+        self.folder.undo.done.retain(|old| old.applied.n != n);
         if let UndoAction::Turn { turn_id, .. } = &done.action {
-            Rc::make_mut(&mut self.undo.undone).remove(turn_id);
-            self.undo.reoffer();
+            Rc::make_mut(&mut self.folder.undo.undone).remove(turn_id);
+            self.folder.undo.reoffer();
         }
         // Not sent yet: the provider never hears of it. Sent: it hears the
         // undo was taken back.
-        let before = self.undo.preface.len();
-        self.undo.preface.retain(|(pending, _)| *pending != n);
-        if self.undo.preface.len() == before {
-            self.undo.preface.push((n, redo_preface(&files)));
+        let before = self.folder.undo.preface.len();
+        self.folder.undo.preface.retain(|(pending, _)| *pending != n);
+        if self.folder.undo.preface.len() == before {
+            self.folder.undo.preface.push((n, redo_preface(&files)));
         }
         cx.emit(SessionEvent::UndoLanded {
             session_id: self.session_id.clone(),
@@ -556,19 +542,6 @@ impl SessionRuntime {
             body: format!("{} as they were", files_word(files.len())),
             undo: None,
         });
-    }
-
-    /// What the next message tells the provider, taken: every note waiting,
-    /// in order. `None` when there is none.
-    pub(super) fn take_undo_preface(&mut self) -> Option<Vec<(u64, String)>> {
-        let taken = std::mem::take(&mut self.undo.preface);
-        (!taken.is_empty()).then_some(taken)
-    }
-
-    /// A send that never left: its notes wait for the next one.
-    pub(super) fn put_back_undo_preface(&mut self, taken: Vec<(u64, String)>) {
-        let later = std::mem::replace(&mut self.undo.preface, taken);
-        self.undo.preface.extend(later);
     }
 
     /// The probe's `undo-turn:` in a capture: the confirm from fixture data
@@ -598,5 +571,34 @@ impl SessionRuntime {
     #[cfg(feature = "probe")]
     pub(crate) fn fixture_revert_confirm(&mut self, folder: &Path, path: &str, cx: &mut Context<Self>) {
         self.put_up_confirm(UndoAction::FileToHead { path: path.to_owned(), new: false }, vec![path.to_owned()], folder.to_path_buf(), None, cx);
+    }
+}
+
+impl super::runtime_parts::FolderState {
+    /// The notes under undone turns, by turn id.
+    pub(crate) fn undone_notes(&self) -> Rc<HashMap<String, String>> {
+        Rc::clone(&self.undo.undone)
+    }
+
+    /// The confirm numbered `seq` was dismissed (Cancel, Escape, the
+    /// scrim): an agent waiting on it hears "declined". Nothing changed.
+    pub(crate) fn decline_undo(&mut self, seq: u64) {
+        if self.undo.asked.as_ref().is_some_and(|ask| ask.seq == seq) {
+            let ask = self.undo.asked.take().expect("checked");
+            ask.answer(Ok(serde_json::json!({"declined": true, "note": "the person said no; nothing was changed"})));
+        }
+    }
+
+    /// What the next message tells the provider, taken: every note waiting,
+    /// in order. `None` when there is none.
+    pub(super) fn take_undo_preface(&mut self) -> Option<Vec<(u64, String)>> {
+        let taken = std::mem::take(&mut self.undo.preface);
+        (!taken.is_empty()).then_some(taken)
+    }
+
+    /// A send that never left: its notes wait for the next one.
+    pub(super) fn put_back_undo_preface(&mut self, taken: Vec<(u64, String)>) {
+        let later = std::mem::replace(&mut self.undo.preface, taken);
+        self.undo.preface.extend(later);
     }
 }

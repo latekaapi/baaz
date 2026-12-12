@@ -243,7 +243,7 @@ fn a_failed_provider_open_lands_the_typed_failure_and_retry_keeps_the_send(cx: &
             assert!(harness.open_state.provider_open_error.is_none(), "the failure view leaves on Retry");
             let view = harness.active.clone().expect("a new draft opens on the click");
             assert_eq!(view.read(cx).draft_text(cx), "hi", "the words came back");
-            assert!(!view.read(cx).rt(cx).busy(), "nothing stands busy");
+            assert!(!view.read(cx).rt(cx).turn.busy(), "nothing stands busy");
         })
     });
     restore_state(state);
@@ -266,7 +266,7 @@ fn a_send_on_a_failed_start_never_stands_busy(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.start_failed("no codex here".into(), cx))));
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("hello".into(), cx))));
     vc.update(|_, cx| {
-        assert!(!view.read(cx).rt(cx).busy(), "no stop square on a session that never started");
+        assert!(!view.read(cx).rt(cx).turn.busy(), "no stop square on a session that never started");
         assert_eq!(view.read(cx).draft_text(cx), "hello", "the words are back");
     });
     restore_state(state);
@@ -625,7 +625,7 @@ fn opening_a_session_closes_an_open_menu(cx: &mut gpui::TestAppContext) {
         });
     });
     let open_menu = |vc: &mut gpui::VisualTestContext| {
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.overlays.update(cx, |o, cx| o.open(Menu::picker(MenuKind::Account, 0), cx))));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.overlays.update(cx, |o, cx| o.open(Menu::picker(MenuKind::Account), cx))));
         assert!(vc.update(|_, cx| baaz.read(cx).overlays.read(cx).is_open(MenuKind::Account)));
     };
     open_menu(vc);

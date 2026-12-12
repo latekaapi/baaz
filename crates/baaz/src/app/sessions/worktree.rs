@@ -329,7 +329,7 @@ impl Harness {
         let at_work = {
             let list = self.session_list.read(cx);
             let workers = self.registry.orchestra.workers.keys().filter(|worker| list.worker_leads.get(*worker).is_some_and(|lead| leads.contains(lead)));
-            workers.filter(|worker| self.registry.find_runtime(self.active.as_ref(), worker, cx).is_some_and(|runtime| runtime.read(cx).is_sending())).count()
+            workers.filter(|worker| self.registry.find_runtime(self.active.as_ref(), worker, cx).is_some_and(|runtime| runtime.read(cx).turn.busy())).count()
         };
         if at_work > 0 {
             let (title, them) = if at_work == 1 { ("Its worker is still working".to_owned(), "it") } else { (format!("{at_work} of its workers are still working"), "them") };
@@ -343,7 +343,7 @@ impl Harness {
     /// removed from under its agent.
     pub(crate) fn busy_worktree_member<'a>(&self, members: &'a [WorktreeMember], cx: &gpui::App) -> Option<&'a WorktreeMember> {
         members.iter().find(|member| {
-            self.registry.find_runtime(self.active.as_ref(), &member.id, cx).is_some_and(|runtime| runtime.read(cx).is_sending())
+            self.registry.find_runtime(self.active.as_ref(), &member.id, cx).is_some_and(|runtime| runtime.read(cx).turn.busy())
         })
     }
 
@@ -448,7 +448,7 @@ impl Harness {
             let rt = view.read(cx).rt(cx);
             Self::in_worktree(rt.workspace_path())
                 && rt.provider_kind().has(provider::ProviderTrait::ResumesInNamedFolder)
-                && !rt.is_sending()
+                && !rt.turn.busy()
                 && !is_local_draft(&rt.session_id)
         })
     }
@@ -586,7 +586,7 @@ impl Harness {
                 }
                 if let Some(runtime) = runtime {
                     runtime.update(cx, |rt, cx| {
-                        rt.note_folder_present();
+                        rt.folder.note_folder_present();
                         rt.clear_folder_missing(cx);
                     });
                     // Reopened where it landed: said here, once.

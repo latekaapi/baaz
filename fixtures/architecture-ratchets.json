@@ -1,0 +1,24 @@
+{
+  "fields.Harness": 26,
+  "fields.SessionView": 26,
+  "fields.SessionRuntime": 29,
+  "fields.BrowserView": 24,
+  "big_files": {
+    "crates/baaz/src/app.rs": 3196,
+    "crates/baaz/src/right_changes.rs": 2253,
+    "crates/baaz/src/session.rs": 2698,
+    "crates/baaz/src/session/lane.rs": 2004,
+    "crates/baaz/src/session/render.rs": 2570,
+    "crates/baaz/src/transcript.rs": 3263,
+    "crates/provider-claude-code/src/fold.rs": 3235,
+    "crates/provider-codex/src/fold.rs": 2432,
+    "crates/provider-muse/src/fold/fold.rs": 3036
+  },
+  "px_literals.aui": 810,
+  "px_literals.baaz": 142,
+  "small_roles": 410,
+  "ignored_writes": 113,
+  "lock_unwraps": 0,
+  "type_literals": 0,
+  "undocumented_unsafe": 0
+}

@@ -410,7 +410,7 @@ fn a_session_opened_where_another_is_working_is_warned_once(cx: &mut gpui::TestA
         vc.update(|_, cx| {
             let view = baaz.read(cx).active.clone().expect("open");
             let rt = view.read(cx).rt(cx);
-            (rt.banner_text().map(str::to_owned), rt.banner_action_for_test(), rt.session_id.clone())
+            (rt.notices.banner_text().map(str::to_owned), rt.banner_action_for_test(), rt.session_id.clone())
         })
     };
     // Idle: the first session's turn finished before the second opens.
@@ -459,7 +459,7 @@ fn a_session_opened_where_another_is_working_is_warned_once(cx: &mut gpui::TestA
         let view = baaz.read(cx).active.clone().expect("open");
         view.update(cx, |view, cx| {
             view.runtime().clone().update(cx, |rt, cx| {
-                rt.forget_shared_folder_warning();
+                rt.notices.forget_shared_folder_warning();
                 assert!(rt.warn_shared_folder(true, cx));
                 rt.run_banner_action(cx);
             })
@@ -497,7 +497,7 @@ fn the_shared_folder_warning_goes_when_the_other_session_stops(cx: &mut gpui::Te
     vc.update(|window, cx| baaz.update(cx, |harness, cx| harness.new_session(window, cx)));
     vc.run_until_parked();
     let banner = |vc: &mut gpui::VisualTestContext| {
-        vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).rt(cx).banner_text().map(str::to_owned))
+        vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).rt(cx).notices.banner_text().map(str::to_owned))
     };
     assert_eq!(banner(vc).as_deref(), Some(crate::session::SHARED_FOLDER_TEXT), "the first session works here");
     let turn = aui::protocol::Turn::Assistant { id: "a-9".into(), blocks: Vec::new(), meta: aui::protocol::TurnMeta::default(), timestamp: None };
@@ -779,7 +779,7 @@ fn the_first_send_after_the_folder_went_is_held(cx: &mut gpui::TestAppContext) {
     assert_eq!(action, Some(crate::session::BannerAction::Locate));
     let held = pending.or_else(|| vc.update(|_, cx| Some(baaz.read(cx).active.as_ref().expect("open").read(cx).draft_text(cx))));
     assert_eq!(held.as_deref(), Some("first words after"), "the send is held: the words go back to the composer");
-    vc.update(|_, cx| assert!(!baaz.read(cx).active.as_ref().expect("open").read(cx).rt(cx).is_sending(), "no turn started"));
+    vc.update(|_, cx| assert!(!baaz.read(cx).active.as_ref().expect("open").read(cx).rt(cx).turn.busy(), "no turn started"));
     vc.run_until_parked();
     assert_eq!(mark_of(&baaz, vc, &id), Some(crate::session_list::FolderMark::Missing), "the window marked it");
     cleanup(&root, state);
@@ -815,7 +815,7 @@ fn a_session_whose_folder_went_holds_its_sends_until_located(cx: &mut gpui::Test
     let held = pending.or_else(|| vc.update(|_, cx| Some(baaz.read(cx).active.as_ref().expect("open").read(cx).draft_text(cx))));
     assert_eq!(held.as_deref(), Some("held words"), "the send is held: the words go back to the composer");
     assert_eq!(banner.as_deref(), Some(crate::session::FOLDER_MISSING_TEXT), "and the banner stays");
-    vc.update(|_, cx| assert!(!baaz.read(cx).active.as_ref().expect("open").read(cx).rt(cx).is_sending(), "no turn started"));
+    vc.update(|_, cx| assert!(!baaz.read(cx).active.as_ref().expect("open").read(cx).rt(cx).turn.busy(), "no turn started"));
 
     let elsewhere = root.with_file_name(format!("{}-moved", root.file_name().expect("named").to_string_lossy()));
     std::fs::create_dir_all(&elsewhere).expect("the moved folder");

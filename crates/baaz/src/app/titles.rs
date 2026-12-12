@@ -530,7 +530,7 @@ impl Harness {
         if self.is_side_session(&session_id, cx) {
             return;
         }
-        let running = runtime.read(cx).is_sending();
+        let running = runtime.read(cx).turn.busy();
         let ask = runtime.read(cx).last_user_text();
         let result = runtime.read(cx).last_summary_text();
         // The pack turn and its acknowledgement are the handoff speaking,
@@ -690,7 +690,7 @@ impl Harness {
         let Some(provider) = self.session_lane_provider(&session_id, cx) else { return };
         let rt = runtime.read(cx);
         let Some(session) = rt.transcript_session().cloned() else { return };
-        let running = rt.busy();
+        let running = rt.turn.busy();
         let workspace = rt.workspace_path().to_owned();
         let turns = session.turns.len();
         let excluded = self

@@ -1164,6 +1164,101 @@ pub fn pr_for_branch(root: &Path) -> Option<PullRequest> {
     pr_with_line_comments(&out.text, lines.as_deref())
 }
 
+// ──────────────────────────────────────────── fixing failing checks (8.1)
+
+/// How much of a failed job's log goes to the agent: its last lines, where
+/// the failure is.
+pub const FAILED_LOG_LINES: usize = 200;
+
+/// A GitHub Actions job's run and job ids, read from its check page
+/// (`…/actions/runs/<run>/job/<job>`). Any other check (a commit status,
+/// another CI) has none, and no log to fetch.
+pub fn actions_job(link: &str) -> Option<(u64, u64)> {
+    let rest = &link[link.find("/actions/runs/")? + "/actions/runs/".len()..];
+    let (run, rest) = rest.split_once('/')?;
+    let job = rest.strip_prefix("job/")?;
+    let job = job.split(|c: char| !c.is_ascii_digit()).next()?;
+    Some((run.parse().ok()?, job.parse().ok()?))
+}
+
+/// `gh run view --log-failed` as the agent reads it: each line without the
+/// job and step columns and the timestamp gh puts first, the last
+/// [`FAILED_LOG_LINES`] only (with a line saying how many went before),
+/// and obvious secrets removed ([`crate::scrub`]).
+pub fn trim_failed_log(raw: &str) -> String {
+    let lines: Vec<&str> = raw
+        .lines()
+        .map(|line| {
+            // `job<TAB>step<TAB>2026-…Z text`: keep the text.
+            let text = line.rsplit('\t').next().unwrap_or(line);
+            match text.split_once(' ') {
+                Some((stamp, rest)) if stamp.len() >= 20 && stamp.ends_with('Z') && stamp.as_bytes()[4] == b'-' => rest,
+                _ => text,
+            }
+        })
+        .collect();
+    let skip = lines.len().saturating_sub(FAILED_LOG_LINES);
+    let mut out = String::new();
+    if skip > 0 {
+        out.push_str(&format!("[{skip} earlier lines not shown]\n"));
+    }
+    out.push_str(&lines[skip..].join("\n"));
+    crate::scrub::scrub(&out)
+}
+
+/// The failed steps' log of one Actions job, through `gh run view --job
+/// <id> --log-failed`, trimmed ([`trim_failed_log`]). Never runs under test
+/// or in a capture; `None` when gh fails or says nothing.
+pub fn failed_job_log(root: &Path, job: u64) -> Option<String> {
+    if cfg!(any(test, feature = "test-support")) || crate::runtime::captures() {
+        return None;
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let id = job.to_string();
+    let out = spawn("gh", root, &["run", "view", "--job", &id, "--log-failed"], None, false)?.finish(deadline)?;
+    (out.ok && !out.text.trim().is_empty()).then(|| trim_failed_log(&out.text))
+}
+
+/// A recorded `gh run view --log-failed` answer (the `failing` PR's `test`
+/// job), for tests and the probe. Never a real call.
+#[cfg(any(test, feature = "probe"))]
+pub fn failed_log_fixture() -> &'static str {
+    include_str!("../../../fixtures/gh/run-failed-log.txt")
+}
+
+/// The one message Fix failing checks sends: which checks failed, each
+/// with its link and what gh said, then each Actions job's failed log
+/// (`logs`, by job id; a job whose log could not be read says so), and the
+/// ask: fix it and push.
+pub fn fix_checks_message(pr: &PullRequest, logs: &[(u64, Option<String>)]) -> String {
+    let failing: Vec<&PrCheck> = pr.check_list.iter().filter(|c| c.state == CheckState::Failing).collect();
+    let mut out = format!(
+        "{} on pull request #{} ({}) failed:\n",
+        if failing.len() == 1 { "One check".to_owned() } else { format!("{} checks", failing.len()) },
+        pr.number,
+        pr.title
+    );
+    for check in &failing {
+        out.push_str(&format!("\n- `{}` ({})", check.name, check.conclusion));
+        if !check.link.is_empty() {
+            out.push_str(&format!(" {}", check.link));
+        }
+        if let Some(summary) = &check.summary {
+            out.push_str(&format!(": {summary}"));
+        }
+    }
+    out.push('\n');
+    for check in &failing {
+        let Some((_, job)) = actions_job(&check.link) else { continue };
+        match logs.iter().find(|(id, _)| *id == job).and_then(|(_, log)| log.as_deref()) {
+            Some(log) => out.push_str(&format!("\nThe failed steps of `{}`:\n```\n{}\n```\n", check.name, log.trim_end())),
+            None => out.push_str(&format!("\nThe log of `{}` could not be read; open its link.\n", check.name)),
+        }
+    }
+    out.push_str("\nFind the cause, fix it, run the failing checks locally where you can, then commit and push to this branch.");
+    out
+}
+
 /// A recorded `gh` answer by name, for tests and the probe's
 /// `pr-fixture:`: `passing`, `failing` (with line
 /// comments), `merged`, `closed`, `draft`. Never a real call.
@@ -1200,6 +1295,57 @@ pub fn create_pr(root: &Path, base: &str, head: &str, title: &str, body: &str, d
 
 #[cfg(test)]
 mod tests {
+
+    /// 8.1: an Actions check's page names its run and job; any other
+    /// check has none.
+    #[test]
+    fn an_actions_link_names_its_run_and_job() {
+        assert_eq!(actions_job("https://github.com/acme/acme-web/actions/runs/101/job/202"), Some((101, 202)));
+        assert_eq!(actions_job("https://github.com/acme/acme-web/actions/runs/101/job/202?pr=7"), Some((101, 202)));
+        assert_eq!(actions_job("https://ci.example.com/acme-web/15/lint"), None);
+        assert_eq!(actions_job("https://github.com/acme/acme-web/actions/runs/101"), None);
+        assert_eq!(actions_job(""), None);
+    }
+
+    /// The recorded log: gh's job, step and time columns go, only the last
+    /// 200 lines stay (with a line saying how many went), and the token in
+    /// it is removed.
+    #[test]
+    fn a_failed_log_is_trimmed_and_scrubbed() {
+        let raw = failed_log_fixture();
+        assert!(raw.lines().count() > FAILED_LOG_LINES);
+        let log = trim_failed_log(raw);
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), FAILED_LOG_LINES + 1);
+        assert_eq!(lines[0], format!("[{} earlier lines not shown]", raw.lines().count() - FAILED_LOG_LINES));
+        assert_eq!(*lines.last().unwrap(), "##[error]Process completed with exit code 1.");
+        assert!(log.contains("Expected: \"acme-web\""));
+        assert!(!log.contains("Run npm test\t") && !log.contains("2026-11-20T"), "columns and stamps go");
+        assert!(!log.contains("npm_abcdef"), "the token is scrubbed");
+        assert!(log.contains(crate::scrub::REMOVED));
+        assert_eq!(trim_failed_log("short\nlog"), "short\nlog", "a short log keeps every line, no note");
+    }
+
+    /// The one message: each failing check with its link, the Actions
+    /// job's log fenced, a job whose log could not be read said so, and
+    /// the ask to fix and push. Running and passing checks are left out.
+    #[test]
+    fn the_fix_message_names_each_failure_and_carries_its_log() {
+        let mut pr = pr_fixture("failing").expect("recorded");
+        let log = trim_failed_log(failed_log_fixture());
+        let text = fix_checks_message(&pr, &[(202, Some(log.clone()))]);
+        assert!(text.starts_with(&format!("{} on pull request #{} ({}) failed:", 
+            match pr.check_list.iter().filter(|c| c.state == CheckState::Failing).count() { 1 => "One check".to_owned(), n => format!("{n} checks") },
+            pr.number, pr.title)), "{text}");
+        assert!(text.contains("- `test` (FAILURE) https://github.com/acme/acme-web/actions/runs/101/job/202"));
+        assert!(text.contains(&format!("The failed steps of `test`:\n```\n{}\n```", log.trim_end())));
+        assert!(!text.contains("`build`") && !text.contains("- `lint` (")," passing and running checks stay out");
+        assert!(text.ends_with("then commit and push to this branch."));
+        let unread = fix_checks_message(&pr, &[(202, None)]);
+        assert!(unread.contains("The log of `test` could not be read; open its link."));
+        pr.check_list.retain(|c| c.state != CheckState::Failing || actions_job(&c.link).is_none());
+        assert!(!fix_checks_message(&pr, &[]).contains("```"), "a check outside Actions has no log section");
+    }
 
     /// A megabyte of input to a command that answers as it reads (as
     /// `check-ignore --stdin` does) finishes: the input is written while

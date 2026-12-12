@@ -29,6 +29,7 @@
 //! old child is always killed, and its teardown never holds the lock every
 //! command takes.
 
+use provider::runtime::LockOrRecover;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -140,12 +141,16 @@ struct Core {
 }
 
 impl FoldAccess for Core {
+    /// `f` runs under the routing lock: it needs the fold itself, and the
+    /// fold lives in `routed`, so the lock cannot be let go first. A panic
+    /// in `f` poisons the lock; every taker here uses `lock_or_recover`, so
+    /// the hub stays usable after one (N-05, docs/95 1.5).
     fn with_fold(&self, f: &mut dyn FnMut(&mut MuseFold)) {
-        f(&mut self.routed.lock().expect("routed mutex").fold);
+        f(&mut self.routed.lock_or_recover().fold);
     }
 
     fn turn_roots(&self, session_id: &str) -> Option<Vec<String>> {
-        self.fork_folders.lock().expect("fork-folders mutex").get(session_id).map(|folder| vec![folder.clone()])
+        self.fork_folders.lock_or_recover().get(session_id).map(|folder| vec![folder.clone()])
     }
 }
 
@@ -268,8 +273,8 @@ impl MuseHub {
             session_mcp: granted("sessionMcp"),
             warning: warning.map(|warning| format!("{warning:?}")),
         };
-        *self.core.info.lock().expect("info mutex") = Some(info.clone());
-        let replaced = self.core.link.lock().expect("link mutex").replace(link);
+        *self.core.info.lock_or_recover() = Some(info.clone());
+        let replaced = self.core.link.lock_or_recover().replace(link);
         // The child this one replaces is hung up outside the lock: its
         // teardown (a group kill, bounded) never holds up a command.
         if let Some(old) = replaced {
@@ -322,28 +327,28 @@ impl MuseHub {
 
     /// The current child, shared.
     fn transport(&self) -> Option<Arc<MuseClient>> {
-        self.core.link.lock().expect("link mutex").as_ref().map(|link| Arc::clone(&link.client))
+        self.core.link.lock_or_recover().as_ref().map(|link| Arc::clone(&link.client))
     }
 
     /// Who answered the handshake.
     pub fn handshake(&self) -> Option<Handshake> {
-        self.core.link.lock().expect("link mutex").as_ref().map(|link| link.handshake.clone())
+        self.core.link.lock_or_recover().as_ref().map(|link| link.handshake.clone())
     }
 
     /// Whether `initialize` granted `userShell`.
     pub fn user_shell_granted(&self) -> bool {
-        self.core.link.lock().expect("link mutex").as_ref().is_some_and(|link| link.user_shell)
+        self.core.link.lock_or_recover().as_ref().is_some_and(|link| link.user_shell)
     }
 
     /// Whether `initialize` granted `sessionMcp` (muse ≥ 1.3): the terminal
     /// relay's route.
     pub fn session_mcp_granted(&self) -> bool {
-        self.core.link.lock().expect("link mutex").as_ref().is_some_and(|link| link.session_mcp)
+        self.core.link.lock_or_recover().as_ref().is_some_and(|link| link.session_mcp)
     }
 
     /// The schema-fingerprint warning from `initialize`, for the log.
     pub fn schema_warning(&self) -> Option<String> {
-        self.core.link.lock().expect("link mutex").as_ref().and_then(|link| link.warning.clone())
+        self.core.link.lock_or_recover().as_ref().and_then(|link| link.warning.clone())
     }
 
     /// What the child last said on stderr, for the log after it died.
@@ -355,13 +360,13 @@ impl MuseHub {
     /// session opens and resumes after this. They ride only on the
     /// `sessionMcp` grant, like the bridge.
     pub fn set_added_mcp(&self, added: provider::added_mcp::AddedMcp) {
-        *self.core.added_mcp.lock().expect("added-mcp mutex") = added;
+        *self.core.added_mcp.lock_or_recover() = added;
     }
 
     /// Point the terminal relay at the bridge and socket. It rides only on
     /// the `sessionMcp` grant.
     pub fn set_terminal_relay(&self, bridge: std::path::PathBuf, socket: std::path::PathBuf) {
-        *self.core.terminal.lock().expect("terminal mutex") = Some(TerminalRelay { bridge, socket });
+        *self.core.terminal.lock_or_recover() = Some(TerminalRelay { bridge, socket });
     }
 
     /// Whether muse refused the terminal bridge on a resume this run.
@@ -371,7 +376,7 @@ impl MuseHub {
 
     /// The sessions lanes are bound to.
     pub fn followed(&self) -> Vec<String> {
-        self.core.routed.lock().expect("routed mutex").routes.keys().cloned().collect()
+        self.core.routed.lock_or_recover().routes.keys().cloned().collect()
     }
 
     /// Respawn the child and re-attach every followed session from its
@@ -390,7 +395,7 @@ impl MuseHub {
     /// once, by the call that ran.
     pub fn reconnect(&self) -> Result<Vec<(String, ProviderError)>, ProviderError> {
         let seen = self.core.reconnects.load(Ordering::SeqCst);
-        let mut last = self.core.reconnecting.lock().unwrap_or_else(|p| p.into_inner());
+        let mut last = self.core.reconnecting.lock_or_recover();
         if self.core.reconnects.load(Ordering::SeqCst) != seen {
             return last.clone().unwrap_or(Ok(())).map(|()| Vec::new());
         }
@@ -408,7 +413,7 @@ impl MuseHub {
         let Some(program) = self.core.program.clone() else {
             return Err(ProviderError::Unavailable { reason: "this connection cannot respawn".into() });
         };
-        let decision = self.core.respawns.lock().unwrap_or_else(|p| p.into_inner()).on_crash(Instant::now());
+        let decision = self.core.respawns.lock_or_recover().on_crash(Instant::now());
         match decision {
             Respawn::GiveUp { crashes, window } => {
                 return Err(ProviderError::Unavailable {
@@ -420,12 +425,12 @@ impl MuseHub {
             }
             Respawn::After(wait) => std::thread::sleep(wait),
         }
-        let info = self.core.info.lock().expect("info mutex").clone().unwrap_or_else(|| ConnectInfo::new("baaz", "0"));
+        let info = self.core.info.lock_or_recover().clone().unwrap_or_else(|| ConnectInfo::new("baaz", "0"));
         self.attach(crate::spawn(&program)?, &info)?;
         let mut refused = Vec::new();
         for session_id in self.followed() {
             let cursor = {
-                let routed = self.core.routed.lock().expect("routed mutex");
+                let routed = self.core.routed.lock_or_recover();
                 routed.fold.side(&session_id).map(|side| side.last_cursor.clone()).filter(|cursor| !cursor.is_empty())
             };
             if let Err(error) = self.core.resume(new_command_id(), &session_id, cursor, true, None) {
@@ -439,13 +444,13 @@ impl MuseHub {
     /// Start the crash count afresh: a person asked to reconnect, so the
     /// next [`Self::reconnect`] respawns at once even after the hub gave up.
     pub fn forgive_crashes(&self) {
-        self.core.respawns.lock().unwrap_or_else(|p| p.into_inner()).forgive();
+        self.core.respawns.lock_or_recover().forgive();
     }
 
     /// Pace respawns by `backoff` instead of the default (tests use short
     /// bounds).
     pub fn set_respawn_backoff(&self, backoff: RespawnBackoff) {
-        *self.core.respawns.lock().unwrap_or_else(|p| p.into_inner()) = backoff;
+        *self.core.respawns.lock_or_recover() = backoff;
     }
 
     /// Hang up the child, for good: the quit path. Every lane hears it
@@ -461,8 +466,8 @@ impl MuseHub {
         // Poison-tolerant: quit must hang the child up even after a reader
         // panicked holding a lock.
         self.core.recover_from_panic();
-        let link = self.core.link.lock().unwrap_or_else(|p| p.into_inner()).take();
-        let pending = self.core.pending.lock().unwrap_or_else(|p| p.into_inner()).take();
+        let link = self.core.link.lock_or_recover().take();
+        let pending = self.core.pending.lock_or_recover().take();
         if link.is_some() {
             self.core.tell_lanes(&ProviderEvent::ConnectionLost { reason: "the agent process exited".into() });
         }
@@ -505,8 +510,7 @@ impl Drop for PrivateBinding {
 impl Core {
     fn client(&self) -> Result<Arc<MuseClient>, ProviderError> {
         self.link
-            .lock()
-            .expect("link mutex")
+            .lock_or_recover()
             .as_ref()
             .map(|link| Arc::clone(&link.client))
             .ok_or_else(|| ProviderError::Unavailable { reason: "Muse is not running".into() })
@@ -534,7 +538,7 @@ impl Core {
 
     /// Send `event` to every lane, but not the connection stream.
     fn tell_lanes(&self, event: &ProviderEvent) {
-        let routed = self.routed.lock().expect("routed mutex");
+        let routed = self.routed.lock_or_recover();
         for tx in routed.routes.values() {
             let _ = tx.send(event.clone());
         }
@@ -560,7 +564,7 @@ impl Core {
                 // sign-in and tier follow them; no session folds them.
                 if let Some(event) = crate::usage::connection_event(&method, &params) {
                     if let ProviderEvent::UsageChanged { report } = &event {
-                        *self.usage.lock().expect("usage mutex") = Some(report.clone());
+                        *self.usage.lock_or_recover() = Some(report.clone());
                     }
                     let _ = self.connection.0.send(event);
                 }
@@ -571,7 +575,7 @@ impl Core {
                     without_provenance(&mut params);
                 }
                 let client = (method == "approval/requested").then(|| self.client_now()).flatten();
-                let mut routed = self.routed.lock().expect("routed mutex");
+                let mut routed = self.routed.lock_or_recover();
                 match method.as_str() {
                     "approval/requested" if self.host_answers(&mut routed, &params, client) => return true,
                     // The next stage of one the host has: its own request follows.
@@ -605,7 +609,7 @@ impl Core {
             MuseEvent::ServerRequest { method, params, id } => {
                 if method == "approval/request" {
                     let client = self.client_now();
-                    let mut routed = self.routed.lock().expect("routed mutex");
+                    let mut routed = self.routed.lock_or_recover();
                     if self.host_answers(&mut routed, &params, client) {
                         return true;
                     }
@@ -615,7 +619,7 @@ impl Core {
                     Err(error) => Some(ProviderEvent::ConnectionLost { reason: error.to_string() }),
                 };
                 let event = MuseEvent::ServerRequest { id, method, params };
-                let mut routed = self.routed.lock().expect("routed mutex");
+                let mut routed = self.routed.lock_or_recover();
                 let Routed { fold, tracker, .. } = &mut *routed;
                 if let Some((session, out)) = tracker.fold_message(fold, &event, tap) {
                     route(&mut routed, &self.connection.0, &session, out, true);
@@ -627,7 +631,7 @@ impl Core {
 
     /// The current child, shared, taken before the routed lock.
     fn client_now(&self) -> Option<Arc<MuseClient>> {
-        self.link.lock().expect("link mutex").as_ref().map(|link| Arc::clone(&link.client))
+        self.link.lock_or_recover().as_ref().map(|link| Arc::clone(&link.client))
     }
 
     /// docs/90 2.4: answer an approval for one of Baaz's own tools from the
@@ -661,7 +665,7 @@ impl Core {
     /// `TurnSettled` goes out — all before the loss is reported. Nothing is
     /// left for a decision to reach, or for a view to show running.
     fn abandon_live_turns(&self) {
-        let mut routed = self.routed.lock().expect("routed mutex");
+        let mut routed = self.routed.lock_or_recover();
         let sessions: Vec<String> = routed.fold.session_ids().map(str::to_owned).collect();
         for session in sessions {
             let running = routed.fold.running_turns(&session);
@@ -695,7 +699,7 @@ impl Core {
     /// Bind `session_id` to a lane: route its events there from now on, keep
     /// it folded, hand over what waited for it, then its facts whole.
     fn bind(&self, session_id: &str, tx: &Sender<ProviderEvent>) {
-        let mut routed = self.routed.lock().expect("routed mutex");
+        let mut routed = self.routed.lock_or_recover();
         // docs/90 1.3: a lane that takes a session no lane
         // follows starts from an empty fold, so the history page it asks
         // for next folds whole — the fold replaces an item only for a
@@ -730,7 +734,7 @@ impl Core {
     /// Stop routing `session_id` to `tx` (another lane may have taken it).
     /// When `tx` was its lane, its fold copy goes too (docs/90 1.3).
     fn unbind(&self, session_id: &str, tx: &Sender<ProviderEvent>) {
-        let mut routed = self.routed.lock().expect("routed mutex");
+        let mut routed = self.routed.lock_or_recover();
         if routed.routes.get(session_id).is_some_and(|bound| bound.same_channel(tx)) {
             routed.routes.remove(session_id);
             routed.fold.unpin(session_id);
@@ -753,7 +757,7 @@ impl Core {
         make: impl FnOnce(&mut MuseFold) -> Vec<provider::Delta>,
         last: impl FnOnce() -> Option<ProviderEvent>,
     ) {
-        let mut routed = self.routed.lock().expect("routed mutex");
+        let mut routed = self.routed.lock_or_recover();
         let deltas = make(&mut routed.fold);
         let mut out = Vec::new();
         if !deltas.is_empty() {
@@ -770,12 +774,12 @@ impl Core {
     /// (docs/90 4.6, [`crate::terminal::added_servers`]). `None` when
     /// `sessionMcp` was not granted or there is nothing to carry.
     fn terminal_config(&self, session_id: &str) -> Option<crate::client::schema::SessionConfig> {
-        let granted = self.link.lock().expect("link mutex").as_ref().is_some_and(|link| link.session_mcp);
+        let granted = self.link.lock_or_recover().as_ref().is_some_and(|link| link.session_mcp);
         if !granted {
             return None;
         }
-        let bridge = self.terminal.lock().expect("terminal mutex").as_ref().map(|relay| relay.session_config(session_id));
-        let added = crate::terminal::added_servers(&self.added_mcp.lock().expect("added-mcp mutex"));
+        let bridge = self.terminal.lock_or_recover().as_ref().map(|relay| relay.session_config(session_id));
+        let added = crate::terminal::added_servers(&self.added_mcp.lock_or_recover());
         if added.is_empty() {
             return bridge;
         }
@@ -804,7 +808,7 @@ impl Core {
             exclude_items: metadata_only.then_some(true),
             ..Default::default()
         };
-        let forked = self.fork_configs.lock().expect("fork-configs mutex").get(session_id).cloned();
+        let forked = self.fork_configs.lock_or_recover().get(session_id).cloned();
         let bridged = match forked.or_else(|| self.terminal_config(session_id)) {
             Some(config) if !self.refuses_resume_bridge.load(Ordering::Relaxed) => {
                 SessionResumeParams { config: Some(config), ..bare.clone() }
@@ -827,7 +831,7 @@ impl Core {
         // the header and the mode.
         self.fold_envelope(session_id, &result.session);
         if let Some(folder) = folder.filter(|_| result.session.forked_from.is_some()) {
-            let mut folders = self.fork_folders.lock().expect("fork-folders mutex");
+            let mut folders = self.fork_folders.lock_or_recover();
             match moved_folder(folder, result.session.workspace_root.as_deref()) {
                 Some(folder) => folders.insert(session_id.to_owned(), folder),
                 None => folders.remove(session_id),
@@ -859,7 +863,7 @@ impl Core {
         // is, whether or not its start is in what the view has seen.
         let running = matches!(session.status, crate::client::schema::SessionStatus::Running);
         if let Some(turn_id) = session.active_turn_id.clone().filter(|_| running) {
-            let mut routed = self.routed.lock().expect("routed mutex");
+            let mut routed = self.routed.lock_or_recover();
             let event = ProviderEvent::TurnRunning { session_id: session_id.to_owned(), turn_id };
             route(&mut routed, &self.connection.0, session_id, vec![event], false);
         }
@@ -867,13 +871,13 @@ impl Core {
 
     /// Put `text` on the session's banner.
     fn notice(&self, session_id: &str, text: String) {
-        let mut routed = self.routed.lock().expect("routed mutex");
+        let mut routed = self.routed.lock_or_recover();
         route(&mut routed, &self.connection.0, session_id, vec![ProviderEvent::Notice { session_id: session_id.to_owned(), text }], false);
     }
 
     /// The pick lock for `session_id`.
     fn pick_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
-        Arc::clone(self.picks.lock().expect("picks mutex").entry(session_id.to_owned()).or_default())
+        Arc::clone(self.picks.lock_or_recover().entry(session_id.to_owned()).or_default())
     }
 
     fn dispatch(&self, lane: &MuseLane, command: Command) -> Result<Ack, ProviderError> {
@@ -941,7 +945,7 @@ impl Core {
                 };
                 let forked = client.session_fork(&params).map_err(translate::transport_error)?;
                 if let Some(config) = config {
-                    self.fork_configs.lock().expect("fork-configs mutex").insert(forked.session.session_id.clone(), config);
+                    self.fork_configs.lock_or_recover().insert(forked.session.session_id.clone(), config);
                 }
                 // The fork keeps the parent's mode when it came back in
                 // another: its profile follows the pick.
@@ -956,11 +960,10 @@ impl Core {
             }
             Command::SelectApprovalMode { request_id, session_id, mode } => {
                 let lock = self.pick_lock(&session_id);
-                let _one_at_a_time = lock.lock().expect("pick mutex");
+                let _one_at_a_time = lock.lock_or_recover();
                 let from = self
                     .routed
-                    .lock()
-                    .expect("routed mutex")
+                    .lock_or_recover()
                     .fold
                     .session(&session_id)
                     .map(|session| session.mode)
@@ -973,7 +976,7 @@ impl Core {
                 let result = client
                     .model_list(&ModelListParams { session_id: session })
                     .map_err(translate::transport_error)?;
-                let mut catalog = self.catalog.lock().expect("catalog mutex");
+                let mut catalog = self.catalog.lock_or_recover();
                 for row in &result.models {
                     catalog.insert(
                         row.model_id.clone(),
@@ -983,7 +986,7 @@ impl Core {
                 Ok(Ack::ModelCatalog { models: translate::model_summaries(&result.models), provider: result.provider_id })
             }
             Command::SelectModel { request_id, session_id, model, model_provider } => {
-                let row = self.catalog.lock().expect("catalog mutex").get(&model).cloned();
+                let row = self.catalog.lock_or_recover().get(&model).cloned();
                 self.client()?
                     .session_set_model(&SessionSetModelParams {
                         command_id: request_id,
@@ -1005,8 +1008,7 @@ impl Core {
                     Some(requirement) => Some(requirement),
                     None => self
                         .routed
-                        .lock()
-                        .expect("routed mutex")
+                        .lock_or_recover()
                         .fold
                         .side(&session_id)
                         .and_then(|side| side.pending_approvals.get(&approval))
@@ -1133,7 +1135,7 @@ impl Core {
             Command::ReadUsage => {
                 let ack = translate::dispatch(&*self.client()?, self, Command::ReadUsage, None)?;
                 if let Ack::Usage { report: Some(report) } = &ack {
-                    *self.usage.lock().expect("usage mutex") = Some(report.clone());
+                    *self.usage.lock_or_recover() = Some(report.clone());
                 }
                 Ok(ack)
             }
@@ -1144,7 +1146,7 @@ impl Core {
                 // A submission may have queued, a steer recorded its words:
                 // the facts beside the transcript moved.
                 if let Some(session) = session {
-                    let mut routed = self.routed.lock().expect("routed mutex");
+                    let mut routed = self.routed.lock_or_recover();
                     let Routed { fold, tracker, .. } = &mut *routed;
                     let facts = tracker.changed(fold, &session);
                     route(&mut routed, &self.connection.0, &session, facts, false);
@@ -1224,7 +1226,7 @@ pub struct MuseLane {
 
 impl MuseLane {
     fn bind(&self, session_id: &str) {
-        let mut bound = self.session.lock().expect("session mutex");
+        let mut bound = self.session.lock_or_recover();
         if bound.as_deref() == Some(session_id) {
             return;
         }
@@ -1237,7 +1239,7 @@ impl MuseLane {
 
     /// The session this lane follows, once an open, resume or fork bound it.
     pub fn session(&self) -> Option<String> {
-        self.session.lock().expect("session mutex").clone()
+        self.session.lock_or_recover().clone()
     }
 
     /// The hub this lane rides.
@@ -1258,7 +1260,7 @@ impl ProviderAdapter for MuseLane {
         if self.connected {
             return Err(ProviderError::Rejected { reason: "already connected".into() });
         }
-        let pending = self.core.pending.lock().expect("pending mutex").take();
+        let pending = self.core.pending.lock_or_recover().take();
         let handshake = match pending {
             Some(transport) => MuseHub { core: Arc::clone(&self.core) }.attach_shared(transport, client)?,
             None => MuseHub { core: Arc::clone(&self.core) }
@@ -1270,7 +1272,7 @@ impl ProviderAdapter for MuseLane {
     }
 
     fn capabilities(&self) -> CapabilitySet {
-        let link = self.core.link.lock().expect("link mutex").clone();
+        let link = self.core.link.lock_or_recover().clone();
         let version = link.as_ref().map(|link| link.handshake.agent_version.clone());
         crate::caps::capabilities_for_link(
             version.as_deref().unwrap_or(crate::caps::MUSE_VERSION_FLOOR),
@@ -1289,13 +1291,13 @@ impl ProviderAdapter for MuseLane {
     /// Stop following: the session is unbound and may be evicted. The
     /// shared child stays — other sessions ride it.
     fn shutdown(&self) {
-        if let Some(session) = self.session.lock().expect("session mutex").take() {
+        if let Some(session) = self.session.lock_or_recover().take() {
             self.core.unbind(&session, &self.tx);
         }
     }
 
     fn read_usage(&self) -> Option<provider::UsageReport> {
-        self.core.usage.lock().expect("usage mutex").clone()
+        self.core.usage.lock_or_recover().clone()
     }
 
     /// The shared child's last stderr lines (`muse serve`'s, for every
@@ -1317,7 +1319,7 @@ impl Drop for MuseLane {
 /// The side state a test reads: what the hub would send a newly bound lane.
 #[doc(hidden)]
 pub fn side_of(hub: &MuseHub, session_id: &str) -> Option<SessionSide> {
-    let routed = hub.core.routed.lock().expect("routed mutex");
+    let routed = hub.core.routed.lock_or_recover();
     routed.fold.side(session_id).map(crate::fold::neutral_side)
 }
 
@@ -1400,6 +1402,25 @@ mod tests {
         assert!(!hub.core.routed.lock().expect("routed").answered.contains_key("a-report"), "a resolved answer is let go");
         hub.shutdown();
         let _ = std::fs::remove_file(&records);
+    }
+
+    /// docs/95 1.5: a caller's closure that panics under the routing lock
+    /// poisons it; the hub recovers the lock and keeps folding.
+    #[test]
+    fn a_panicking_fold_closure_leaves_the_hub_usable() {
+        let puppet = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/model_list_puppet.py");
+        let client = MuseClient::spawn(&crate::client::MuseConfig { program: puppet, trust_workspace: false, no_session_log: false, extra_args: Vec::new() })
+            .expect("the puppet spawns — is python3 on PATH?");
+        let hub = MuseHub::from_client(client);
+        let core = Arc::clone(&hub.core);
+        let panicked = std::thread::spawn(move || core.with_fold(&mut |_| panic!("a fold closure that panics"))).join();
+        assert!(panicked.is_err(), "the closure's panic reaches its own caller");
+        assert!(hub.core.routed.is_poisoned(), "and poisons the routing lock");
+        let mut folded = false;
+        hub.core.with_fold(&mut |fold| folded = fold.session("s-none").is_none());
+        assert!(folded, "the next caller still gets the fold");
+        drop(hub.lane());
+        hub.shutdown();
     }
 
     /// docs/90 1.3: a Muse session whose lane went — a

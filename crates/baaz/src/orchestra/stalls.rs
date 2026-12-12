@@ -1,0 +1,127 @@
+//! The quiet-worker rules: the stall tick, its nudge, and a worker that stopped without reporting.
+use super::*;
+
+impl Harness {
+    /// the stall rules over every running task's worker at
+    /// `now` (ms): nudge after 10 quiet minutes, interrupt and resend the
+    /// nudge after 5 more, then the task needs the person and its lead is
+    /// woken. docs/90 2.7: a worker with no turn in flight has ended its
+    /// turn without `report` — it is prodded at once, and after it answers
+    /// and stops again its last reply is its report ([`core::idle_step`],
+    /// [`settle_unreported`]). Run once a minute while the window lives.
+    pub(crate) fn stall_tick(&mut self, now: i64, cx: &mut Context<Self>) {
+        let workers: Vec<(String, String)> = self.registry.orchestra.workers.iter().map(|(w, t)| (w.clone(), t.clone())).collect();
+        if workers.is_empty() {
+            return;
+        }
+        let heard: Vec<(String, i64, Option<Ended>)> = workers
+            .iter()
+            .filter_map(|(w, _)| {
+                let rt = self.registry.find_runtime(self.active.as_ref(), w, cx)?;
+                let rt = rt.read(cx);
+                // `Some` when no turn is in flight: the turn ended.
+                let idle = (!rt.turn.busy()).then(|| Ended {
+                    reply: rt.last_assistant_text(),
+                    failed: self.session_list.read(cx).overrides.get(w).and_then(|meta| meta.last_error.clone()),
+                });
+                Some((w.clone(), rt.last_event_ms, idle))
+            })
+            .collect();
+        cx.spawn(async move |this, cx| {
+            let steps = cx
+                .background_spawn(async move {
+                    with_db(move |conn| {
+                        let mut out = Vec::new();
+                        for (worker, last, idle) in heard {
+                            let Some(mut task) = crate::db::tasks::for_worker(conn, &worker).ok().flatten() else { continue };
+                            if task.status != Status::Running || task.watched {
+                                continue;
+                            }
+                            let step = match idle {
+                                Some(ended) => match core::idle_step(task.prodded, last) {
+                                    core::IdleStep::Wait => continue,
+                                    core::IdleStep::Prod => {
+                                        task.prodded = Some(now);
+                                        Tick::Prod
+                                    }
+                                    core::IdleStep::Settle => {
+                                        task = settle_unreported(task, ended, now);
+                                        Tick::Settle
+                                    }
+                                },
+                                None => {
+                                    let step = core::stall_step(now, last, task.stall);
+                                    match step {
+                                        core::StallStep::Wait => continue,
+                                        core::StallStep::Reset => task.stall = None,
+                                        core::StallStep::Nudge => task.stall = Some((1, now)),
+                                        core::StallStep::Interrupt => task.stall = Some((2, now)),
+                                        core::StallStep::NeedsYou => {
+                                            task.stall = None;
+                                            let _ = task.move_to(Status::NeedsYou, now);
+                                            task.verdict = Some(json!({"needs_you": "the worker went quiet: nudged, then interrupted, and still nothing"}));
+                                        }
+                                    }
+                                    Tick::Stall(step)
+                                }
+                            };
+                            let effect = (task.status == Status::Reported).then_some(Effect::Check);
+                            let _ = crate::db::tasks::save_with(conn, &task, effect.as_ref());
+                            out.push((worker, step, task));
+                        }
+                        out
+                    })
+                    .unwrap_or_default()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let leads: std::collections::HashSet<String> = steps.iter().map(|(_, _, t)| t.lead_session.clone()).collect();
+                for lead in leads {
+                    this.refresh_workers(&lead, cx);
+                }
+                for (worker, step, task) in steps {
+                    let runtime = this.registry.find_runtime(this.active.as_ref(), &worker, cx);
+                    match (step, runtime) {
+                        (Tick::Prod, Some(rt)) => rt.update(cx, |rt, cx| rt.send_or_queue(core::UNREPORTED_TEXT.to_owned(), cx)),
+                        (Tick::Settle, _) if task.status == Status::Reported => {
+                            crate::baaz_log!("orchestra: {} stopped without report twice; its last reply is its report", task.id);
+                            this.check_task(task, cx);
+                        }
+                        (Tick::Settle, _) => {
+                            crate::baaz_log!("orchestra: {} stopped without reporting (no commit)", task.id);
+                            this.task_settled(task, cx);
+                        }
+                        (Tick::Stall(core::StallStep::Nudge), Some(rt)) => rt.update(cx, |rt, cx| rt.send_or_queue(NUDGE_TEXT.to_owned(), cx)),
+                        (Tick::Stall(core::StallStep::Interrupt), Some(rt)) => rt.update(cx, |rt, cx| {
+                            rt.interrupt(cx);
+                            rt.send_or_queue(NUDGE_TEXT.to_owned(), cx);
+                        }),
+                        (Tick::Stall(core::StallStep::NeedsYou), _) => this.task_settled(task, cx),
+                        _ => {}
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+/// docs/90 2.7: a task Baaz stopped because its worker stopped without
+/// reporting (and, a writer, made no commit).
+pub(crate) fn stopped_without_reporting(task: &Task) -> bool {
+    task.status == Status::Stopped && task.verdict.as_ref().is_some_and(|verdict| verdict["stopped_without_reporting"] == true)
+}
+
+/// The nudge a quiet worker gets.
+pub(crate) const NUDGE_TEXT: &str = "From Baaz (not the user): you have been quiet for a while. If your task is done, commit and call report; if you are blocked, call escalate; otherwise carry on.";
+
+/// What one [`Harness::stall_tick`] did for one worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tick {
+    /// Its turn ended with no report: prodded (docs/90 2.7).
+    Prod,
+    /// It ended again after the prod: its reply is its report, or it stopped.
+    Settle,
+    /// The quiet rules for a turn still in flight.
+    Stall(core::StallStep),
+}

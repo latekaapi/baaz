@@ -26,7 +26,7 @@ use crossbeam_channel::Sender;
 use provider::{ControlNoticeKind, ProviderEvent};
 
 use crate::argv::{self, argv_for_resume, SessionLaunch};
-use provider::runtime::StdinWriter;
+use provider::runtime::{LockOrRecover, StdinWriter};
 use crate::fold::{step_line, ClaudeFold};
 
 pub(crate) fn control_request(id: &str, request: serde_json::Value) -> String {
@@ -317,7 +317,7 @@ impl ControlHub {
     }
 
     pub(crate) fn settings(&self) -> std::sync::MutexGuard<'_, LiveSettings> {
-        self.settings.lock().expect("live settings mutex")
+        self.settings.lock_or_recover()
     }
 
     /// A child is starting: its stream becomes the session's. Returns the
@@ -325,7 +325,7 @@ impl ControlHub {
     pub(crate) fn begin_child(&self) -> u64 {
         self.child_lost.store(false, Ordering::SeqCst);
         // A new process reports its cost from zero, hook or no hook.
-        self.fold.lock().expect("fold mutex").note_new_process();
+        self.fold.lock_or_recover().note_new_process();
         // A fresh child holds only the layer its argv gave it, and that
         // one carries no MCP denies; its servers are its own, so the last
         // child's answer no longer counts either.
@@ -343,13 +343,13 @@ impl ControlHub {
     /// The child of `epoch` writes through `stdin`: hub-initiated lines
     /// (the MCP refresh) go to the same writer its turns do.
     pub(crate) fn attach_stdin(&self, epoch: u64, stdin: StdinWriter) {
-        *self.stdin.lock().expect("stdin mutex") = Some((epoch, stdin));
+        *self.stdin.lock_or_recover() = Some((epoch, stdin));
     }
 
     /// The child of `epoch` is gone: drop the hub's handle on its writer.
     /// A newer child's writer is left alone.
     pub(crate) fn detach_stdin(&self, epoch: u64) {
-        let mut stdin = self.stdin.lock().expect("stdin mutex");
+        let mut stdin = self.stdin.lock_or_recover();
         if stdin.as_ref().is_some_and(|(attached, _)| *attached == epoch) {
             *stdin = None;
         }
@@ -358,7 +358,7 @@ impl ControlHub {
     /// The current child's writer, when one is attached. A retired
     /// child's writer is never handed out.
     pub(crate) fn current_writer(&self) -> Option<StdinWriter> {
-        match &*self.stdin.lock().expect("stdin mutex") {
+        match &*self.stdin.lock_or_recover() {
             Some((epoch, stdin)) if *epoch == self.child_epoch.load(Ordering::SeqCst) => Some(stdin.clone()),
             _ => None,
         }
@@ -378,7 +378,7 @@ impl ControlHub {
         let request_id = format!("baaz-mcp-{}", self.mcp_seq.fetch_add(1, Ordering::SeqCst));
         let line = control_request(&request_id, request);
         #[cfg(test)]
-        self.mcp_sent.lock().expect("mcp sent mutex").push(line.clone());
+        self.mcp_sent.lock_or_recover().push(line.clone());
         self.track(PendingControl::new(kind, request_id.clone()));
         let queued = match self.current_writer() {
             Some(writer) => writer.enqueue(line, Some(request_id.clone())).is_ok(),
@@ -522,7 +522,7 @@ impl ControlHub {
         if self.child_epoch.load(Ordering::SeqCst) != epoch {
             return;
         }
-        let pending = self.pending.lock().expect("pending mutex").remove(request_id);
+        let pending = self.pending.lock_or_recover().remove(request_id);
         if let Some(pending) = pending {
             self.refuse(pending, &format!("could not write to the child: {reason}"));
         }
@@ -593,13 +593,13 @@ impl ControlHub {
 
     /// Track one host control request from its send until its answer.
     pub(crate) fn track(&self, pending: PendingControl) {
-        self.pending.lock().expect("pending mutex").insert(pending.request_id.clone(), pending);
+        self.pending.lock_or_recover().insert(pending.request_id.clone(), pending);
     }
 
     /// Forget one tracked request: the send never reached the child, so no
     /// answer can arrive and no timeout may fire for it.
     pub(crate) fn untrack(&self, request_id: &str) {
-        self.pending.lock().expect("pending mutex").remove(request_id);
+        self.pending.lock_or_recover().remove(request_id);
     }
 
     /// Forget every tracked request: the child they were sent to is gone
@@ -607,7 +607,7 @@ impl ControlHub {
     /// later would refuse against the NEW child's state — rolling back a
     /// pick it legitimately holds and bannering a stale failure.
     pub(crate) fn forget_pending(&self) {
-        self.pending.lock().expect("pending mutex").clear();
+        self.pending.lock_or_recover().clear();
         self.settings().mcp.in_flight = None;
         self.mcp_settled.notify_all();
     }
@@ -631,11 +631,11 @@ impl ControlHub {
         // as a real fold bug would.
         #[cfg(test)]
         if line == crate::controls::TEST_PANIC_LINE {
-            let _fold = self.fold.lock().expect("fold mutex");
+            let _fold = self.fold.lock_or_recover();
             panic!("a test fold panic");
         }
         let (answers, usage_due) = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             step_line(&mut fold, line, &mut |event| {
                 let _ = self.tx.send(event);
             });
@@ -667,7 +667,7 @@ impl ControlHub {
         if in_flight {
             return;
         }
-        self.fold.lock().expect("fold mutex").note_usage_asked();
+        self.fold.lock_or_recover().note_usage_asked();
         self.send_hub_control(serde_json::json!({"subtype": "get_usage", "skip_behaviors": true}), PendingControlKind::GetUsage);
     }
 
@@ -697,7 +697,7 @@ impl ControlHub {
             return;
         }
         let (session_id, deltas) = {
-            let mut fold = self.fold.lock().expect("fold mutex");
+            let mut fold = self.fold.lock_or_recover();
             let session_id = fold.session_id().map(str::to_owned);
             (session_id, fold.abandon_live_turns(reason))
         };
@@ -714,7 +714,7 @@ impl ControlHub {
     /// folded line and at each dispatch, so a refusal lands even when the
     /// child answers nothing more.
     pub fn drain_confirmations(&self) {
-        let outcomes = self.fold.lock().expect("fold mutex").drain_control_outcomes();
+        let outcomes = self.fold.lock_or_recover().drain_control_outcomes();
         for outcome in outcomes {
             self.confirm_outcome(
                 &outcome.request_id,
@@ -743,13 +743,13 @@ impl ControlHub {
         mcp_servers: Option<Vec<crate::argv::McpServerStatus>>,
         usage: Option<crate::account::RateLimitInfo>,
     ) {
-        let Some(pending) = self.pending.lock().expect("pending mutex").remove(request_id) else {
+        let Some(pending) = self.pending.lock_or_recover().remove(request_id) else {
             return;
         };
         match subtype {
             "success" => match pending.kind {
                 PendingControlKind::Initialize => {
-                    self.fold.lock().expect("fold mutex").set_catalog(models);
+                    self.fold.lock_or_recover().set_catalog(models);
                     // The view asked for the list at attach, usually before
                     // this answer: tell it the catalog is here. Unnamed yet
                     // (the answer beat the open's return), the attach-time
@@ -771,7 +771,7 @@ impl ControlHub {
                 }
                 PendingControlKind::GetUsage => {
                     if let Some(info) = usage {
-                        self.fold.lock().expect("fold mutex").observe_polled_usage(info);
+                        self.fold.lock_or_recover().observe_polled_usage(info);
                     }
                 }
                 PendingControlKind::ApplyReadOnly { mode: PermissionMode::DenyUnmatched, denies } => {
@@ -807,7 +807,7 @@ impl ControlHub {
     fn expire_timeouts(&self) {
         let now = Instant::now();
         let stale: Vec<PendingControl> = {
-            let mut pending = self.pending.lock().expect("pending mutex");
+            let mut pending = self.pending.lock_or_recover();
             let ids: Vec<String> = pending
                 .iter()
                 .filter(|(_, request)| now.duration_since(request.sent_at) > CONTROL_CONFIRM_TIMEOUT)
@@ -829,7 +829,7 @@ impl ControlHub {
             }
             settings.model = previous;
         }
-        let mut fold = self.fold.lock().expect("fold mutex");
+        let mut fold = self.fold.lock_or_recover();
         match previous_fold {
             Some(model) => fold.set_model(model),
             None => fold.clear_model(),

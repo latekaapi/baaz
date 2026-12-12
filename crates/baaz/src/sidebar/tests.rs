@@ -657,6 +657,7 @@ fn project(id: &str, name: &str, colour: u8, pinned: bool) -> crate::projects::P
         added_at: "2026-09-13T10:00:00Z".into(),
         last_opened_at: "2026-09-13T10:00:00Z".into(),
         defaults: crate::projects::ProjectDefaults::default(),
+        claude_account: None,
     }
 }
 
@@ -731,6 +732,7 @@ fn a_missing_root_gets_no_group_and_its_sessions_land_in_other() {
         added_at: "2026-09-13T10:00:00Z".into(),
         last_opened_at: "2026-09-13T10:00:00Z".into(),
         defaults: crate::projects::ProjectDefaults::default(),
+        claude_account: None,
     };
     assert!(!gone.root.is_dir(), "the test root must stay missing");
     projects.projects.push(gone);

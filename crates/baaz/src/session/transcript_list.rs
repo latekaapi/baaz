@@ -212,8 +212,8 @@ impl TranscriptList {
         // and its one divider, minus the hidden pack bubble and the pack's
         // hidden acknowledgement.
         let expected = live_len
-            + rt.handoff_prefix().len()
-            + usize::from(rt.handoff_divider().is_some())
+            + rt.handoff.handoff_prefix().len()
+            + usize::from(rt.handoff.handoff_divider().is_some())
             - usize::from(self.handoff_pack_hidden.is_some())
             - usize::from(self.handoff_pack_reply_hidden.is_some());
         // B12: a settle flips the last turn from live rows to the fold
@@ -514,7 +514,7 @@ impl TranscriptList {
             let empty: &[Turn] = &[];
             let own: &[Turn] =
                 rt.store.session().map(|s| s.turns.as_slice()).unwrap_or(empty);
-            let (pack_full, pack_display) = rt.handoff_pack_texts();
+            let (pack_full, pack_display) = rt.handoff.handoff_pack_texts();
             let hidden = crate::handoff_snapshot::first_pack_user_id(own, pack_full, pack_display);
             self.handoff_pack_hidden = hidden.clone();
             let hidden_reply =
@@ -522,10 +522,10 @@ impl TranscriptList {
             self.handoff_pack_reply_hidden = hidden_reply.clone();
             // `true` marks a fold turn (the dirty set speaks for it); the
             // view-side prefix and divider always compare.
-            let visible: Vec<(&Turn, bool)> = rt.handoff_prefix()
+            let visible: Vec<(&Turn, bool)> = rt.handoff.handoff_prefix()
                 .iter()
                 .map(|rc| (rc as &Turn, false))
-                .chain(rt.handoff_divider().map(|turn| (turn, false)))
+                .chain(rt.handoff.handoff_divider().map(|turn| (turn, false)))
                 .chain(
                     own.iter()
                         .filter(|turn| {
@@ -603,7 +603,7 @@ impl TranscriptList {
         let last_turn = self.cached_turns.len().saturating_sub(1);
         let live_tail = rt.working() && !crate::runtime::captures();
         // docs/90 1.4: live by the running turn's id, not by being last.
-        let live_turn = rt.live_turn_id();
+        let live_turn = rt.turn.live_turn_id();
         self.row_counts.truncate(from);
         let rows = Rc::make_mut(&mut self.rows);
         rows.truncate(offset);
@@ -649,9 +649,9 @@ impl TranscriptList {
         const SUFFIX_LIMIT: usize = 64;
         // A handoff view interleaves view-side turns and hides two of the
         // fold's: the full refresh owns that mapping.
-        if !rt.handoff_prefix().is_empty()
-            || rt.handoff_divider().is_some()
-            || rt.handoff_pack_texts().0.is_some()
+        if !rt.handoff.handoff_prefix().is_empty()
+            || rt.handoff.handoff_divider().is_some()
+            || rt.handoff.handoff_pack_texts().0.is_some()
             || self.handoff_pack_hidden.is_some()
             || self.handoff_pack_reply_hidden.is_some()
         {
@@ -824,7 +824,7 @@ impl TranscriptList {
         for site in &self.card_sites {
             // An approval on a completed turn can no longer be answered.
             // The newest turn can still end on a question awaiting input.
-            let over = rt.turn_over(&site.turn_id);
+            let over = rt.turn.turn_over(&site.turn_id);
             if !over {
                 for (id, choices) in &site.pending {
                     pending = Some((id.clone(), choices.clone()));

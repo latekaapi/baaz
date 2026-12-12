@@ -194,20 +194,10 @@ pub struct SessionMeta {
 }
 
 impl SessionMeta {
-    /// The session's title from its own row, best first: the name someone
-    /// gave it, the hand-off chain's title, the generated title, the
-    /// provider's title, the first prompt sent, the title derived from the
-    /// transcript. Blank values are skipped. `None`: nothing to call it by.
+    /// The session's title from its own row, by the one precedence
+    /// ([`crate::titles::shown_title`]). `None`: nothing to call it by.
     pub fn title(&self) -> Option<&str> {
-        fn pick(value: &Option<String>) -> Option<&str> {
-            value.as_deref().map(str::trim).filter(|s| !s.is_empty())
-        }
-        pick(&self.name)
-            .or_else(|| pick(&self.handoff_title))
-            .or_else(|| pick(&self.generated_title))
-            .or_else(|| pick(&self.provider_title))
-            .or_else(|| pick(&self.first_prompt))
-            .or_else(|| pick(&self.derived_title))
+        crate::titles::shown_title(&crate::titles::TitleSources::of(self)).map(|(_, title)| title)
     }
 }
 

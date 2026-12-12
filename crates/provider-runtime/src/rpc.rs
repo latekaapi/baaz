@@ -163,6 +163,17 @@ impl<K: Eq + Hash + Clone + ToString + Send + 'static, R: Send + 'static> RpcChi
         self.writer.enqueue(line, None)
     }
 
+    /// [`Self::notify`], waiting until the line reached the child's stdin
+    /// (bounded by [`crate::deadlines::CONTROL`]). For an answer a person
+    /// gave: `notify` only queues, and a broken pipe fails the write in the
+    /// writer thread where nobody hears it (N-03). Never from the pump.
+    pub fn notify_written(&self, line: &str) -> io::Result<()> {
+        if self.state.retired() {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "the child has shut down"));
+        }
+        self.writer.write_line(line)
+    }
+
     /// The child group, including while another caller waits on a request.
     pub fn process(&self) -> &Arc<ChildProcess> { &self.process }
 

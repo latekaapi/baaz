@@ -21,31 +21,13 @@ impl SessionRuntime {
         ProviderId::resolve(&self.provider_id).unwrap_or_else(|error| panic!("a session host names no registered provider: {error}"))
     }
 
-    pub(super) fn stored_display(&self, turn: &str, text: &str) -> Option<&String> {
-        self.display_overrides.by_turn.get(turn).or_else(|| self.display_overrides.branch_inputs.get(text))
-    }
-
-    /// Remember the bubble text for a provider submit carrying
-    /// `display_text`: it waits for the provider's echo of the submit, which
-    /// names the user turn it is then kept under (D-3, [`Self::display_override_for`]).
-    /// The adapter folds already substitute live; the kept text is what a
-    /// replayed history folds against after a restart.
-    pub(crate) fn remember_display_text(&mut self, full_text: String, display: String) {
-        if display.trim().is_empty() || display == full_text || full_text.len() > 131_072 {
-            return;
-        }
-        if self.pending_displays.len() < 64 {
-            self.pending_displays.push((full_text, display));
-        }
-    }
-
     /// The bubble text for an echoed provider user turn: a submit waiting
     /// for this echo is kept under the turn now, in the database too; else
     /// what was kept for this turn or inherited from its branch source.
     pub(crate) fn display_override_for(&mut self, turn_id: &str, text: &str) -> Option<String> {
-        if let Some(at) = self.pending_displays.iter().position(|(full, display)| full == text || display == text) {
-            let (full, display) = self.pending_displays.remove(at);
-            self.display_overrides.by_turn.insert(turn_id.to_owned(), display.clone());
+        if let Some(at) = self.turn.pending_displays.iter().position(|(full, display)| full == text || display == text) {
+            let (full, display) = self.turn.pending_displays.remove(at);
+            self.turn.display_overrides.by_turn.insert(turn_id.to_owned(), display.clone());
             let (provider, session_id, turn_id, kept) =
                 (self.provider_id.clone(), self.session_id.clone(), turn_id.to_owned(), display.clone());
             crate::db::run(crate::db::path(), move |db| {
@@ -55,7 +37,7 @@ impl SessionRuntime {
             });
             return Some(display);
         }
-        self.stored_display(turn_id, text).cloned()
+        self.turn.stored_display(turn_id, text).cloned()
     }
 
     /// Whether this session has sent anything yet: folded turns, or a turn
@@ -64,7 +46,7 @@ impl SessionRuntime {
     /// committed — so the provider menu offers "New session on X" rather
     /// than a swap from the moment of send.
     pub fn has_turns(&self) -> bool {
-        if self.is_sending() {
+        if self.turn.busy() {
             return true;
         }
         self.session().is_some_and(|session| !session.turns.is_empty())
@@ -411,8 +393,27 @@ impl SessionRuntime {
     }
 
     pub(crate) fn provider_choice_id(&self) -> String {
+        if self.provider_kind() == ProviderId::ClaudeCode && !crate::settings_claude_accounts::accounts_now().is_empty() {
+            return format!("{}{}", crate::providers::CLAUDE_ACCOUNT_CHOICE, self.claude_account().unwrap_or_default());
+        }
         crate::providers::configured_acp_agent_id(&self.session_id)
             .map_or_else(|| self.provider_kind().as_str().to_owned(), |id| format!("acp:{id}"))
+    }
+
+    /// The added account this Claude Code session runs on (`None`: the
+    /// default account, or not yet known), docs/93.
+    pub(crate) fn claude_account(&self) -> Option<String> {
+        baaz_core::claude_accounts::cached_session(&self.session_id).flatten()
+    }
+
+    /// The chip's name for a Claude Code session once accounts exist:
+    /// "Claude Code · Work" (rule 14: the provider's own chip).
+    pub(crate) fn claude_chip_name(&self) -> Option<String> {
+        if self.provider_kind() != ProviderId::ClaudeCode {
+            return None;
+        }
+        let word = crate::settings_claude_accounts::account_word(self.claude_account().as_deref())?;
+        Some(format!("{} · {word}", ProviderId::ClaudeCode.label()))
     }
 
     pub(crate) fn agent_modes(&self) -> Option<provider::SessionModes> {
@@ -461,11 +462,11 @@ impl SessionRuntime {
     /// what paints a finished turn as still counting, and there is no way
     /// out of that from the window.
     pub(crate) fn clear_running(&mut self) {
-        self.running = None;
-        self.reply_done = None;
-        self.own_asks.turn_over();
-        self.ticker = None;
-        self.last_tick_secs = None;
+        self.turn.running = None;
+        self.turn.reply_done = None;
+        self.asks.own_asks.turn_over();
+        self.turn.ticker = None;
+        self.turn.last_tick_secs = None;
     }
 
     /// The session's history from Baaz's own transcript store: what a reopen shows when the store holds a fresh copy, in place
@@ -475,7 +476,7 @@ impl SessionRuntime {
     pub(crate) fn load_stored_turns(&mut self, mut turns: Vec<aui_protocol::Turn>, cx: &mut Context<Self>) {
         // A branch's own first row stands above them: the provenance a
         // provider wrote into its transcript would be a second divider.
-        if self.handoff_divider().is_some() {
+        if self.handoff.handoff_divider().is_some() {
             turns.retain(|turn| !matches!(turn.blocks(), [Block::Marker { kind: aui_protocol::MarkerKind::ForkedFrom, .. }]));
         }
         let mut session = self.store.session().cloned().unwrap_or_else(|| {
@@ -488,7 +489,7 @@ impl SessionRuntime {
         });
         for turn in &turns {
             if let aui_protocol::Turn::Assistant { id, meta, .. } = turn {
-                self.completed_turns.insert(id.clone(), ());
+                self.turn.completed_turns.insert(id.clone(), ());
                 let report = self.provider_kind().descriptor().model_menu.session_model_report;
                 if !meta.model.is_empty() && report.is_none_or(|report| report(&meta.model, None)) {
                     self.picks.history_model = Some(meta.model.clone());
@@ -517,46 +518,26 @@ impl SessionRuntime {
         self.store.session()
     }
 
-    pub fn busy(&self) -> bool {
-        self.running.is_some() || self.submitting
-    }
-
     /// Whether the provider lane already saw this turn finish: a late
     /// admission or a re-delivered start for it is stale, never new work.
     /// The application reads this off the [`SessionEvent::ProviderTurnAccepted`]
     /// turn id before arming the row (W8c).
     pub fn provider_turn_finished(&self, turn_id: &str) -> bool {
-        self.completed_turns.contains(self.streamed_turn_id(turn_id))
+        self.turn.completed_turns.contains(self.streamed_turn_id(turn_id))
     }
 
     /// The id the turn an ack named streams under: the adapter's
     /// `TurnIdentified` alias when one arrived, else the ack's own id
     /// (Codex and Muse ack the streamed id itself).
     pub(crate) fn streamed_turn_id<'a>(&'a self, accepted: &'a str) -> &'a str {
-        self.turn_aliases.get(accepted).map_or(accepted, String::as_str)
-    }
-
-    /// What the sidebar row stands on while this session waits on a person:
-    /// the newest pending approval's exact command and the newest
-    /// unanswered question's prompt, in fold order (forward walk, last hit
-    /// wins — the same block the transcript's own phase scan reads first).
-    /// Live off the fold, so a caller that just applied an event reads the
-    /// event's world, never a stale snapshot. Provider-lane taps live
-    /// beside the fold, not inside it, so the lane's newest pending
-    /// headline stands in when the fold holds nothing — without this a
-    /// Codex approval mid-turn read `Working` on the row.
-    /// Whether `turn_id` names a turn that already ended: finished on the
-    /// lane, or re-delivered after finishing. What [`Self::row_pending`]
-    /// reads so a turn that is over settles its cards for row purposes.
-    pub(super) fn turn_over(&self, turn_id: &str) -> bool {
-        self.completed_turns.contains(turn_id)
+        self.turn.turn_aliases.get(accepted).map_or(accepted, String::as_str)
     }
 
     /// Whether `turn` ended on questions it leaves to the person: the
     /// newest turn, complete, with none of its questions answered. A stopped
     /// or failed one asks nothing more.
     pub(crate) fn ended_on_questions(&self, turn: &aui_protocol::Turn) -> bool {
-        self.running.is_none()
+        self.turn.running.is_none()
             && self.store.session().and_then(|session| session.turns.last()).is_some_and(|last| last.id() == turn.id())
             && turn.blocks().iter().any(|block| matches!(block, Block::Question { answer: None, .. }))
             && !turn.blocks().iter().any(|block| {
@@ -575,7 +556,7 @@ impl SessionRuntime {
                 // and a cancelled turn (Codex "Deny and stop") can end with
                 // no echo — its card would read Pending forever, pinning
                 // the row on "Needs approval" (B3b).
-                let over = self.turn_over(turn.id());
+                let over = self.turn.turn_over(turn.id());
                 if over && !self.ended_on_questions(turn) {
                     continue;
                 }
@@ -596,10 +577,10 @@ impl SessionRuntime {
             }
         }
         if approval.is_none() {
-            approval = self.external_approvals.pending().last().map(|tap| tap.headline.clone());
+            approval = self.asks.external_approvals.pending().last().map(|tap| tap.headline.clone());
         }
         if question.is_none() {
-            question = self.external_questions.newest_headline();
+            question = self.asks.external_questions.newest_headline();
         }
         (approval, question)
     }
@@ -617,7 +598,7 @@ impl SessionRuntime {
     /// [`Self::reply_complete_for_running_turn`] off the fold itself, which
     /// a lane event has just moved and the render cache has not seen yet.
     fn reply_complete_in_fold(&self) -> bool {
-        let Some(running) = self.running.as_ref() else { return false };
+        let Some(running) = self.turn.running.as_ref() else { return false };
         self.store
             .session()
             .and_then(|session| session.turns.iter().rev().find(|turn| turn.id() == running.turn_id))
@@ -636,13 +617,13 @@ impl SessionRuntime {
         }
         let complete = self.reply_complete_in_fold();
         if !complete {
-            self.reply_done = None;
+            self.turn.reply_done = None;
             return;
         }
         // A call that ended asking for tools goes on: the words were
         // said before them, and the calls show only once they are let through.
-        if usage_landed && !self.store.side().calls_tools && self.reply_done.is_none() {
-            self.reply_done = self.running.as_ref().map(|running| running.turn_id.clone());
+        if usage_landed && !self.store.side().calls_tools && self.turn.reply_done.is_none() {
+            self.turn.reply_done = self.turn.running.as_ref().map(|running| running.turn_id.clone());
             cx.emit(SessionEvent::ReplyComplete { session_id: self.session_id.clone() });
             cx.emit(RuntimeEvent::Changed);
         }
@@ -655,7 +636,7 @@ impl SessionRuntime {
     /// named (seen on a Codex turn, 2026-10-17).
     pub fn on_reminder_tail(&self) -> bool {
         self.provider_kind().has(provider::ProviderTrait::ReminderTail)
-            && self.running.as_ref().is_some_and(|running| self.reply_done.as_deref() == Some(running.turn_id.as_str()))
+            && self.turn.running.as_ref().is_some_and(|running| self.turn.reply_done.as_deref() == Some(running.turn_id.as_str()))
             && self.reply_complete_in_fold()
     }
 
@@ -673,8 +654,51 @@ impl SessionRuntime {
     /// reads as finished. What the stop button, the inline progress row,
     /// the live transcript tail and the sidebar row stand on; the stop
     /// itself (Escape) and the guards that must not race the provider
-    /// still read [`Self::busy`].
+    /// still read [`TurnFlow::busy`](super::runtime_parts::TurnFlow::busy).
     pub fn working(&self) -> bool {
-        self.busy() && !self.saving_memories()
+        self.turn.busy() && !self.saving_memories()
+    }
+}
+
+impl super::runtime_parts::TurnFlow {
+    pub(super) fn stored_display(&self, turn: &str, text: &str) -> Option<&String> {
+        self.display_overrides.by_turn.get(turn).or_else(|| self.display_overrides.branch_inputs.get(text))
+    }
+
+    /// Remember the bubble text for a provider submit carrying
+    /// `display_text`: it waits for the provider's echo of the submit, which
+    /// names the user turn it is then kept under (D-3, [`Self::display_override_for`]).
+    /// The adapter folds already substitute live; the kept text is what a
+    /// replayed history folds against after a restart.
+    pub(crate) fn remember_display_text(&mut self, full_text: String, display: String) {
+        if display.trim().is_empty() || display == full_text || full_text.len() > 131_072 {
+            return;
+        }
+        if self.pending_displays.len() < 64 {
+            self.pending_displays.push((full_text, display));
+        }
+    }
+
+    /// Whether a turn is in flight on this view: submitted and no
+    /// `turn/started` yet, or the server says it runs. A sending view is no
+    /// draft, even before its row exists.
+    pub fn busy(&self) -> bool {
+        self.running.is_some() || self.submitting
+    }
+
+    /// What the sidebar row stands on while this session waits on a person:
+    /// the newest pending approval's exact command and the newest
+    /// unanswered question's prompt, in fold order (forward walk, last hit
+    /// wins — the same block the transcript's own phase scan reads first).
+    /// Live off the fold, so a caller that just applied an event reads the
+    /// event's world, never a stale snapshot. Provider-lane taps live
+    /// beside the fold, not inside it, so the lane's newest pending
+    /// headline stands in when the fold holds nothing — without this a
+    /// Codex approval mid-turn read `Working` on the row.
+    /// Whether `turn_id` names a turn that already ended: finished on the
+    /// lane, or re-delivered after finishing. What [`Self::row_pending`]
+    /// reads so a turn that is over settles its cards for row purposes.
+    pub(super) fn turn_over(&self, turn_id: &str) -> bool {
+        self.completed_turns.contains(turn_id)
     }
 }

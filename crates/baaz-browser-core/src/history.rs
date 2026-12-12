@@ -73,7 +73,9 @@ impl HistorySink for BrowserDb {
     }
 
     fn set_title(&self, url: &str, title: &str) {
-        BrowserDb::set_title(self, url, title);
+        if let Err(error) = BrowserDb::set_title(self, url, title) {
+            crate::baaz_log!("browser.db: title not stored ({error})");
+        }
     }
 }
 
@@ -197,29 +199,30 @@ impl BrowserDb {
             .unwrap_or_default()
     }
 
-    /// Never record `site` again, and forget what is kept of it.
-    pub fn exclude(&self, site: &str) {
+    /// Never record `site` again, and forget what is kept of it. An `Err`
+    /// is the first write that failed; what came before it stays written.
+    pub fn exclude(&self, site: &str) -> rusqlite::Result<()> {
         let site = host_of(site);
         if site.is_empty() {
-            return;
+            return Ok(());
         }
         let pattern = format!("%.{site}");
-        let _ = self.c().execute("INSERT OR IGNORE INTO excluded(host) VALUES (?1)", params![site]);
+        self.c().execute("INSERT OR IGNORE INTO excluded(host) VALUES (?1)", params![site])?;
         let urls: Vec<String> = self
             .c()
             .prepare("SELECT url FROM visits WHERE host = ?1 OR host LIKE ?2")
             .and_then(|mut stmt| {
                 stmt.query_map(params![site, pattern], |row| row.get::<_, String>(0)).map(|rows| rows.flatten().collect())
-            })
-            .unwrap_or_default();
+            })?;
         for url in urls {
-            self.remove(&url);
+            self.remove(&url)?;
         }
+        Ok(())
     }
 
     /// Record `site` again.
-    pub fn include(&self, site: &str) {
-        let _ = self.c().execute("DELETE FROM excluded WHERE host = ?1", params![host_of(site)]);
+    pub fn include(&self, site: &str) -> rusqlite::Result<()> {
+        self.c().execute("DELETE FROM excluded WHERE host = ?1", params![host_of(site)]).map(drop)
     }
 
     /// A visit to `url`: a new row, or one more visit to a known page.
@@ -247,25 +250,23 @@ impl BrowserDb {
     }
 
     /// A known page's title arrived (or changed) after its visit.
-    pub fn set_title(&self, url: &str, title: &str) {
+    pub fn set_title(&self, url: &str, title: &str) -> rusqlite::Result<()> {
         if title.is_empty() {
-            return;
+            return Ok(());
         }
-        let _ = self.c().execute("UPDATE visits SET title = ?2 WHERE url = ?1", params![url, title]);
+        self.c().execute("UPDATE visits SET title = ?2 WHERE url = ?1", params![url, title]).map(drop)
     }
 
     /// Keep a page's words for search (after the dwell). Only a page already
     /// in history: an excluded site never had a row.
-    pub fn set_text(&self, url: &str, title: &str, text: &str) {
+    pub fn set_text(&self, url: &str, title: &str, text: &str) -> rusqlite::Result<()> {
         let known: bool = self
             .c()
             .query_row("SELECT 1 FROM visits WHERE url = ?1", params![url], |_| Ok(true))
-            .optional()
-            .ok()
-            .flatten()
+            .optional()?
             .unwrap_or(false);
         if !known {
-            return;
+            return Ok(());
         }
         let mut body: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
         if body.len() > TEXT_CAP {
@@ -275,29 +276,40 @@ impl BrowserDb {
             }
             body.truncate(cut);
         }
-        let _ = self.c().execute("DELETE FROM pages_fts WHERE url = ?1", params![url]);
-        let _ = self
-            .c()
-            .execute("INSERT INTO pages_fts(url, title, body) VALUES (?1, ?2, ?3)", params![url, title, body]);
+        self.c().execute("DELETE FROM pages_fts WHERE url = ?1", params![url])?;
+        self.c()
+            .execute("INSERT INTO pages_fts(url, title, body) VALUES (?1, ?2, ?3)", params![url, title, body])
+            .map(drop)
     }
 
     /// Forget one page.
-    pub fn remove(&self, url: &str) {
-        let _ = self.c().execute("DELETE FROM visits WHERE url = ?1", params![url]);
-        let _ = self.c().execute("DELETE FROM pages_fts WHERE url = ?1", params![url]);
+    pub fn remove(&self, url: &str) -> rusqlite::Result<()> {
+        self.c().execute("DELETE FROM visits WHERE url = ?1", params![url])?;
+        self.c().execute("DELETE FROM pages_fts WHERE url = ?1", params![url]).map(drop)
     }
 
-    /// Forget everything visited since `since_ms` (0: all history).
-    pub fn clear_since(&self, since_ms: u64) {
-        if since_ms == 0 {
-            let _ = self.c().execute_batch("DELETE FROM visits; DELETE FROM pages_fts;");
-            return;
+    /// Forget everything visited since `since_ms` (0: all history), all or
+    /// nothing: one transaction, so an `Err` (a locked or read-only file)
+    /// leaves history exactly as it was, and the caller must say so — the
+    /// person asked for their history to go (N-01).
+    pub fn clear_since(&self, since_ms: u64) -> rusqlite::Result<()> {
+        let since = since_ms as i64;
+        self.c().execute_batch("BEGIN IMMEDIATE")?;
+        let result = if since_ms == 0 {
+            self.c().execute_batch("DELETE FROM visits; DELETE FROM pages_fts;")
+        } else {
+            self.c()
+                .execute("DELETE FROM pages_fts WHERE url IN (SELECT url FROM visits WHERE last_ms >= ?1)", params![since])
+                .and_then(|_| self.c().execute("DELETE FROM visits WHERE last_ms >= ?1", params![since]))
+                .map(drop)
+        };
+        match result.and_then(|()| self.c().execute_batch("COMMIT")) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = self.c().execute_batch("ROLLBACK");
+                Err(error)
+            }
         }
-        let _ = self.c().execute(
-            "DELETE FROM pages_fts WHERE url IN (SELECT url FROM visits WHERE last_ms >= ?1)",
-            params![since_ms as i64],
-        );
-        let _ = self.c().execute("DELETE FROM visits WHERE last_ms >= ?1", params![since_ms as i64]);
     }
 
     /// How many pages history holds.
@@ -308,13 +320,17 @@ impl BrowserDb {
         self.c().query_row("SELECT count(*) FROM visits", [], |row| row.get::<_, i64>(0)).unwrap_or(0) as u64
     }
 
+    /// Drop pages older than [`KEEP_DAYS`]. Best effort at open: a failure
+    /// is logged and the old pages stay until the next open.
     fn prune(&self, now: u64) {
         let cutoff = now.saturating_sub(KEEP_DAYS * DAY_MS) as i64;
-        let _ = self.c().execute(
-            "DELETE FROM pages_fts WHERE url IN (SELECT url FROM visits WHERE last_ms < ?1)",
-            params![cutoff],
-        );
-        let _ = self.c().execute("DELETE FROM visits WHERE last_ms < ?1", params![cutoff]);
+        let result = self
+            .c()
+            .execute("DELETE FROM pages_fts WHERE url IN (SELECT url FROM visits WHERE last_ms < ?1)", params![cutoff])
+            .and_then(|_| self.c().execute("DELETE FROM visits WHERE last_ms < ?1", params![cutoff]));
+        if let Err(error) = result {
+            crate::baaz_log!("browser.db: old history not pruned ({error})");
+        }
     }
 
     /// Every site's stored settings ([`crate::sites`]).
@@ -330,7 +346,7 @@ impl BrowserDb {
     }
 
     /// Store (`Some`) or clear (`None`) one site setting.
-    pub fn set_site(&self, origin: &str, key: &str, value: Option<&str>) {
+    pub fn set_site(&self, origin: &str, key: &str, value: Option<&str>) -> rusqlite::Result<()> {
         let result = match value {
             Some(value) => self.c().execute(
                 "INSERT INTO site_settings(origin, key, value) VALUES (?1, ?2, ?3)
@@ -339,14 +355,12 @@ impl BrowserDb {
             ),
             None => self.c().execute("DELETE FROM site_settings WHERE origin = ?1 AND key = ?2", params![origin, key]),
         };
-        if let Err(error) = result {
-            crate::baaz_log!("browser.db: site setting not stored ({error})");
-        }
+        result.map(drop)
     }
 
     /// Forget every setting stored for `origin`.
-    pub fn clear_site(&self, origin: &str) {
-        let _ = self.c().execute("DELETE FROM site_settings WHERE origin = ?1", params![origin]);
+    pub fn clear_site(&self, origin: &str) -> rusqlite::Result<()> {
+        self.c().execute("DELETE FROM site_settings WHERE origin = ?1", params![origin]).map(drop)
     }
 
     /// The History page's rows: the newest pages first, or with a `query`
@@ -562,19 +576,19 @@ mod tests {
         let path = dir.join("browser.db");
         {
             let db = BrowserDb::open_at(&path).unwrap();
-            db.set_site("https://cam.example", "camera", Some("allow"));
-            db.set_site("https://cam.example", "microphone", Some("block"));
-            db.set_site("https://cam.example", crate::sites::ZOOM_KEY, Some("125"));
-            db.set_site("https://other.example", "notifications", Some("block"));
-            db.set_site("https://cam.example", "camera", Some("block"));
+            db.set_site("https://cam.example", "camera", Some("allow")).unwrap();
+            db.set_site("https://cam.example", "microphone", Some("block")).unwrap();
+            db.set_site("https://cam.example", crate::sites::ZOOM_KEY, Some("125")).unwrap();
+            db.set_site("https://other.example", "notifications", Some("block")).unwrap();
+            db.set_site("https://cam.example", "camera", Some("block")).unwrap();
         }
         let db = BrowserDb::open_at(&path).unwrap();
         let sites = db.site_settings();
         assert_eq!(sites.answer("https://cam.example", "camera"), Some(crate::sites::Answer::Block), "the last answer wins");
         assert_eq!(sites.zoom("https://cam.example"), Some(125));
         assert_eq!(sites.origins(), vec!["https://cam.example", "https://other.example"]);
-        db.set_site("https://cam.example", "microphone", None);
-        db.clear_site("https://other.example");
+        db.set_site("https://cam.example", "microphone", None).unwrap();
+        db.clear_site("https://other.example").unwrap();
         let sites = db.site_settings();
         assert_eq!(sites.answer("https://cam.example", "microphone"), None);
         assert_eq!(sites.origins(), vec!["https://cam.example"]);
@@ -597,7 +611,7 @@ mod tests {
         let days = by_day(rows, now, 0, |_| String::from("7 Jan"));
         let headings: Vec<&str> = days.iter().map(|(h, _)| h.as_str()).collect();
         assert_eq!(headings, ["Today", "Yesterday", "7 Jan"]);
-        db.remove("https://b.example/");
+        db.remove("https://b.example/").unwrap();
         assert_eq!(db.history_page("", 50).len(), 2, "one entry deleted");
     }
 
@@ -630,13 +644,13 @@ mod tests {
         db.record_visit("https://mail.bank.example/inbox", "Inbox", T0);
         db.record_visit("https://bank.example/", "Bank", T0);
         db.record_visit("https://other.example/", "Other", T0);
-        db.set_text("https://bank.example/", "Bank", "balance statement");
-        db.exclude("https://www.bank.example/login");
+        db.set_text("https://bank.example/", "Bank", "balance statement").unwrap();
+        db.exclude("https://www.bank.example/login").unwrap();
         assert_eq!(db.excluded(), vec!["bank.example".to_owned()]);
         assert_eq!(db.recent(10).iter().map(|v| v.url.as_str()).collect::<Vec<_>>(), vec!["https://other.example/"]);
         assert!(db.search("balance", 5).is_empty(), "the words went too");
         assert!(!db.record_visit("https://bank.example/again", "x", T0 + 1));
-        db.include("bank.example");
+        db.include("bank.example").unwrap();
         assert!(db.record_visit("https://bank.example/again", "x", T0 + 2));
     }
 
@@ -649,7 +663,7 @@ mod tests {
             "https://without.boats/blog/pin/",
             "Pin and suffering",
             "Long text. Self-referential futures in Rust need Pin to stay put. More text follows here.",
-        );
+        ).unwrap();
         let hits = db.search("tokio", 5);
         assert_eq!(hits.len(), 1);
         assert!(hits[0].snippet.is_none(), "a title match has no words line");
@@ -666,7 +680,7 @@ mod tests {
     #[test]
     fn words_are_kept_only_for_pages_in_history() {
         let db = BrowserDb::memory();
-        db.set_text("https://never.example/", "x", "secret words");
+        db.set_text("https://never.example/", "x", "secret words").unwrap();
         assert!(db.search("secret", 5).is_empty());
     }
 
@@ -681,8 +695,39 @@ mod tests {
         }
         let db = BrowserDb::open_at(&path).unwrap();
         assert_eq!(db.recent(10).len(), 1, "a 90-day-old page is gone at open");
-        db.clear_since(0);
+        db.clear_since(0).unwrap();
         assert_eq!(db.len(), 0);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// N-01: a clear the file refuses is an `Err`, and history is exactly as
+    /// it was — never "cleared" with the pages still there.
+    #[test]
+    fn a_clear_the_file_refuses_is_an_error_and_keeps_history() {
+        // Read-only: every write refused.
+        let db = BrowserDb::memory();
+        db.record_visit("https://a.example/", "A", crate::tabs::now_ms());
+        db.set_text("https://a.example/", "A", "kept words").unwrap();
+        db.conn().execute_batch("PRAGMA query_only = 1").unwrap();
+        assert!(db.clear_since(0).is_err(), "a read-only file cannot clear");
+        assert!(db.clear_since(1).is_err(), "nor clear a range");
+        assert_eq!(db.len(), 1, "the page is still there");
+        assert_eq!(db.search("kept", 5).len(), 1, "and so are its words");
+
+        // Locked: another connection holds the write lock past the timeout.
+        let path = std::env::temp_dir().join(format!("baaz-browserdb-locked-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = BrowserDb::open_at(&path).unwrap();
+        db.record_visit("https://b.example/", "B", crate::tabs::now_ms());
+        db.conn().busy_timeout(std::time::Duration::from_millis(50)).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert!(db.clear_since(0).is_err(), "a locked file cannot clear");
+        other.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(db.len(), 1, "the page is still there");
+        db.clear_since(0).unwrap();
+        assert_eq!(db.len(), 0, "and once the lock is gone the clear goes through");
+        drop(other);
         let _ = std::fs::remove_file(&path);
     }
 

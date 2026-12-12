@@ -38,7 +38,7 @@ impl SessionRuntime {
         if self.replay || self.read_only {
             return;
         }
-        if let Some(job) = self.checkpoints.turn_started(turn_id) {
+        if let Some(job) = self.folder.checkpoints.turn_started(turn_id) {
             self.run_checkpoint_job(job, cx);
         }
     }
@@ -46,8 +46,8 @@ impl SessionRuntime {
     /// The running turn is ending (any outcome): its checkpoint. Called
     /// before the running turn is cleared; nothing running, nothing taken.
     pub(super) fn checkpoint_running_ended(&mut self, cx: &mut Context<Self>) {
-        let Some(turn_id) = self.running.as_ref().map(|running| running.turn_id.clone()) else { return };
-        if let Some(job) = self.checkpoints.turn_ended(&turn_id) {
+        let Some(turn_id) = self.turn.running.as_ref().map(|running| running.turn_id.clone()) else { return };
+        if let Some(job) = self.folder.checkpoints.turn_ended(&turn_id) {
             self.run_checkpoint_job(job, cx);
         }
     }
@@ -63,7 +63,7 @@ impl SessionRuntime {
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
                 let landed = !done.written.is_empty();
-                if let Some(next) = this.checkpoints.job_done(done) {
+                if let Some(next) = this.folder.checkpoints.job_done(done) {
                     this.run_checkpoint_job(next, cx);
                 }
                 if landed {
@@ -76,18 +76,20 @@ impl SessionRuntime {
         .detach();
     }
 
-    /// Whether no checkpoint is being taken or waits to be (tests).
-    #[cfg(feature = "probe")]
-    #[cfg(test)]
-    pub(crate) fn checkpoints_idle(&self) -> bool {
-        self.checkpoints.idle()
-    }
-
     /// Fold one provider event as the lane would (tests): a turn's start
     /// and end driven by hand, so a test can write files between them.
     #[cfg(feature = "probe")]
     #[cfg(test)]
     pub(crate) fn test_provider_event(&mut self, event: provider::ProviderEvent, cx: &mut Context<Self>) {
         self.on_provider_event(event, cx);
+    }
+}
+
+impl super::runtime_parts::FolderState {
+    /// Whether no checkpoint is being taken or waits to be (tests).
+    #[cfg(feature = "probe")]
+    #[cfg(test)]
+    pub(crate) fn checkpoints_idle(&self) -> bool {
+        self.checkpoints.idle()
     }
 }

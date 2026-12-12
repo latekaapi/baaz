@@ -12,6 +12,7 @@
 //! never ends it early, so the read end stays open for as long as the child
 //! writes and the child never meets `EPIPE` on its own stderr.
 
+use crate::LockOrRecover;
 use std::collections::VecDeque;
 use std::io::Read;
 use std::sync::{Arc, Condvar, Mutex};
@@ -49,10 +50,10 @@ impl StderrTail {
     /// Start over for a new child: forget the old lines, retire the old
     /// drain thread. Returns the generation the new drain writes under.
     pub fn reset(&self) -> u64 {
-        let mut generation = self.inner.generation.lock().expect("stderr generation");
+        let mut generation = self.inner.generation.lock_or_recover();
         *generation += 1;
-        self.inner.lines.lock().expect("stderr lines").clear();
-        *self.inner.closed.lock().expect("stderr closed") = false;
+        self.inner.lines.lock_or_recover().clear();
+        *self.inner.closed.lock_or_recover() = false;
         *generation
     }
 
@@ -90,19 +91,19 @@ impl StderrTail {
 
     /// Keep one line (blank ones are dropped), for the current generation.
     pub fn push(&self, line: &str) {
-        let generation = *self.inner.generation.lock().expect("stderr generation");
+        let generation = *self.inner.generation.lock_or_recover();
         self.push_for(generation, line);
     }
 
     fn push_for(&self, generation: u64, line: &str) -> bool {
-        if *self.inner.generation.lock().expect("stderr generation") != generation {
+        if *self.inner.generation.lock_or_recover() != generation {
             return false;
         }
         let line = line.trim_end();
         if line.trim().is_empty() {
             return true;
         }
-        let mut lines = self.inner.lines.lock().expect("stderr lines");
+        let mut lines = self.inner.lines.lock_or_recover();
         if lines.len() == STDERR_TAIL_LINES {
             lines.pop_front();
         }
@@ -112,28 +113,28 @@ impl StderrTail {
 
     /// The stream closed: nothing more will land.
     pub fn close(&self) {
-        let generation = *self.inner.generation.lock().expect("stderr generation");
+        let generation = *self.inner.generation.lock_or_recover();
         self.close_for(generation);
     }
 
     fn close_for(&self, generation: u64) {
-        if *self.inner.generation.lock().expect("stderr generation") != generation {
+        if *self.inner.generation.lock_or_recover() != generation {
             return;
         }
-        *self.inner.closed.lock().expect("stderr closed") = true;
+        *self.inner.closed.lock_or_recover() = true;
         self.inner.ready.notify_all();
     }
 
     /// The lines now, oldest first.
     pub fn lines(&self) -> Vec<String> {
-        self.inner.lines.lock().expect("stderr lines").iter().cloned().collect()
+        self.inner.lines.lock_or_recover().iter().cloned().collect()
     }
 
     /// The lines once stderr has closed or `wait` has passed (stdout and
     /// stderr close in either order), oldest first.
     pub fn settled(&self, wait: Duration) -> Vec<String> {
-        let guard = self.inner.closed.lock().expect("stderr closed");
-        drop(self.inner.ready.wait_timeout_while(guard, wait, |closed| !*closed).expect("stderr closed"));
+        let guard = self.inner.closed.lock_or_recover();
+        drop(self.inner.ready.wait_timeout_while(guard, wait, |closed| !*closed).unwrap_or_else(std::sync::PoisonError::into_inner));
         self.lines()
     }
 }

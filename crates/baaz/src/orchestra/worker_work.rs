@@ -420,8 +420,11 @@ pub(super) fn land_tasks(
             if task.watched && task.status == Status::Reported || taken.contains(&task.id) {
                 task.status = Status::Passed;
             }
+            // A refused move (a task already landed) is a no-op by design
+            // (`Task::move_to` keeps the status); the save still records
+            // the `Passed` set above.
             let _ = task.move_to(Status::Landed, at);
-            let _ = crate::db::tasks::save(conn, &task);
+            super::save_task(conn, &task);
         }
     });
     saved();

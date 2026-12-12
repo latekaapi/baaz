@@ -95,7 +95,7 @@ impl Harness {
             // The docked agent column takes its strip beside the page (R3):
             // the page gives it up rather than sitting under it (the card
             // window puts the column 6 past the page's right edge).
-            if crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse && self.browser.read(cx).agent_window.card_ui == crate::app::agent_window::CardUi::Column {
+            if crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse && self.browser.read(cx).agent.agent_window.card_ui == crate::app::agent_window::CardUi::Column {
                 right += gpui::px(crate::app::agent_window::COLUMN_W + 6.0);
             }
             return column_page_rect(content, sidebar, right, self.open_dock_height_px(window, cx));
@@ -168,10 +168,10 @@ impl Harness {
         let shown = self.browser.read(cx).occlusion.shown();
         let dropped = {
             let browser = self.browser.read(cx);
-            let current: HashSet<TabId> = browser.agent_tabs.values().copied().collect();
+            let current: HashSet<TabId> = browser.agent.agent_tabs.values().copied().collect();
             let mut live = 0usize;
             let mut idle: Vec<(Option<std::time::Instant>, TabId)> = Vec::new();
-            for (id, state) in &browser.states {
+            for (id, state) in &browser.pages.states {
                 let Some(tab) = browser.tabs.get(*id).filter(|tab| matches!(tab.owner, Owner::Session(_))) else { continue };
                 live += 1;
                 let kept = Some(*id) == shown.pane || Some(*id) == shown.centre || tab.pinned || current.contains(id);
@@ -208,7 +208,7 @@ impl Harness {
             BrowserEvent::SplitFocus(id) => self.select_browse_sidebar_tab(*id, window, cx),
             BrowserEvent::PageRectMoved => {}
             BrowserEvent::PageTookKeyboard => {
-                if let Some(target) = self.browser.read(cx).browse_naming.clone() {
+                if let Some(target) = self.browser.read(cx).sidebar_drag.browse_naming.clone() {
                     let text = self.rename_input(cx).read(cx).value().to_string();
                     self.leave_browse_name(target, &text, cx);
                 }
@@ -235,18 +235,18 @@ impl Harness {
         //.
         let active_key = self.browser_key(cx);
         let shown_now = self.browser.read(cx).browse_centre_shown(cx);
-        let pending: Vec<String> = self.browser.read(cx).shot_pending.iter().cloned().collect();
+        let pending: Vec<String> = self.browser.read(cx).reads.shot_pending.iter().cloned().collect();
         for key in pending {
             if let Some(id) = screenshot_tab_id(&key) {
                 let ready = self
                     .browser
                     .read(cx)
-                    .states
+                    .pages.states
                     .get(&id)
                     .and_then(|state| state.read(cx).screenshot().map(<[u8]>::to_vec));
                 if let Some(bytes) = ready {
                     if shown_now == Some(id) {
-                        self.browser.update(cx, |browser, _| browser.shot_pending.remove(&key));
+                        self.browser.update(cx, |browser, _| browser.reads.shot_pending.remove(&key));
                         self.attach_browser_screenshot(bytes, window, cx);
                     }
                 }
@@ -259,11 +259,11 @@ impl Harness {
                 .read(cx)
                 .tabs
                 .active_of(&owner, space.as_deref())
-                .and_then(|id| self.browser.read(cx).states.get(&id))
+                .and_then(|id| self.browser.read(cx).pages.states.get(&id))
                 .and_then(|state| state.read(cx).screenshot().map(<[u8]>::to_vec));
             if let Some(bytes) = bytes {
                 if key == active_key {
-                    self.browser.update(cx, |browser, _| browser.shot_pending.remove(&key));
+                    self.browser.update(cx, |browser, _| browser.reads.shot_pending.remove(&key));
                     self.attach_browser_screenshot(bytes, window, cx);
                 }
             }
@@ -281,7 +281,7 @@ impl Harness {
             let browser = self.browser.read(cx);
             let person_page_loaded = shown_now.is_some_and(|id| {
                 browser.tabs.get(id).is_some_and(|tab| matches!(tab.owner, Owner::Person))
-                    && browser.states.get(&id).is_some_and(|state| {
+                    && browser.pages.states.get(&id).is_some_and(|state| {
                         let page = state.read(cx);
                         !page.loading() && history::recordable(page.url().as_ref())
                     })
@@ -303,7 +303,7 @@ impl BrowserView {
         }
         // A session-owned tab the centre holds: ownership never moves, and
         // any person-tab select clears it back to the space's own tab.
-        if let Some(id) = self.browse_session_tab {
+        if let Some(id) = self.sidebar_drag.browse_session_tab {
             if self.tabs.get(id).is_some_and(|tab| matches!(tab.owner, Owner::Session(_))) {
                 return Some(id);
             }
@@ -314,7 +314,7 @@ impl BrowserView {
 
     /// [`Self::adopt_page`] for a page built in `signins`.
     pub(crate) fn adopt_page_in(&mut self, id: TabId, state: Entity<WebviewState>, signins: baaz_browser_core::signins::SignIns, cx: &mut Context<Self>) {
-        self.page_signins.insert(id, signins);
+        self.pages.page_signins.insert(id, signins);
         self.adopt_page(id, state, cx);
     }
 
@@ -323,8 +323,8 @@ impl BrowserView {
     /// one way a page joins [`Self::states`], and redrawn here: the centre
     /// (and the root, which reads this view every frame) shows the new page.
     pub(crate) fn adopt_page(&mut self, id: TabId, state: Entity<WebviewState>, cx: &mut Context<Self>) {
-        self.page_watch.insert(id, cx.observe(&state, |this, _, cx| this.reconcile_pages(cx)));
-        self.states.insert(id, state);
+        self.pages.page_watch.insert(id, cx.observe(&state, |this, _, cx| this.reconcile_pages(cx)));
+        self.pages.states.insert(id, state);
         // A page built at its URL has nothing to report yet: reconcile it
         // once on the next turn, so it reaches its tab and history now.
         self.reconcile_soon(cx);
@@ -333,13 +333,13 @@ impl BrowserView {
 
     /// Run the page reconcile on the next turn (once, however many ask).
     fn reconcile_soon(&mut self, cx: &mut Context<Self>) {
-        if self.reconcile_queued {
+        if self.pages.reconcile_queued {
             return;
         }
-        self.reconcile_queued = true;
+        self.pages.reconcile_queued = true;
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |this, cx| {
-                this.reconcile_queued = false;
+                this.pages.reconcile_queued = false;
                 this.reconcile_pages(cx);
             });
         })
@@ -349,8 +349,8 @@ impl BrowserView {
     /// Open `peek` over the centre and follow its page like a tab's: a link
     /// gesture inside the Peek drains on the page's change.
     pub(crate) fn adopt_peek(&mut self, peek: peek_split::Peek, cx: &mut Context<Self>) {
-        self.peek_watch = Some(cx.observe(&peek.state, |this, _, cx| this.reconcile_pages(cx)));
-        self.peek = Some(peek);
+        self.peek_split.peek_watch = Some(cx.observe(&peek.state, |this, _, cx| this.reconcile_pages(cx)));
+        self.peek_split.peek = Some(peek);
     }
 
     /// The page reconcile (see the module doc): pull the live pages into
@@ -365,7 +365,7 @@ impl BrowserView {
         // Live pages report into their tabs — debounced to actual changes,
         // never one write per poll.
         let live: Vec<(TabId, String, String, Option<String>)> = self
-            .states
+            .pages.states
             .iter()
             .map(|(id, state)| {
                 let page = state.read(cx);
@@ -413,17 +413,17 @@ impl BrowserView {
     /// cosmetics' second pass, an answer from a hidden page) comes due here.
     pub(super) fn reconcile_after(&mut self, wait: std::time::Duration, cx: &mut Context<Self>) {
         let due = std::time::Instant::now() + wait;
-        if self.reconcile_timer.as_ref().is_some_and(|(at, _)| *at <= due) {
+        if self.pages.reconcile_timer.as_ref().is_some_and(|(at, _)| *at <= due) {
             return;
         }
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |this, cx| {
-                this.reconcile_timer = None;
+                this.pages.reconcile_timer = None;
                 this.reconcile_pages(cx);
             });
         });
-        self.reconcile_timer = Some((due, task));
+        self.pages.reconcile_timer = Some((due, task));
     }
 
     /// Ad blocking's element hiding (owner, 12 Nov: blocked ads left empty
@@ -438,11 +438,11 @@ impl BrowserView {
             if !(url.starts_with("https://") || url.starts_with("http://")) {
                 continue;
             }
-            let Some(state) = self.states.get(id).cloned() else { continue };
-            if state.read(cx).loading() || self.cosmetic_reads.values().any(|(tab, _)| tab == id) {
+            let Some(state) = self.pages.states.get(id).cloned() else { continue };
+            if state.read(cx).loading() || self.reads.cosmetic_reads.values().any(|(tab, _)| tab == id) {
                 continue;
             }
-            let pass = match self.cosmetic_pass.get(id) {
+            let pass = match self.reads.cosmetic_pass.get(id) {
                 Some((seen, n, _)) if seen == url && *n >= 2 => continue,
                 Some((seen, 1, first)) if seen == url => {
                     let since = now.duration_since(*first);
@@ -456,11 +456,11 @@ impl BrowserView {
                 Some((seen, ..)) if seen == url => continue,
                 _ => 1,
             };
-            let first = if pass == 1 { now } else { self.cosmetic_pass.get(id).map_or(now, |p| p.2) };
-            self.cosmetic_pass.insert(*id, (url.clone(), pass, first));
-            let request = self.next_text_read;
-            self.next_text_read += 1;
-            self.cosmetic_reads.insert(request, (*id, url.clone()));
+            let first = if pass == 1 { now } else { self.reads.cosmetic_pass.get(id).map_or(now, |p| p.2) };
+            self.reads.cosmetic_pass.insert(*id, (url.clone(), pass, first));
+            let request = self.reads.next_text_read;
+            self.reads.next_text_read += 1;
+            self.reads.cosmetic_reads.insert(request, (*id, url.clone()));
             state.update(cx, |state, _| state.eval_with_result(request, adblock::COSMETIC_SCAN_JS));
             // A shown page reports its answer (it notifies); a hidden one
             // does not, so collect it on the view's own wake-up.
@@ -476,7 +476,7 @@ impl BrowserView {
     /// a page or title changed — never a SQLite call here.
     fn record_history(&mut self, live: &[(TabId, String, String, Option<String>)], cx: &mut Context<Self>) {
         let now = tabs::history_now_ms();
-        let front = self.last_centre_shown;
+        let front = self.pages.last_centre_shown;
         let mut changed = false;
         let mut want: Vec<(TabId, String, String)> = Vec::new();
         let writer = self.data.read(cx).writer();
@@ -499,11 +499,11 @@ impl BrowserView {
             self.data.read(cx).history_changed();
         }
         for (id, url, title) in want {
-            let Some(state) = self.states.get(&id).cloned() else { continue };
-            let request = self.next_text_read;
-            self.next_text_read += 1;
+            let Some(state) = self.pages.states.get(&id).cloned() else { continue };
+            let request = self.reads.next_text_read;
+            self.reads.next_text_read += 1;
             crate::baaz_log!("history: reading the words of {}", crate::log::log_url(&url));
-            self.text_reads.insert(request, (id, url, title));
+            self.reads.text_reads.insert(request, (id, url, title));
             // The page in front answers on its poll and notifies, which
             // runs this reconcile again to collect the words.
             state.update(cx, |state, _| state.eval_with_result(request, history::PAGE_TEXT_JS));
@@ -513,35 +513,35 @@ impl BrowserView {
         // drain serves every script Baaz runs here (page words, ad-box
         // scans, stylesheet installs): taking a page's answers takes all of
         // them, so each is routed by its request id, never dropped.
-        let pending = !self.text_reads.is_empty() || !self.cosmetic_reads.is_empty() || !self.cosmetic_injects.is_empty() || !self.selection_reads.is_empty();
+        let pending = !self.reads.text_reads.is_empty() || !self.reads.cosmetic_reads.is_empty() || !self.reads.cosmetic_injects.is_empty() || !self.reads.selection_reads.is_empty();
         if pending {
-            let states: Vec<(TabId, Entity<WebviewState>)> = self.states.iter().map(|(id, state)| (*id, state.clone())).collect();
+            let states: Vec<(TabId, Entity<WebviewState>)> = self.pages.states.iter().map(|(id, state)| (*id, state.clone())).collect();
             for (id, state) in states {
-                let waiting = self.text_reads.values().any(|(tab, _, _)| *tab == id)
-                    || self.cosmetic_reads.values().any(|(tab, _)| *tab == id)
-                    || self.selection_reads.values().any(|tab| *tab == id)
-                    || self.cosmetic_injects.values().any(|tab| *tab == id);
+                let waiting = self.reads.text_reads.values().any(|(tab, _, _)| *tab == id)
+                    || self.reads.cosmetic_reads.values().any(|(tab, _)| *tab == id)
+                    || self.reads.selection_reads.values().any(|tab| *tab == id)
+                    || self.reads.cosmetic_injects.values().any(|tab| *tab == id);
                 if !waiting {
                     continue;
                 }
                 let answers = state.update(cx, |state, _| state.take_eval_results());
                 for (request, answer) in answers {
-                    if self.cosmetic_injects.remove(&request).is_some() {
+                    if self.reads.cosmetic_injects.remove(&request).is_some() {
                         continue;
                     }
-                    if let Some(tab) = self.selection_reads.remove(&request) {
+                    if let Some(tab) = self.reads.selection_reads.remove(&request) {
                         if tab == id {
                             self.land_selection(tab, answer, cx);
                         }
                         continue;
                     }
-                    if let Some((tab, url)) = self.cosmetic_reads.remove(&request) {
+                    if let Some((tab, url)) = self.reads.cosmetic_reads.remove(&request) {
                         if tab == id {
                             self.land_cosmetic_scan(id, &state, &url, answer, cx);
                         }
                         continue;
                     }
-                    let Some((tab, url, title)) = self.text_reads.remove(&request) else { continue };
+                    let Some((tab, url, title)) = self.reads.text_reads.remove(&request) else { continue };
                     // The words were asked for while the tab showed `url`;
                     // a navigation since does not make them another page's.
                     if tab != id {
@@ -563,8 +563,8 @@ impl BrowserView {
         if let Some(id) = front {
             let url = live.iter().find(|(tab, ..)| *tab == id).map(|(_, url, ..)| url.clone());
             if let Some(url) = url.filter(|url| history::recordable(url)) {
-                if self.dwell_armed.as_ref() != Some(&(id, url.clone())) {
-                    self.dwell_armed = Some((id, url));
+                if self.reads.dwell_armed.as_ref() != Some(&(id, url.clone())) {
+                    self.reads.dwell_armed = Some((id, url));
                     self.reconcile_after(std::time::Duration::from_millis(history::DWELL_MS + 250), cx);
                 }
             }
@@ -586,9 +586,9 @@ impl BrowserView {
         let Ok(scan) = serde_json::from_str::<Scan>(&text) else { return };
         let Some(css) = adblock::page_css(url, &scan.c, &scan.i) else { return };
         crate::baaz_log!("adblock: hiding {} ad boxes' rules on {}", css.lines().count(), crate::log::log_url(url));
-        let request = self.next_text_read;
-        self.next_text_read += 1;
-        self.cosmetic_injects.insert(request, id);
+        let request = self.reads.next_text_read;
+        self.reads.next_text_read += 1;
+        self.reads.cosmetic_injects.insert(request, id);
         let js = adblock::inject_js(&css);
         state.update(cx, |state, _| state.eval_with_result(request, &js));
     }
@@ -596,47 +596,47 @@ impl BrowserView {
     /// Remove what belongs to the live page. Its tab, chat binding and
     /// position in Browse can survive a release and follow the next page.
     fn forget_live_page(&mut self, id: TabId) -> Option<Entity<WebviewState>> {
-        self.page_watch.remove(&id);
-        self.page_signins.remove(&id);
-        self.agent_tabs.retain(|_, tab| *tab != id);
+        self.pages.page_watch.remove(&id);
+        self.pages.page_signins.remove(&id);
+        self.agent.agent_tabs.retain(|_, tab| *tab != id);
         self.find_strips.remove(id);
         if !self.find_strips.any_open() {
-            self.browse_find = None;
-            self.browse_find_sub = None;
+            self.address.browse_find = None;
+            self.address.browse_find_sub = None;
         }
-        self.zoomed_for.remove(&id);
-        self.selections.remove(&id);
-        self.text_reads.retain(|_, (tab, ..)| *tab != id);
-        self.selection_reads.retain(|_, tab| *tab != id);
-        self.cosmetic_reads.retain(|_, (tab, _)| *tab != id);
-        self.cosmetic_injects.retain(|_, tab| *tab != id);
-        self.cosmetic_pass.remove(&id);
-        self.download_started.retain(|(tab, _), _| *tab != id);
-        self.download_reported.retain(|(tab, _)| *tab != id);
+        self.pages.zoomed_for.remove(&id);
+        self.reads.selections.remove(&id);
+        self.reads.text_reads.retain(|_, (tab, ..)| *tab != id);
+        self.reads.selection_reads.retain(|_, tab| *tab != id);
+        self.reads.cosmetic_reads.retain(|_, (tab, _)| *tab != id);
+        self.reads.cosmetic_injects.retain(|_, tab| *tab != id);
+        self.reads.cosmetic_pass.remove(&id);
+        self.downloads.download_started.retain(|(tab, _), _| *tab != id);
+        self.downloads.download_reported.retain(|(tab, _)| *tab != id);
         self.recorder.retain(|tab| tab != id);
-        if self.dwell_armed.as_ref().is_some_and(|(tab, _)| *tab == id) {
-            self.dwell_armed = None;
+        if self.reads.dwell_armed.as_ref().is_some_and(|(tab, _)| *tab == id) {
+            self.reads.dwell_armed = None;
         }
-        self.states.remove(&id)
+        self.pages.states.remove(&id)
     }
 
     /// Clear session membership after releasing the sessions' pages.
     /// Deleting also removes their open and recently closed tabs; putting
     /// away keeps those tabs for Undo or reopening.
     fn forget_sessions(&mut self, sessions: &[String], tabs: &[TabId], drop_tabs: bool, cx: &mut Context<Self>) {
-        self.agent_tabs.retain(|key, _| !sessions.contains(key));
-        if self.browse_session_tab.is_some_and(|tab| tabs.contains(&tab)) {
-            self.browse_session_tab = None;
+        self.agent.agent_tabs.retain(|key, _| !sessions.contains(key));
+        if self.sidebar_drag.browse_session_tab.is_some_and(|tab| tabs.contains(&tab)) {
+            self.sidebar_drag.browse_session_tab = None;
         }
         for session in sessions {
-            self.agent_window.browser_chat_pages.remove(session);
-            self.agent_window.browser_handoffs.remove(session);
-            self.task_seen_working.remove(session);
-            self.task_done_at.remove(session);
+            self.agent.agent_window.browser_chat_pages.remove(session);
+            self.agent.agent_window.browser_handoffs.remove(session);
+            self.agent.task_seen_working.remove(session);
+            self.agent.task_done_at.remove(session);
         }
-        self.agent_window.browser_handoffs.retain(|_, (target, _, _)| !sessions.contains(target));
-        self.agent_window.tab_chats.retain(|tab, chat| !sessions.contains(chat) && !tabs.contains(tab));
-        self.parcels.retain(|pending| !pending.target.as_ref().is_some_and(|target| sessions.contains(target)));
+        self.agent.agent_window.browser_handoffs.retain(|_, (target, _, _)| !sessions.contains(target));
+        self.agent.agent_window.tab_chats.retain(|tab, chat| !sessions.contains(chat) && !tabs.contains(tab));
+        self.agent.parcels.retain(|pending| !pending.target.as_ref().is_some_and(|target| sessions.contains(target)));
         if drop_tabs {
             let generation = self.tabs.generation;
             for session in sessions {
@@ -658,25 +658,25 @@ impl BrowserView {
         if self.tabs.rename_session(old, new) {
             self.tabs_changed(cx);
         }
-        if let Some(tab) = self.agent_tabs.remove(old) {
-            self.agent_tabs.entry(new.to_owned()).or_insert(tab);
+        if let Some(tab) = self.agent.agent_tabs.remove(old) {
+            self.agent.agent_tabs.entry(new.to_owned()).or_insert(tab);
         }
-        if let Some(pages) = self.agent_window.browser_chat_pages.remove(old) {
-            self.agent_window.browser_chat_pages.insert(new.to_owned(), pages);
+        if let Some(pages) = self.agent.agent_window.browser_chat_pages.remove(old) {
+            self.agent.agent_window.browser_chat_pages.insert(new.to_owned(), pages);
         }
-        if self.task_seen_working.remove(old) {
-            self.task_seen_working.insert(new.to_owned());
+        if self.agent.task_seen_working.remove(old) {
+            self.agent.task_seen_working.insert(new.to_owned());
         }
-        if let Some(since) = self.task_done_at.remove(old) {
-            self.task_done_at.insert(new.to_owned(), since);
+        if let Some(since) = self.agent.task_done_at.remove(old) {
+            self.agent.task_done_at.insert(new.to_owned(), since);
         }
-        if let Some(handoff) = self.agent_window.browser_handoffs.remove(old) {
-            self.agent_window.browser_handoffs.entry(new.to_owned()).or_insert(handoff);
+        if let Some(handoff) = self.agent.agent_window.browser_handoffs.remove(old) {
+            self.agent.agent_window.browser_handoffs.entry(new.to_owned()).or_insert(handoff);
         }
-        for (target, _, _) in self.agent_window.browser_handoffs.values_mut() {
+        for (target, _, _) in self.agent.agent_window.browser_handoffs.values_mut() {
             if target == old { *target = new.to_owned(); }
         }
-        self.rekey_parcels(old, new);
+        self.agent.rekey_parcels(old, new);
     }
 
     /// Find hidden pages idle past the timeout (or all hidden pages when
@@ -684,9 +684,9 @@ impl BrowserView {
     /// agents' current tabs.
     fn hidden_pages_to_discard(&self, force: bool, shown: Option<TabId>, centre: Option<TabId>, cx: &gpui::App) -> Vec<TabId> {
         let now = tabs::now_ms();
-        let agent: HashSet<TabId> = self.agent_tabs.values().copied().collect();
+        let agent: HashSet<TabId> = self.agent.agent_tabs.values().copied().collect();
         let mut dropped = Vec::new();
-        for (&id, state) in &self.states {
+        for (&id, state) in &self.pages.states {
             let audible = state.read(cx).audible();
             let pinned = self.tabs.get(id).is_some_and(|tab| tab.pinned);
             if Some(id) == shown || Some(id) == centre || audible || pinned || agent.contains(&id) {
@@ -708,23 +708,23 @@ impl BrowserView {
     /// ([`BrowserEvent::DiscardDue`]), which knows the agent tools'
     /// registry.
     pub(crate) fn arm_discard(&mut self, cx: &mut Context<Self>) {
-        if self.discard_timer.is_some() {
+        if self.pages.discard_timer.is_some() {
             return;
         }
         let shown = self.occlusion.shown();
         let now = tabs::now_ms();
         let next = self
-            .states
+            .pages.states
             .keys()
             .filter(|id| Some(**id) != shown.pane && Some(**id) != shown.centre)
             .filter_map(|id| self.tabs.get(*id)?.last_shown)
             .map(|last| tabs::discard_wait(now, last))
             .min();
         let Some(wait) = next else { return };
-        self.discard_timer = Some(cx.spawn(async move |this, cx| {
+        self.pages.discard_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
             let _ = this.update(cx, |this, cx| {
-                this.discard_timer = None;
+                this.pages.discard_timer = None;
                 cx.emit(BrowserEvent::DiscardDue);
             });
         }));
@@ -733,13 +733,13 @@ impl BrowserView {
     /// Arm the done task folders' sweep for `wait` ms from now, once: no
     /// page reports a folder coming due ([`BrowserEvent::DoneTasksDue`]).
     pub(crate) fn arm_done_tasks(&mut self, wait: u64, cx: &mut Context<Self>) {
-        if self.task_done_timer.is_some() {
+        if self.agent.task_done_timer.is_some() {
             return;
         }
-        self.task_done_timer = Some(cx.spawn(async move |this, cx| {
+        self.agent.task_done_timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(wait + 50)).await;
             let _ = this.update(cx, |this, cx| {
-                this.task_done_timer = None;
+                this.agent.task_done_timer = None;
                 cx.emit(BrowserEvent::DoneTasksDue);
             });
         }));
@@ -769,20 +769,20 @@ mod tests {
                 h.browser.update(cx, |b, cx| {
                     let writer = b.data.read(cx).writer();
                     b.recorder.observe(&writer, id, true, "https://example.com", "Example", false, 0);
-                    b.dwell_armed = Some((id, "https://example.com".into()));
-                    b.page_signins.insert(id, SignIns::Browse);
+                    b.reads.dwell_armed = Some((id, "https://example.com".into()));
+                    b.pages.page_signins.insert(id, SignIns::Browse);
                     b.find_strips.for_tab(id).open();
-                    b.zoomed_for.insert(id, "example.com".into());
-                    b.selections.insert(id, "selection".into());
-                    b.text_reads.insert(1, (id, BLANK.into(), String::new()));
-                    b.selection_reads.insert(2, id);
-                    b.cosmetic_reads.insert(3, (id, BLANK.into()));
-                    b.cosmetic_injects.insert(4, id);
-                    b.cosmetic_pass.insert(id, (BLANK.into(), 1, std::time::Instant::now()));
-                    b.download_started.insert((id, 7), 1);
-                    b.download_reported.insert((id, 7));
+                    b.pages.zoomed_for.insert(id, "example.com".into());
+                    b.reads.selections.insert(id, "selection".into());
+                    b.reads.text_reads.insert(1, (id, BLANK.into(), String::new()));
+                    b.reads.selection_reads.insert(2, id);
+                    b.reads.cosmetic_reads.insert(3, (id, BLANK.into()));
+                    b.reads.cosmetic_injects.insert(4, id);
+                    b.reads.cosmetic_pass.insert(id, (BLANK.into(), 1, std::time::Instant::now()));
+                    b.downloads.download_started.insert((id, 7), 1);
+                    b.downloads.download_reported.insert((id, 7));
                     if matches!(route, "discard" | "sleep") {
-                        b.agent_tabs.remove(route);
+                        b.agent.agent_tabs.remove(route);
                     }
                 });
 
@@ -803,22 +803,22 @@ mod tests {
 
                 let b = h.browser.read(cx);
                 for (map, retained) in [
-                    ("states", b.states.contains_key(&id)),
-                    ("page_watch", b.page_watch.contains_key(&id)),
-                    ("page_signins", b.page_signins.contains_key(&id)),
-                    ("agent_tabs", b.agent_tabs.values().any(|tab| *tab == id)),
+                    ("states", b.pages.states.contains_key(&id)),
+                    ("page_watch", b.pages.page_watch.contains_key(&id)),
+                    ("page_signins", b.pages.page_signins.contains_key(&id)),
+                    ("agent_tabs", b.agent.agent_tabs.values().any(|tab| *tab == id)),
                     ("find_strips", b.find_strips.visible(Some(id)).is_some()),
-                    ("zoomed_for", b.zoomed_for.contains_key(&id)),
-                    ("selections", b.selections.contains_key(&id)),
-                    ("text_reads", b.text_reads.values().any(|(tab, ..)| *tab == id)),
-                    ("selection_reads", b.selection_reads.values().any(|tab| *tab == id)),
-                    ("cosmetic_reads", b.cosmetic_reads.values().any(|(tab, _)| *tab == id)),
-                    ("cosmetic_injects", b.cosmetic_injects.values().any(|tab| *tab == id)),
-                    ("cosmetic_pass", b.cosmetic_pass.contains_key(&id)),
-                    ("download_started", b.download_started.contains_key(&(id, 7))),
-                    ("download_reported", b.download_reported.contains(&(id, 7))),
+                    ("zoomed_for", b.pages.zoomed_for.contains_key(&id)),
+                    ("selections", b.reads.selections.contains_key(&id)),
+                    ("text_reads", b.reads.text_reads.values().any(|(tab, ..)| *tab == id)),
+                    ("selection_reads", b.reads.selection_reads.values().any(|tab| *tab == id)),
+                    ("cosmetic_reads", b.reads.cosmetic_reads.values().any(|(tab, _)| *tab == id)),
+                    ("cosmetic_injects", b.reads.cosmetic_injects.values().any(|tab| *tab == id)),
+                    ("cosmetic_pass", b.reads.cosmetic_pass.contains_key(&id)),
+                    ("download_started", b.downloads.download_started.contains_key(&(id, 7))),
+                    ("download_reported", b.downloads.download_reported.contains(&(id, 7))),
                     ("history_recorder", b.recorder.url_of(id).is_some()),
-                    ("dwell_armed", b.dwell_armed.as_ref().is_some_and(|(tab, _)| *tab == id)),
+                    ("dwell_armed", b.reads.dwell_armed.as_ref().is_some_and(|(tab, _)| *tab == id)),
                     ("tab_used", h.terminal_service.page_tools.tab_used(id.0).is_some()),
                 ] {
                     if retained {
@@ -828,7 +828,7 @@ mod tests {
                 leaks.extend(h.terminal_service.holders_of(route).into_iter().map(|map| (route, map)));
                 assert_eq!(b.tabs.get(id).is_none(), route == "close", "{route}: tab lifetime");
                 if route == "sleep" {
-                    assert_eq!(b.states.len(), LIVE_SESSION_PAGES, "the other pages stay awake");
+                    assert_eq!(b.pages.states.len(), LIVE_SESSION_PAGES, "the other pages stay awake");
                 }
             }));
         }
@@ -852,7 +852,7 @@ impl BrowserView {
     /// reads this instead of the pane's page while in Browse.
     pub(crate) fn browse_centre_state(&self, cx: &gpui::App) -> Option<Entity<WebviewState>> {
         let id = self.browse_centre_shown(cx)?;
-        self.states.get(&id).cloned()
+        self.pages.states.get(&id).cloned()
     }
 
 }

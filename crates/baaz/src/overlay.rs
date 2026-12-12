@@ -500,7 +500,7 @@ impl Render for OverlayView {
             }
         }
         if kind == OverlayKind::Field {
-            let input = self.baaz.read_with(cx, |baaz, _| baaz.browser.read(cx).browse_address.clone()).ok().flatten();
+            let input = self.baaz.read_with(cx, |baaz, _| baaz.browser.read(cx).address.browse_address.clone()).ok().flatten();
             if let Some(input) = input {
                 let handle = gpui::Focusable::focus_handle(input.read(cx), cx);
                 trace(format_args!("field input focused={}", handle.is_focused(window)));
@@ -603,7 +603,7 @@ impl Harness {
         }
         if self.browser.read(cx).downloads_overlay_wanted(cx) {
             // Under the button, inside a clear rect like the Field's.
-            let anchor = self.browser.read(cx).downloads_anchor?;
+            let anchor = self.browser.read(cx).downloads.downloads_anchor?;
             let pad = gpui::px(SHADOW_PAD);
             // R4: the buttons sit in the footer, so the popover opens above
             // (its content sits at the window's bottom edge); a button high
@@ -704,11 +704,11 @@ impl Harness {
         never_main_panels();
 
         let browser = self.browser.read(cx);
-        let address = if kind == OverlayKind::Field { browser.browse_address.clone() } else { None };
-        let card_input = if kind == OverlayKind::AgentCard { browser.agent_window.agent_card_input.clone() } else { None };
+        let address = if kind == OverlayKind::Field { browser.address.browse_address.clone() } else { None };
+        let card_input = if kind == OverlayKind::AgentCard { browser.agent.agent_window.agent_card_input.clone() } else { None };
         let frame = match kind {
             OverlayKind::Field | OverlayKind::PageFloat | OverlayKind::AgentCursor => r3_frame(bounds),
-            OverlayKind::AgentCard if browser.agent_window.card_ui != crate::app::agent_window::CardUi::Column => r3_frame(bounds),
+            OverlayKind::AgentCard if browser.agent.agent_window.card_ui != crate::app::agent_window::CardUi::Column => r3_frame(bounds),
             _ => bounds,
         };
         let focus = float.takes_focus();
@@ -1109,7 +1109,7 @@ impl Harness {
     /// waiting tool.
     fn render_agent_line(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let (state, session) = self.line_view(cx)?;
-        let input = self.browser.update(cx, |browser, cx| browser.agent_window.agent_line_input.get_or_insert_with(|| cx.new(|cx| aui::composer::composer_state_rows("Ask about this page", 1, 1, window, cx))).clone());
+        let input = self.browser.update(cx, |browser, cx| browser.agent.agent_window.agent_line_input.get_or_insert_with(|| cx.new(|cx| aui::composer::composer_state_rows("Ask about this page", 1, 1, window, cx))).clone());
         let baaz = cx.weak_entity();
         let inner = f32::from(window.bounds().size.width) - SHADOW_PAD * 2.0;
         // Only a browser chat has a card; a session's chat is beside its page.
@@ -1152,7 +1152,7 @@ impl Harness {
                 }
             }
             LineIntent::Expand => {
-                self.browser.update(cx, |browser, _| browser.agent_window.card_ui = crate::app::agent_window::CardUi::Card);
+                self.browser.update(cx, |browser, _| browser.agent.agent_window.card_ui = crate::app::agent_window::CardUi::Card);
             }
             // The line never asks, answers or drafts here: `agent_line_state`
             // draws none of those.
@@ -1191,9 +1191,9 @@ impl Harness {
             edit.entity_id().hash(&mut hasher);
         }
         self.browser.read(cx).browse_centre_shown(cx).hash(&mut hasher);
-        if self.browser.read(cx).browse_address.is_some() {
+        if self.browser.read(cx).address.browse_address.is_some() {
             self.browser.read(cx).browse_address_text(cx).hash(&mut hasher);
-            self.browser.read(cx).browse_omnibox_selected.hash(&mut hasher);
+            self.browser.read(cx).address.browse_omnibox_selected.hash(&mut hasher);
         }
         // The hosted modal: which palette and the rows the root would push
         // it now (results land later than the keystroke), and which dialog.
@@ -1204,7 +1204,7 @@ impl Harness {
         if let Some(view) = self.palette_view(cx) {
             let kind = view.read(cx).delegate.kind;
             let mut rows = crate::palette::PaletteDelegate::new(kind, self.palette_facts(kind, cx), true);
-            crate::picker::PickerDelegate::update_matches(&mut rows, &view.read(cx).query(cx));
+            aui::picker::PickerDelegate::update_matches(&mut rows, &view.read(cx).query(cx));
             format!("{kind:?}").hash(&mut hasher);
             rows.ids().hash(&mut hasher);
             rows.status().hash(&mut hasher);
@@ -1252,7 +1252,7 @@ impl Harness {
         crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse
             && crate::layout::Layout::get(cx).sidebar_open
             && !self.settings_open(cx)
-            && self.browser.read(cx).browse_address.is_some()
+            && self.browser.read(cx).address.browse_address.is_some()
             && !(self.browse_centre_state(cx).is_some_and(|state| matches!(state.read(cx).url().as_ref(), "" | crate::browser::tabs::BLANK))
                 && self.browse_centre_tab_blank(cx))
     }
@@ -1277,7 +1277,7 @@ impl Harness {
             OverlayKind::Downloads => {
                 let downloads = self.browse_download_rows(cx);
                 let list = self.browser.update(cx, |browser, cx| browser.render_browse_downloads(true, &downloads, cx));
-                let above = self.browser.read(cx).downloads_anchor.is_some_and(|a| a.top() > window.bounds().size.height / 2.0);
+                let above = self.browser.read(cx).downloads.downloads_anchor.is_some_and(|a| a.top() > window.bounds().size.height / 2.0);
                 let leave = cx.listener(|this: &mut Self, _: &gpui::MouseDownEvent, _, cx| {
                     this.dismiss_browse_popovers(cx);
                 });
@@ -1337,7 +1337,7 @@ impl Harness {
         use aui::browse::field::{field, FieldIntent, FieldModel, FieldRow, FieldRowKind};
         let p = cx.aui().colors;
         let omni = self.browse_suggestions(cx);
-        let selected = self.browser.read(cx).browse_omnibox_selected.min(omni.len().saturating_sub(1));
+        let selected = self.browser.read(cx).address.browse_omnibox_selected.min(omni.len().saturating_sub(1));
         let rows: Vec<FieldRow> = omni
             .iter()
             .enumerate()
@@ -1368,7 +1368,7 @@ impl Harness {
             "up" | "down" => {
                 // Walk the rows as drawn, not in Baaz's ranking order.
                 let step: isize = if event.keystroke.key == "up" { -1 } else { 1 };
-                let at = walk.iter().position(|&i| i == this.browser.read(cx).browse_omnibox_selected).unwrap_or(0) as isize;
+                let at = walk.iter().position(|&i| i == this.browser.read(cx).address.browse_omnibox_selected).unwrap_or(0) as isize;
                 let next = (at + step).clamp(0, walk.len().saturating_sub(1) as isize) as usize;
                 if let Some(&index) = walk.get(next) {
                     // Enter opens the highlighted row once the arrows moved
@@ -1380,7 +1380,7 @@ impl Harness {
             "escape" => this.run_on_main(cx, |this, window, cx| this.leave_browse_address(window, cx)),
             _ => {}
         });
-        let input = self.browser.read(cx).browse_address.clone().map(|input| {
+        let input = self.browser.read(cx).address.browse_address.clone().map(|input| {
             aui::a11y_text::a11y_text_input("field-input", "Search or type a URL", &input, cx).flex_1().min_w(gpui::px(0.0)).text_color(p.ink).into_any_element()
         });
         let baaz = cx.entity().downgrade();
@@ -1549,7 +1549,7 @@ impl Harness {
                         .pt(gpui::px(scale::SP_1))
                         .pb(metrics.item_px)
                         .child(div().text_role(TextRole::Caption, cx).text_color(p.fg_muted).child("SHA-256 fingerprint"))
-                        .child(div().text_role(TextRole::Micro, cx).font_family(aui_tokens::scale::FONT_MONO).text_color(p.fg).child(cert.sha256.clone())),
+                        .child(div().text_role(TextRole::Caption, cx).font_family(aui_tokens::scale::FONT_MONO).text_color(p.fg).child(cert.sha256.clone())),
                 );
             }
         }

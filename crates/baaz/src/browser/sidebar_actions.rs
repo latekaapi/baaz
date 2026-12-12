@@ -213,7 +213,7 @@ impl Harness {
     /// dropped, so a new space is not made and a folder keeps its name.
     /// Nothing when that field is no longer up. No focus moves.
     pub(crate) fn leave_browse_name(&mut self, target: BrowseNaming, text: &str, cx: &mut Context<Self>) {
-        if self.browser.read(cx).browse_naming.as_ref() != Some(&target) {
+        if self.browser.read(cx).sidebar_drag.browse_naming.as_ref() != Some(&target) {
             return;
         }
         // Whatever took the press keeps the keyboard: no focus moves.
@@ -349,8 +349,8 @@ impl Harness {
             // A browser chat opens in its card, over the page (R3); a
             // project session opens in Sessions.
             TaskFolderAction::OpenChat if self.is_browser_chat(session, cx) && self.show_browser_chat(session, cx) => {
-                if self.browser.read(cx).agent_window.card_ui == crate::app::agent_window::CardUi::Closed {
-                    self.browser.update(cx, |browser, _| browser.agent_window.card_ui = crate::app::agent_window::CardUi::Card);
+                if self.browser.read(cx).agent.agent_window.card_ui == crate::app::agent_window::CardUi::Closed {
+                    self.browser.update(cx, |browser, _| browser.agent.agent_window.card_ui = crate::app::agent_window::CardUi::Card);
                 }
             }
             TaskFolderAction::OpenChat => {

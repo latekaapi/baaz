@@ -48,7 +48,7 @@ fn boot_ms() -> i64 {
 }
 
 fn goal_last_turn(runtime: &Entity<SessionRuntime>, cx: &gpui::App) -> Option<String> {
-    runtime.read(cx).goal.as_ref().and_then(|g| g.last_turn.clone())
+    runtime.read(cx).delegation.goal.as_ref().and_then(|g| g.last_turn.clone())
 }
 
 /// The last `n` lines of `text`.
@@ -76,7 +76,7 @@ impl Harness {
     pub(crate) fn goal_turn_ended(&mut self, runtime: Entity<SessionRuntime>, cx: &mut Context<Self>) {
         let (goal, reply, workspace, asks) = {
             let rt = runtime.read(cx);
-            let Some(goal) = rt.goal.clone().filter(|g| matches!(g.state, GoalState::Running | GoalState::WaitingForYou)) else { return };
+            let Some(goal) = rt.delegation.goal.clone().filter(|g| matches!(g.state, GoalState::Running | GoalState::WaitingForYou)) else { return };
             (goal, rt.last_assistant_text().unwrap_or_default(), self.session_workspace(&rt.session_id, cx), rt.asks_the_person())
         };
         // docs/90 3.3: a turn that asked the person something is
@@ -89,7 +89,7 @@ impl Harness {
         // Answered (a card, inside the turn that just ended): judged as a
         // running goal again.
         let goal = Goal { state: GoalState::Running, ..goal };
-        if runtime.read(cx).goal.as_ref().is_some_and(|g| g.state == GoalState::WaitingForYou) {
+        if runtime.read(cx).delegation.goal.as_ref().is_some_and(|g| g.state == GoalState::WaitingForYou) {
             runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Running, None, None, None, cx));
         }
         if let Some(over) = goal.over_limit(now()) {
@@ -104,7 +104,7 @@ impl Harness {
         let check = if goal.project_check { baaz_core::goals::project_check_command(std::path::Path::new(&workspace)) } else { goal.check.clone() };
         if check != goal.check {
             runtime.update(cx, |rt, cx| {
-                if let Some(g) = rt.goal.as_mut() {
+                if let Some(g) = rt.delegation.goal.as_mut() {
                     g.check = check.clone();
                 }
                 rt.save_goal(cx);
@@ -138,7 +138,7 @@ impl Harness {
         let (session, condition) = (goal.session.clone(), goal.condition.clone());
         let work = move || baaz_core::transcripts::files::claude_goal_verdict(&session, &condition);
         self.wire_call(cx, work, move |_, verdict, cx| {
-            if runtime.read(cx).goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
+            if runtime.read(cx).delegation.goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
                 return;
             }
             match verdict {
@@ -167,7 +167,7 @@ impl Harness {
         cx.spawn(async move |this, cx| {
             let agreed = agreed.await;
             let _ = this.update(cx, |this, cx| {
-                if runtime.read(cx).goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
+                if runtime.read(cx).delegation.goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
                     return;
                 }
                 match agreed {
@@ -194,7 +194,7 @@ impl Harness {
         let work = move || baaz_core::checks::run(std::path::Path::new(&workspace), &run, CHECK_DEADLINE);
         self.wire_call(cx, work, move |_, outcome, cx| {
             // The person may have paused or stopped it while the check ran.
-            if runtime.read(cx).goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
+            if runtime.read(cx).delegation.goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
                 return;
             }
             let line = check_line(&command, &outcome);
@@ -205,7 +205,7 @@ impl Harness {
                 let next = goal.continue_text(Some((&command, &tail)));
                 // The same failure three goal turns running: the agent is
                 // not moving it, so the person decides (no more messages).
-                let stuck = runtime.update(cx, |rt, _| rt.goal.as_mut().is_some_and(|g| g.note_failure(&tail)));
+                let stuck = runtime.update(cx, |rt, _| rt.delegation.goal.as_mut().is_some_and(|g| g.note_failure(&tail)));
                 if stuck {
                     // Plain words: the pill's caption draws no Markdown.
                     let reason = format!("{command} failed the same way {} turns running. It needs you: answer the agent, then Resume.", baaz_core::goals::SAME_FAILURE_LIMIT);
@@ -223,8 +223,8 @@ impl Harness {
                 cx.spawn(async move |_, cx| {
                     cx.background_executor().timer(NATIVE_CONTINUE_GRACE).await;
                     runtime.update(cx, |rt, cx| {
-                        let unmoved = rt.goal.as_ref().is_some_and(|g| g.state == GoalState::Running && g.last_turn == judged);
-                        if unmoved && !rt.turn_running() {
+                        let unmoved = rt.delegation.goal.as_ref().is_some_and(|g| g.state == GoalState::Running && g.last_turn == judged);
+                        if unmoved && !rt.turn.turn_running() {
                             rt.send_or_queue(next, cx);
                         }
                     });
@@ -257,7 +257,7 @@ impl Harness {
         let muse = self.muse_side(provider, "baaz goal check", cx);
         let work = move || crate::utility::complete(provider, model.as_deref(), &prompt, muse);
         self.wire_call(cx, work, move |_, answer, cx| {
-            if runtime.read(cx).goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
+            if runtime.read(cx).delegation.goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {
                 return;
             }
             match answer {
@@ -279,7 +279,7 @@ impl Harness {
     /// "Goal progress · <goal>", replaced each time (its file is the
     /// title's slug); the count starts over.
     fn note_goal_progress(&mut self, runtime: &Entity<SessionRuntime>, reply: &str, workspace: &str, cx: &mut Context<Self>) {
-        let Some(goal) = runtime.read(cx).goal.clone().filter(Goal::note_due) else { return };
+        let Some(goal) = runtime.read(cx).delegation.goal.clone().filter(Goal::note_due) else { return };
         if workspace.is_empty() {
             return;
         }
@@ -297,7 +297,7 @@ impl Harness {
             return;
         }
         runtime.update(cx, |rt, cx| {
-            if let Some(g) = rt.goal.as_mut() {
+            if let Some(g) = rt.delegation.goal.as_mut() {
                 g.turns_since_note = 0;
             }
             rt.save_goal(cx);
@@ -308,7 +308,7 @@ impl Harness {
     /// reset and resume by itself (15.4).
     pub(crate) fn goal_turn_failed(&mut self, runtime: Entity<SessionRuntime>, error: Option<&str>, cx: &mut Context<Self>) {
         let rt = runtime.read(cx);
-        if !rt.goal.as_ref().is_some_and(|g| g.state == GoalState::Running) || !error.is_some_and(baaz_core::goals::is_usage_limit) {
+        if !rt.delegation.goal.as_ref().is_some_and(|g| g.state == GoalState::Running) || !error.is_some_and(baaz_core::goals::is_usage_limit) {
             return;
         }
         let windows: Vec<(f64, Option<i64>)> = rt.lane_usage().map(|r| r.windows.iter().map(|w| (w.used_fraction, w.resets_at)).collect()).unwrap_or_default();
@@ -323,7 +323,7 @@ impl Harness {
         for runtime in self.registry.runtimes(self.active.as_ref(), cx) {
             let (state, resume_at, stall, last) = {
                 let rt = runtime.read(cx);
-                let Some(goal) = rt.goal.as_ref() else { continue };
+                let Some(goal) = rt.delegation.goal.as_ref() else { continue };
                 (goal.state, goal.resume_at, goal.stall, rt.last_event_ms)
             };
             match state {
@@ -340,26 +340,26 @@ impl Harness {
                     runtime.update(cx, |rt, cx| match step {
                         baaz_core::tasks::StallStep::Wait => {}
                         baaz_core::tasks::StallStep::Reset => {
-                            if let Some(g) = rt.goal.as_mut() {
+                            if let Some(g) = rt.delegation.goal.as_mut() {
                                 g.stall = None;
                             }
                             rt.save_goal(cx);
                         }
                         baaz_core::tasks::StallStep::Nudge => {
-                            if let Some(g) = rt.goal.as_mut() {
+                            if let Some(g) = rt.delegation.goal.as_mut() {
                                 g.stall = Some((1, now));
                             }
-                            let text = rt.goal.as_ref().map(Goal::nudge_text).unwrap_or_default();
+                            let text = rt.delegation.goal.as_ref().map(Goal::nudge_text).unwrap_or_default();
                             rt.save_goal(cx);
                             rt.send_or_queue(text, cx);
                         }
                         baaz_core::tasks::StallStep::Interrupt => {
-                            let text = rt.goal.as_mut().map(|g| {
+                            let text = rt.delegation.goal.as_mut().map(|g| {
                                 g.stall = Some((2, now));
                                 g.continue_text(None)
                             });
                             rt.save_goal(cx);
-                            if rt.turn_running() {
+                            if rt.turn.turn_running() {
                                 rt.interrupt(cx);
                             }
                             if let Some(text) = text {
@@ -367,7 +367,7 @@ impl Harness {
                             }
                         }
                         baaz_core::tasks::StallStep::NeedsYou => {
-                            if let Some(g) = rt.goal.as_mut() {
+                            if let Some(g) = rt.delegation.goal.as_mut() {
                                 g.stall = None;
                             }
                             rt.pause_goal(Some("It went quiet: nudged, then interrupted, and still nothing.".into()), cx);
@@ -388,7 +388,7 @@ impl Harness {
     }
 
     pub(crate) fn work_under_way(&self, cx: &Context<Self>) -> bool {
-        self.registry.runtimes(self.active.as_ref(), cx).iter().any(|rt| rt.read(cx).goal.as_ref().is_some_and(|g| g.state.active()))
+        self.registry.runtimes(self.active.as_ref(), cx).iter().any(|rt| rt.read(cx).delegation.goal.as_ref().is_some_and(|g| g.state.active()))
             || self.registry.orchestra.workers.keys().any(|worker| self.worker_in_turn(worker, cx))
     }
 
@@ -497,8 +497,8 @@ impl Harness {
             other => return Err(format!("goal-fixture: `{other}` is not running, met, paused, offer or relaunch")),
         };
         runtime.update(cx, |rt, cx| {
-            rt.goal = goal;
-            rt.goal_offer = offer;
+            rt.delegation.goal = goal;
+            rt.delegation.goal_offer = offer;
             cx.emit(crate::session::RuntimeEvent::Changed);
         });
         self.update_keep_awake(cx);

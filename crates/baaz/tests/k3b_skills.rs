@@ -22,8 +22,7 @@ fn read_fixture(name: &str) -> serde_json::Value {
 }
 
 fn page_source() -> String {
-    let path = manifest().join("src/skills_page.rs");
-    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("source reads: {}", path.display()))
+    module_source("skills_page")
 }
 
 /// The menu floats above the page: it renders through `popover_layer` and

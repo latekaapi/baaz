@@ -459,10 +459,10 @@ fn the_default_browser_offer_rises_once(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
             crate::layout::Layout::update(cx, |layout| layout.onboarding.default_browser = Once::NotYet);
-            harness.browser.update(cx, |browser, _| browser.default_browser_cache = None);
+            harness.browser.update(cx, |browser, _| browser.default_browser.default_browser_cache = None);
             harness.note_browse_used(cx);
             assert_eq!(crate::layout::Layout::get(cx).onboarding.default_browser, Once::NotYet, "the handler is not read yet");
-            harness.browser.update(cx, |browser, _| browser.default_browser_cache = Some(Some("com.apple.safari".into())));
+            harness.browser.update(cx, |browser, _| browser.default_browser.default_browser_cache = Some(Some("com.apple.safari".into())));
             harness.note_browse_used(cx);
             assert_eq!(crate::layout::Layout::get(cx).onboarding.default_browser, Once::Due, "the first use raises it");
             harness.answer_default_browser_offer(false, cx);
@@ -471,7 +471,7 @@ fn the_default_browser_offer_rises_once(cx: &mut gpui::TestAppContext) {
             assert_eq!(crate::layout::Layout::get(cx).onboarding.default_browser, Once::Done, "never again");
             // Already the default: done without showing.
             crate::layout::Layout::update(cx, |layout| layout.onboarding.default_browser = Once::NotYet);
-            harness.browser.update(cx, |browser, _| browser.default_browser_cache = Some(Some("sh.baaz.app".into())));
+            harness.browser.update(cx, |browser, _| browser.default_browser.default_browser_cache = Some(Some("sh.baaz.app".into())));
             harness.note_browse_used(cx);
             assert_eq!(crate::layout::Layout::get(cx).onboarding.default_browser, Once::Done, "moot when Baaz is the default");
         });
@@ -576,7 +576,7 @@ fn quit_during_a_turn_keeps_what_streamed_and_says_baaz_quit(cx: &mut gpui::Test
     vc.update(|_, cx| {
         let harness = baaz.read(cx);
         let rt = harness.active.as_ref().expect("the view").read(cx).rt(cx);
-        assert!(!rt.busy(), "the turn ended");
+        assert!(!rt.turn.busy(), "the turn ended");
         let turns = &rt.session().expect("turns").turns;
         assert!(quit_row(turns) && streamed(turns), "{turns:?}");
     });
@@ -652,7 +652,7 @@ fn a_busy_parked_session_is_never_evicted(cx: &mut gpui::TestAppContext) {
                     cx,
                 ));
             });
-            assert!(view.read(cx).rt(cx).is_sending(), "setup: a turn is running");
+            assert!(view.read(cx).rt(cx).turn.busy(), "setup: a turn is running");
             harness.open_state.drafts.clear();
             harness.park_active(cx);
             harness.active = Some(view.clone());
@@ -681,7 +681,7 @@ fn a_busy_parked_session_is_never_evicted(cx: &mut gpui::TestAppContext) {
             assert!(harness.registry.parked(&busy_id).is_none(), "its view went with the cap");
             let runtime = harness.registry.find_runtime(None, &busy_id, cx).expect("its runtime is kept");
             assert_eq!(runtime, *view.read(cx).runtime(), "the same session, not a new one");
-            assert!(runtime.read(cx).is_sending(), "dropping the view never stopped the turn");
+            assert!(runtime.read(cx).turn.busy(), "dropping the view never stopped the turn");
             view
         })
     });
@@ -698,7 +698,7 @@ fn a_busy_parked_session_is_never_evicted(cx: &mut gpui::TestAppContext) {
         });
     });
     vc.run_until_parked();
-    assert!(vc.update(|_, cx| !busy.read(cx).rt(cx).is_sending()), "the parked turn settles");
+    assert!(vc.update(|_, cx| !busy.read(cx).rt(cx).turn.busy()), "the parked turn settles");
     // Settled and view-less, it has nothing left in hand: the next park
     // shuts it down rather than keeping an idle child until quit.
     let runtime = vc.update(|_, cx| busy.read(cx).runtime().clone());
@@ -834,7 +834,7 @@ fn what_is_done_while_the_start_is_on_the_wire_goes_when_it_lands(cx: &mut gpui:
                 view.set_draft("captured at enter".into(), window, cx);
                 view.send(window, cx);
                 assert_eq!(view.draft_text(cx), "", "the field clears like any send");
-                assert!(view.rt(cx).busy(), "the queued send reads as pending");
+                assert!(view.rt(cx).turn.busy(), "the queued send reads as pending");
                 view.set_draft("edited afterwards".into(), window, cx);
                 view.runtime().clone().update(cx, |rt, cx| rt.set_model("muse-early", cx));
                 view.runtime().clone().update(cx, |rt, cx| rt.set_mode(aui_protocol::PermissionMode::DenyUnmatched, cx));
@@ -1429,7 +1429,7 @@ fn a_draft_on_a_remembered_haiku_opens_in_ask(cx: &mut gpui::TestAppContext) {
         assert_eq!(view.rt(cx).model_id(), "haiku");
         assert_eq!(view.rt(cx).mode_label(), "Ask", "never Auto on Haiku");
         assert_eq!(
-            view.rt(cx).banner_text(),
+            view.rt(cx).notices.banner_text(),
             Some("Auto is not available for Haiku; Claude Code will ask before acting.")
         );
     });

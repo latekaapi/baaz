@@ -176,6 +176,10 @@ pub struct Project {
     /// What a new session in this project starts with.
     #[serde(default)]
     pub defaults: ProjectDefaults,
+    /// The Claude account new sessions here take (docs/93 4.4), over the
+    /// global default; `None`: the global default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_account: Option<String>,
 }
 
 fn default_colour() -> u8 {
@@ -464,6 +468,7 @@ impl Projects {
             added_at: now.clone(),
             last_opened_at: now,
             defaults: ProjectDefaults::default(),
+            claude_account: None,
         });
         self.projects.last().expect("just pushed")
     }
@@ -859,6 +864,7 @@ mod tests {
             added_at: "2026-09-13T10:00:00Z".into(),
             last_opened_at: "2026-09-13T10:00:00Z".into(),
             defaults: ProjectDefaults::default(),
+            claude_account: None,
         }
     }
 

@@ -433,13 +433,13 @@ fn a_muse_history_turn_that_never_finished_is_not_working(cx: &mut gpui::TestApp
                 }],
                 cx,
             ));
-            assert!(!view.rt(cx).busy(), "a history turn with no end is not work in progress");
+            assert!(!view.rt(cx).turn.busy(), "a history turn with no end is not work in progress");
             // A live start still is.
             view.runtime().clone().update(cx, |rt, cx| rt.fold_provider_events(
                 vec![provider::ProviderEvent::TurnRunning { session_id: "s-1".into(), turn_id: "a-new".into() }],
                 cx,
             ));
-            assert!(view.rt(cx).busy(), "the announced turn runs");
+            assert!(view.rt(cx).turn.busy(), "the announced turn runs");
         })
     });
 }
@@ -749,7 +749,7 @@ fn a_fresh_session_offers_every_provider_as_a_swap() {
     // empty session. Ids stay the wire ids the pick handler parses
     // back; only the labels differ per menu state.
     for current in ProviderId::all() {
-        let rows = provider_picker_rows(SessionRuntime::provider_rows(current, false));
+        let rows = crate::session::pickers::provider_picker_rows(SessionRuntime::provider_rows(current, false));
         assert_eq!(rows.len(), 3);
         for (row, id) in rows.iter().zip(ProviderId::all()) {
             assert_eq!(row.id.as_ref(), id.as_str());
@@ -764,7 +764,7 @@ fn a_fresh_session_offers_every_provider_as_a_swap() {
 /// pick, not a row of its own).
 #[test]
 fn a_session_with_turns_still_lists_providers_only() {
-    let rows = provider_picker_rows(SessionRuntime::provider_rows(ProviderId::Muse, true));
+    let rows = crate::session::pickers::provider_picker_rows(SessionRuntime::provider_rows(ProviderId::Muse, true));
     let ids: Vec<&str> = rows.iter().map(|row| row.id.as_ref()).collect();
     assert_eq!(ids, vec!["claude-code", "codex", "muse"], "the one provider order");
     for (row, id) in rows.iter().zip(ProviderId::all()) {

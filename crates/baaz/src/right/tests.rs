@@ -1010,9 +1010,9 @@ fn a_file_drag_that_ends_elsewhere_uncovers_the_page(cx: &mut TestAppContext) {
     };
     // What the column's drag-move does while a drag is over it.
     let raise = |vc: &mut gpui::VisualTestContext| {
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |browser, _| browser.drop_cover = true)));
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.browser.update(cx, |browser, _| browser.sidebar_drag.drop_cover = true)));
     };
-    let covered = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).drop_cover);
+    let covered = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).sidebar_drag.drop_cover);
     for (name, end) in [("left the window", FileDropEvent::Exited), ("dropped elsewhere", FileDropEvent::Submit { position: at })] {
         drop(vc, FileDropEvent::Entered { position: at, paths: paths() });
         raise(vc);

@@ -127,14 +127,8 @@ impl Harness {
                 continue;
             }
             let meta = self.session_list.read(cx).overrides.get(session_id);
-            let name =
-                meta.and_then(|m| m.name.as_deref()).map(str::trim).filter(|s| !s.is_empty());
-            let derived = meta
-                .and_then(|m| m.derived_title.as_deref())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let label =
-                name.or_else(|| entry.label()).or(derived).unwrap_or(crate::sidebar::UNNAMED);
+            // The sidebar's own ladder, so a row is found by the title it shows.
+            let label = crate::sidebar::label_ladder(meta, None, Some(entry)).unwrap_or(crate::sidebar::UNNAMED);
             let workspace = entry.workspace_root.as_deref().map(|root| canon.get(root));
             // The adopted name too, when this root has one: a renamed
             // project is findable by the name on screen as well as by

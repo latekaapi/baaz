@@ -45,7 +45,7 @@ const SKELETON_KIND_W: f32 = 10.0;
 const SKELETON_WIDTHS: [f32; 5] = [90.0, 120.0, 70.0, 110.0, 84.0];
 const SKELETON_STAT_W: f32 = 44.0;
 /// The commit and description editors' line height.
-const EDITOR_LH: f32 = 22.0;
+const EDITOR_LH: f32 = aui_tokens::scale::LH_QUOTE;
 /// The base-branch menu's narrowest width.
 const BASE_MENU_MIN_W: f32 = 160.0;
 
@@ -98,9 +98,10 @@ pub(crate) struct ChangesUi {
     pub pr: Option<Option<PullRequest>>,
     pub pr_read_at: Option<Instant>,
     pub pr_reading: bool,
-    /// Details stands open over Changes: the PR's checks and review
-    /// comments ([`crate::right_pr`]).
+    /// Details (the PR's checks and comments) stands open over Changes.
     pub pr_details: bool,
+    /// Fix failing checks is reading the logs ([`crate::right_pr`]).
+    pub fixing_checks: bool,
     /// `origin/HEAD`'s branch, read once per root.
     pub default_branch: Option<String>,
     /// Commits the remote lacks when the branch has no upstream.
@@ -108,8 +109,7 @@ pub(crate) struct ChangesUi {
     pub form: Option<PrForm>,
     /// The transcript's chip opened these files: they flash 9 % once.
     pub flash: Option<(Instant, Vec<String>)>,
-    /// What the list is a diff of, and the checkpoints behind the choices
-    /// ([`crate::right_scopes`]).
+    /// What the list is a diff of, and the checkpoints behind the choices ([`crate::right_scopes`]).
     pub scopes: crate::right_scopes::ScopeState,
     pub scroll: ScrollHandle,
     /// The person's ticks over the default ([`ticked_paths`]), per path;
@@ -1603,7 +1603,7 @@ pub(crate) fn changes_screen(
         return pr_form_view(ui, &root_buf, &tree, base_menu, window, cx);
     }
     if let (true, Some(Some(pr))) = (ui.pr_details, &ui.pr) {
-        return crate::right_pr::pr_detail_view(pr, &root_buf, cache.line_select.can_quote, window, cx);
+        return crate::right_pr::pr_detail_view(pr, &root_buf, cache.line_select.can_quote, ui.fixing_checks, window, cx);
     }
     let expanded = cache.changes_expanded_for(root);
     let p = cx.aui().colors;
@@ -2077,7 +2077,7 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
         }
         Foot::Push { ahead } => {
             let r = root_buf.clone();
-            let suffix = push_suffix(ahead);
+            let suffix = push_suffix(ahead, default);
             // On the default branch the foot leads with New branch… and
             // Push names where it goes: never a silent push to the default
             // branch.
@@ -2104,15 +2104,14 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
             commit_frame(false, cx).child(branch_line(ui, &root_buf, tree, level, false, Some(create.into_any_element()), window, cx)).into_any_element()
         }
         Foot::Level => commit_frame(false, cx).child(branch_line(ui, &root_buf, tree, level, default, None, window, cx)).into_any_element(),
-        Foot::Pr(pr) => crate::right_pr::pr_card_element(&pr, root, false, can_act, cx),
+        Foot::Pr(pr) => crate::right_pr::pr_card_element(&pr, root, false, can_act, ui.fixing_checks, cx),
     }
 }
 
-/// The Push foot's suffix after the branch: short, with the commit box's
-/// `↑n`, so a worktree branch (`baaz/s-c967e9`) and Push fit one line
-/// (A-068: "· 2 commits not pushed" was cut short).
-fn push_suffix(ahead: u32) -> SharedString {
-    format!("↑{ahead} not pushed").into()
+/// The Push foot's suffix: `↑n not pushed` (A-068), and only `↑n` on the default branch, whose
+/// "Push to <branch>" says the rest (checkpoint C J5: cut to "↑1 no", the branch gone).
+fn push_suffix(ahead: u32, default: bool) -> SharedString {
+    if default { format!("↑{ahead}").into() } else { format!("↑{ahead} not pushed").into() }
 }
 
 /// The foot's branch line: the branch and `suffix`, then New branch… (a
@@ -2478,8 +2477,8 @@ mod tests {
     #[test]
     fn the_push_suffix_fits_beside_a_worktree_branch() {
         // A-068: "baaz/s-c967e9 · 2 commits not…" was cut short in the foot.
-        assert_eq!(push_suffix(2).as_ref(), "↑2 not pushed");
-        assert_eq!(push_suffix(1).as_ref(), "↑1 not pushed");
+        assert_eq!(push_suffix(2, false).as_ref(), "↑2 not pushed");
+        assert_eq!((push_suffix(1, false).as_ref(), push_suffix(1, true).as_ref()), ("↑1 not pushed", "↑1"));
     }
 
     #[test]

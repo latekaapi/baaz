@@ -481,6 +481,16 @@ for line in sys.stdin:
                               "availableDecisions": ["accept", "cancel"]}})
             if os.environ.get("FAKE_CODEX_ASK_ON_TURN") == "withdraw":
                 write({"method": "serverRequest/resolved", "params": {"threadId": "thread-1", "requestId": 900}})
+            # "deaf": the child stops reading its stdin (N-03), then asks
+            # something this client cannot serve, so Baaz's automatic
+            # answer and the person's answer both fail to reach it.
+            if os.environ.get("FAKE_CODEX_ASK_ON_TURN") == "deaf":
+                write({"method": "thread/started", "params": {"thread": {"id": "thread-1", "sessionId": "sess-1"}}})
+                os.close(0)
+                import time
+                time.sleep(0.3)
+                write({"id": 901, "method": "item/unknownThing/request", "params": {"threadId": "thread-1"}})
+                time.sleep(30)
         # FAKE_CODEX_CUT_OFF: the turn says a few words and is stopped.
         if method == "turn/start" and os.environ.get("FAKE_CODEX_CUT_OFF"):
             turn = answer["result"]["turn"]["id"]
@@ -729,6 +739,70 @@ fn a_press_that_reaches_codex_settles_the_card_before_the_item_ends() {
         .expect("the press reaches Codex");
     let after: Vec<_> = events.try_iter().filter_map(|event| state_of(&event)).collect();
     assert_eq!(after, [aui_protocol::ApprovalState::Approving], "the press took the buttons at once");
+    drop(adapter);
+}
+
+/// N-03: an answer that never reaches the agent is never reported as given.
+/// The child stops reading its stdin with an approval waiting: Baaz's own
+/// answer to its next request fails and the session's banner says so (a
+/// `Notice`), and the person's press is refused with "did not receive your
+/// answer", the request kept so the card can be answered again.
+#[test]
+fn an_answer_the_agent_never_receives_is_said_and_kept() {
+    let _guard = FAKE_SERVER_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::env::remove_var("FAKE_CODEX_MODELS_DELAY");
+    let (script, log) = scripted_effort_server();
+    std::env::set_var("FAKE_CODEX_LOG", &log);
+    std::env::set_var("FAKE_CODEX_ASK_ON_TURN", "deaf");
+    let scratch = script.parent().expect("temp dir").join("homes");
+    let owner_home = scratch.join("owner-home");
+    std::fs::create_dir_all(owner_home.join(".codex")).expect("temp owner home");
+    let mut adapter = CodexAdapter::new(&script.to_string_lossy()).with_home(owner_home);
+    adapter.set_state_dir(scratch.join("state"));
+    adapter.connect(&ConnectInfo::new("baaz", "0.0.0")).expect("fake connects");
+    let opened = adapter.dispatch(Command::OpenSession {
+        request_id: "r-open".into(),
+        workspace: Some(scratch.to_string_lossy().into_owned()),
+        model: Some("gpt-test".into()),
+        model_provider: None,
+        mode: Some(PermissionMode::PromptUnmatched),
+        env: Vec::new(),
+    });
+    let submitted = adapter.dispatch(Command::SubmitInput {
+        request_id: "r-turn".into(),
+        session_id: "sess-1".into(),
+        parts: vec![SubmissionPart::Text("look around".into())],
+        display_text: None,
+        effort: None,
+    });
+    std::env::remove_var("FAKE_CODEX_ASK_ON_TURN");
+    opened.expect("opens");
+    submitted.expect("the turn starts");
+    let events = adapter.events();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let (mut parked, mut noticed) = (false, None);
+    while !(parked && noticed.is_some()) && std::time::Instant::now() < deadline {
+        if let Ok(event) = events.recv_timeout(Duration::from_millis(100)) {
+            parked |= matches!(event, ProviderEvent::ApprovalRequested { .. });
+            if let ProviderEvent::Notice { text, .. } = event {
+                noticed = Some(text);
+            }
+        }
+    }
+    assert!(parked, "the ask was parked");
+    let notice = noticed.expect("the failed automatic answer is said on the banner");
+    assert!(notice.contains("did not receive"), "{notice}");
+    let press = adapter.dispatch(Command::DecideApproval {
+        request_id: "r-decide".into(),
+        session_id: "sess-1".into(),
+        approval: "exec-1".into(),
+        choice: "accept".into(),
+        stage_token: None,
+        feedback: None,
+    });
+    let error = press.expect_err("an answer that never arrived is not accepted");
+    assert!(error.title().contains("did not receive your answer"), "{error:?}");
+    assert!(adapter.running().expect("still running").approval_kind("exec-1").is_some(), "the request is kept");
     drop(adapter);
 }
 

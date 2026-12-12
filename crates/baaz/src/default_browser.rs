@@ -132,6 +132,8 @@ impl CfString {
     fn new(text: &str) -> Option<Self> {
         let bytes = std::ffi::CString::new(text).ok()?;
         let raw =
+            // SAFETY: `bytes` is a NUL-terminated C string that outlives the call; a
+            // null allocator selects the default one.
             unsafe { CFStringCreateWithCString(std::ptr::null(), bytes.as_ptr(), K_CF_STRING_ENCODING_UTF8) };
         (!raw.is_null()).then_some(Self(raw))
     }
@@ -140,6 +142,8 @@ impl CfString {
 #[cfg(target_os = "macos")]
 impl Drop for CfString {
     fn drop(&mut self) {
+        // SAFETY: `self.0` is a non-null CFString this wrapper created and owns;
+        // Drop runs once.
         unsafe { CFRelease(self.0) };
     }
 }
@@ -148,6 +152,8 @@ impl Drop for CfString {
 #[cfg(target_os = "macos")]
 fn cf_string_to_rust(raw: *const std::ffi::c_void) -> Option<String> {
     let mut buffer = [0 as std::ffi::c_char; 1024];
+    // SAFETY: `raw` is a live CFString the caller holds, and `buffer` is
+    // writable for the length passed.
     let ok = unsafe { CFStringGetCString(raw, buffer.as_mut_ptr(), buffer.len() as isize, K_CF_STRING_ENCODING_UTF8) };
     if ok == 0 {
         return None;
@@ -163,11 +169,14 @@ pub(crate) fn default_handler_for_https() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
         let scheme = CfString::new("https")?;
+        // SAFETY: `scheme.0` is a live CFString; the returned reference follows the
+        // Copy rule, so it is owned here and released below.
         let raw = unsafe { LSCopyDefaultHandlerForURLScheme(scheme.0) };
         if raw.is_null() {
             return None;
         }
         let handler = cf_string_to_rust(raw);
+        // SAFETY: `raw` is non-null (checked above) and owned by this call.
         unsafe { CFRelease(raw) };
         handler
     }
@@ -183,7 +192,7 @@ impl crate::app::Harness {
     /// the launch read, or when the lookup fails. Render reads
     /// this only — never a live LaunchServices lookup.
     pub(crate) fn default_browser_handler<'a>(&self, cx: &'a gpui::App) -> Option<&'a str> {
-        self.browser.read(cx).default_browser_cache.as_ref().and_then(|inner| inner.as_deref())
+        self.browser.read(cx).default_browser.default_browser_cache.as_ref().and_then(|inner| inner.as_deref())
     }
 
 }
@@ -194,10 +203,10 @@ impl crate::browser::BrowserView {
     /// default. Redraws the view only when the row would read differently.
     pub(crate) fn refresh_default_browser_cache(&mut self, cx: &mut gpui::Context<Self>) {
         let read = Some(default_handler_for_https());
-        let changed = self.default_browser_cache != read || self.default_browser_confirm_pending;
-        self.default_browser_cache = read;
-        self.default_browser_confirm_pending = false;
-        self.default_browser_recheck = None;
+        let changed = self.default_browser.default_browser_cache != read || self.default_browser.default_browser_confirm_pending;
+        self.default_browser.default_browser_cache = read;
+        self.default_browser.default_browser_confirm_pending = false;
+        self.default_browser.default_browser_recheck = None;
         if changed {
             cx.notify();
         }
@@ -207,8 +216,8 @@ impl crate::browser::BrowserView {
     /// handler is read again about a second later (macOS confirms
     /// asynchronously) and on the next focus-regain.
     pub(crate) fn await_default_browser(&mut self, cx: &mut gpui::Context<Self>) {
-        self.default_browser_confirm_pending = true;
-        self.default_browser_recheck = Some(cx.spawn(async move |this, cx| {
+        self.default_browser.default_browser_confirm_pending = true;
+        self.default_browser.default_browser_recheck = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
             let _ = this.update(cx, |this, cx| this.refresh_default_browser_cache(cx));
         }));
@@ -226,6 +235,8 @@ pub(crate) fn make_baaz_default() -> bool {
         let mut ok = true;
         for scheme_name in ["http", "https"] {
             let Some(scheme) = CfString::new(scheme_name) else { return false };
+            // SAFETY: both CFStrings are live for the call (held by `scheme` and
+            // `handler`).
             let status = unsafe { LSSetDefaultHandlerForURLScheme(scheme.0, handler.0) };
             if status != 0 {
                 crate::baaz_log!("default browser: LSSetDefaultHandlerForURLScheme({scheme_name}) status={status}");

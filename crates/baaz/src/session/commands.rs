@@ -18,7 +18,7 @@ impl SessionView {
     /// transcript shows, and it stays the person's words even when plan mode
     /// prefixes the model-visible input.
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.runtime.read(cx).is_input_locked() {
+        if self.runtime.read(cx).handoff.is_input_locked() {
             self.runtime.update(cx, |rt, cx| rt.set_banner(Some(Banner::plain(
                 "Switching provider — sends resume when the new session opens.",
             )), cx));
@@ -28,7 +28,7 @@ impl SessionView {
         // stay in the composer and the banner says why — the failure's own
         // reason while it still stands — rather than leaving for nowhere.
         if matches!(self.runtime.read(cx).start, StartState::Failed) {
-            if self.runtime.read(cx).banner_text().is_none() {
+            if self.runtime.read(cx).notices.banner_text().is_none() {
                 self.runtime.update(cx, |rt, cx| rt.set_banner(Some(Banner::plain("This session did not start — open a new one.")), cx));
             }
             return;
@@ -74,8 +74,8 @@ impl SessionView {
         self.apply_restored_prompt(window, cx);
         let words = self.draft_text(cx);
         let rt = self.rt(cx);
-        let Some(BannerAction::RetryTurn { text, chips }) = rt.banner_action() else { return };
-        if rt.is_input_locked() || rt.attachments_pending() || (words.trim().is_empty() && !rt.carries_a_message()) {
+        let Some(BannerAction::RetryTurn { text, chips }) = rt.notices.banner_action() else { return };
+        if rt.handoff.is_input_locked() || rt.attachments_pending() || (words.trim().is_empty() && !rt.carries_a_message()) {
             return;
         }
         if automatic && (&words != text || draft_chip_ids(&rt.attachments.images, &rt.attachments.files, &rt.attachments.quotes) != *chips) {
@@ -163,14 +163,14 @@ impl SessionRuntime {
         // stood as a stop square forever. The words go back.
         if matches!(self.start, StartState::Failed) {
             self.restore_prompt(text, cx);
-            if self.banner_text().is_none() {
+            if self.notices.banner_text().is_none() {
                 self.set_banner(Some(Banner::plain("This session did not start — open a new one.")), cx);
             }
             return;
         }
         // A retired source session takes no sends: the work moved to the
         // destination. The draft goes back in the composer untouched.
-        if let Some(notice) = self.handoff_readonly_notice() {
+        if let Some(notice) = self.handoff.handoff_readonly_notice() {
             self.set_banner(Some(Banner::plain(notice)), cx);
             self.restore_prompt(text, cx);
             return;
@@ -178,14 +178,14 @@ impl SessionRuntime {
         // Mid-handoff the source is quiet: a send now would land in a
         // transcript the pack already captured. It resumes if the move
         // fails; the draft is kept either way.
-        if self.handoff_quiescing() {
+        if self.handoff.handoff_quiescing() {
             self.set_banner(Some(Banner::plain("Continuing in another provider — sends resume if it fails.")), cx);
             self.restore_prompt(text, cx);
             return;
         }
         // Another window holds the session: the turn would never stream
         // back. The draft goes back and the notice is re-shown.
-        if let Some(notice) = self.lease_notice.clone() {
+        if let Some(notice) = self.notices.lease_notice.clone() {
             self.set_banner(Some(Banner::plain(notice)), cx);
             self.restore_prompt(text, cx);
             return;
@@ -197,7 +197,7 @@ impl SessionRuntime {
         // that only restored the draft read as a dead send button.
         let provider_id = self.provider_kind();
         if let Some(hold) = baaz_core::billing::check(provider_id) {
-            self.billing_hold = Some(super::BillingHold { text: hold.question(provider_id.label()) });
+            self.notices.billing_hold = Some(super::BillingHold { text: hold.question(provider_id.label()) });
             cx.emit(RuntimeEvent::Changed);
             self.restore_prompt(text, cx);
             return;
@@ -213,7 +213,7 @@ impl SessionRuntime {
         // The send leaves: its billing mode is the one the next send is
         // compared against, and any hold is answered.
         baaz_core::billing::note_sent(provider_id);
-        if self.billing_hold.take().is_some() {
+        if self.notices.billing_hold.take().is_some() {
             cx.emit(RuntimeEvent::Changed);
         }
         // a message on another topic, above the threshold,
@@ -268,7 +268,7 @@ impl SessionRuntime {
     pub(super) fn submit_on_provider(&mut self, text: String, cx: &mut Context<Self>) {
         self.clear_banner_on_send(cx);
         self.fold_settled_workers(cx);
-        self.submitting = true;
+        self.turn.submitting = true;
         crate::log::send_reset();
         #[cfg(feature = "probe")]
         if crate::log::trace_enabled() {
@@ -303,7 +303,7 @@ impl SessionRuntime {
         // notice helper (never ahead of the
         // person's words), and never in the bubble. A send that never
         // leaves puts the notes back.
-        let preface = self.take_undo_preface();
+        let preface = self.folder.take_undo_preface();
         let mut notices: Vec<String> = preface.iter().flatten().map(|(_, note)| note.clone()).collect();
         // the project's memory index rides the first message
         // of a session whose provider does not load it itself — once, so
@@ -333,7 +333,7 @@ impl SessionRuntime {
                 _ => None,
             })
             .collect();
-        self.remember_display_text(echoed, text.clone());
+        self.turn.remember_display_text(echoed, text.clone());
         // From its first turn on, the CLI's word on the effort stands.
         self.picks.held_effort = None;
         let optimistic_id = format!("optimistic-{request_id}");
@@ -367,7 +367,7 @@ impl SessionRuntime {
             }],
         );
         self.announce_landed(&landed, cx);
-        self.pending_optimistic.push(PendingOptimistic {
+        self.turn.pending_optimistic.push(PendingOptimistic {
             id: optimistic_id.clone(), text: text.clone(), state: OptimisticState::Sending,
         });
         // Only a plan skill's reply becomes a plan card: a native plan mode
@@ -396,12 +396,12 @@ impl SessionRuntime {
                 Ok(ack) => ack,
                 Err(error) => {
                     if let Some(notes) = preface {
-                        this.put_back_undo_preface(notes);
+                        this.folder.put_back_undo_preface(notes);
                     }
                     if !shell_notes.is_empty() {
                         this.put_back_shell_notes(shell_notes);
                     }
-                    this.submitting = false;
+                    this.turn.submitting = false;
                     this.remove_optimistic_turn(&optimistic_id, cx);
                     if let Some(index) = this.attachments.sent_items.iter().position(|item| item.turn_id == optimistic_id) {
                         this.attachments.sent_items.remove(index);
@@ -435,27 +435,27 @@ impl SessionRuntime {
         tail: bool,
         cx: &mut Context<Self>,
     ) {
-        let stopped = self.pending_optimistic.iter_mut().find(|pending| pending.id == optimistic_id).is_some_and(|pending| {
+        let stopped = self.turn.pending_optimistic.iter_mut().find(|pending| pending.id == optimistic_id).is_some_and(|pending| {
             let stopped = matches!(pending.state, OptimisticState::StoppedBeforeAck);
             pending.state = OptimisticState::Acknowledged;
             stopped
         });
         let reclaim = stopped && !matches!(ack, provider::Ack::TurnAccepted { queued: true, .. });
         if let (true, provider::Ack::TurnAccepted { turn_id, queued: true }) = (planning, &ack) {
-            self.plan_turns.insert(turn_id.clone());
+            self.plan_mode.plan_turns.insert(turn_id.clone());
         }
         match ack {
             // Queued behind a finished reply's tail: the turn reads done, so
             // the words read sent — the bubble stays (no queue-strip row)
             // and the turn's own echo replaces it when it starts.
             provider::Ack::TurnAccepted { turn_id, queued: true } if tail => {
-                self.submitting = false;
-                self.tail_queued.insert(turn_id, optimistic_id.clone());
+                self.turn.submitting = false;
+                self.turn.tail_queued.insert(turn_id, optimistic_id.clone());
             }
             // Queued behind the running turn: the queue strip shows it, not
             // a bubble — its user turn arrives when it starts.
             provider::Ack::TurnAccepted { queued: true, .. } => {
-                self.submitting = false;
+                self.turn.submitting = false;
                 self.remove_optimistic_turn(&optimistic_id, cx);
             }
             provider::Ack::TurnAccepted { turn_id, .. } => {
@@ -485,18 +485,18 @@ impl SessionRuntime {
                     turn_id: turn_id.clone(),
                 });
                 if planning {
-                    self.plan_turns.insert(turn_id);
+                    self.plan_mode.plan_turns.insert(turn_id);
                 }
             }
             _ => {
-                self.submitting = false;
+                self.turn.submitting = false;
                 // No turn carries the input, so the optimistic bubble
                 // must go too — otherwise it sticks with no turn behind
                 // it. The prompt stays sent, as before.
                 self.remove_optimistic_turn(&optimistic_id, cx);
             }
         }
-        if reclaim && self.running.is_none() {
+        if reclaim && self.turn.running.is_none() {
             self.remove_optimistic_turn(&optimistic_id, cx);
             self.restore_prompt(text, cx);
         }
@@ -546,12 +546,12 @@ impl SessionRuntime {
         // A reply already whole while the provider saves memories (Muse's
         // tail) is not a turn to steer: the send queues behind the tail as
         // before (`submit_on_provider`'s tail path).
-        if self.running.is_some() && !self.saving_memories() {
+        if self.turn.running.is_some() && !self.saving_memories() {
             let words_only = !self.carries_a_message() && self.attachments.quotes.is_empty();
             match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
                 provider::CapabilityState::Native if !self.asks_for_a_plan() => return self.steer_text(text, cx),
                 provider::CapabilityState::Native | provider::CapabilityState::Emulated { .. } if words_only => {
-                    self.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text, stopped: false });
+                    self.turn.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text, stopped: false });
                     cx.emit(SessionEvent::DraftChanged);
                     cx.emit(RuntimeEvent::Changed);
                     return;
@@ -566,13 +566,13 @@ impl SessionRuntime {
     /// message itself and answered with the plan card, so it needs a turn of
     /// its own: what is sent while another runs waits for it.
     fn asks_for_a_plan(&self) -> bool {
-        self.plan && self.plan_support() == provider::PlanMode::Skill
+        self.plan_mode.plan && self.plan_support() == provider::PlanMode::Skill
     }
 
     /// docs/90 7.3: what ⏎ does now, said in the empty composer while a turn
     /// runs — `None` when nothing runs (the provider's own placeholder).
     pub(crate) fn enter_hint(&self) -> Option<&'static str> {
-        if self.running.is_none() || self.saving_memories() {
+        if self.turn.running.is_none() || self.saving_memories() {
             return None;
         }
         match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
@@ -587,21 +587,13 @@ impl SessionRuntime {
     /// held when the person pressed Stop stays queued (A-051): only their
     /// Send takes it ([`Self::send_held_now`]).
     pub(crate) fn send_next_held(&mut self, cx: &mut Context<Self>) {
-        if self.busy() || !matches!(self.start, StartState::Started) {
+        if self.turn.busy() || !matches!(self.start, StartState::Started) {
             return;
         }
-        let Some(at) = self.held.iter().position(|held| !held.stopped) else { return };
-        let next = self.held.remove(at);
+        let Some(at) = self.turn.held.iter().position(|held| !held.stopped) else { return };
+        let next = self.turn.held.remove(at);
         cx.emit(SessionEvent::DraftChanged);
         self.submit(next.text, cx);
-    }
-
-    /// A-051: the person's Stop stops everything — what waits in the queue
-    /// stays there, shown with its Send, instead of starting as the next turn.
-    fn stop_held(&mut self) {
-        for held in &mut self.held {
-            held.stopped = true;
-        }
     }
 
     /// A-051: a message the provider queued itself (Muse, in plan mode or
@@ -616,7 +608,7 @@ impl SessionRuntime {
             .side()
             .queued
             .iter()
-            .filter(|row| !self.unqueueing.contains_key(&row.turn_id))
+            .filter(|row| !self.turn.unqueueing.contains_key(&row.turn_id))
             .map(|row| (row.turn_id.clone(), self.store.command_text(&row.request_id).unwrap_or_default().to_owned()))
             .collect();
         for (turn_id, text) in rows {
@@ -626,10 +618,10 @@ impl SessionRuntime {
 
     /// The oldest message a Stop left queued, if nothing runs to wait for.
     pub(crate) fn stopped_held(&self) -> Option<&super::HeldSend> {
-        if self.busy() {
+        if self.turn.busy() {
             return None;
         }
-        self.held.iter().find(|held| held.stopped)
+        self.turn.held.iter().find(|held| held.stopped)
     }
 
     /// A-051: a queued row's Send after a Stop: that message (`id`), or
@@ -640,8 +632,8 @@ impl SessionRuntime {
         if self.stopped_held().is_none() || !matches!(self.start, StartState::Started) {
             return false;
         }
-        let Some(at) = self.held.iter().position(|held| held.stopped && id.is_none_or(|id| held.id == id)) else { return false };
-        let next = self.held.remove(at);
+        let Some(at) = self.turn.held.iter().position(|held| held.stopped && id.is_none_or(|id| held.id == id)) else { return false };
+        let next = self.turn.held.remove(at);
         cx.emit(SessionEvent::DraftChanged);
         self.submit(next.text, cx);
         cx.emit(RuntimeEvent::Changed);
@@ -652,8 +644,8 @@ impl SessionRuntime {
     /// words back in the composer, Remove drops them, Steer sends them into
     /// the running turn now. `false` when `id` is not a held row.
     pub(crate) fn act_on_held(&mut self, id: &str, edit: bool, steer: bool, cx: &mut Context<Self>) -> bool {
-        let Some(at) = self.held.iter().position(|held| held.id == id) else { return false };
-        let held = self.held.remove(at);
+        let Some(at) = self.turn.held.iter().position(|held| held.id == id) else { return false };
+        let held = self.turn.held.remove(at);
         cx.emit(SessionEvent::DraftChanged);
         if steer {
             self.steer_text(held.text, cx);
@@ -666,26 +658,15 @@ impl SessionRuntime {
 
     #[cfg(test)]
     pub(crate) fn hold_for_test(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.held.push(super::HeldSend { id: format!("{}t", super::HELD_ROW_PREFIX), text: text.to_owned(), stopped: false });
+        self.turn.held.push(super::HeldSend { id: format!("{}t", super::HELD_ROW_PREFIX), text: text.to_owned(), stopped: false });
         cx.emit(SessionEvent::DraftChanged);
-    }
-
-    /// Whether messages wait in the queue for this turn to end.
-    pub(crate) fn holds_messages(&self) -> bool {
-        !self.held.is_empty()
-    }
-
-    /// docs/90 7.3: the held messages leave with the session's turn list
-    /// (a hand-off moves the work elsewhere).
-    pub(crate) fn drop_held(&mut self) {
-        self.held.clear();
     }
 
     /// The agent card's ↩ (R3): steer `text` into the running turn, or send
     /// it as the next turn when nothing runs (queued while the session
     /// starts).
     pub(crate) fn steer_or_send(&mut self, text: String, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+        if self.turn.running.is_some() {
             self.steer_text(text, cx);
         } else {
             self.send_or_queue(text, cx);
@@ -700,7 +681,7 @@ impl SessionView {
         if text.trim().is_empty() && !self.runtime.read(cx).carries_a_message() {
             return;
         }
-        if self.runtime.read(cx).running.is_none() {
+        if self.runtime.read(cx).turn.running.is_none() {
             // Nothing to steer into; the honest thing is an ordinary send.
             self.send(window, cx);
             return;
@@ -728,7 +709,7 @@ impl SessionRuntime {
             self.restore_prompt(text, cx);
             return;
         }
-        let Some(turn_id) = self.running.as_ref().map(|r| r.turn_id.clone()) else {
+        let Some(turn_id) = self.turn.running.as_ref().map(|r| r.turn_id.clone()) else {
             // The turn ended while the reclaim was in flight: the steer has
             // nowhere to go, so the words go back where they came from — with
             // the reason, so a message that reappears does not read as sent.
@@ -748,7 +729,7 @@ impl SessionRuntime {
         let wire = quoted_prompt(&quotes, &self.mention_text(&text));
         self.remember_command(&command_id, &shown);
         if wire != shown {
-            self.remember_display_text(wire.clone(), shown.clone());
+            self.turn.remember_display_text(wire.clone(), shown.clone());
         }
         let steer_id = command_id.clone();
         // The provider lane steers with `expected_turn`, the race guard
@@ -765,12 +746,12 @@ impl SessionRuntime {
             images: std::mem::take(&mut self.attachments.images),
             files: std::mem::take(&mut self.attachments.files),
         };
-        self.unread_steers.retain(|steer| steer.turn_id == turn_id);
+        self.turn.unread_steers.retain(|steer| steer.turn_id == turn_id);
         let steer = super::runtime::UnreadSteer { command_id: steer_id.clone(), turn_id, shown, wire };
-        self.unread_steers.push(steer);
+        self.turn.unread_steers.push(steer);
         self.provider_send(command, cx, move |this, result, cx| {
             if let Err(error) = result {
-                this.unread_steers.retain(|steer| steer.command_id != steer_id);
+                this.turn.unread_steers.retain(|steer| steer.command_id != steer_id);
                 // The steer never landed: the banner says why, and the
                 // words go back in the composer instead of evaporating.
                 this.report_provider_error(&error, cx);
@@ -786,7 +767,7 @@ impl SessionRuntime {
     /// (docs/90 5.5: a worker's task stops with it). Baaz's own interrupts
     /// (a stall step, `task_stop`) call `interrupt` and say nothing.
     pub fn person_interrupt(&mut self, cx: &mut Context<Self>) {
-        let was_busy = self.busy();
+        let was_busy = self.turn.busy();
         self.interrupt(cx);
         if was_busy {
             cx.emit(SessionEvent::PersonStopped { session_id: self.session_id.clone() });
@@ -814,7 +795,7 @@ impl SessionRuntime {
     /// comes back; a turn that already said something keeps it and ends on
     /// one "Stopped" row.
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
-        if !self.busy() {
+        if !self.turn.busy() {
             return;
         }
         // Stop while the session is still starting takes back the sends
@@ -825,7 +806,7 @@ impl SessionRuntime {
             let bubbles = std::mem::take(&mut queue.bubbles);
             self.remove_start_bubbles(&bubbles, cx);
             if !sends.is_empty() {
-                self.submitting = false;
+                self.turn.submitting = false;
                 self.restore_prompt(sends.join("\n\n"), cx);
             }
             return;
@@ -840,7 +821,7 @@ impl SessionRuntime {
             return;
         }
         // A-051: what waits in the queue does not start when this turn ends.
-        self.stop_held();
+        self.turn.stop_held();
         self.hold_server_queued(cx);
         // The provider lane stops with `retract` only while nothing from
         // the agent has arrived: Muse retracts
@@ -852,14 +833,14 @@ impl SessionRuntime {
         // that never started emits no delta to settle it. The ack
         // itself settles the view (see `settle_early_stop`), whether
         // the provider acks, errors, or later emits nothing.
-        let early = self.running.is_none();
+        let early = self.turn.running.is_none();
         if early && self.stop_held_submits(cx) {
             return;
         }
         let command = ProviderCommand::InterruptTurn {
             request_id: provider::new_request_id(),
             session_id: self.session_id.clone(),
-            turn: self.running.as_ref().map(|r| r.turn_id.clone()),
+            turn: self.turn.running.as_ref().map(|r| r.turn_id.clone()),
             retract: !self.agent_spoke_since_ask(),
         };
         self.provider_send(command, cx, move |this, result, cx| {
@@ -875,7 +856,7 @@ impl SessionRuntime {
                     crate::baaz_log!("interrupt: the provider turn was already over; settling the view");
                     this.checkpoint_running_ended(cx);
                     this.clear_running();
-                    this.submitting = false;
+                    this.turn.submitting = false;
                     cx.emit(RuntimeEvent::Changed);
                     return;
                 }
@@ -889,18 +870,18 @@ impl SessionRuntime {
     /// still waiting for its ack lets that callback restore it, so a
     /// refusal can return the whole draft exactly once.
     fn settle_early_stop(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+        if self.turn.running.is_some() {
             return;
         }
-        self.submitting = false;
+        self.turn.submitting = false;
         let mut restored = None;
-        for mut pending in std::mem::take(&mut self.pending_optimistic) {
+        for mut pending in std::mem::take(&mut self.turn.pending_optimistic) {
             if matches!(pending.state, OptimisticState::Acknowledged) {
                 self.remove_optimistic_turn(&pending.id, cx);
                 restored = Some(pending.text);
             } else {
                 pending.state = OptimisticState::StoppedBeforeAck;
-                self.pending_optimistic.push(pending);
+                self.turn.pending_optimistic.push(pending);
             }
         }
         if let Some(text) = restored {
@@ -915,7 +896,7 @@ impl SessionRuntime {
         // The provider lane reclaims with `ReclaimQueued` — refused when
         // the row already launched, which is a banner rather than a
         // missing row. Only the provider's answer removes the row.
-        self.unqueueing.insert(turn_id.to_owned(), PendingUnqueue { kind: why, text });
+        self.turn.unqueueing.insert(turn_id.to_owned(), PendingUnqueue { kind: why, text });
         let command = ProviderCommand::ReclaimQueued {
             request_id: provider::new_request_id(),
             session_id: self.session_id.clone(),
@@ -926,7 +907,7 @@ impl SessionRuntime {
             if let Err(error) = result {
                 // The reclaim lost the race; the row stays, because
                 // only the provider removes it.
-                this.unqueueing.remove(&turn_id);
+                this.turn.unqueueing.remove(&turn_id);
                 this.report_provider_error(&error, cx);
             }
         });
@@ -974,8 +955,8 @@ impl SessionRuntime {
             && !self.has_turns()
             && !queued
             && self.picks.switching_to.is_none()
-            && !self.input_locked
-            && self.handed_off_to.is_none()
+            && !self.handoff.input_locked
+            && self.handoff.handed_off_to.is_none()
     }
 
     /// Record the pick for the chip. An opening session queues the model
@@ -1066,7 +1047,7 @@ impl SessionRuntime {
     fn leave_auto_on(&mut self, picked: bool, cx: &mut Context<Self>) {
         let limited = self.provider_kind().has(provider::ProviderTrait::ModelsLimitModes)
             && self.mode_unavailable(PermissionMode::OnRequest).is_some();
-        if !limited && self.mode_notice() == Some(ModeNotice::LeftAuto) {
+        if !limited && self.notices.mode_notice() == Some(ModeNotice::LeftAuto) {
             self.dismiss_mode_notice(cx);
         }
         if !limited || self.mode() != PermissionMode::OnRequest {
@@ -1142,9 +1123,7 @@ impl SessionView {
     /// names Sonnet while the chip read Default (recommended).
     pub(super) fn sync_model_menu_check(&mut self, cx: &mut Context<Self>) {
         let checked = self.runtime.read(cx).model_menu_checked().unwrap_or(self.runtime.read(cx).picks.models.len());
-        if let Some(picker) = self.model_picker(cx) {
-            picker.update(cx, |picker, cx| picker.select(checked, cx));
-        }
+        self.check_chip(super::pickers::Chip::Model, checked, cx);
     }
 }
 
@@ -1218,7 +1197,7 @@ impl SessionRuntime {
             match result {
                 // The running turn keeps its mode: the chip already reads
                 // the pick, so say when it starts to count.
-                Ok(provider::Ack::FromNextTurn) if this.turn_running() && this.picks.mode_pick_queued.is_none() => {
+                Ok(provider::Ack::FromNextTurn) if this.turn.turn_running() && this.picks.mode_pick_queued.is_none() => {
                     let text = format!("{} applies from the next turn.", mode.label());
                     this.show_mode_notice(ModeNotice::NextTurn, &text, cx);
                 }
@@ -1339,7 +1318,7 @@ impl SessionRuntime {
     /// the refusal re-shows it, so the notice outlives a dismissal everywhere
     /// except a successful resume.
     pub(crate) fn set_lease_lost(&mut self, message: &str, cx: &mut Context<Self>) {
-        self.lease_notice = Some(message.to_owned());
+        self.notices.lease_notice = Some(message.to_owned());
         self.set_banner(Some(Banner::plain(message.to_owned())), cx);
     }
 
@@ -1347,8 +1326,8 @@ impl SessionRuntime {
     /// notice stands down. A banner some other error left since is kept —
     /// only the lease notice itself is cleared.
     pub(crate) fn note_resumed(&mut self, cx: &mut Context<Self>) {
-        let Some(notice) = self.lease_notice.take() else { return };
-        if self.banner_text() == Some(notice.as_str()) {
+        let Some(notice) = self.notices.lease_notice.take() else { return };
+        if self.notices.banner_text() == Some(notice.as_str()) {
             self.set_banner(None, cx);
         } else {
             cx.emit(RuntimeEvent::Changed);
@@ -1370,18 +1349,18 @@ impl SessionRuntime {
     /// when the displayed second changes, so the clock costs one frame per
     /// second instead of four whole-transcript rebuilds (P2).
     pub(super) fn start_ticker(&mut self, cx: &mut Context<Self>) {
-        if self.ticker.is_some() {
+        if self.turn.ticker.is_some() {
             return;
         }
-        self.ticker = Some(cx.spawn(async move |this, cx| loop {
+        self.turn.ticker = Some(cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(TICK).await;
             let alive = this.update(cx, |this, cx| {
-                let secs = this.running.as_ref().map(|r| crate::clock::elapsed_since(r.started).as_secs());
-                if secs != this.last_tick_secs {
-                    this.last_tick_secs = secs;
+                let secs = this.turn.running.as_ref().map(|r| crate::clock::elapsed_since(r.started).as_secs());
+                if secs != this.turn.last_tick_secs {
+                    this.turn.last_tick_secs = secs;
                     cx.emit(RuntimeEvent::Changed);
                 }
-                this.running.is_some()
+                this.turn.running.is_some()
             });
             if !matches!(alive, Ok(true)) {
                 return;
@@ -1408,14 +1387,14 @@ impl SessionRuntime {
     ///   plan mode; the toggle then follows its `PlanModeChanged`.
     /// - None (Codex): the toggle is absent — nothing happens.
     pub fn set_plan(&mut self, on: bool, cx: &mut Context<Self>) {
-        if self.plan == on {
+        if self.plan_mode.plan == on {
             return;
         }
         cx.emit(SessionEvent::StandingChanged);
         match self.plan_support() {
             provider::PlanMode::None => {}
             provider::PlanMode::Native => {
-                self.plan = on;
+                self.plan_mode.plan = on;
                 if let Some(queue) = self.start_queue() {
                     queue.plan = Some(on);
                     cx.emit(RuntimeEvent::Changed);
@@ -1439,7 +1418,7 @@ impl SessionRuntime {
         };
         self.provider_send(command, cx, move |this, result, cx| {
             if let Err(error) = result {
-                this.plan = !on;
+                this.plan_mode.plan = !on;
                 cx.emit(SessionEvent::StandingChanged);
                 this.report_provider_error(&error, cx);
                 cx.emit(RuntimeEvent::Changed);
@@ -1454,12 +1433,12 @@ impl SessionRuntime {
         // through the mode switch, and the flag stands back down on
         // refusal, so the pill never claims enforcement the child never
         // took.
-        self.plan = on;
+        self.plan_mode.plan = on;
         let restore = if on {
-            self.plan_previous_mode = Some(self.mode());
+            self.plan_mode.plan_previous_mode = Some(self.mode());
             PermissionMode::DenyUnmatched
         } else {
-            self.plan_previous_mode.take().unwrap_or_default()
+            self.plan_mode.plan_previous_mode.take().unwrap_or_default()
         };
         // An opening lane has no child to ask yet: the mode waits in
         // the start queue like a chip pick.
@@ -1475,8 +1454,8 @@ impl SessionRuntime {
         };
         self.provider_send(command, cx, move |this, result, cx| {
             if let Err(error) = result {
-                this.plan = !on;
-                this.plan_previous_mode = (!on).then_some(restore);
+                this.plan_mode.plan = !on;
+                this.plan_mode.plan_previous_mode = (!on).then_some(restore);
                 cx.emit(SessionEvent::StandingChanged);
                 this.report_provider_error(&error, cx);
             }
@@ -1491,7 +1470,7 @@ impl SessionRuntime {
     /// its cut-off first sentence, and the next, stopped after thinking
     /// alone, proposed that sentence again, read from the turn before.
     pub(super) fn plan_completed(&mut self, turn_id: &str, outcome: &provider::facts::TurnOutcome, cx: &mut Context<Self>) {
-        if !self.plan_turns.remove(turn_id) || !matches!(outcome, provider::facts::TurnOutcome::Completed) {
+        if !self.plan_mode.plan_turns.remove(turn_id) || !matches!(outcome, provider::facts::TurnOutcome::Completed) {
             return;
         }
         let Some(reply) = self.text_since_last_ask() else { return };
@@ -1499,8 +1478,8 @@ impl SessionRuntime {
         if items.is_empty() {
             return;
         }
-        self.plan_seq += 1;
-        let id = format!("plan-{}", self.plan_seq);
+        self.plan_mode.plan_seq += 1;
+        let id = format!("plan-{}", self.plan_mode.plan_seq);
         self.append_client_block(
             &id,
             Block::Plan { id: id.clone(), items, sections, state: PlanState::Proposed },
@@ -1580,7 +1559,7 @@ impl SessionView {
         // Accept allows it, and the provider leaves plan mode and runs the
         // plan itself; Refine and Reject deny it with a note saying which.
         // The provider's answer settles the card; nothing is sent besides.
-        if self.runtime.read(cx).provider_plan_pending(id) {
+        if self.runtime.read(cx).asks.provider_plan_pending(id) {
             let (choice, note) = match action {
                 PlanAction::Accept => ("allow", None),
                 PlanAction::Refine => ("deny", Some(provider::plan::REFINE_NOTE)),
@@ -1621,12 +1600,6 @@ impl SessionView {
 }
 
 impl SessionRuntime {
-    /// Whether plan card `id` is a provider's plan approval still waiting
-    /// on the person (docs/90 7.5): its id is a pending ask's.
-    pub(super) fn provider_plan_pending(&self, id: &str) -> bool {
-        self.external_approvals.get(id).is_some()
-    }
-
     pub(super) fn plan_block(&self, id: &str) -> Option<Block> {
         let session = self.session()?;
         session.turns.iter().find_map(|turn| match turn {
@@ -1708,6 +1681,35 @@ pub(crate) fn quoted_prompt(quotes: &[super::QuoteDraft], text: &str) -> String 
     }
     out.push_str(text);
     out.trim_end().to_string()
+}
+
+impl super::runtime_parts::TurnFlow {
+    /// A-051: the person's Stop stops everything — what waits in the queue
+    /// stays there, shown with its Send, instead of starting as the next turn.
+    pub(super) fn stop_held(&mut self) {
+        for held in &mut self.held {
+            held.stopped = true;
+        }
+    }
+
+    /// Whether messages wait in the queue for this turn to end.
+    pub(crate) fn holds_messages(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// docs/90 7.3: the held messages leave with the session's turn list
+    /// (a hand-off moves the work elsewhere).
+    pub(crate) fn drop_held(&mut self) {
+        self.held.clear();
+    }
+}
+
+impl super::runtime_parts::Asks {
+    /// Whether plan card `id` is a provider's plan approval still waiting
+    /// on the person (docs/90 7.5): its id is a pending ask's.
+    pub(super) fn provider_plan_pending(&self, id: &str) -> bool {
+        self.external_approvals.get(id).is_some()
+    }
 }
 
 #[cfg(feature = "probe")]

@@ -37,10 +37,10 @@ impl BrowserView {
     /// `page` (the shown tab's pane) and its partner side by side, the
     /// original left tab always on the left. `Err(page)` when there is none.
     pub(super) fn render_split(&self, page: AnyElement, cx: &mut Context<Self>) -> Result<AnyElement, AnyElement> {
-        let (Some(pair), Some(shown), Some(partner)) = (self.split, self.browse_centre_shown(cx), self.split_partner(cx)) else {
+        let (Some(pair), Some(shown), Some(partner)) = (self.peek_split.split, self.browse_centre_shown(cx), self.split_partner(cx)) else {
             return Err(page);
         };
-        let Some(state) = self.states.get(&partner).cloned() else { return Err(page) };
+        let Some(state) = self.pages.states.get(&partner).cloned() else { return Err(page) };
         let other = aui_webview::webview_pane("browse-split-page", &state)
             .without_nav()
             .on_intent({
@@ -75,7 +75,7 @@ impl BrowserView {
         let ground = cx.aui().colors.surface_1;
         // The left half takes its dragged share; the right the rest. Before
         // the centre has been measured, an even split.
-        let ratio = peek_split::clamp_split(self.split_ratio);
+        let ratio = peek_split::clamp_split(self.peek_split.split_ratio);
         let centre = self.centre_page_rect;
         let left = div()
             .h_full()
@@ -123,7 +123,7 @@ impl BrowserView {
             .relative()
             .size_full()
             .child(h_flex().size_full().bg(ground).child(left).child(divider).child(right));
-        if self.split_dragging {
+        if self.peek_split.split_dragging {
             row = row.child(
                 aui::shell::drag_capture_overlay("browse-split-capture")
                     .on_drag(move |x, w, cx| moved_layer(&x, w, cx))
@@ -136,7 +136,7 @@ impl BrowserView {
     /// The Peek layer over the centre: the scrim (a click closes), the card
     /// with the live page, its × and the caption under it.
     pub(super) fn render_peek(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let peek = self.peek.as_ref()?;
+        let peek = self.peek_split.peek.as_ref()?;
         let p = cx.aui().colors;
         let state = peek.state.clone();
         let url = peek.address(cx);

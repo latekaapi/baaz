@@ -89,14 +89,12 @@ mod login;
 mod mascot;
 mod onboarding;
 mod native_lights;
-mod newtab_ground;
 mod open_in;
 mod overlay;
 mod overlay_stack;
 mod overlays;
 #[cfg(feature = "probe")]
 mod perf_budget;
-mod picker;
 #[cfg(feature = "probe")]
 mod perf_turn;
 mod branches;
@@ -148,6 +146,7 @@ mod settings;
 mod skill_folders;
 mod usage_page;
 mod settings_providers;
+mod settings_claude_accounts;
 mod settings_mcp;
 mod settings_agents;
 mod setup;

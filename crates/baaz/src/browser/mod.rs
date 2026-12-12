@@ -61,6 +61,7 @@ pub(crate) use baaz_browser_core::automation;
 pub use baaz_browser_core::clone_sweep;
 mod sidebar_actions;
 mod view;
+mod view_parts;
 mod presentation;
 pub(crate) use presentation::BROWSE_POPOVER_W;
 mod occlusion;

@@ -138,7 +138,7 @@ impl Harness {
         // claimed it for its replacement (see [`OpenState::admit_new`]).
         if !self.open_state.admit_new() {
             crate::baaz_log!("new: a session is already opening; keeping it");
-            self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+            self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
             return;
         }
         if switch_cancelled {
@@ -217,7 +217,7 @@ impl Harness {
     /// files as Unfiled like the draft did. The current project is not
     /// touched.
     fn new_unfiled_for_switch(&mut self, folder: String, epoch: u64, agent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(wanted) = agent.as_ref().map(|_| ProviderId::Acp).or_else(|| self.new_provider_id(cx)) else {
+        let Some(wanted) = agent.as_deref().map(crate::providers::choice_lane).or_else(|| self.new_provider_id(cx)) else {
             crate::baaz_log!("new session refused: no provider `{}` is registered", self.new_provider(cx));
             return;
         };
@@ -286,7 +286,7 @@ impl Harness {
         // In its own worktree or in the project root: a pick
         // made for this start, else the project's default.
         let worktree = self.take_worktree_plan(current.as_deref(), switch, cx);
-        let Some(wanted) = agent.as_ref().map(|_| ProviderId::Acp).or_else(|| self.new_provider_id(cx)) else {
+        let Some(wanted) = agent.as_deref().map(crate::providers::choice_lane).or_else(|| self.new_provider_id(cx)) else {
             crate::baaz_log!("new session refused: no provider `{}` is registered", self.new_provider(cx));
             return;
         };
@@ -304,7 +304,7 @@ impl Harness {
                 DraftDecision::Reuse(draft_id) => {
                     if allow_reuse && self.draft_serves(&draft_id, wanted, agent.as_deref(), worktree.in_worktree(), cx) {
                         // Key the parcel only after finding the lane that will receive it.
-                        self.browser.update(cx, |browser, _| browser.key_pending_parcels(&draft_id));
+                        self.browser.update(cx, |browser, _| browser.agent.key_pending_parcels(&draft_id));
                         if self.open_draft(&draft_id, window, cx) {
                             return;
                         }
@@ -377,7 +377,7 @@ impl Harness {
         // flight owns the next session unless a provider switch claimed it.
         if !self.open_state.admit_new() {
             crate::baaz_log!("new: a session is already opening; keeping it");
-            self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+            self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
             return;
         }
         self.new_session_in_root_open(root, window, cx, None);
@@ -508,12 +508,12 @@ impl Harness {
     fn open_local_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.current_project_id() else {
             crate::baaz_log!("new: no current project; starting nothing");
-            self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+            self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
             return;
         };
         if self.session_list.read(cx).projects.find(&id).is_none() {
             crate::baaz_log!("new: no current project; starting nothing");
-            self.browser.update(cx, |browser, _| browser.drop_untargeted_parcels());
+            self.browser.update(cx, |browser, _| browser.agent.drop_untargeted_parcels());
             return;
         }
         let moving = self.open_state.pending_draft.take();
@@ -538,7 +538,7 @@ impl Harness {
         // A waiting parcel's session is this draft: key the parcel to it
         // before the view lands, so `activate` hands it over here — and
         // only here.
-        self.browser.update(cx, |browser, _| browser.key_pending_parcels(&draft_id));
+        self.browser.update(cx, |browser, _| browser.agent.key_pending_parcels(&draft_id));
         self.activate(view, false, window, cx);
         // No row exists for a draft, so the empty state and the later
         // `turn/started` row read the project straight from the store.
@@ -1020,7 +1020,7 @@ impl Harness {
             if !due.contains(&id) {
                 continue;
             }
-            if let Some(report) = seen.rt(cx).lane_usage() {
+            if let Some(report) = seen.rt(cx).lane_usage().filter(|report| !crate::account_usage::kept_by_account(id, &seen.rt(cx).session_id, report)) {
                 lanes.push((id, report));
             }
         }
@@ -1429,7 +1429,7 @@ impl Harness {
     #[cfg(feature = "probe")]
     /// Whether any session this window has open — the active one, or one
     /// parked in the MRU (with its view or without) — has a turn in flight
-    /// ([`SessionRuntime::is_sending`]: submitted and no `turn/started` yet, or
+    /// ([`TurnFlow::busy`](crate::session::runtime_parts::TurnFlow::busy): submitted and no `turn/started` yet, or
     /// the server says it runs).
     ///
     /// What a `--screenshot` run checks, bounded, before it quits

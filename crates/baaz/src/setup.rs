@@ -37,6 +37,11 @@ pub enum SetupKind {
     SignIn,
     /// The CLI's own update command, below the version floor.
     Update,
+    /// `claude auth login` in an added account's folder (docs/93 4.3):
+    /// the line is the host's ([`SetupHost::open_account`]), and the sheet
+    /// waits until it is closed (the default account's status says nothing
+    /// about the added one; the accounts list re-reads it).
+    AccountSignIn,
 }
 
 impl SetupKind {
@@ -46,6 +51,7 @@ impl SetupKind {
             SetupKind::Install => id.install_command(),
             SetupKind::SignIn => (id == ProviderId::ClaudeCode).then_some("claude auth login"),
             SetupKind::Update => id.update_command(),
+            SetupKind::AccountSignIn => None,
         }
     }
 
@@ -56,6 +62,7 @@ impl SetupKind {
             SetupKind::Install => format!("Install {}", id.label()),
             SetupKind::SignIn => format!("Sign in to {}", id.label()),
             SetupKind::Update => format!("Update {}", id.label()),
+            SetupKind::AccountSignIn => format!("Sign in to another {} account", id.label()),
         }
     }
 }
@@ -113,6 +120,7 @@ pub fn setup_done(kind: SetupKind, status: &ProviderStatus) -> bool {
         SetupKind::Update => {
             matches!(status.installed, Installed::Yes { .. }) && crate::connect::too_old(status).is_none()
         }
+        SetupKind::AccountSignIn => false,
     }
 }
 
@@ -124,6 +132,7 @@ pub fn setup_status(kind: SetupKind, status: &ProviderStatus) -> SetupStatus {
                 SetupKind::Install => "Waiting for the install to finish…",
                 SetupKind::SignIn => "Waiting for sign-in…",
                 SetupKind::Update => "Waiting for the update to finish…",
+                SetupKind::AccountSignIn => "Press Return in the terminal, finish in the browser, then close this sheet.",
             }
             .into(),
         );
@@ -165,6 +174,9 @@ pub fn setup_note(kind: SetupKind, status: &ProviderStatus) -> String {
         ),
         SetupKind::Install | SetupKind::Update => format!(
             "The command is typed, not run: read it, then press Return. Baaz checks every few seconds and shows Connected here when {name} answers."
+        ),
+        SetupKind::AccountSignIn => format!(
+            "The command signs in a separate {name} account kept in its own folder and Keychain item; your main sign-in is untouched. Baaz never sees your credentials."
         ),
     }
 }
@@ -254,6 +266,20 @@ impl SetupHost {
         }
         self.show(SetupSheet { provider: id, kind }, cx);
         crate::provider_status::watch_setup(id);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Open the Claude Code sheet to sign an added account in: its terminal
+    /// gets `line` typed (the folder's two variables and `claude auth
+    /// login`), not run (docs/93 4.3).
+    pub(crate) fn open_account(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>) {
+        let id = ProviderId::ClaudeCode;
+        let session = self.setup_terminal(id, &line, cx);
+        if !crate::runtime::providers_scripted() {
+            self.type_when_ready(id, session, &line, PROMPT_WAIT, cx);
+        }
+        self.show(SetupSheet { provider: id, kind: SetupKind::AccountSignIn }, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -383,7 +409,24 @@ impl SetupHost {
             Some("install") => SetupKind::Install,
             Some("signin") => SetupKind::SignIn,
             Some("update") => SetupKind::Update,
-            other => return Err(format!("unknown setup stage {other:?} (expected install, signin or update)")),
+            // docs/93: an added account's sign-in, for a fixed fixture folder.
+            Some("account") if id == ProviderId::ClaudeCode => {
+                if let Some(extra) = parts.next() {
+                    return Err(format!("unexpected extra payload {extra:?}"));
+                }
+                // A capture's state folder is new on every attempt, so its
+                // path in the typed line never settled (Stage 8 pass, 13 Dec):
+                // there the line names a fixed sample folder.
+                let support = if crate::runtime::captures() {
+                    std::path::PathBuf::from("/Users/ada/Library/Application Support/Baaz")
+                } else {
+                    crate::store::support_dir()
+                };
+                let folder = baaz_core::claude_accounts::folder(&support, "new");
+                self.open_account(baaz_core::claude_accounts::sign_in_line(&folder), window, cx);
+                return Ok(());
+            }
+            other => return Err(format!("unknown setup stage {other:?} (expected install, signin, update or account)")),
         };
         if let Some(extra) = parts.next() {
             return Err(format!("unexpected extra payload {extra:?}"));
@@ -464,6 +507,11 @@ impl Harness {
     /// Open the setup sheet for `id` ([`SetupHost::open`]).
     pub(crate) fn open_setup_sheet(&mut self, id: ProviderId, kind: SetupKind, window: &mut Window, cx: &mut Context<Self>) {
         self.setup.update(cx, |setup, cx| setup.open(id, kind, window, cx));
+    }
+
+    /// Settings › Claude Code › an added account's sign-in (docs/93 4.3).
+    pub(crate) fn open_account_sign_in(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.setup.update(cx, |setup, cx| setup.open_account(line, window, cx));
     }
 
 

@@ -120,6 +120,36 @@ pub fn totals(conn: &Connection, by: By, days: u32, now: i64, per_token: &[&str]
     rows.collect()
 }
 
+/// What `sessions` spent together, over every finished turn of theirs (a
+/// lead's workers, docs/95 8.2): tokens, the cost billed per token, the
+/// estimate at API prices of the rest, and the per-token turns that
+/// reported no cost (A-056), as [`totals`] counts them. `key` is empty.
+pub fn sessions_totals(conn: &Connection, sessions: &[String]) -> rusqlite::Result<Totals> {
+    let mut sum = Totals { key: String::new(), turns: 0, tokens_in: 0, tokens_out: 0, cache_read: 0, cost_usd: 0.0, estimate_usd: 0.0, unpriced_turns: 0 };
+    let per_token = provider::BillingMode::PerToken.as_str();
+    let mut stmt = conn.prepare_cached(
+        "SELECT COUNT(*), COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0),
+                COALESCE(SUM(MAX(COALESCE(cache_read, 0), COALESCE(cached_tokens, 0))), 0),
+                COALESCE(SUM(CASE WHEN billing = ?2 THEN cost_usd ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(billing, '') <> ?2 THEN cost_usd ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN billing = ?2 AND cost_usd < 0.005 THEN 1 ELSE 0 END), 0)
+         FROM turn WHERE session_id = ?1 AND role = 'assistant' AND finished_at IS NOT NULL",
+    )?;
+    for session in sessions {
+        let one = stmt.query_row(params![session, per_token], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, i64>(3)?, row.get::<_, f64>(4)?, row.get::<_, f64>(5)?, row.get::<_, i64>(6)?))
+        })?;
+        sum.turns += one.0;
+        sum.tokens_in += one.1;
+        sum.tokens_out += one.2;
+        sum.cache_read += one.3;
+        sum.cost_usd += one.4;
+        sum.estimate_usd += one.5;
+        sum.unpriced_turns += one.6;
+    }
+    Ok(sum)
+}
+
 /// The capture fixture (probe builds only): thirty days of
 /// turns across three providers, four models and two projects, ending at
 /// `now` (ms), so the Usage page's table reads like a used week.
@@ -272,5 +302,37 @@ mod tests {
         assert_eq!((unpriced("muse"), unpriced("codex")), (2, 0));
         assert_eq!(totals(&conn, By::Day, 7, now, &["muse"]).unwrap()[0].unpriced_turns, 2, "a day mixing providers counts only Muse's");
         assert_eq!(totals(&conn, By::Provider, 7, now, &[]).unwrap().iter().map(|t| t.unpriced_turns).sum::<i64>(), 0);
+    }
+
+    /// 8.2: a lead's workers together — tokens summed, a per-token cost
+    /// billed, a subscription's an estimate, a per-token turn with no cost
+    /// unpriced; a session outside the list and an unfinished turn count
+    /// for nothing.
+    #[test]
+    fn workers_add_up_across_their_sessions() {
+        let conn = crate::db::open_memory();
+        conn.execute_batch(
+            "INSERT INTO session(provider_key, provider_session_id, id) VALUES ('codex', 'a', 'w-a'), ('claude-code', 'b', 'w-b'), ('codex', 'c', 'other');",
+        )
+        .unwrap();
+        let now: i64 = 1_795_600_000_000;
+        for (session, id, billing, cost, at) in [
+            ("w-a", "a1", Some("perToken"), 0.40, Some(now)),
+            ("w-a", "a2", Some("perToken"), 0.0, Some(now)),
+            ("w-b", "b1", Some("subscription"), 1.25, Some(now)),
+            ("w-b", "b2", Some("subscription"), 9.0, None),
+            ("other", "o1", Some("perToken"), 7.0, Some(now)),
+        ] {
+            conn.execute(
+                "INSERT INTO turn(session_id, turn_id, finished_at, model, tokens_in, tokens_out, cost_usd, provider, billing)
+                 VALUES (?1, ?2, ?3, 'm', 1000, 100, ?4, 'p', ?5)",
+                params![session, id, at, cost, billing],
+            )
+            .unwrap();
+        }
+        let sum = sessions_totals(&conn, &["w-a".into(), "w-b".into()]).unwrap();
+        assert_eq!((sum.turns, sum.tokens_in, sum.tokens_out, sum.unpriced_turns), (3, 3000, 300, 1));
+        assert!((sum.cost_usd - 0.40).abs() < 1e-9 && (sum.estimate_usd - 1.25).abs() < 1e-9, "{sum:?}");
+        assert_eq!(sessions_totals(&conn, &[]).unwrap().turns, 0);
     }
 }

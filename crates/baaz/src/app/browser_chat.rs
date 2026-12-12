@@ -118,13 +118,13 @@ impl Harness {
 impl Harness {
     /// The browser chat `tab` has, if any.
     pub(crate) fn chat_of_tab(&self, tab: crate::browser::TabId, cx: &gpui::App) -> Option<String> {
-        self.browser.read(cx).agent_window.tab_chats.get(&tab).cloned()
+        self.browser.read(cx).agent.agent_window.tab_chats.get(&tab).cloned()
     }
 
     /// The tabs `session`'s chat has, in tab order.
     pub(crate) fn tabs_of_chat(&self, session: &str, cx: &gpui::App) -> Vec<crate::browser::TabId> {
         let browser = self.browser.read(cx);
-        browser.tabs.tabs.iter().map(|tab| tab.id).filter(|id| browser.agent_window.tab_chats.get(id).is_some_and(|chat| chat == session)).collect()
+        browser.tabs.tabs.iter().map(|tab| tab.id).filter(|id| browser.agent.agent_window.tab_chats.get(id).is_some_and(|chat| chat == session)).collect()
     }
 
     /// Give `tab` (one of the person's tabs, its page built) to `session`'s
@@ -133,13 +133,13 @@ impl Harness {
     /// is the page the chat's tools use when they name no tab — the tab in
     /// front, so the person watches the work.
     pub(crate) fn bind_chat_tab(&mut self, session: &str, tab: crate::browser::TabId, current: bool, cx: &mut Context<Self>) {
-        self.browser.update(cx, |browser, _| browser.agent_window.tab_chats.insert(tab, session.to_owned()));
-        let Some(state) = self.browser.read(cx).states.get(&tab).cloned() else { return };
+        self.browser.update(cx, |browser, _| browser.agent.agent_window.tab_chats.insert(tab, session.to_owned()));
+        let Some(state) = self.browser.read(cx).pages.states.get(&tab).cloned() else { return };
         let read_only = crate::layout::Layout::get(cx).agents.your_tabs == crate::browser::agents::YourTabs::ReadOnly;
         self.terminal_service.page_tools.grant_tab(session, tab.0, state.clone(), read_only);
         if current {
             self.terminal_service.page_tools.register_browser(session, state);
-            self.browser.update(cx, |browser, _| browser.agent_tabs.insert(session.to_owned(), tab));
+            self.browser.update(cx, |browser, _| browser.agent.agent_tabs.insert(session.to_owned(), tab));
         }
     }
 
@@ -156,7 +156,7 @@ impl Harness {
         let shown = self.browser.read(cx).browse_centre_shown(cx);
         let wanted = shown.and_then(|tab| self.chat_of_tab(tab, cx));
         if let (Some(tab), Some(chat)) = (shown, wanted.as_ref()) {
-            if self.browser.read(cx).agent_tabs.get(chat) != Some(&tab) {
+            if self.browser.read(cx).agent.agent_tabs.get(chat) != Some(&tab) {
                 self.bind_chat_tab(chat, tab, true, cx);
             }
         }
@@ -172,7 +172,7 @@ impl Harness {
                     self.registry.park(id, old, cx);
                     self.watch_browser_chat(cx);
                 }
-                if self.browser.read(cx).agent_window.card_ui != crate::app::agent_window::CardUi::Closed {
+                if self.browser.read(cx).agent.agent_window.card_ui != crate::app::agent_window::CardUi::Closed {
                     self.browser.update(cx, |browser, cx| browser.set_agent_card(crate::app::agent_window::CardUi::Closed, cx));
                 }
             }
@@ -182,14 +182,14 @@ impl Harness {
     /// `tab` closed: it leaves its chat, and a chat with no tab left ends —
     /// its turn stops and it can no longer reach any page.
     pub(crate) fn release_tab_chat(&mut self, tab: crate::browser::TabId, cx: &mut Context<Self>) {
-        let Some(chat) = self.browser.update(cx, |browser, _| browser.agent_window.tab_chats.remove(&tab)) else { return };
-        if self.browser.read(cx).agent_window.tab_chats.values().any(|other| *other == chat) {
+        let Some(chat) = self.browser.update(cx, |browser, _| browser.agent.agent_window.tab_chats.remove(&tab)) else { return };
+        if self.browser.read(cx).agent.agent_window.tab_chats.values().any(|other| *other == chat) {
             return;
         }
         self.terminal_service.page_tools.revoke_grants(&chat);
-        self.browser.update(cx, |browser, _| browser.agent_tabs.remove(&chat));
+        self.browser.update(cx, |browser, _| browser.agent.agent_tabs.remove(&chat));
         if let Some(view) = self.find_view(&chat, cx) {
-            if view.read(cx).rt(cx).busy() {
+            if view.read(cx).rt(cx).turn.busy() {
                 view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
             }
         }
@@ -211,7 +211,7 @@ impl Harness {
         if tabs.is_empty() {
             return;
         }
-        let current = self.browser.update(cx, |browser, _| browser.agent_tabs.remove(old));
+        let current = self.browser.update(cx, |browser, _| browser.agent.agent_tabs.remove(old));
         self.terminal_service.page_tools.revoke_grants(old);
         for tab in tabs {
             self.bind_chat_tab(new, tab, current == Some(tab), cx);

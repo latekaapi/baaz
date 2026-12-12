@@ -47,6 +47,9 @@ enum ProjectMenuAction {
     Remove,
     /// The unfiled row: adopt through the Projects palette.
     AddAsProject,
+    /// docs/93 4.4: pin the menu's project's new Claude Code sessions to an
+    /// account (`None`: the default account); the checked row again unpins.
+    ClaudeAccount(Option<String>),
 }
 
 impl Harness {
@@ -56,7 +59,7 @@ impl Harness {
     /// the menu seats at the group row either way — but the toggle still
     /// tells a header open apart from a group tray open.
     /// Clicking the same affordance again closes it, like every other menu.
-    /// The project menu's "New sessions in their own worktree" row: its
+    /// The project menu's "New sessions in worktrees" row: its
     /// checked state, or `None` when it is not offered —, only on a
     /// project in a git repository, where a worktree can be made.
     pub(crate) fn worktree_default_offered(&self, project: &str, cx: &gpui::App) -> Option<bool> {
@@ -197,7 +200,7 @@ impl Harness {
             // flight already left, and a replayed capture is not ours.
             let registered = self.open_state.names_draft(&active);
             let sending =
-                self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == active && view.read(cx).rt(cx).is_sending());
+                self.active.as_ref().is_some_and(|view| view.read(cx).rt(cx).session_id == active && view.read(cx).rt(cx).turn.busy());
             let project_of = self
                 .session_list.read(cx).sessions
                 .iter()
@@ -360,7 +363,7 @@ impl Harness {
     /// `project-menu`: the current project's menu, seated at its group row.
     /// `project-menu:<name>`: the group row menu for the project named.
     /// No current project, or no project by that name, fails the step.
-    pub(crate) fn step_project_menu(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
+    pub(crate) fn step_project_menu(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
         let name = rest.trim();
         let (id, from_header) = if name.is_empty() {
             (self.current_project_id().ok_or("no current project")?, true)
@@ -374,12 +377,18 @@ impl Harness {
                 .ok_or_else(|| format!("no project named `{name}`"))?;
             (id, false)
         };
-        // The menu seats at the group row's tray `…`, which the library builds
-        // (and reports) only while that row is hovered: with no pointer there
-        // are no bounds and no menu would ever draw. Say so rather than
-        // report success over an empty frame.
+        // The menu seats where the group's `…` click stood; with no click it
+        // seats at the pointer, as a keyboard open does (put it on the group
+        // head with `pointer:x,y` first). A pointer outside the window is
+        // refused rather than reported as a menu over an empty frame.
         if !self.sidebar_pane.read(cx).group_menu_bounds.contains_key(&id) {
-            return Err(format!("the group row of `{id}` has reported no `…` bounds (it does so only while hovered), so its menu cannot seat"));
+            let at = window.mouse_position();
+            if at.x <= gpui::Pixels::ZERO || at.y <= gpui::Pixels::ZERO {
+                return Err(format!("the group row of `{id}` reported no `…` click and the pointer is not in the window (step `pointer:x,y` first)"));
+            }
+            self.sidebar_pane.update(cx, |pane, _| {
+                pane.group_menu_bounds.insert(id.clone(), gpui::Bounds::new(at, gpui::Size::default()));
+            });
         }
         // Idempotent: a second run leaves the open menu open (`open_project_menu` toggles).
         let open = self.overlays.read(cx).menu().is_some_and(|m| m.kind == MenuKind::Project && m.project.as_deref() == Some(id.as_str()) && m.project_header == from_header);
@@ -518,9 +527,25 @@ impl Harness {
                 push(MenuRow::Toggle { label: "New session here".into(), checked: false }, Some(ProjectMenuAction::NewHere));
                 if let Some(on) = worktree_default {
                     push(
-                        MenuRow::Toggle { label: "New sessions in their own worktree".into(), checked: on },
+                        MenuRow::Toggle { label: "New sessions in worktrees".into(), checked: on },
                         Some(ProjectMenuAction::WorktreeDefault),
                     );
+                }
+                // docs/93 4.4: with an added account, which one this
+                // project's new Claude Code sessions take (rule 14: the
+                // rows name the provider they belong to). Short, as
+                // "Claude Code · <account>", as the composer's menu: 240 wide and the
+                // longer "New Claude Code sessions on …" cut all three
+                // rows to the same words (Stage 8 capture, 13 Dec).
+                let accounts = crate::settings_claude_accounts::accounts_now();
+                if !accounts.is_empty() {
+                    let pin = self.session_list.read(cx).projects.find(&id).and_then(|p| p.claude_account.clone());
+                    let default = crate::settings_claude_accounts::default_account_name();
+                    for (account, name) in std::iter::once((None, default)).chain(accounts.into_iter().map(|a| (Some(a.id), a.name))) {
+                        let checked = pin.as_deref() == Some(account.as_deref().unwrap_or(""));
+                        let label = format!("{} \u{b7} {name}", crate::providers::ProviderId::ClaudeCode.label());
+                        push(MenuRow::Toggle { label: label.into(), checked }, Some(ProjectMenuAction::ClaudeAccount(account)));
+                    }
                 }
                 push(MenuRow::Toggle { label: "Rename project".into(), checked: false }, Some(ProjectMenuAction::Rename));
                 push(
@@ -583,6 +608,20 @@ impl Harness {
                 Some(ProjectMenuAction::Remove) => {
                     if let Some(id) = target_for.clone() {
                         this.open_remove_project_dialog(id, cx);
+                    }
+                }
+                Some(ProjectMenuAction::ClaudeAccount(account)) => {
+                    if let Some(id) = target_for.clone() {
+                        // The pin stores the account id, "" for the default
+                        // account; the checked row clears it.
+                        let chosen = account.unwrap_or_default();
+                        this.session_list.update(cx, |list, _| {
+                            if let Some(project) = list.projects.projects.iter_mut().find(|p| p.id == id) {
+                                project.claude_account = (project.claude_account.as_deref() != Some(chosen.as_str())).then_some(chosen);
+                            }
+                        });
+                        projects::write(&this.session_list.read(cx).projects);
+                        this.invalidate_list(cx);
                     }
                 }
                 Some(ProjectMenuAction::AddAsProject) => {

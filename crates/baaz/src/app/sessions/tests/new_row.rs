@@ -125,8 +125,8 @@ fn picking_another_project_moves_the_draft(cx: &mut gpui::TestAppContext) {
     });
     let ids = vc.update(|_, cx| {
         let view = baaz.read(cx).active.clone().expect("open");
-        let picker = view.read(cx).folder_picker(cx).expect("the folder picker is open");
-        picker.read(cx).delegate.rows.iter().map(|row| row.id.to_string()).collect::<Vec<_>>()
+        let picker = view.read(cx).chip_picker(cx).expect("the folder picker is open");
+        picker.read(cx).delegate.facts.rows.iter().map(|row| row.id.to_string()).collect::<Vec<_>>()
     });
     assert_eq!(ids.first(), Some(&format!("p:{project}")), "the draft's own project first: {ids:?}");
     assert!(ids.contains(&format!("p:{other}")), "the other projects: {ids:?}");

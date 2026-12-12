@@ -188,9 +188,9 @@ impl Harness {
         for runtime in runtimes {
             let id = runtime.read(cx).session_id.clone();
             let Some(counts) = self.session_list.read(cx).branch_counts.get(&id).cloned() else { continue };
-            if runtime.read(cx).branch_counts != counts {
+            if runtime.read(cx).folder.branch_counts != counts {
                 runtime.update(cx, |rt, cx| {
-                    rt.branch_counts = counts;
+                    rt.folder.branch_counts = counts;
                     cx.emit(crate::session::RuntimeEvent::Changed);
                 });
             }
@@ -226,9 +226,9 @@ impl Harness {
         }
         let last_user = runtime.read(cx).last_user_turn_id().ok_or("the session has no user message")?;
         runtime.update(cx, |rt, cx| {
-            rt.branch_counts.insert(last_user, 2);
+            rt.folder.branch_counts.insert(last_user, 2);
             if nongit {
-                rt.set_branches_share_folder_for_capture();
+                rt.folder.set_branches_share_folder_for_capture();
             }
             cx.emit(crate::session::RuntimeEvent::Changed);
         });

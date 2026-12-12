@@ -17,8 +17,8 @@ use super::Harness;
 use crate::browser::Owner;
 use crate::providers::ProviderMark as _;
 
-/// The hand-off picker: one [`crate::picker::Picker`] over the card.
-pub(crate) type HandoffPicker = crate::picker::Picker<HandoffDelegate>;
+/// The hand-off picker: one [`aui::picker::Picker`] over the card.
+pub(crate) type HandoffPicker = aui::picker::Picker<HandoffDelegate>;
 
 /// One row the picker may list, where it hands off to, and the words the
 /// query matches (a session's label and project, a project's name).
@@ -80,7 +80,7 @@ impl HandoffDelegate {
     }
 }
 
-impl crate::picker::PickerDelegate for HandoffDelegate {
+impl aui::picker::PickerDelegate for HandoffDelegate {
     type Row = aui::browse::handoff::HandoffRow;
     type Pick = HandoffTarget;
 
@@ -107,6 +107,14 @@ impl crate::picker::PickerDelegate for HandoffDelegate {
         HandoffTarget::parse(id)
     }
 
+    fn label(&self) -> gpui::SharedString {
+        match self.seat {
+            PickerSeat::Card => "Hand off to",
+            PickerSeat::Attach(_) => "Add to which session",
+        }
+        .into()
+    }
+
     fn render_match(&self, ix: usize, _selected: bool) -> Self::Row {
         self.candidate(ix).map(|c| c.row.clone()).expect("a match in range")
     }
@@ -114,7 +122,7 @@ impl crate::picker::PickerDelegate for HandoffDelegate {
     fn render_picker(
         &self,
         mut rows: Vec<Self::Row>,
-        frame: crate::picker::PickerFrame,
+        frame: aui::picker::PickerFrame,
         _window: &mut Window,
         _cx: &mut Context<HandoffPicker>,
     ) -> gpui::AnyElement {
@@ -290,8 +298,8 @@ impl Harness {
             return;
         }
         let delegate = HandoffDelegate { candidates: self.handoff_candidates(cx), matches: (Vec::new(), Vec::new()), seat: PickerSeat::Card };
-        let view = cx.new(|cx| crate::picker::Picker::with_own_field(delegate, "Find a session or project", cx));
-        let picked = cx.subscribe(&view, |this: &mut Self, _, event: &crate::picker::Picked<HandoffTarget>, cx| {
+        let view = cx.new(|cx| aui::picker::Picker::with_own_field(delegate, "Find a session or project", cx));
+        let picked = cx.subscribe(&view, |this: &mut Self, _, event: &aui::picker::Picked<HandoffTarget>, cx| {
             let target = event.0.clone();
             this.run_on_main(cx, move |this, window, cx| this.hand_off_browser_chat(target, window, cx));
         });
@@ -321,8 +329,8 @@ impl Harness {
     pub(crate) fn open_attach_picker(&mut self, parcel: crate::browser::Parcel, cx: &mut Context<Self>) {
         let seat = PickerSeat::Attach(attach_note(parcel.noun()));
         let delegate = HandoffDelegate { candidates: self.handoff_candidates(cx), matches: (Vec::new(), Vec::new()), seat };
-        let view = cx.new(|cx| crate::picker::Picker::with_own_field(delegate, "Add to which session?", cx));
-        let picked = cx.subscribe(&view, |this: &mut Self, _, event: &crate::picker::Picked<HandoffTarget>, cx| {
+        let view = cx.new(|cx| aui::picker::Picker::with_own_field(delegate, "Add to which session?", cx));
+        let picked = cx.subscribe(&view, |this: &mut Self, _, event: &aui::picker::Picked<HandoffTarget>, cx| {
             let target = event.0.clone();
             this.run_on_main(cx, move |this, window, cx| this.attach_picked(target, window, cx));
         });
@@ -363,14 +371,14 @@ impl Harness {
         let Some(chat) = self.registry.browser_chat().cloned() else { return };
         let (chat_id, answer) = {
             let view = chat.read(cx);
-            let busy = view.rt(cx).busy() || view.rt(cx).is_starting();
+            let busy = view.rt(cx).turn.busy() || view.rt(cx).is_starting();
             (view.rt(cx).session_id.clone(), view.rt(cx).transcript_session().and_then(|s| crate::app::agent_window::settled_answer(s, busy)))
         };
         let title = self.browser_chat_title_for(&chat_id, cx);
         let owner = Owner::Session(chat_id.clone());
         let tabs: Vec<_> = self.browser.read(cx).tabs.tabs_of(&owner).iter().map(|tab| (tab.id, tab.title.clone(), tab.url.clone())).collect();
         // The person's pages it was asked about, then the tabs it opened.
-        let mut pages: Vec<(String, String)> = self.browser.read(cx).agent_window.browser_chat_pages.get(&chat_id).cloned().unwrap_or_default();
+        let mut pages: Vec<(String, String)> = self.browser.read(cx).agent.agent_window.browser_chat_pages.get(&chat_id).cloned().unwrap_or_default();
         for (_, title, url) in &tabs {
             if !pages.iter().any(|(_, u)| u == url) {
                 pages.push((title.clone(), url.clone()));
@@ -408,14 +416,14 @@ impl Harness {
             (true, n) => format!("its {n} {} now in that session's task folder", if n == 1 { "tab is" } else { "tabs are" }),
             (false, n) => format!("{project_label} · its {n} {} now in that session's task folder", if n == 1 { "tab is" } else { "tabs are" }),
         };
-        self.browser.update(cx, |browser, _| browser.agent_window.browser_handoffs.insert(chat_id, (target_id.unwrap_or_default(), target_label, detail)));
+        self.browser.update(cx, |browser, _| browser.agent.agent_window.browser_handoffs.insert(chat_id, (target_id.unwrap_or_default(), target_label, detail)));
         cx.notify();
     }
 
     /// Open the session the chat was handed off to (the card's Open).
     pub(crate) fn open_handoff_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.browser_chat_id(cx) else { return };
-        let Some((target, _, _)) = self.browser.read(cx).agent_window.browser_handoffs.get(&chat).cloned() else { return };
+        let Some((target, _, _)) = self.browser.read(cx).agent.agent_window.browser_handoffs.get(&chat).cloned() else { return };
         if target.is_empty() {
             return;
         }
@@ -428,8 +436,8 @@ impl Harness {
     /// The card's title for chat `session` (see the overlay's own).
     pub(crate) fn browser_chat_title_for(&self, session: &str, cx: &gpui::App) -> String {
         if let Some(meta) = self.session_list.read(cx).overrides.get(session) {
-            if let Some(title) = meta.name.clone().or_else(|| meta.generated_title.clone()) {
-                return title;
+            if let Some(title) = crate::titles::given_title(meta) {
+                return title.to_owned();
             }
         }
         self.find_view(session, cx)

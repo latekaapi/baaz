@@ -45,8 +45,9 @@ fn browse_toggle_row_is_bound_claimed_and_categorised() {
         "the row builds a real binding"
     );
     assert!(
-        keymap.contains("context == aui::keys::ROOT_CONTEXT || context == crate::app::BROWSE_CONTEXT"),
-        "the claimed set picks up AuiRoot and BaazBrowse rows automatically"
+        keymap.contains("claims_at_root(&context, binding) || context == crate::app::BROWSE_CONTEXT")
+            && keymap.contains("context == aui::keys::ROOT_CONTEXT\n        || (context == crate::app::SESSIONS_ROOT_CONTEXT"),
+        "the claimed set picks up AuiRoot, Sessions-root and BaazBrowse rows automatically"
     );
 }
 

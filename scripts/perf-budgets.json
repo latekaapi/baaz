@@ -121,6 +121,14 @@
         "store.list_kept_load_ms": {
           "budget": 30,
           "measured": 7.3
+        },
+        "list.rejoin_2600_ms": {
+          "budget": 16,
+          "measured": 5.3
+        },
+        "list.rejoin_rebuild_2600_ms": {
+          "budget": 16,
+          "measured": 8.1
         }
       }
     },

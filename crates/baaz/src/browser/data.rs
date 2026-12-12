@@ -55,7 +55,8 @@ pub(crate) enum Op {
     Text { url: String, title: String, text: String },
     Exclude(String),
     Include(String),
-    ClearHistory,
+    /// Clear all history; `done` hears whether the file did (N-01).
+    ClearHistory { done: Option<oneshot::Sender<Result<(), String>>> },
     SearchHistory { query: String },
     /// The History page's rows for `query` (empty: the newest).
     HistoryPage { query: String },
@@ -94,6 +95,10 @@ pub(crate) enum Landed {
     Page { query: String, visits: Vec<Visit> },
     /// A provisional bookmark or folder id got its row id.
     Assigned { provisional: i64, real: i64 },
+    /// A clear the file refused: the front's "nothing left" was wrong, so
+    /// the History page and the Field's hits are read again (the count
+    /// lands beside it as a [`Landed::Len`]).
+    ClearRefused,
 }
 
 /// The history writes the [`history::Recorder`] makes, queued to the worker.
@@ -275,6 +280,22 @@ impl BrowserData {
         Self::with_opener(move || BrowserDb::open_at(&path).expect("the test browser.db opens"), cx)
     }
 
+    /// A store holding one page whose file refuses every write (read-only),
+    /// for the tests of a write that fails (N-01).
+    #[cfg(feature = "probe")]
+    #[cfg(test)]
+    pub(crate) fn refusing(cx: &mut Context<Self>) -> Self {
+        Self::with_opener(
+            || {
+                let db = BrowserDb::memory();
+                db.record_visit("https://kept.example/", "Kept", baaz_browser_core::tabs::history_now_ms());
+                db.conn().execute_batch("PRAGMA query_only = 1").expect("query_only is a plain pragma");
+                db
+            },
+            cx,
+        )
+    }
+
     fn with_opener(open: impl FnOnce() -> BrowserDb + Send + 'static, cx: &mut Context<Self>) -> Self {
         UI_THREAD.with(|ui| ui.set(true));
         let (jobs, mut queue) = mpsc::unbounded::<Op>();
@@ -422,6 +443,7 @@ impl BrowserData {
                     op.rename(provisional, real);
                 }
             }
+            Landed::ClearRefused => self.history_changed(),
         }
         cx.notify();
     }
@@ -658,13 +680,18 @@ impl BrowserData {
     }
 
     /// Forget all history.
-    pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
+    /// Clear all history. The front empties at once; the receiver hears
+    /// whether the file did (`Err` carries the reason): a refused clear
+    /// puts the count and the pages back, and the caller must say so.
+    pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<Result<(), String>> {
+        let (done, heard) = oneshot::channel();
         self.apply(FrontOp::ClearHistory, cx);
-        self.send(Op::ClearHistory);
+        self.send(Op::ClearHistory { done: Some(done) });
         *self.hits.borrow_mut() = None;
         self.asked.borrow_mut().take();
         *self.page.borrow_mut() = Some(Hits { query: String::new(), visits: Vec::new(), fresh: true });
         self.page_asked.borrow_mut().take();
+        heard
     }
 
     /// Bookmark `url` into `folder` (⌘D: the Bookmarks bar): the existing
@@ -760,16 +787,23 @@ impl Worker {
                     send(Landed::Len(self.db().len()));
                 }
             }
-            Op::Title { url, title } => self.db().set_title(&url, &title),
-            Op::Text { url, title, text } => self.db().set_text(&url, &title, &text),
+            Op::Title { url, title } => logged("title not stored", self.db().set_title(&url, &title)),
+            Op::Text { url, title, text } => logged("page words not stored", self.db().set_text(&url, &title, &text)),
             Op::Exclude(site) => {
-                self.db().exclude(&site);
+                logged("site not excluded", self.db().exclude(&site));
                 send(Landed::Len(self.db().len()));
             }
-            Op::Include(site) => self.db().include(&site),
-            Op::ClearHistory => {
-                self.db().clear_since(0);
+            Op::Include(site) => logged("site not included again", self.db().include(&site)),
+            Op::ClearHistory { done } => {
+                let result = self.db().clear_since(0).map_err(|error| error.to_string());
+                if let Err(error) = &result {
+                    crate::baaz_log!("browser.db: history not cleared ({error})");
+                    send(Landed::ClearRefused);
+                }
                 send(Landed::Len(self.db().len()));
+                if let Some(done) = done {
+                    let _ = done.send(result);
+                }
             }
             Op::SearchHistory { query } => {
                 let visits = self.db().search(&query, 12);
@@ -780,11 +814,11 @@ impl Worker {
                 send(Landed::Page { query, visits });
             }
             Op::RemoveVisit(url) => {
-                self.db().remove(&url);
+                logged("page not forgotten", self.db().remove(&url));
                 send(Landed::Len(self.db().len()));
             }
-            Op::Site { origin, key, value } => self.db().set_site(&origin, &key, value.as_deref()),
-            Op::ClearSite(origin) => self.db().clear_site(&origin),
+            Op::Site { origin, key, value } => logged("site setting not stored", self.db().set_site(&origin, &key, value.as_deref())),
+            Op::ClearSite(origin) => logged("site settings not cleared", self.db().clear_site(&origin)),
             Op::AddBookmark { provisional, url, title, folder, now } => {
                 let folder = self.resolve(folder);
                 if let Some(mark) = bookmarks::add(self.db().conn(), &url, &title, folder, now) {
@@ -820,6 +854,16 @@ impl Worker {
                 let _ = done.send(());
             }
         }
+    }
+}
+
+/// A background write that failed: logged with what did not happen. The
+/// writes that only keep the person's browsing (a title, a page's words, a
+/// site setting) have no screen to tell; the one the person asked for by
+/// name (Clear History) also reports back to the caller.
+fn logged(what: &str, result: rusqlite::Result<()>) {
+    if let Err(error) = result {
+        crate::baaz_log!("browser.db: {what} ({error})");
     }
 }
 

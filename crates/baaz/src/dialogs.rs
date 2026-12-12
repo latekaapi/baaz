@@ -763,7 +763,7 @@ impl Harness {
             if already {
                 overlays.close_menu(cx);
             } else {
-                overlays.open(Menu::picker(kind, 0), cx);
+                overlays.open(Menu::picker(kind), cx);
             }
         });
     }

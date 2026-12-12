@@ -290,7 +290,7 @@ impl Harness {
         // the page is built or reused here, with the window, where the pane
         // stands open on it — before the overlay restore below, which has
         // the last word when a palette row opened the pane.
-        if self.browser.read(cx).browser_url_focus_armed && !self.connect_open(cx) && self.page_strip_open(cx) {
+        if self.browser.read(cx).address.browser_url_focus_armed && !self.connect_open(cx) && self.page_strip_open(cx) {
             self.ensure_browser_person(window, cx);
         }
         // The palette takes the keyboard as it opens, so the arrows and the
@@ -384,6 +384,11 @@ impl Harness {
     /// field. Captures park on the root, so a capture never depends on
     /// where the keyboard was. Answers whether a restore was queued.
     fn restore_overlay_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A closed Peek gives its keyboard back by the same rule.
+        let peek_back = self.browser.read(cx).peek_split.focus_back.is_some();
+        if let Some(to) = peek_back.then(|| self.browser.update(cx, |browser, _| browser.peek_split.focus_back.take())).flatten() {
+            self.overlays.update(cx, |overlays, _| overlays.stack.give_back(to));
+        }
         let Some(restore) = self.overlays.update(cx, |overlays, _| overlays.stack.take_restore()) else {
             return false;
         };
@@ -558,10 +563,10 @@ impl Harness {
     /// never focused. Waits for an active session so it warms that
     /// session's browser, not a home one.
     pub(crate) fn maybe_idle_prewarm(&mut self, cx: &mut Context<Self>) {
-        if self.browser.read(cx).browser_idle_warmed || !self.shell_up(cx) || self.active.is_none() {
+        if self.browser.read(cx).pages.browser_idle_warmed || !self.shell_up(cx) || self.active.is_none() {
             return;
         }
-        self.browser.update(cx, |browser, _| browser.browser_idle_warmed = true);
+        self.browser.update(cx, |browser, _| browser.pages.browser_idle_warmed = true);
         if !crate::runtime::fake_browser() {
             self.defer_browser_prewarm(cx);
         }
@@ -699,7 +704,6 @@ mod tests {
                     at: gpui::point(px(40.0), px(40.0)),
                 };
                 overlays.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::BrowseMenu(menu)), cx);
-                cx.notify();
             });
         });
         vc.run_until_parked();
@@ -769,7 +773,6 @@ mod tests {
                     at: gpui::point(px(40.0), px(40.0)),
                 };
                 overlays.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::BrowseMenu(menu)), cx);
-                cx.notify();
             });
         });
         vc.run_until_parked();
@@ -799,7 +802,6 @@ mod tests {
                     at: gpui::point(px(40.0), px(40.0)),
                 };
                 overlays.push(crate::overlay_stack::Entry::new(crate::overlay_stack::Layer::BrowseMenu(menu)), cx);
-                cx.notify();
             });
         });
         let handle = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).window_sync.floats.overlay_handle());

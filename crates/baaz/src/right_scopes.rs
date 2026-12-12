@@ -232,7 +232,7 @@ pub(crate) struct SessionFacts {
 
 impl SessionFacts {
     pub(crate) fn of(rt: &crate::session::SessionRuntime) -> Self {
-        Self { id: rt.session_id.clone(), provider: rt.provider_kind().as_str().to_owned(), order: rt.assistant_turn_ids(), calls: rt.session().map(|s| crate::transcript::turn_calls(&s.turns)).unwrap_or_default(), running: rt.turn_running() }
+        Self { id: rt.session_id.clone(), provider: rt.provider_kind().as_str().to_owned(), order: rt.assistant_turn_ids(), calls: rt.session().map(|s| crate::transcript::turn_calls(&s.turns)).unwrap_or_default(), running: rt.turn.turn_running() }
     }
 
     /// The session's checkpoints in the repository of `dir`. Blocks.
@@ -434,7 +434,7 @@ impl RightPane {
             return;
         }
         let generation = self.cache.git_generation;
-        let running = self.facts.session.as_ref().is_some_and(|view| view.read(cx).rt(cx).turn_running());
+        let running = self.facts.session.as_ref().is_some_and(|view| view.read(cx).rt(cx).turn.turn_running());
         let session = self.facts.session.clone();
         let state = &mut self.changes_ui(root).scopes;
         if state.scope != ChangesScope::All || state.session_files_reading {

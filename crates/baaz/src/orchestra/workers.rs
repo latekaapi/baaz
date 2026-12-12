@@ -1,0 +1,602 @@
+//! The Workers block and pane: who waits and who is live, the rows they draw, a worker beside the lead, its cards and reopening it for a fix.
+use super::*;
+
+impl Harness {
+    /// the Workers block's ↗ — the worker opens beside its
+    /// lead in the right pane (its own view and composer); the person stays
+    /// on the lead. A folded chain's row names its last step (5.5, 5.13),
+    /// so that is the one that opens.
+    ///
+    /// docs/90 5.17: a finished worker's runtime was released
+    /// ([`Self::release_ended_workers`]), so it is reopened from its record
+    /// first — resumed in the background as the sidebar reopens a finished
+    /// session, in the mode its task gave it — and opens beside once it
+    /// lands. Nothing to reopen (no record) says so in a toast.
+    pub(crate) fn open_worker_beside(&mut self, worker: &str, cx: &mut Context<Self>) {
+        if self.registry.parked(worker).is_some() {
+            self.show_worker_beside(worker, cx);
+            return;
+        }
+        if !self.session_list.read(cx).provider_sessions.contains_key(worker) {
+            crate::baaz_log!("orchestra: worker {worker} has no record; nothing to open beside");
+            self.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't open the worker", "Baaz has no record of its session.", cx));
+            return;
+        }
+        crate::baaz_log!("orchestra: worker {worker} is not live; reopening it to open beside");
+        // The ↗ is on the lead's Workers block: the lead is the open session.
+        let (lead, parent) = self
+            .active
+            .as_ref()
+            .map(|lead| (lead.read(cx).rt(cx).session_id.clone(), lead.read(cx).rt(cx).mode()))
+            .unwrap_or_default();
+        let key = worker.to_owned();
+        let worker = worker.to_owned();
+        cx.spawn(async move |this, cx| {
+            let task = cx
+                .background_spawn(async move {
+                    with_db(move |conn| crate::db::tasks::for_lead(conn, &lead).unwrap_or_default())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|task| task.worker_session.as_deref() == Some(key.as_str()))
+                })
+                .await;
+            let mode = task.map_or(parent, |task| worker_mode(&task, parent).unwrap_or(aui_protocol::PermissionMode::DenyUnmatched));
+            let _ = this.update(cx, |this, cx| {
+                this.run_on_main(cx, move |this, window, cx| {
+                    this.reopen_worker(&worker, mode, |this, reopened, cx| match reopened {
+                        Ok(id) => {
+                            if let Some(provider) = this.registry.parked(&id).map(|view| view.read(cx).rt(cx).provider_kind()) {
+                                // A provider that pages its history (Muse)
+                                // resumes without it: it pages in now.
+                                if provider.has(provider::ProviderTrait::PagesHistory) {
+                                    if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &id, cx) {
+                                        runtime.update(cx, |rt, cx| rt.backfill_lane(cx));
+                                    }
+                                }
+                            }
+                            this.show_worker_beside(&id, cx);
+                        }
+                        Err(why) => {
+                            crate::baaz_log!("orchestra: a finished worker did not reopen ({why})");
+                            this.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't open the worker", why, cx));
+                        }
+                    }, window, cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// [`Self::open_worker_beside`] for a worker whose view is live.
+    pub(super) fn show_worker_beside(&mut self, worker: &str, cx: &mut Context<Self>) {
+        let Some(view) = self.registry.parked(worker) else { return };
+        // The task's title, from the lead's Workers block; else the row's.
+        let from_block = self
+            .active
+            .as_ref()
+            .and_then(|lead| lead.read(cx).rt(cx).delegation.workers.iter().find(|row| row.id.as_ref() == worker).map(|row| row.title.to_string()));
+        let title = from_block
+            .or_else(|| self.session_list.read(cx).sessions.iter().find(|row| row.id == worker).map(|row| row.label.clone()))
+            .unwrap_or_else(|| "Worker".into());
+        self.right_pane.update(cx, |pane, _| pane.worker = Some((view, title)));
+        let kind = crate::layout::right_kind(crate::layout::Layout::get(cx));
+        self.open_right_on(kind, cx);
+        // The pane draws the worker on its next refresh.
+        self.refresh_right_now(cx);
+    }
+
+    /// push a lead's Workers block (and, once its tasks
+    /// settle, their per-criterion summary) from its task rows.
+    pub(crate) fn refresh_workers(&mut self, lead: &str, cx: &mut Context<Self>) {
+        let lead = lead.to_owned();
+        cx.spawn(async move |this, cx| {
+            let key = lead.clone();
+            // The tasks, and what their workers (past ones too) spent.
+            let (tasks, spent) = cx
+                .background_spawn(async move {
+                    with_db(move |conn| {
+                        let tasks = crate::db::tasks::for_lead(conn, &key).unwrap_or_default();
+                        let ids: Vec<String> = tasks.iter().flat_map(|t| t.worker_session.iter().chain(t.past_workers.iter()).cloned()).collect();
+                        let spent = baaz_core::db::usage_daily::sessions_totals(conn, &ids).ok();
+                        (tasks, spent)
+                    })
+                    .unwrap_or_default()
+                })
+                .await;
+            let (tasks, unsaved) = with_unsaved(tasks);
+            let _ = this.update(cx, |this, cx| {
+                let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) else { return };
+                let waiting = this.workers_waiting(&tasks, cx);
+                let live = this.workers_live(&tasks, cx);
+                let (mut rows, summary) = workers_view(&tasks, now(), &waiting, &live);
+                mark_unsaved(&mut rows, &tasks, &unsaved);
+                runtime.update(cx, |rt, cx| {
+                    rt.set_workers(rows, summary, cx);
+                    rt.set_workers_cost(spent.as_ref().and_then(cost_words), cx);
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// docs/90 1.6: what each running task's worker is
+    /// waiting on the person for, read from the worker's own runtime (its
+    /// pending card or tap, [`crate::session::SessionRuntime::row_pending`]):
+    /// worker session id → the approval's headline. No state of its own.
+    pub(crate) fn workers_waiting(&self, tasks: &[Task], cx: &gpui::App) -> HashMap<String, String> {
+        tasks
+            .iter()
+            .filter(|task| task.status == Status::Running)
+            .filter_map(|task| {
+                let worker = task.worker_session.as_ref()?;
+                let runtime = self.registry.find_runtime(self.active.as_ref(), worker, cx)?;
+                let (approval, question) = runtime.read(cx).row_pending();
+                Some((worker.clone(), approval.or(question)?))
+            })
+            .collect()
+    }
+
+    /// docs/90 5.5: each running task's worker as its runtime is now —
+    /// starting (no output yet), working or idle — by worker session id.
+    /// No state of its own.
+    pub(crate) fn workers_live(&self, tasks: &[Task], cx: &gpui::App) -> HashMap<String, WorkerLive> {
+        tasks
+            .iter()
+            .filter(|task| task.status == Status::Running)
+            .filter_map(|task| {
+                let worker = task.worker_session.as_ref()?;
+                let runtime = self.registry.find_runtime(self.active.as_ref(), worker, cx)?;
+                Some((worker.clone(), worker_live(runtime.read(cx))))
+            })
+            .collect()
+    }
+
+    /// docs/90 5.5: every lead whose Workers block has a row
+    /// still going re-reads it, so each row's minutes count from its
+    /// worker's start. Run from the minute tick.
+    pub(crate) fn refresh_live_workers(&mut self, cx: &mut Context<Self>) {
+        let leads: Vec<String> = self
+            .registry
+            .runtimes(self.active.as_ref(), cx)
+            .into_iter()
+            .map(|rt| rt.read(cx))
+            .filter(|rt| rt.delegation.workers.iter().any(|row| !row.state.settled()))
+            .map(|rt| rt.session_id.clone())
+            .collect();
+        for lead in leads {
+            self.refresh_workers(&lead, cx);
+        }
+    }
+
+    /// docs/90 5.5: the person pressed Stop in a worker: its task
+    /// stops exactly as `task_stop` stops it (the same transition and
+    /// `Effect::Stop`), its waiting cards are withdrawn from its lead and
+    /// itself, and the lead is settled ([`Self::task_settled`]). A session
+    /// that is no task's worker, or whose task already ended, is left.
+    pub(crate) fn worker_stopped_by_person(&mut self, worker: &str, cx: &mut Context<Self>) {
+        if !self.registry.orchestra.workers.contains_key(worker) {
+            return;
+        }
+        let worker = worker.to_owned();
+        cx.spawn(async move |this, cx| {
+            let stopped = cx
+                .background_spawn(async move {
+                    with_db(move |conn| {
+                        let mut task = crate::db::tasks::for_worker(conn, &worker).ok().flatten()?;
+                        // A task that needs the person stops too; one that
+                        // passed, failed, stopped or landed is over.
+                        if matches!(task.status, Status::Passed | Status::Failed | Status::Stopped | Status::Landed) || task.move_to(Status::Stopped, now()).is_err() {
+                            return None;
+                        }
+                        crate::db::tasks::save_with(conn, &task, Some(&Effect::Stop)).ok()?;
+                        Some(task)
+                    })
+                    .flatten()
+                })
+                .await;
+            let Some(task) = stopped else { return };
+            let _ = this.update(cx, |this, cx| {
+                crate::baaz_log!("orchestra: {} stopped by the person in its worker", task.id);
+                this.withdraw_task_cards(&task, cx);
+                this.refresh_workers(&task.lead_session, cx);
+                this.task_settled(task, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// docs/90 5.5 (P2-11): a stopped task's pending cards settle as not
+    /// needed — its escalation cards in its lead and its worker, and the
+    /// worker's parked approvals (the Needs you of docs/90 1.6), which
+    /// re-read its lead's Workers row and its own sidebar row as they go.
+    /// Run before the worker is interrupted or released.
+    pub(super) fn withdraw_task_cards(&mut self, task: &Task, cx: &mut Context<Self>) {
+        for session in [Some(task.lead_session.clone()), task.worker_session.clone()].into_iter().flatten() {
+            if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
+                runtime.update(cx, |rt, cx| rt.withdraw_escalations_of(&task.id, cx));
+            }
+        }
+        if let Some(runtime) = task.worker_session.as_deref().and_then(|worker| self.registry.find_runtime(self.active.as_ref(), worker, cx)) {
+            runtime.update(cx, |rt, cx| rt.withdraw_taps_of_stopped_task(cx));
+        }
+    }
+
+    /// docs/90 1.6: a worker's approvals moved — its lead's Workers row
+    /// re-reads them; and (docs/95 8.2) a worker's finished turn reached
+    /// the ledger — the block's spend re-reads. The lead is the one whose
+    /// block lists the worker.
+    pub(crate) fn worker_attention_changed(&mut self, worker: &str, cx: &mut Context<Self>) {
+        if !self.registry.orchestra.workers.contains_key(worker) {
+            return;
+        }
+        let lead = self
+            .registry
+            .runtimes(self.active.as_ref(), cx)
+            .into_iter()
+            .find(|rt| rt.read(cx).delegation.workers.iter().any(|row| row.id.as_ref() == worker))
+            .map(|rt| rt.read(cx).session_id.clone());
+        if let Some(lead) = lead {
+            self.refresh_workers(&lead, cx);
+        }
+    }
+
+    /// a worker whose task settled was sent a new message by
+    /// the person — a comment on its diff becomes a fix: the task runs
+    /// again (its fix-up count and verdict start over), and Baaz checks it
+    /// again when it reports. A running task is left as it is.
+    pub(crate) fn reopen_for_fix(&mut self, worker: &str, cx: &mut Context<Self>) {
+        let worker = worker.to_owned();
+        cx.spawn(async move |this, cx| {
+            let reopened = cx
+                .background_spawn(async move {
+                    with_db(move |conn| {
+                        let mut task = crate::db::tasks::for_worker(conn, &worker).ok().flatten()?;
+                        if !matches!(task.status, Status::Passed | Status::Failed | Status::NeedsYou) {
+                            return None;
+                        }
+                        task.move_to(Status::Running, now()).ok()?;
+                        task.fixups = 0;
+                        task.verdict = None;
+                        task.report = None;
+                        task.prodded = None;
+                        // A failed save still goes on: the person's answer
+                        // or the fix-up reaches the worker, and the block
+                        // says the status was not saved (N-02).
+                        save_task(conn, &task);
+                        Some(task)
+                    })
+                    .flatten()
+                })
+                .await;
+            if let Some(task) = reopened {
+                crate::baaz_log!("orchestra: {} reopened for a fix", task.id);
+                let _ = this.update(cx, |this, cx| this.refresh_workers(&task.lead_session, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// `workers-fixture:<running|settled>` (captures): the open
+    /// session as a lead of three fixture workers — their rows nested under
+    /// it in the sidebar (local rows; nothing runs), its Workers block, and
+    /// (settled) the per-criterion summary. No task row is written.
+    #[cfg(feature = "probe")]
+    pub(crate) fn step_workers_fixture(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        // `needs-you` (docs/90 1.6): the running fixture with the reviewer
+        // waiting on an approval, as its runtime would report it.
+        let (settled, asking) = match rest.trim() {
+            "" | "running" => (false, false),
+            "settled" => (true, false),
+            "needs-you" | "cost" => (false, rest.trim() == "needs-you"),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, needs-you or cost")),
+        };
+        // `cost` (docs/95 8.2): the running fixture with what its workers
+        // spent, as the ledger would add it up — nothing is read or written.
+        let spent = (rest.trim() == "cost").then(|| baaz_core::db::usage_daily::Totals {
+            key: String::new(), turns: 9, tokens_in: 1_150_000, tokens_out: 84_000, cache_read: 0, cost_usd: 3.4, estimate_usd: 0.0, unpriced_turns: 0,
+        });
+        let lead_view = self.active.clone().ok_or("no open session to lead")?;
+        let lead = lead_view.read(cx).rt(cx).session_id.clone();
+        let project = self.session_list.read(cx).sessions.iter().find(|row| row.id == lead).and_then(|row| row.project.clone());
+        let workspace = self.current_project(cx).map(|p| p.root.to_string_lossy().into_owned());
+        let now = baaz_core::clock::now_local();
+        let workers = [("fixture-worker-write", "Write 15 questions"), ("fixture-worker-review", "Review them"), ("fixture-worker-import", "Import the approved ones")];
+        for (id, label) in workers {
+            if !self.session_list.read(cx).sessions.iter().any(|row| row.id == id) {
+                let row = crate::sidebar::local_started_row(id, label.to_owned(), project.clone(), workspace.clone(), now);
+                self.session_list.update(cx, |list, _| list.sessions.push(row));
+            }
+            self.session_list.update(cx, |list, cx| list.set_worker_lead(id, &lead, cx));
+        }
+        self.invalidate_list(cx);
+        let at = baaz_core::clock::now_ms() as i64;
+        let task = |id: &str, title: &str, provider: &str, role: Role, status: Status, minutes: i64, verdict: Option<Value>| {
+            let mut t = baaz_core::tasks::Task {
+                id: format!("task-{id}"),
+                lead_session: lead.clone(),
+                lead_provider: String::new(),
+                worker_session: Some(id.to_owned()),
+                provider: provider.to_owned(),
+                model: None,
+                parent: None,
+                depth: 1,
+                role,
+                worktree: None,
+                status,
+                title: title.to_owned(),
+                prompt: String::new(),
+                inputs: Vec::new(),
+                criteria: Vec::new(),
+                check: None,
+                scope: Vec::new(),
+                verdict,
+                report: None,
+                budget: Budget::default(),
+                used_tokens: 0,
+                generation: 0,
+                after: Vec::new(),
+                watched: false,
+                past_workers: Vec::new(),
+                base: None,
+                fixups: 0,
+                stall: None,
+                prodded: None,
+                effort: None,
+                created_at: at,
+                updated_at: at,
+                started_at: (status != Status::Waiting).then_some(at - minutes * 60_000),
+            };
+            t.updated_at = at;
+            t
+        };
+        let line = |c: &str, state: &str, by: &str| json!({"criterion": c, "state": state, "by": by});
+        let tasks = if settled {
+            vec![
+                task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::Passed, 6, Some(json!({"criteria": [line("15 questions on fractions", "not proven", "nothing checks it"), line("The tests pass", "met", "the check")]}))),
+                task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": [line("Each question reviewed as correct", "met", "the reviewer")]}))),
+                task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Passed, 1, Some(json!({"criteria": [line("14 rows in the questions table", "met", "the check"), line("The wording suits Quiz", "for you to judge", "you")]}))),
+            ]
+        } else {
+            let review = if asking { Status::Running } else { Status::NeedsYou };
+            vec![
+                task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::Passed, 6, None),
+                task("fixture-worker-review", "Review them", "codex", Role::Reviewer, review, 3, None),
+                task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Waiting, 0, None),
+            ]
+        };
+        // The three are one chain (write → review → import): settled, it
+        // folds to one row (docs/90 5.5, D32).
+        let mut tasks = tasks;
+        for i in 1..tasks.len() {
+            let prev = tasks[i - 1].id.clone();
+            tasks[i].after = vec![prev];
+        }
+        let waiting: HashMap<String, String> =
+            if asking { HashMap::from([("fixture-worker-review".to_owned(), "Use baaz/session_search?".to_owned())]) } else { HashMap::new() };
+        let (rows, summary) = workers_view(&tasks, at, &waiting, &HashMap::new());
+        let runtime = lead_view.read(cx).runtime().clone();
+        runtime.update(cx, |rt, cx| {
+            rt.set_workers(rows, summary, cx);
+            rt.set_workers_cost(spent.as_ref().and_then(cost_words), cx);
+            rt.delegation.workers_open = Some(true);
+        });
+        Ok(())
+    }
+
+    /// `workers-pane`: a stand-in worker opened beside the open session, as
+    /// the Workers block's ↗ opens one (capture). Its lane is
+    /// the window's scripted stand-in: nothing is sent anywhere.
+    #[cfg(feature = "probe")]
+    pub(crate) fn step_workers_pane(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        if !crate::runtime::captures() {
+            return Err("workers-pane opens a stand-in worker: captures only".into());
+        }
+        let workspace = self.current_project(cx).map(|p| p.root.to_string_lossy().into_owned()).ok_or("no project")?;
+        self.open_worker(crate::providers::ProviderId::Codex, None, aui_protocol::PermissionMode::DenyUnmatched, None, workspace, |this, opened, cx| match opened {
+            Ok(id) => {
+                if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &id, cx) {
+                    runtime.update(cx, |rt, cx| rt.send_or_queue("Review the 15 questions in questions.md against the three criteria.".into(), cx));
+                }
+                // As a real worker: its lead's block names it.
+                if let Some(lead) = this.active.clone() {
+                    let runtime = lead.read(cx).runtime().clone();
+                    runtime.update(cx, |rt, _| {
+                        if let Some(row) = rt.delegation.workers.iter_mut().find(|row| row.title.as_ref() == "Review them") {
+                            row.id = id.clone().into();
+                        }
+                    });
+                }
+                this.session_list.update(cx, |list, _| {
+                    if !list.sessions.iter().any(|row| row.id == id) {
+                        list.sessions.push(crate::sidebar::local_started_row(&id, "Review them".into(), None, None, baaz_core::clock::now_local()));
+                    }
+                });
+                this.open_worker_beside(&id, cx);
+            }
+            Err(why) => crate::baaz_log!("workers-pane: the stand-in did not open ({why})"),
+        }, window, cx);
+        Ok(())
+    }
+}
+
+/// A worker as its runtime is now (docs/90 5.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WorkerLive {
+    /// Open, but nothing of its own yet: a slow lane still opening.
+    Starting,
+    /// A turn is running.
+    Working,
+    /// Its turn ended and it has not reported.
+    Idle,
+}
+
+/// [`WorkerLive`] for a worker's runtime.
+/// What the workers spent, as the block and the goal pill word it:
+/// `1.2M tokens · $3.40`, an estimate at API prices on a subscription,
+/// "billed · amount not reported" for a per-token turn that reported
+/// none (A-056). `None` before any worker turn finished.
+pub(crate) fn cost_words(spent: &baaz_core::db::usage_daily::Totals) -> Option<String> {
+    (spent.turns > 0).then(|| {
+        let tokens = crate::usage_page::tokens_words(spent.tokens_in + spent.tokens_out);
+        format!("{tokens} tokens \u{b7} {}", crate::usage_page::cost_words(spent.cost_usd, spent.estimate_usd, spent.unpriced_turns))
+    })
+}
+
+pub(crate) fn worker_live(rt: &crate::session::SessionRuntime) -> WorkerLive {
+    if rt.last_assistant_text().is_none() && rt.session().is_none_or(|session| !session.turns.iter().any(|turn| !turn.blocks().is_empty())) {
+        WorkerLive::Starting
+    } else if rt.working() {
+        WorkerLive::Working
+    } else {
+        WorkerLive::Idle
+    }
+}
+
+/// `4m`, `1h 2m`: whole minutes from `start` to `now` (ms).
+pub(super) fn minutes_words(start: i64, now: i64) -> String {
+    let m = (now - start).max(0) / 60_000;
+    if m < 60 {
+        format!("{m}m")
+    } else {
+        format!("{}h {}m", m / 60, m % 60)
+    }
+}
+
+/// A lead's tasks as the Workers block and the summary card show them.
+/// `waiting`: a running worker waiting on the person, by worker session id,
+/// with what it waits for ([`Harness::workers_waiting`]) — its row reads
+/// Needs you with the tool in place of the clock (docs/90 1.6). `live`: a
+/// running worker's runtime ([`Harness::workers_live`]) — starting or idle
+/// reads so beside its minutes (docs/90 5.5). Minutes count from each
+/// task's `started_at` to `now`, so the block ticks with every refresh; a settled task's (ended, or needing the person) stop at its
+/// `updated_at`. A chain (tasks
+/// linked by `after`) whose every task ended — passed, failed, stopped or
+/// landed — folds to one row, "A → B → C" (D32). A step stopped before it
+/// started (one the lead replaced) is not part of that row, and tasks after
+/// the same step are siblings, named once: "A → B, C" (docs/90 5.13).
+pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, String>, live: &HashMap<String, WorkerLive>) -> (Vec<aui::transcript::WorkerRow>, Vec<aui::transcript::CriteriaTask>) {
+    use aui::transcript::{CriteriaTask, CriterionLine, CriterionState, WorkerRow, WorkerState};
+    let label = |provider: &str| crate::providers::ProviderId::parse_known(provider).map(|p| p.label().to_owned()).unwrap_or_else(|| provider.to_owned());
+    let state_of = |t: &Task| match t.status {
+        Status::Waiting => WorkerState::Waiting,
+        Status::Queued => WorkerState::Starting,
+        Status::Running => WorkerState::Running,
+        Status::Reported | Status::Checking => WorkerState::Checking,
+        // A-066: "passed" only with a criterion proven met; a task that
+        // finished with none proven never reads as a verdict it did not get.
+        Status::Passed if !some_criterion_proven(t) => WorkerState::Unchecked,
+        Status::Passed => WorkerState::Passed,
+        Status::Failed => WorkerState::Failed,
+        Status::NeedsYou => WorkerState::NeedsYou,
+        Status::Stopped => WorkerState::Stopped,
+        Status::Landed => WorkerState::Landed,
+    };
+    let row_of = |t: &Task| {
+        let state = state_of(t);
+        // A settled task's clock stopped when it settled (a stopped
+        // worker's minutes kept growing).
+        let end = if t.status.settled() { t.updated_at.min(now) } else { now };
+        let elapsed = t.started_at.map(|at| minutes_words(at, end)).unwrap_or_default();
+        let worker = t.worker_session.as_ref();
+        let asked = worker.and_then(|worker| waiting.get(worker)).filter(|_| t.status == Status::Running);
+        let (state, elapsed) = match asked {
+            Some(what) => (WorkerState::NeedsYou, if elapsed.is_empty() { what.clone() } else { format!("{what} · {elapsed}") }),
+            // docs/90 2.7: never read as a report it did not make.
+            None if stopped_without_reporting(t) => (state, "without reporting".to_owned()),
+            None => match worker.and_then(|worker| live.get(worker)).filter(|_| t.status == Status::Running) {
+                Some(WorkerLive::Starting) => (WorkerState::Starting, elapsed),
+                Some(WorkerLive::Idle) => (state, if elapsed.is_empty() { "idle".to_owned() } else { format!("idle · {elapsed}") }),
+                _ => (state, elapsed),
+            },
+        };
+        WorkerRow { id: t.worker_session.clone().unwrap_or_default().into(), title: t.title.clone().into(), provider: label(&t.provider).into(), state, elapsed: elapsed.into(), tasks: Vec::new() }
+    };
+    // Chains: each task's chain is its first `after` link's, back to a task
+    // with none; a chain is drawn where its last task stands.
+    let head_of = |t: &Task| -> String {
+        let mut at = t;
+        for _ in 0..tasks.len() {
+            match at.after.first().and_then(|id| tasks.iter().find(|p| &p.id == id)) {
+                Some(prev) => at = prev,
+                None => break,
+            }
+        }
+        at.id.clone()
+    };
+    // How many `after` links back to its chain's head (siblings share it).
+    let depth_of = |t: &Task| -> usize {
+        let mut at = t;
+        let mut depth = 0;
+        for _ in 0..tasks.len() {
+            match at.after.first().and_then(|id| tasks.iter().find(|p| &p.id == id)) {
+                Some(prev) => (at, depth) = (prev, depth + 1),
+                None => break,
+            }
+        }
+        depth
+    };
+    let mut chains: Vec<(String, Vec<&Task>)> = Vec::new();
+    for t in tasks {
+        let head = head_of(t);
+        match chains.iter_mut().find(|(h, _)| *h == head) {
+            Some((_, members)) => members.push(t),
+            None => chains.push((head, vec![t])),
+        }
+    }
+    let mut rows = Vec::new();
+    for (_, members) in chains {
+        // Finished: every step is over. One that needs the person is not —
+        // its own row says which step asks.
+        let finished = members.len() > 1 && members.iter().all(|t| matches!(t.status, Status::Passed | Status::Failed | Status::Stopped | Status::Landed));
+        if !finished {
+            rows.extend(members.iter().map(|t| row_of(t)));
+            continue;
+        }
+        // One line for the finished chain: its steps, its providers, the
+        // state that matters most, and its whole time. A step stopped
+        // before it ever started was replaced, not run: it is none of these.
+        let ran: Vec<&Task> = members.iter().copied().filter(|t| !(t.status == Status::Stopped && t.started_at.is_none())).collect();
+        let members = if ran.is_empty() { members } else { ran };
+        let last = members.last().expect("a chain has a task");
+        let worst = [Status::Failed, Status::Stopped].into_iter().find(|s| members.iter().any(|t| t.status == *s));
+        let state = worst.map_or_else(|| state_of(last), |s| state_of(&Task { status: s, ..(*last).clone() }));
+        let mut providers: Vec<String> = Vec::new();
+        for t in &members {
+            let name = label(&t.provider);
+            if !providers.contains(&name) {
+                providers.push(name);
+            }
+        }
+        let start = members.iter().filter_map(|t| t.started_at).min();
+        let end = members.iter().map(|t| t.updated_at).max().unwrap_or(now);
+        rows.push(WorkerRow {
+            id: last.worker_session.clone().unwrap_or_default().into(),
+            title: steps_title(&members, &depth_of).into(),
+            provider: providers.join(" · ").into(),
+            state,
+            elapsed: start.map(|at| minutes_words(at, end)).unwrap_or_default().into(),
+            tasks: members.iter().map(|t| state_of(t)).collect(),
+        });
+    }
+    let summary = tasks
+        .iter()
+        .filter_map(|t| {
+            let lines = t.verdict.as_ref()?.get("criteria")?.as_array()?;
+            let lines = lines
+                .iter()
+                .map(|l| CriterionLine {
+                    text: l["criterion"].as_str().unwrap_or_default().to_owned().into(),
+                    state: match l["state"].as_str().unwrap_or_default() {
+                        "met" => CriterionState::Met,
+                        "not met" => CriterionState::NotMet,
+                        "for you to judge" => CriterionState::YourCall,
+                        _ => CriterionState::NotProven,
+                    },
+                    by: l["by"].as_str().unwrap_or_default().to_owned().into(),
+                })
+                .collect();
+            Some(CriteriaTask { title: t.title.clone().into(), provider: label(&t.provider).into(), lines })
+        })
+        .collect();
+    (rows, summary)
+}

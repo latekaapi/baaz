@@ -1067,7 +1067,7 @@ impl Harness {
             self.select_right(RightKind::Browser, cx);
             // A person's own open earns URL-field focus; an agent's never
             // does — undo the arm `select_right` owes the person.
-            self.browser.update(cx, |browser, _| browser.browser_url_focus_armed = false);
+            self.browser.update(cx, |browser, _| browser.address.browser_url_focus_armed = false);
         }
         let mut right = self
             .session_list.read(cx).overrides

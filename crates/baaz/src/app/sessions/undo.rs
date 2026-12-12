@@ -69,7 +69,7 @@ impl Harness {
     pub(crate) fn decline_undo_dialog(&mut self, target: Option<&str>, cx: &mut Context<Self>) {
         let Some((session_id, seq)) = target.and_then(parse_undo_target) else { return };
         if let Some(runtime) = self.undo_runtime(session_id, cx) {
-            runtime.update(cx, |rt, _| rt.decline_undo(seq));
+            runtime.update(cx, |rt, _| rt.folder.decline_undo(seq));
         }
     }
 
@@ -127,6 +127,24 @@ impl Harness {
             return runtime.update(cx, |rt, cx| rt.fixture_undo_confirm(cx));
         }
         self.undo_last_turn(cx)
+    }
+
+    #[cfg(feature = "probe")]
+    /// `undo-confirm`: the Undo / Revert confirm's own Undo button (⏎ does
+    /// not press a dialog that would change something). `Err` with no such
+    /// confirm open, or one the session refuses to apply.
+    pub(crate) fn step_undo_confirm(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let target = self
+            .overlays
+            .read(cx)
+            .dialog()
+            .filter(|dialog| dialog.action == DialogAction::UndoChanges)
+            .map(|dialog| dialog.archive_target.clone())
+            .ok_or("no Undo confirm is open (step `undo-turn:last` or `revert-file:<path>` first)")?;
+        let (session_id, seq) = target.as_deref().and_then(parse_undo_target).ok_or("the Undo confirm names no turn")?;
+        let runtime = self.undo_runtime(session_id, cx).ok_or("the Undo confirm's session is not open")?;
+        self.close_dialog(cx);
+        runtime.update(cx, |rt, cx| rt.confirm_undo(seq, cx)).map_err(|why| format!("Undo did not apply: {why}"))
     }
 
     #[cfg(feature = "probe")]

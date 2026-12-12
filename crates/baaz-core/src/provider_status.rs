@@ -194,6 +194,24 @@ pub struct UsageSnapshot {
     pub unofficial: bool,
 }
 
+impl UsageSnapshot {
+    /// A lane's usage report as a snapshot, stamped with its wire time
+    /// (else now).
+    pub fn from_report(id: ProviderId, report: &provider::UsageReport) -> Self {
+        UsageSnapshot {
+            unofficial: report.unofficial,
+            provider: id.as_str().into(),
+            plan: report.plan.as_deref().map(crate::tier::plan_words),
+            windows: report
+                .windows
+                .iter()
+                .map(|window| UsageWindow { label: window.label.clone(), used_fraction: window.used_fraction, resets_at: window.resets_at })
+                .collect(),
+            as_of: report.observed_at.unwrap_or_else(|| crate::clock::unix_secs() as i64),
+        }
+    }
+}
+
 /// One provider's status: installed, auth, the person's switch, an
 /// advisory, when it was last checked, and the latest usage snapshot.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -633,6 +651,17 @@ pub fn binary_path(id: ProviderId) -> Option<PathBuf> {
     default_resolve(id)
 }
 
+/// An added Claude account's `auth status --json` (docs/93), decoded the
+/// way the default account's is below: the JSON decides, not the exit code.
+pub fn claude_account_status(stdout: &str) -> Option<crate::claude_accounts::AccountStatus> {
+    let parsed = provider_claude_code::auth_status::parse_auth_status(stdout)?;
+    Some(crate::claude_accounts::AccountStatus {
+        signed_in: parsed.logged_in,
+        plan: parsed.plan_label().as_deref().map(crate::tier::plan_words),
+        email: parsed.email.filter(|_| parsed.logged_in),
+    })
+}
+
 /// Run `program` with `args`, waiting at most `timeout`. Read-only by
 /// construction: the callers only ever ask for `--version` and
 /// `auth status --json`. Blocking; call it off the UI thread.
@@ -896,11 +925,15 @@ impl Service {
         for id in ids {
             let probes = probes.clone();
             let muse_auth = muse_auth.clone();
-            handles.push(std::thread::spawn(move || probe_provider(id, &probes, muse_auth)));
+            handles.push((id, std::thread::spawn(move || probe_provider(id, &probes, muse_auth))));
         }
-        for handle in handles {
-            let status = handle.join().expect("a probe thread panicked");
-            self.install_probed(status);
+        // A probe reads a CLI's output; one that panics on it leaves that
+        // provider's status as it was, not the whole refresh (docs/95 1.6).
+        for (id, handle) in handles {
+            match handle.join() {
+                Ok(status) => self.install_probed(status),
+                Err(_) => crate::baaz_log!("provider status: the {id:?} probe panicked; its status is unchanged"),
+            }
         }
     }
 
@@ -972,20 +1005,7 @@ impl Service {
     /// cache write instead of re-stamping the age or writing every turn.
     pub fn record_lane_usage(&mut self, id: ProviderId, report: &provider::UsageReport) -> bool {
         let observed_at = report.observed_at;
-        let candidate = UsageSnapshot { unofficial: report.unofficial,
-            provider: id.as_str().into(),
-            plan: report.plan.as_deref().map(crate::tier::plan_words),
-            windows: report
-                .windows
-                .iter()
-                .map(|window| UsageWindow {
-                    label: window.label.clone(),
-                    used_fraction: window.used_fraction,
-                    resets_at: window.resets_at,
-                })
-                .collect(),
-            as_of: observed_at.unwrap_or_else(|| crate::clock::unix_secs() as i64),
-        };
+        let candidate = UsageSnapshot::from_report(id, report);
         let Some(status) = self.statuses.get_mut(&id) else {
             return false;
         };

@@ -36,7 +36,7 @@ fn session_with_a_page(vc: &mut gpui::VisualTestContext, baaz: &Entity<Harness>,
 
 fn page_of(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, tab: TabId) -> (gpui::EntityId, String) {
     vc.update(|_, cx| {
-        let state = baaz.read(cx).browser.read(cx).states.get(&tab).cloned().expect("the tab's page");
+        let state = baaz.read(cx).browser.read(cx).pages.states.get(&tab).cloned().expect("the tab's page");
         let url = state.read(cx).url().to_string();
         (state.entity_id(), url)
     })
@@ -53,7 +53,7 @@ fn the_page_shows_in_browse_and_comes_back_without_a_reload(cx: &mut gpui::TestA
     // Its row in Browse's list: that tab, its one page, still the session's.
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.step_page_expand(window, cx))).expect("the tab shows in Browse");
     // (Entering Browse may build the person's own blank tab; none after.)
-    let builds = vc.update(|_, cx| baaz.read(cx).browser.read(cx).browser_builds);
+    let builds = vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.browser_builds);
     vc.update(|_, cx| {
         let h = baaz.read(cx);
         assert_eq!(crate::layout::Layout::get(cx).mode, crate::layout::Mode::Browse);
@@ -63,7 +63,7 @@ fn the_page_shows_in_browse_and_comes_back_without_a_reload(cx: &mut gpui::TestA
         // A fresh state has no tab of the person's own, so entering Browse
         // built a blank one with the Field up; the shown page is the
         // session's, and the Field must not stand over it.
-        assert!(h.browser.read(cx).browse_address.is_none(), "no Field over the session's page");
+        assert!(h.browser.read(cx).address.browse_address.is_none(), "no Field over the session's page");
         assert!(!h.field_overlay_wanted(cx), "and no Field float is wanted");
     });
     // Collapse: Sessions, the session, its Page on the same tab.
@@ -76,18 +76,18 @@ fn the_page_shows_in_browse_and_comes_back_without_a_reload(cx: &mut gpui::TestA
         assert_eq!(h.active_id(cx).as_deref(), Some("s-1"), "on the session");
         assert!(layout.right_open && crate::layout::right_kind(layout) == crate::layout::RightKind::Browser, "its Page open");
         assert_eq!(h.pane_tab(cx), Some(tab), "on the same tab");
-        assert_eq!(h.browser.read(cx).browse_session_tab, None, "Browse holds it no more");
+        assert_eq!(h.browser.read(cx).sidebar_drag.browse_session_tab, None, "Browse holds it no more");
     });
     let (after, after_url) = page_of(&baaz, vc, tab);
     assert_eq!(after, page, "the same page entity came back: nothing reloaded");
     assert_eq!(after_url, url, "and it did not navigate");
-    assert_eq!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).browser_builds), builds, "no page was built on the way back");
+    assert_eq!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.browser_builds), builds, "no page was built on the way back");
     restore_state(state);
 }
 
 /// Which sign-ins `tab`'s live page was built in.
 fn built_in(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, tab: TabId) -> Option<SignIns> {
-    vc.update(|_, cx| baaz.read(cx).browser.read(cx).page_signins.get(&tab).cloned())
+    vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.page_signins.get(&tab).cloned())
 }
 
 #[gpui::test]
@@ -111,7 +111,7 @@ fn keep_this_tab_hands_the_session_tab_to_the_person_and_loads_it_again(cx: &mut
                 assert_eq!(found.owner, Owner::Person, "the person's now");
                 assert_eq!(found.url, url);
                 assert!(browser.tabs.tabs_of(&Owner::Session("s-1".into())).is_empty(), "the task folder no longer lists it");
-                assert_eq!(browser.browse_session_tab, None, "Browse shows it as the person's");
+                assert_eq!(browser.sidebar_drag.browse_session_tab, None, "Browse shows it as the person's");
                 assert_eq!(browser.browse_centre_shown(cx), Some(tab), "still on screen");
                 assert!(h.terminal_service.page_tools.test_browser_state("s-1").is_none(), "the session's agent has no hold on it");
             }
@@ -149,7 +149,7 @@ fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::
             let nav = h.browser.read(cx).tabs.active_of(&Owner::Session("s-2".into()), None).expect("its tab");
             assert_eq!(
                 h.terminal_service.page_tools.test_browser_state("s-2").map(|s| s.entity_id()),
-                h.browser.read(cx).states.get(&nav).map(|s| s.entity_id()),
+                h.browser.read(cx).pages.states.get(&nav).map(|s| s.entity_id()),
                 "the tools act on that page"
             );
             // A link's new tab joins its opener's session.
@@ -196,8 +196,8 @@ fn a_sessions_pages_have_their_own_sign_ins_and_browse_keeps_its(cx: &mut gpui::
     vc.update(|window, cx| {
         baaz.update(cx, |h, cx| {
             h.toggle_space_signins(&space, cx);
-            assert!(!h.browser.read(cx).states.contains_key(&person), "the person's page is dropped");
-            assert!(h.browser.read(cx).states.contains_key(&page), "the session's is not touched");
+            assert!(!h.browser.read(cx).pages.states.contains_key(&person), "the person's page is dropped");
+            assert!(h.browser.read(cx).pages.states.contains_key(&page), "the session's is not touched");
             h.ensure_tab_page(crate::browser::HOME_KEY, person, window, cx);
         })
     });
@@ -222,7 +222,7 @@ fn a_peek_rebuilds_if_its_opener_moves_to_a_session(cx: &mut gpui::TestAppContex
             let mut backend = FakeWebBackend::new();
             backend.poll_events();
             backend.navigate("about:blank");
-            let mut peek = browser.peek.take().unwrap();
+            let mut peek = browser.peek_split.peek.take().unwrap();
             peek.state = cx.new(|cx| WebviewState::new(Box::new(backend), cx));
             let id = peek.state.entity_id();
             browser.adopt_peek(peek, cx);
@@ -235,11 +235,11 @@ fn a_peek_rebuilds_if_its_opener_moves_to_a_session(cx: &mut gpui::TestAppContex
         let page = h.ensure_tab_page("s-1", tab, window, cx);
         assert_ne!(page.entity_id(), original, "a session cannot adopt the Browse webview");
         assert_eq!(page.read(cx).url(), "https://peek.example/");
-        assert_eq!(h.browser.read(cx).page_signins.get(&tab), Some(&SignIns::Sessions));
+        assert_eq!(h.browser.read(cx).pages.page_signins.get(&tab), Some(&SignIns::Sessions));
 
         // A committed redirect is the address to take across the boundary.
         h.open_peek(opener, "https://peek.example/", window, cx);
-        let page = h.browser.read(cx).peek.as_ref().unwrap().state.clone();
+        let page = h.browser.read(cx).peek_split.peek.as_ref().unwrap().state.clone();
         page.update(cx, |page, _| page.navigate("https://redirect.example/"));
         h.browser.update(cx, |b, _| assert!(b.tabs.move_to(opener, Owner::Person, None)));
         h.peek_to_tab(cx);
@@ -249,7 +249,7 @@ fn a_peek_rebuilds_if_its_opener_moves_to_a_session(cx: &mut gpui::TestAppContex
 
         // A blank reached after a real page is an actual destination.
         h.open_peek(opener, "https://peek.example/", window, cx);
-        let peek = h.browser.read(cx).peek.as_ref().unwrap();
+        let peek = h.browser.read(cx).peek_split.peek.as_ref().unwrap();
         peek.state.clone().update(cx, |page, _| page.navigate("about:blank"));
         h.peek_to_tab(cx);
         let browser = h.browser.read(cx);
@@ -273,17 +273,17 @@ fn a_second_peek_uses_its_own_openers_store(cx: &mut gpui::TestAppContext) {
             (person, session)
         });
         h.open_peek(person, "https://browse.example/", window, cx);
-        let original = h.browser.read(cx).peek.as_ref().unwrap().state.entity_id();
+        let original = h.browser.read(cx).peek_split.peek.as_ref().unwrap().state.entity_id();
         h.open_peek(session, "https://session.example/", window, cx);
-        let peek = h.browser.read(cx).peek.as_ref().unwrap();
+        let peek = h.browser.read(cx).peek_split.peek.as_ref().unwrap();
         assert_ne!(peek.state.entity_id(), original, "the session's link needs its own store");
         assert_eq!(peek.opener, session);
         let second = peek.state.entity_id();
         h.peek_to_tab(cx);
         let browser = h.browser.read(cx);
         let tab = browser.tabs.active_of(&Owner::Session("s-1".into()), None).expect("promoted tab");
-        assert_eq!(browser.page_signins.get(&tab), Some(&SignIns::Sessions));
-        assert_eq!(browser.states[&tab].entity_id(), second, "the promoted page keeps its session store");
+        assert_eq!(browser.pages.page_signins.get(&tab), Some(&SignIns::Sessions));
+        assert_eq!(browser.pages.states[&tab].entity_id(), second, "the promoted page keeps its session store");
     }));
     restore_state(state);
 }
@@ -301,7 +301,7 @@ fn a_webkit_peeks_close_button_is_outside_the_native_page(cx: &mut gpui::TestApp
         let opener = h.browser.read(cx).browse_centre_shown(cx).unwrap();
         h.open_peek(opener, "https://peek.example/", window, cx);
         // Draw the WebKit chrome over the scripted page in the test window.
-        h.browser.update(cx, |b, _| b.peek.as_mut().unwrap().webkit = true);
+        h.browser.update(cx, |b, _| b.peek_split.peek.as_mut().unwrap().webkit = true);
     }));
     vc.run_until_parked();
     let page = vc.debug_bounds("peek-card-bounds").expect("native page card drawn");
@@ -309,7 +309,7 @@ fn a_webkit_peeks_close_button_is_outside_the_native_page(cx: &mut gpui::TestApp
     assert!(page.size.width > gpui::px(0.) && page.size.height > gpui::px(0.));
     assert!(!page.intersects(&close), "native page {page:?} covers the close button {close:?}");
     vc.simulate_click(close.center(), gpui::Modifiers::default());
-    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek.is_none()));
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek_split.peek.is_none()));
     restore_state(state);
 }
 
@@ -326,7 +326,7 @@ fn a_focused_webkit_peek_handles_its_two_shortcuts(cx: &mut gpui::TestAppContext
         for key in ["escape", "cmd-enter"] {
             h.open_peek(opener, "https://peek.example/", window, cx);
             let page = h.browser.update(cx, |b, _| {
-                let peek = b.peek.as_mut().unwrap();
+                let peek = b.peek_split.peek.as_mut().unwrap();
                 peek.webkit = true;
                 peek.state.clone()
             });
@@ -335,10 +335,10 @@ fn a_focused_webkit_peek_handles_its_two_shortcuts(cx: &mut gpui::TestAppContext
             assert!(!h.focused_webkit_peek_key("enter", cx), "page inputs receive Return");
             assert!(h.focused_webkit_peek_key(key, cx), "focused WebKit swallowed {key}");
             let browser = h.browser.read(cx);
-            assert!(browser.peek.is_none());
+            assert!(browser.peek_split.peek.is_none());
             let active = browser.tabs.active_of(&Owner::Person, None).unwrap();
             if key == "cmd-enter" {
-                assert_eq!(browser.states[&active].entity_id(), page.entity_id());
+                assert_eq!(browser.pages.states[&active].entity_id(), page.entity_id());
             } else {
                 assert_eq!(active, opener);
             }
@@ -357,7 +357,7 @@ fn a_click_on_the_address_keeps_the_keyboard_in_its_field(cx: &mut gpui::TestApp
     let vc = cx.add_empty_window();
     let baaz = boot_harness(vc, &state.2);
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
-    let page = vc.update(|_, cx| baaz.read(cx).browser.read(cx).states.get(&tab).cloned().expect("built"));
+    let page = vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.states.get(&tab).cloned().expect("built"));
     vc.update(|window, cx| {
         page.update(cx, |page, cx| page.begin_editing(window, cx));
         baaz.update(cx, |h, cx| h.handle_browser_intent(aui_webview::WebviewIntent::FocusUrl, window, cx));
@@ -429,10 +429,10 @@ fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppCont
             assert_eq!(baaz_browser_core::signins::sessions_folder(&root), old, "asking clears nothing");
             h.clear_session_signins_now(cx);
             let browser = h.browser.read(cx);
-            assert!(browser.peek.is_none(), "the Peek holding the cleared session store closed");
-            assert!(!browser.states.contains_key(&tab), "the session's page closed");
+            assert!(browser.peek_split.peek.is_none(), "the Peek holding the cleared session store closed");
+            assert!(!browser.pages.states.contains_key(&tab), "the session's page closed");
             assert!(browser.tabs.get(tab).is_some(), "its tab stays");
-            assert!(browser.states.contains_key(&person), "the person's page is live");
+            assert!(browser.pages.states.contains_key(&person), "the person's page is live");
             assert!(h.terminal_service.page_tools.test_browser_state("s-1").is_none(), "the agent's hold went with the page");
             person
         })
@@ -445,9 +445,9 @@ fn clearing_the_sessions_sign_ins_leaves_browse_alone(cx: &mut gpui::TestAppCont
     assert!(!root.join(&old).exists(), "the old sign-ins are deleted");
     vc.update(|window, cx| baaz.update(cx, |h, cx| {
         h.open_peek(person, "https://browse.example/", window, cx);
-        let original = h.browser.read(cx).peek.as_ref().unwrap().state.entity_id();
+        let original = h.browser.read(cx).peek_split.peek.as_ref().unwrap().state.entity_id();
         h.clear_session_signins_now(cx);
-        assert_eq!(h.browser.read(cx).peek.as_ref().unwrap().state.entity_id(), original, "Browse keeps its Peek");
+        assert_eq!(h.browser.read(cx).peek_split.peek.as_ref().unwrap().state.entity_id(), original, "Browse keeps its Peek");
     }));
     restore_state(state);
 }
@@ -485,7 +485,7 @@ fn send_page_and_selection_draft_the_page_into_the_composer_on_screen(cx: &mut g
     // The Page's composer is on screen: Send page drafts there, no picker.
     assert!(vc.update(|window, cx| baaz.update(cx, |h, cx| h.send_tab_page(tab, false, window, cx))));
     let (title, url) = vc.update(|_, cx| {
-        let s = baaz.read(cx).browser.read(cx).states.get(&tab).cloned().expect("page");
+        let s = baaz.read(cx).browser.read(cx).pages.states.get(&tab).cloned().expect("page");
         (s.read(cx).title().to_string(), s.read(cx).url().to_string())
     });
     vc.update(|_, cx| {
@@ -498,7 +498,7 @@ fn send_page_and_selection_draft_the_page_into_the_composer_on_screen(cx: &mut g
     // The page's poll drains its answer; the reconcile it arms routes it.
     vc.executor().advance_clock(std::time::Duration::from_millis(500));
     vc.run_until_parked();
-    let selection = vc.update(|_, cx| baaz.read(cx).browser.read(cx).selections.get(&tab).cloned());
+    let selection = vc.update(|_, cx| baaz.read(cx).browser.read(cx).reads.selections.get(&tab).cloned());
     assert_eq!(selection.as_deref(), Some(aui_webview::fake::FAKE_SELECTION), "the selection landed");
     assert!(vc.update(|_, cx| baaz.read(cx).tab_offers(tab, cx).send_selection), "now offered");
     assert!(vc.update(|window, cx| baaz.update(cx, |h, cx| h.send_tab_page(tab, true, window, cx))));
@@ -588,7 +588,7 @@ fn a_session_waiting_at_its_page_needs_you_in_the_sidebar(cx: &mut gpui::TestApp
     };
     vc.update(|_, cx| {
         let h = baaz.read(cx);
-        let page = h.browser.read(cx).states.get(&tab).cloned().expect("the tab's page");
+        let page = h.browser.read(cx).pages.states.get(&tab).cloned().expect("the tab's page");
         h.terminal_service.page_tools.script_driving("s-1", &page, "waiting for you", (0.0, 0.0));
         h.terminal_service.page_tools.test_ask("s-1", crate::browser::automation::PersonAsk { kind: "login".into(), detail: "Sign in to GitHub".into(), approval: false });
     });
@@ -611,7 +611,7 @@ fn stop_on_the_hand_over_ends_the_wait(cx: &mut gpui::TestAppContext) {
     let tab = session_with_a_page(vc, &baaz, &state.2, "https://example.com/");
     vc.update(|_, cx| {
         baaz.update(cx, |h, cx| {
-            let page = h.browser.read(cx).states.get(&tab).cloned().expect("the tab's page");
+            let page = h.browser.read(cx).pages.states.get(&tab).cloned().expect("the tab's page");
             h.terminal_service.page_tools.script_driving("s-1", &page, "waiting for you", (0.0, 0.0));
             h.terminal_service.page_tools.test_ask("s-1", crate::browser::automation::PersonAsk { kind: "login".into(), detail: "Sign in to GitHub".into(), approval: false });
             assert_eq!(h.terminal_service.page_tools.session_asking().as_deref(), Some("s-1"));
@@ -645,7 +645,7 @@ fn a_sessions_old_pages_sleep_and_wake_for_a_tool(cx: &mut gpui::TestAppContext)
         let answer = call(vc, serde_json::json!({"op": "open", "url": format!("https://example.com/{n}")}));
         last = TabId(answer["result"]["tab"].as_u64().unwrap_or_else(|| panic!("{answer}")));
     }
-    let live = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).states.keys().copied().collect::<Vec<_>>());
+    let live = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).browser.read(cx).pages.states.keys().copied().collect::<Vec<_>>());
     let pages = live(vc);
     assert_eq!(pages.len(), crate::browser::LIVE_SESSION_PAGES);
     assert!(pages.contains(&last) && !pages.contains(&first), "the newest live, the oldest asleep");
@@ -655,7 +655,7 @@ fn a_sessions_old_pages_sleep_and_wake_for_a_tool(cx: &mut gpui::TestAppContext)
     let pages = live(vc);
     assert!(pages.contains(&first), "woken");
     assert_eq!(pages.len(), crate::browser::LIVE_SESSION_PAGES);
-    let current = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent_tabs.get("s-1").copied());
+    let current = vc.update(|_, cx| baaz.read(cx).browser.read(cx).agent.agent_tabs.get("s-1").copied());
     assert_eq!(current, Some(last), "waking one is not opening it");
 }
 
@@ -677,15 +677,15 @@ fn closing_the_last_find_tab_releases_its_shared_input(cx: &mut gpui::TestAppCon
         h.close_person_tab(first, window, cx);
         let browser = h.browser.read(cx);
         assert!(browser.find_strips.visible(Some(second)).is_some());
-        assert!(browser.browse_find.is_some() && browser.browse_find_sub.is_some(),
+        assert!(browser.address.browse_find.is_some() && browser.address.browse_find_sub.is_some(),
             "the other tab still uses the input");
     }));
     vc.update(|window, cx| baaz.update(cx, |h, cx| {
         h.close_person_tab(second, window, cx);
         let browser = h.browser.read(cx);
         assert!(!browser.find_strips.any_open());
-        assert!(browser.browse_find.is_none(), "the last closed strip releases the input");
-        assert!(browser.browse_find_sub.is_none(), "the last closed strip releases the subscription");
+        assert!(browser.address.browse_find.is_none(), "the last closed strip releases the input");
+        assert!(browser.address.browse_find_sub.is_none(), "the last closed strip releases the subscription");
     }));
     restore_state(state);
 }
@@ -843,8 +843,8 @@ fn a_done_sessions_pages_sleep_and_stay(cx: &mut gpui::TestAppContext) {
         h.ensure_tab_page("s-1", tab, window, cx);
         // Seen working, done long ago: due now.
         h.browser.update(cx, |b, _| {
-            b.task_seen_working.insert("s-1".into());
-            b.task_done_at.insert("s-1".into(), 0);
+            b.agent.task_seen_working.insert("s-1".into());
+            b.agent.task_done_at.insert("s-1".into(), 0);
         });
         tab
     }));
@@ -853,7 +853,7 @@ fn a_done_sessions_pages_sleep_and_stay(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         let browser = baaz.read(cx).browser.read(cx);
         assert!(browser.tabs.get(first).is_some() && browser.tabs.get(second).is_some(), "both pages stay the session's");
-        assert!(!browser.states.contains_key(&second), "the page not on screen went to sleep");
+        assert!(!browser.pages.states.contains_key(&second), "the page not on screen went to sleep");
     });
     assert_eq!(vc.update(|_, cx| baaz.read(cx).active_page_count(cx)), 2, "\"2 pages\" still");
     restore_state(state);

@@ -106,7 +106,7 @@ fn only_a_finished_plan_turn_proposes_and_only_its_own_words(cx: &mut gpui::Test
     let settle = |vc: &mut gpui::VisualTestContext, turn: &str, outcome: provider::facts::TurnOutcome| {
         let turn = turn.to_owned();
         vc.update(|_, cx| runtime.update(cx, |rt, cx| {
-            rt.plan_turns.insert(turn.clone());
+            rt.plan_mode.plan_turns.insert(turn.clone());
             rt.on_provider_event(provider::ProviderEvent::TurnSettled { session_id: "s-1".into(), turn_id: turn, outcome }, cx);
         }));
         vc.run_until_parked();
@@ -138,7 +138,7 @@ fn turn_identified_maps_the_ack_id_onto_the_streamed_turn(cx: &mut gpui::TestApp
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let vc = cx.add_empty_window();
     let (view, tx) = open_lane_view_as(vc, "s-1", "claude-code");
-    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().as_mut(cx).plan_turns.insert("r-1".to_owned())));
+    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().as_mut(cx).plan_mode.plan_turns.insert("r-1".to_owned())));
     vc.update(|_, _| {
         tx.unbounded_send(provider::ProviderEvent::TurnIdentified {
             session_id: "s-1".to_owned(),
@@ -150,7 +150,7 @@ fn turn_identified_maps_the_ack_id_onto_the_streamed_turn(cx: &mut gpui::TestApp
     vc.run_until_parked();
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert!(view.rt(cx).plan_turns.contains("msg-1"), "the plan turn re-keys");
+        assert!(view.rt(cx).plan_mode.plan_turns.contains("msg-1"), "the plan turn re-keys");
         assert_eq!(view.rt(cx).streamed_turn_id("r-1"), "msg-1");
         assert_eq!(view.rt(cx).streamed_turn_id("r-other"), "r-other", "an unaliased ack is its own id");
         assert!(!view.rt(cx).provider_turn_finished("r-1"), "not finished yet");
@@ -199,7 +199,7 @@ fn approval_requested_lands_in_external_approvals(cx: &mut gpui::TestAppContext)
     vc.update(|_, cx| {
         let approval = view
             .read(cx)
-            .rt(cx).external_approvals
+            .rt(cx).asks.external_approvals
             .get("ap-1")
             .expect("the tap parks on the approvals surface");
         assert_eq!(approval.headline, "rm -rf /tmp/probe");
@@ -230,7 +230,7 @@ fn elicitation_tap_parks_answerable_and_allows(cx: &mut gpui::TestAppContext) {
     vc.update(|window, cx| {
         let approval = view
             .read(cx)
-            .rt(cx).external_approvals
+            .rt(cx).asks.external_approvals
             .get("mcp-elicitation-0")
             .cloned()
             .expect("the tap parks on the approvals surface");
@@ -308,7 +308,7 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
                 tx.unbounded_send(provider::ProviderEvent::TurnRunning { session_id: "s-1".into(), turn_id: opened }).expect("open");
                 vc.run_until_parked();
             }
-            vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().map(|running| running.turn_id.clone())).expect("a running turn")
+            vc.update(|_, cx| view.read(cx).rt(cx).turn.running.as_ref().map(|running| running.turn_id.clone())).expect("a running turn")
         };
         let settled = |turn_id: &str| provider::ProviderEvent::TurnSettled {
             session_id: "s-1".into(), turn_id: turn_id.to_owned(), outcome: provider::facts::TurnOutcome::Interrupted,
@@ -318,10 +318,10 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
         let a = started(vc);
         vc.update(|_, cx| runtime.update(cx, |rt, cx| {
             // Muse steers a mid-turn message unless the session asks for a plan.
-            rt.plan = provider_id == "muse";
+            rt.plan_mode.plan = provider_id == "muse";
             rt.send_text("B".into(), cx);
             rt.send_text("C".into(), cx);
-            assert_eq!(rt.held.len(), 2, "{provider_id}");
+            assert_eq!(rt.turn.held.len(), 2, "{provider_id}");
             rt.interrupt(cx);
             rt.on_provider_event(finished_turn(&a), cx);
             rt.on_provider_event(settled(&a), cx);
@@ -330,8 +330,8 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
         assert_eq!(handle.commands_of("submit-input").len(), 1, "{provider_id}: nothing queued starts after a Stop");
         vc.update(|_, cx| {
             let rt = view.read(cx).rt(cx);
-            assert!(!rt.busy(), "{provider_id}: the session is idle");
-            assert_eq!(rt.held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["B", "C"], "{provider_id}");
+            assert!(!rt.turn.busy(), "{provider_id}: the session is idle");
+            assert_eq!(rt.turn.held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["B", "C"], "{provider_id}");
             assert_eq!(rt.stopped_held().map(|held| held.text.as_str()), Some("B"), "{provider_id}: Send offers the oldest");
         });
         vc.update(|_, cx| assert!(view.update(cx, |view, cx| view.render_queue(cx).is_some()), "{provider_id}: the strip still shows them"));
@@ -345,7 +345,7 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
         vc.update(|_, cx| runtime.update(cx, |rt, cx| {
             assert!(!rt.send_held_now(None, cx), "{provider_id}: no Send while a turn runs");
             rt.send_text("D".into(), cx);
-            assert_eq!(rt.held.len(), 2, "{provider_id}: D queues behind B");
+            assert_eq!(rt.turn.held.len(), 2, "{provider_id}: D queues behind B");
         }));
         tx.unbounded_send(finished_turn(&b)).expect("open");
         tx.unbounded_send(provider::ProviderEvent::TurnSettled {
@@ -354,7 +354,7 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
         vc.run_until_parked();
         let sends = handle.commands_of("submit-input");
         assert_eq!(sends.len(), 3, "{provider_id}: B's end sends D, queued after the Stop: {sends:?}");
-        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["C"], "{provider_id}: C still waits"));
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).turn.held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["C"], "{provider_id}: C still waits"));
         // Its own row's Send takes it by id, once D's turn has ended; an id
         // that does not wait sends nothing.
         let d = started(vc);
@@ -363,7 +363,7 @@ fn a_stop_keeps_the_queued_messages_queued_until_send(cx: &mut gpui::TestAppCont
             session_id: "s-1".into(), turn_id: d, outcome: provider::facts::TurnOutcome::Completed,
         }).expect("open");
         vc.run_until_parked();
-        let c = vc.update(|_, cx| view.read(cx).rt(cx).held[0].id.clone());
+        let c = vc.update(|_, cx| view.read(cx).rt(cx).turn.held[0].id.clone());
         vc.update(|_, cx| runtime.update(cx, |rt, cx| {
             assert!(!rt.send_held_now(Some("held:none"), cx), "{provider_id}");
             assert!(rt.send_held_now(Some(&c), cx), "{provider_id}");
@@ -394,7 +394,7 @@ fn recent_finished_turns_stay_settled_across_the_cap(cx: &mut gpui::TestAppConte
         }
         let recent = format!("t-{}", cap - 1);
         rt.on_provider_event(TurnRunning { session_id: "s-1".into(), turn_id: recent.clone() }, cx);
-        assert!(!rt.busy(), "a replayed start for a recent finish raised Stop");
+        assert!(!rt.turn.busy(), "a replayed start for a recent finish raised Stop");
         assert!(rt.provider_turn_finished(&recent));
         assert!(rt.provider_turn_finished(&format!("ack-{}", cap - 1)));
         assert!(!rt.provider_turn_finished("t-0"), "the oldest finish was evicted");
@@ -417,7 +417,7 @@ fn facts_running_settled_and_restored_prompts_reach_the_view(cx: &mut gpui::Test
     vc.run_until_parked();
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert_eq!(view.rt(cx).running.as_ref().map(|r| r.turn_id.as_str()), Some("t-1"), "running before any delta");
+        assert_eq!(view.rt(cx).turn.running.as_ref().map(|r| r.turn_id.as_str()), Some("t-1"), "running before any delta");
         assert_eq!(view.rt(cx).store.side().queued.len(), 1, "the queue strip has its row");
         assert_eq!(view.rt(cx).last_cursor().as_deref(), Some("c-9"), "a reconnect resumes after the cursor");
     });
@@ -425,7 +425,7 @@ fn facts_running_settled_and_restored_prompts_reach_the_view(cx: &mut gpui::Test
     // the composer by that intent.
     vc.update(|_, cx| {
         view.update(cx, |view, cx| {
-            view.runtime().as_mut(cx).unqueueing.insert(
+            view.runtime().as_mut(cx).turn.unqueueing.insert(
                 "t-q".into(),
                 super::super::PendingUnqueue { kind: super::super::Unqueue::Edit, text: "later".into() },
             );
@@ -444,10 +444,10 @@ fn facts_running_settled_and_restored_prompts_reach_the_view(cx: &mut gpui::Test
     vc.run_until_parked();
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert!(view.rt(cx).running.is_none(), "the settle stands the turn down");
-        assert!(view.rt(cx).completed_turns.contains("t-1"));
-        assert_eq!(view.rt(cx).pending_prompt.as_deref(), Some("later"), "the words are back in the composer");
-        assert!(view.rt(cx).unqueueing.is_empty(), "the intent was used once");
+        assert!(view.rt(cx).turn.running.is_none(), "the settle stands the turn down");
+        assert!(view.rt(cx).turn.completed_turns.contains("t-1"));
+        assert_eq!(view.rt(cx).recall.pending_prompt.as_deref(), Some("later"), "the words are back in the composer");
+        assert!(view.rt(cx).turn.unqueueing.is_empty(), "the intent was used once");
     });
     // A re-delivered start for the settled turn marks nothing running.
     send(provider::ProviderEvent::TurnRunning { session_id: "s-1".into(), turn_id: "t-1".into() });
@@ -459,7 +459,7 @@ fn facts_running_settled_and_restored_prompts_reach_the_view(cx: &mut gpui::Test
     vc.run_until_parked();
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert!(view.rt(cx).running.is_none());
+        assert!(view.rt(cx).turn.running.is_none());
         assert_eq!(view.rt(cx).store.side().queued.len(), 1);
     });
 }
@@ -481,7 +481,7 @@ fn question_raised_is_recorded_and_connection_loss_banners(cx: &mut gpui::TestAp
     vc.update(|_, cx| {
         let question = view
             .read(cx)
-            .rt(cx).external_questions
+            .rt(cx).asks.external_questions
             .get("q-1")
             .expect("the tap is recorded for the question surface");
         assert_eq!(question.headline, "Which region?");
@@ -494,12 +494,12 @@ fn question_raised_is_recorded_and_connection_loss_banners(cx: &mut gpui::TestAp
     vc.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(
-            view.rt(cx).banner_text(),
+            view.rt(cx).notices.banner_text(),
             Some(lost_banner(ProviderId::Codex).as_str()),
             "the lost connection shows the quiet lost banner"
         );
-        assert_eq!(view.rt(cx).banner_action(), Some(&super::super::BannerAction::RetryNow));
-        assert!(view.rt(cx).external_questions.is_empty(), "the dead child's question is gone");
+        assert_eq!(view.rt(cx).notices.banner_action(), Some(&super::super::BannerAction::RetryNow));
+        assert!(view.rt(cx).asks.external_questions.is_empty(), "the dead child's question is gone");
     });
 }
 
@@ -515,19 +515,19 @@ fn attachment_limit_replaces_the_previous_banner_action(cx: &mut gpui::TestAppCo
         }
         rt.note_child_lost("child exited", Some(Vec::new()), cx);
         rt.note_child_lost("child exited again", Some(Vec::new()), cx);
-        assert!(rt.child_failure().is_some());
+        assert!(rt.notices.child_failure().is_some());
 
         assert!(rt.attach_pasted_text("one file too many", cx));
-        assert!(rt.banner_text().unwrap().contains("the paste was not attached"));
-        let paste_action = rt.banner_action().cloned();
-        let paste_failure = rt.child_failure().is_some();
+        assert!(rt.notices.banner_text().unwrap().contains("the paste was not attached"));
+        let paste_action = rt.notices.banner_action().cloned();
+        let paste_failure = rt.notices.child_failure().is_some();
 
         rt.note_folder_gone(cx);
-        assert_eq!(rt.banner_action(), Some(&super::super::BannerAction::Locate));
+        assert_eq!(rt.notices.banner_action(), Some(&super::super::BannerAction::Locate));
         rt.attach_paths(vec![std::path::PathBuf::from("extra.txt")], cx);
-        assert!(rt.banner_text().unwrap().contains("the rest were not attached"));
+        assert!(rt.notices.banner_text().unwrap().contains("the rest were not attached"));
         assert_eq!(
-            (paste_action, paste_failure, rt.banner_action().cloned()),
+            (paste_action, paste_failure, rt.notices.banner_action().cloned()),
             (None, false, None),
             "the paste and drop limits must have no stale banner controls"
         );
@@ -550,10 +550,10 @@ fn agents_md_banner_reports_a_failed_append(cx: &mut gpui::TestAppContext) {
         rt.run_banner_action(cx);
         std::fs::remove_dir_all(&workspace).unwrap();
         assert!(
-            rt.banner_text().is_some_and(|message| message.starts_with("Could not add the note to AGENTS.md")),
+            rt.notices.banner_text().is_some_and(|message| message.starts_with("Could not add the note to AGENTS.md")),
             "a failed append must be visible after the button is pressed"
         );
-        assert_eq!(rt.banner_action(), None);
+        assert_eq!(rt.notices.banner_action(), None);
     }));
 }
 
@@ -574,9 +574,9 @@ fn a_second_child_loss_does_not_wait_for_a_busy_lane(cx: &mut gpui::TestAppConte
     held.recv().unwrap();
     let start = std::time::Instant::now();
     vc.update(|_, cx| runtime.update(cx, |rt, cx| {
-        rt.lost_at = Some(crate::clock::now_instant());
+        rt.notices.lost_at = Some(crate::clock::now_instant());
         rt.note_child_lost("child exited", None, cx);
-        assert!(rt.child_failure().unwrap().stderr_excerpt.is_empty());
+        assert!(rt.notices.child_failure().unwrap().stderr_excerpt.is_empty());
     }));
     let took = start.elapsed();
     let _ = release.send(());
@@ -747,13 +747,13 @@ fn a_lost_lane_stays_open_and_a_second_loss_hands_over_the_failure(cx: &mut gpui
     .expect("the lane still drains after the loss");
     vc.run_until_parked();
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).external_approvals.get("ap-revived").is_some(), "the revived ask surfaces");
-        assert_eq!(view.read(cx).rt(cx).banner_action(), Some(&super::super::BannerAction::RetryNow));
+        assert!(view.read(cx).rt(cx).asks.external_approvals.get("ap-revived").is_some(), "the revived ask surfaces");
+        assert_eq!(view.read(cx).rt(cx).notices.banner_action(), Some(&super::super::BannerAction::RetryNow));
     });
     // The revive restored the connection: the lost banner stands down.
     tx.unbounded_send(provider::ProviderEvent::ConnectionRestored).expect("the lane channel is open");
     vc.run_until_parked();
-    vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner_text().is_none(), "restored takes the banner down"));
+    vc.update(|_, cx| assert!(view.read(cx).rt(cx).notices.banner_text().is_none(), "restored takes the banner down"));
     tx.unbounded_send(provider::ProviderEvent::ConnectionLost { reason: "child exited again".into() })
         .expect("the lane channel is open");
     vc.run_until_parked();
@@ -786,7 +786,7 @@ fn a_finished_turn_between_losses_restarts_the_count(cx: &mut gpui::TestAppConte
     vc.run_until_parked();
     assert!(!failed.get(), "a finished turn in between restarts the count");
     vc.update(|_, cx| {
-        assert_eq!(view.read(cx).rt(cx).banner_action(), Some(&super::super::BannerAction::RetryNow), "the quiet banner again");
+        assert_eq!(view.read(cx).rt(cx).notices.banner_action(), Some(&super::super::BannerAction::RetryNow), "the quiet banner again");
     });
 }
 
@@ -805,7 +805,7 @@ fn a_lost_connection_settles_the_turn_and_a_claude_lane_keeps_listening(
     vc.update(|_, cx| {
         view.update(cx, |view, cx| {
             assert_eq!(view.rt(cx).provider_kind(), ProviderId::ClaudeCode);
-            view.runtime().as_mut(cx).running = Some(super::super::Running {
+            view.runtime().as_mut(cx).turn.running = Some(super::super::Running {
                 turn_id: "t-1".to_owned(),
                 started: crate::clock::now_instant(),
             });
@@ -829,9 +829,9 @@ fn a_lost_connection_settles_the_turn_and_a_claude_lane_keeps_listening(
     vc.run_until_parked();
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert!(!view.rt(cx).busy(), "no turn reads as running after the loss");
-        assert!(view.rt(cx).external_approvals.get("ap-1").is_none(), "the dead child's ask is gone");
-        assert_eq!(view.rt(cx).banner_text(), Some(lost_banner(ProviderId::ClaudeCode).as_str()));
+        assert!(!view.rt(cx).turn.busy(), "no turn reads as running after the loss");
+        assert!(view.rt(cx).asks.external_approvals.get("ap-1").is_none(), "the dead child's ask is gone");
+        assert_eq!(view.rt(cx).notices.banner_text(), Some(lost_banner(ProviderId::ClaudeCode).as_str()));
     });
     tx.unbounded_send(provider::ProviderEvent::ApprovalRequested {
         session_id: "s-1".to_owned(),
@@ -843,7 +843,7 @@ fn a_lost_connection_settles_the_turn_and_a_claude_lane_keeps_listening(
     vc.run_until_parked();
     vc.update(|_, cx| {
         assert!(
-            view.read(cx).rt(cx).external_approvals.get("ap-2").is_some(),
+            view.read(cx).rt(cx).asks.external_approvals.get("ap-2").is_some(),
             "the resumed child's ask reaches the surface"
         );
     });
@@ -909,7 +909,7 @@ fn a_terminal_command_asks_in_auto_on_every_provider(cx: &mut gpui::TestAppConte
         assert!(matches!(state, ApprovalState::Pending), "{state:?}");
         assert_eq!(choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Once", "This session", "Deny"]);
         assert!(command.contains(line), "{command}");
-        assert_eq!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().len()), 1, "the row needs you");
+        assert_eq!(vc.update(|_, cx| runtime.read(cx).asks.pending_external_approvals().len()), 1, "the row needs you");
         vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.decide(id, "deny".into(), None, cx)));
         assert!(matches!(denied.try_recv(), Ok(Err(why)) if why.contains("said no")));
         assert_eq!(cards(vc), 0, "{provider}: an answered card leaves (F-168)");
@@ -941,7 +941,7 @@ fn a_terminal_command_asks_in_auto_on_every_provider(cx: &mut gpui::TestAppConte
         assert!(matches!(allowed.try_recv(), Ok(Ok(()))));
         assert!(matches!(beside.try_recv(), Ok(Ok(()))), "{provider}: the same question is answered with it");
         assert!(matches!(ask(vc, PermissionMode::OnRequest).try_recv(), Ok(Ok(()))), "{provider}: allowed for the session");
-        assert!(vc.update(|_, cx| runtime.read(cx).pending_external_approvals().is_empty()));
+        assert!(vc.update(|_, cx| runtime.read(cx).asks.pending_external_approvals().is_empty()));
         // One kind's answer never covers the other.
         let (other, line) = if kind == AskKind::Command { (AskKind::Push(provider::shell_guard::Push::Plain), "git push") } else { (AskKind::Command, "npm test") };
         let still = ask_of(vc, PermissionMode::OnRequest, other, line, false);
@@ -1568,7 +1568,7 @@ fn submit_reaches_the_provider_with_text_image_and_display_text(cx: &mut gpui::T
     // is the transcript now.
     drain_recording(&view, &tx, vc);
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "the open turn marks the view busy");
+        assert!(view.read(cx).rt(cx).turn.busy(), "the open turn marks the view busy");
     });
 }
 
@@ -1670,7 +1670,7 @@ fn a_message_during_a_turn_steers_where_native_and_queues_where_emulated(cx: &mu
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("work".to_owned(), cx))));
     vc.run_until_parked();
     drain_recording(&view, &tx, vc);
-    let running = vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().map(|r| r.turn_id.clone())).expect("a running turn");
+    let running = vc.update(|_, cx| view.read(cx).rt(cx).turn.running.as_ref().map(|r| r.turn_id.clone())).expect("a running turn");
     vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).enter_hint(), Some("\u{23ce} queues for the next turn")));
     let send = |vc: &mut gpui::VisualTestContext, text: &str| {
         let text = text.to_owned();
@@ -1682,7 +1682,7 @@ fn a_message_during_a_turn_steers_where_native_and_queues_where_emulated(cx: &mu
     send(vc, "never mind this one");
     assert_eq!(handle.commands_of("submit-input").len(), 1, "nothing reaches the CLI mid-turn");
     assert_eq!(handle.commands_of("steer-input").len(), 0);
-    let held = vc.update(|_, cx| view.read(cx).rt(cx).held.clone());
+    let held = vc.update(|_, cx| view.read(cx).rt(cx).turn.held.clone());
     assert_eq!(held.iter().map(|held| held.text.as_str()).collect::<Vec<_>>(), ["then the docs", "and the changelog", "never mind this one"]);
     vc.update(|_, cx| assert!(view.update(cx, |view, cx| view.render_queue(cx).is_some()), "the strip shows the held rows"));
     // Remove and Edit act on the held rows.
@@ -1691,8 +1691,8 @@ fn a_message_during_a_turn_steers_where_native_and_queues_where_emulated(cx: &mu
         assert!(rt.act_on_held(&held[1].id, true, false, cx));
     })));
     vc.update(|_, cx| {
-        assert_eq!(view.read(cx).rt(cx).held.len(), 1);
-        assert_eq!(view.read(cx).rt(cx).pending_prompt.as_deref(), Some("and the changelog"), "Edit hands the words back");
+        assert_eq!(view.read(cx).rt(cx).turn.held.len(), 1);
+        assert_eq!(view.read(cx).rt(cx).recall.pending_prompt.as_deref(), Some("and the changelog"), "Edit hands the words back");
     });
     // The running turn ends: the held message goes as its own turn, once.
     tx.unbounded_send(finished_turn(&running)).expect("open");
@@ -1703,11 +1703,11 @@ fn a_message_during_a_turn_steers_where_native_and_queues_where_emulated(cx: &mu
         provider::Command::SubmitInput { display_text, .. } => assert_eq!(display_text.as_deref(), Some("then the docs")),
         other => panic!("{other:?}"),
     }
-    vc.update(|_, cx| assert!(view.read(cx).rt(cx).held.is_empty()));
+    vc.update(|_, cx| assert!(view.read(cx).rt(cx).turn.held.is_empty()));
     // A hand-off takes nothing held with it.
     send(vc, "queued?");
-    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.drop_held())));
-    vc.update(|_, cx| assert!(view.read(cx).rt(cx).held.is_empty()));
+    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, _| rt.turn.drop_held())));
+    vc.update(|_, cx| assert!(view.read(cx).rt(cx).turn.held.is_empty()));
 }
 
 /// docs/90 7.8: a message sent while the session is still
@@ -1736,7 +1736,7 @@ fn the_first_message_shows_at_enter_while_the_session_starts(cx: &mut gpui::Test
     rt.update(cx, |rt, cx| rt.send_or_queue("hello there".into(), cx));
     rt.read_with(cx, |rt, _| {
         assert_eq!(user_texts(rt), vec!["hello there".to_owned()], "shown at Enter");
-        assert!(rt.start_pending() && rt.busy(), "Starting… under it");
+        assert!(rt.start_pending() && rt.turn.busy(), "Starting… under it");
     });
     let sends = rt.update(cx, |rt, cx| rt.take_start(cx)).expect("a start was pending");
     assert_eq!(sends, vec!["hello there".to_owned()]);
@@ -1750,8 +1750,8 @@ fn the_first_message_shows_at_enter_while_the_session_starts(cx: &mut gpui::Test
     rt.update(cx, |rt, cx| rt.start_failed("no muse".into(), cx));
     rt.read_with(cx, |rt, _| {
         assert!(user_texts(rt).is_empty());
-        assert_eq!(rt.pending_prompt.as_deref(), Some("hello again"));
-        assert!(!rt.busy());
+        assert_eq!(rt.recall.pending_prompt.as_deref(), Some("hello again"));
+        assert!(!rt.turn.busy());
     });
     // Stopped while starting: the same.
     let rt = opening(cx);
@@ -1759,8 +1759,8 @@ fn the_first_message_shows_at_enter_while_the_session_starts(cx: &mut gpui::Test
     rt.update(cx, |rt, cx| rt.interrupt(cx));
     rt.read_with(cx, |rt, _| {
         assert!(user_texts(rt).is_empty());
-        assert_eq!(rt.pending_prompt.as_deref(), Some("third"));
-        assert!(!rt.busy());
+        assert_eq!(rt.recall.pending_prompt.as_deref(), Some("third"));
+        assert!(!rt.turn.busy());
     });
 }
 
@@ -1774,8 +1774,8 @@ fn steer_interject_reaches_the_provider_with_the_running_turn(cx: &mut gpui::Tes
     vc.run_until_parked();
     drain_recording(&view, &tx, vc);
     let running = vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "the turn runs before the steer");
-        view.read(cx).rt(cx).running.as_ref().map(|r| r.turn_id.clone()).expect("a running turn id")
+        assert!(view.read(cx).rt(cx).turn.busy(), "the turn runs before the steer");
+        view.read(cx).rt(cx).turn.running.as_ref().map(|r| r.turn_id.clone()).expect("a running turn id")
     });
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.steer_text("follow up".to_owned(), cx))));
     vc.run_until_parked();
@@ -1816,7 +1816,7 @@ fn stop_sends_interrupt_and_the_finish_settles_the_view(cx: &mut gpui::TestAppCo
     vc.run_until_parked();
     drain_recording(&view, &tx, vc);
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "the stop button's world: the provider works");
+        assert!(view.read(cx).rt(cx).turn.busy(), "the stop button's world: the provider works");
         view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
     });
     vc.run_until_parked();
@@ -1831,7 +1831,7 @@ fn stop_sends_interrupt_and_the_finish_settles_the_view(cx: &mut gpui::TestAppCo
     }
     drain_recording(&view, &tx, vc);
     vc.update(|_, cx| {
-        assert!(!view.read(cx).rt(cx).busy(), "the finished turn drops the stop button");
+        assert!(!view.read(cx).rt(cx).turn.busy(), "the finished turn drops the stop button");
     });
 }
 
@@ -1850,7 +1850,7 @@ fn stop_after_the_reply_began_does_not_retract_and_a_framed_prompt_is_not_restor
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("work".to_owned(), cx))));
     vc.run_until_parked();
     drain_recording(&view, &tx, vc);
-    let running = vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().map(|r| r.turn_id.clone())).expect("a running turn");
+    let running = vc.update(|_, cx| view.read(cx).rt(cx).turn.running.as_ref().map(|r| r.turn_id.clone())).expect("a running turn");
     tx.unbounded_send(provider::ProviderEvent::Deltas {
         session_id: Some("s-1".into()),
         deltas: vec![
@@ -1872,10 +1872,10 @@ fn stop_after_the_reply_began_does_not_retract_and_a_framed_prompt_is_not_restor
     let restore = |text: &str| provider::ProviderEvent::PromptRestored { session_id: "s-1".into(), turn_id: None, text: text.into() };
     tx.unbounded_send(restore(&baaz_core::origin::from_baaz("your delegated tasks settled"))).expect("open");
     vc.run_until_parked();
-    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).pending_prompt, None, "Baaz's words are not the person's"));
+    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).recall.pending_prompt, None, "Baaz's words are not the person's"));
     tx.unbounded_send(restore("my own words")).expect("open");
     vc.run_until_parked();
-    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).pending_prompt.as_deref(), Some("my own words")));
+    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).recall.pending_prompt.as_deref(), Some("my own words")));
 }
 
 /// Stop on a Claude Code lane travels as InterruptTurn
@@ -1891,7 +1891,7 @@ fn stop_on_claude_code_ends_the_turn_and_the_composer_is_usable(cx: &mut gpui::T
     vc.run_until_parked();
     drain_recording(&view, &tx, vc);
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "setup: the turn runs");
+        assert!(view.read(cx).rt(cx).turn.busy(), "setup: the turn runs");
         view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
     });
     vc.run_until_parked();
@@ -1899,8 +1899,8 @@ fn stop_on_claude_code_ends_the_turn_and_the_composer_is_usable(cx: &mut gpui::T
     drain_recording(&view, &tx, vc);
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert!(!view.rt(cx).busy(), "the turn ended");
-        assert!(view.rt(cx).banner_text().is_none(), "no refusal banner: {:?}", view.rt(cx).banner_text());
+        assert!(!view.rt(cx).turn.busy(), "the turn ended");
+        assert!(view.rt(cx).notices.banner_text().is_none(), "no refusal banner: {:?}", view.rt(cx).notices.banner_text());
     });
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("next".to_owned(), cx))));
     vc.run_until_parked();
@@ -2043,13 +2043,13 @@ fn approval_press_sends_decide_and_waits_for_the_resolution(cx: &mut gpui::TestA
         other => panic!("a press must travel as DecideApproval, travelled as {other:?}"),
     }
     vc.update(|_, cx| {
-        let card = view.read(cx).rt(cx).external_approvals.get("ap-1").expect("the card waits");
+        let card = view.read(cx).rt(cx).asks.external_approvals.get("ap-1").expect("the card waits");
         assert_eq!(card.decision_sent.as_deref(), Some("accept"), "sent, waiting — never settled on the press");
         assert!(
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.resolve_external_approval("ap-1", cx))),
             "the resolution settles what the press never may"
         );
-        assert!(view.read(cx).rt(cx).external_approvals.get("ap-1").is_none());
+        assert!(view.read(cx).rt(cx).asks.external_approvals.get("ap-1").is_none());
     });
 }
 
@@ -2086,7 +2086,7 @@ fn approval_card_and_tap_share_one_in_flight_press_per_stage(cx: &mut gpui::Test
         runtime.update(cx, |rt, cx| {
             rt.answer_external("ap-1", false, cx);
             // The next stage arrives before the previous stage's refusal.
-            let mut next = rt.external_approvals.get("ap-1").unwrap().clone();
+            let mut next = rt.asks.external_approvals.get("ap-1").unwrap().clone();
             next.stage_token = Some("stage-two".into());
             next.decision_sent = None;
             rt.inject_external_approval(next, cx);
@@ -2095,7 +2095,7 @@ fn approval_card_and_tap_share_one_in_flight_press_per_stage(cx: &mut gpui::Test
     vc.run_until_parked();
     assert_eq!(decisions(&handle), [("accept".into(), None)]);
     vc.update(|_, cx| {
-        let pending = runtime.read(cx).external_approvals.pending();
+        let pending = runtime.read(cx).asks.external_approvals.pending();
         assert_eq!(pending.last().and_then(|a| a.stage_token.as_deref()), Some("stage-two"));
     });
 }
@@ -2123,7 +2123,7 @@ fn approval_tap_refusal_explains_the_choice_and_allows_retry(cx: &mut gpui::Test
     vc.update(|window, cx| view.update(cx, |v, cx| v.choose(1, window, cx))).unwrap();
     vc.run_until_parked();
     vc.update(|_, cx| {
-        assert_eq!(view.read(cx).rt(cx).banner_text(), Some("That choice is no longer offered for this command."));
+        assert_eq!(view.read(cx).rt(cx).notices.banner_text(), Some("That choice is no longer offered for this command."));
     });
     vc.update(|window, cx| view.update(cx, |v, cx| v.choose(2, window, cx))).unwrap();
     vc.run_until_parked();
@@ -2236,7 +2236,7 @@ fn approval_turn_settles_in_every_ack_order(cx: &mut gpui::TestAppContext) {
         vc.run_until_parked();
         vc.update(|_, cx| {
             assert!(
-                view.read(cx).rt(cx).busy(),
+                view.read(cx).rt(cx).turn.busy(),
                 "ack-first={ack_first}: the approval turn runs while it waits"
             );
             view.update(cx, |view, cx| {
@@ -2287,7 +2287,7 @@ fn approval_turn_settles_in_every_ack_order(cx: &mut gpui::TestAppContext) {
             let settled = view.read(cx).rt(cx).provider_turn_finished(&turn_id);
             assert!(settled, "ack-first={ack_first}: the finished turn counts as finished");
             assert!(
-                !view.read(cx).rt(cx).busy(),
+                !view.read(cx).rt(cx).turn.busy(),
                 "ack-first={ack_first}: the finished approval turn drops the stop button"
             );
             assert_eq!(
@@ -2329,7 +2329,7 @@ fn opening_the_lane_pulls_pending_approvals(cx: &mut gpui::TestAppContext) {
     );
     vc.update(|_, cx| {
         let card =
-            view.read(cx).rt(cx).external_approvals.get("ap-9").expect("the pulled approval parks");
+            view.read(cx).rt(cx).asks.external_approvals.get("ap-9").expect("the pulled approval parks");
         assert_eq!(card.stage_token.as_deref(), Some("st-9"));
         assert!(card.decision_sent.is_none());
     });
@@ -2544,7 +2544,7 @@ fn claude_code_question_cards_answer_on_the_lane(cx: &mut gpui::TestAppContext) 
         let sent = handle.question_commands();
         assert_eq!(sent.len(), 1, "one answer leaves the lane, drew {sent:?}");
         assert!(matches!(sent[0], provider::Command::AnswerQuestion { .. }), "drew {sent:?}");
-        assert!(view.rt(cx).banner_text().is_none(), "an attempted lane does not banner, drew {:?}", view.rt(cx).banner_text());
+        assert!(view.rt(cx).notices.banner_text().is_none(), "an attempted lane does not banner, drew {:?}", view.rt(cx).notices.banner_text());
     });
 }
 
@@ -2561,7 +2561,7 @@ fn shell_escape_is_not_offered_where_no_clean_run_is_on_record(cx: &mut gpui::Te
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.run_user_shell("echo hi".to_owned(), cx))));
         vc.run_until_parked();
         assert!(handle.commands_of("run-shell").is_empty(), "{provider}: nothing leaves the lane");
-        let banner = vc.update(|_, cx| view.read(cx).rt(cx).banner_text().map(str::to_owned));
+        let banner = vc.update(|_, cx| view.read(cx).rt(cx).notices.banner_text().map(str::to_owned));
         assert_eq!(banner, Some(format!("Not available in {label}.")), "{provider}");
     }
 }
@@ -2579,7 +2579,7 @@ fn a_rejected_command_never_shows_the_raw_refusal(cx: &mut gpui::TestAppContext)
             view.runtime().clone().update(cx, |rt, cx| rt.report_provider_error(&error, cx));
         })
     });
-    let banner = vc.update(|_, cx| view.read(cx).rt(cx).banner_text().map(str::to_owned)).unwrap_or_default();
+    let banner = vc.update(|_, cx| view.read(cx).rt(cx).notices.banner_text().map(str::to_owned)).unwrap_or_default();
     assert_eq!(banner, "Codex couldn't do that.");
     assert!(!banner.contains("provider refused the command"));
 }
@@ -2664,14 +2664,14 @@ fn an_unsupported_refusal_shows_its_reason(cx: &mut gpui::TestAppContext) {
     // so the seam refuses before any adapter code runs.
     let (view, _tx) = open_lane_view(vc, "s-1");
     vc.run_until_parked();
-    vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner_text().is_none(), "the ListPending pull stays quiet"));
+    vc.update(|_, cx| assert!(view.read(cx).rt(cx).notices.banner_text().is_none(), "the ListPending pull stays quiet"));
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.run_user_shell("echo hi".to_owned(), cx))));
     vc.run_until_parked();
     vc.update(|_, cx| {
         assert!(
-            view.read(cx).rt(cx).banner_text().is_some_and(|banner| banner == "Not available in Codex."),
+            view.read(cx).rt(cx).notices.banner_text().is_some_and(|banner| banner == "Not available in Codex."),
             "the refusal names the provider in plain words, drew {:?}",
-            view.read(cx).rt(cx).banner_text()
+            view.read(cx).rt(cx).notices.banner_text()
         );
     });
 }
@@ -2823,13 +2823,13 @@ fn a_model_without_auto_falls_back_to_ask_on_the_pick(cx: &mut gpui::TestAppCont
         assert_eq!(view.rt(cx).model().as_ref(), "Haiku");
         assert_eq!(view.rt(cx).mode_label(), "Ask", "the chip leaves Auto on the pick");
         assert_eq!(
-            view.rt(cx).banner_text(),
+            view.rt(cx).notices.banner_text(),
             Some("Auto is not available for Haiku; Claude Code will ask before acting.")
         );
     });
     vc.update(|_, cx| view.update(cx, |view, cx| view.toggle_picker(MenuKind::Mode, cx)));
     vc.update(|_, cx| {
-        let checked = view.read(cx).overlays.read(cx).menu().map(|menu| menu.selected);
+        let checked = view.read(cx).menu_selected(cx);
         assert_eq!(checked, view.read(cx).rt(cx).modes().iter().position(|mode| *mode == PermissionMode::PromptUnmatched));
     });
     vc.update(|_, cx| view.update(cx, |view, cx| view.close_menu(cx)));
@@ -2848,7 +2848,7 @@ fn a_model_without_auto_falls_back_to_ask_on_the_pick(cx: &mut gpui::TestAppCont
     choose_row(vc, &view, MenuKind::Mode, read_only);
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert_eq!(view.rt(cx).banner_text(), None, "a mode pick supersedes the fallback banner");
+        assert_eq!(view.rt(cx).notices.banner_text(), None, "a mode pick supersedes the fallback banner");
         assert_eq!(view.rt(cx).mode_label(), "Read-only", "the newest request, not the superseded Ask");
     });
     // The CLI's report has the last word when it comes.
@@ -2892,17 +2892,17 @@ fn why_the_mode_left_auto_outlasts_the_next_send(cx: &mut gpui::TestAppContext) 
     vc.update(|_, cx| {
         let rt = view.read(cx).rt(cx);
         assert_eq!(rt.mode_label(), "Ask");
-        assert_eq!(rt.banner_text(), Some(WHY), "still says why after the message went");
+        assert_eq!(rt.notices.banner_text(), Some(WHY), "still says why after the message went");
     });
     on(vc, &|rt, cx| rt.set_model("sonnet", cx));
     vc.update(|_, cx| {
         let rt = view.read(cx).rt(cx);
-        assert_eq!((rt.mode_label(), rt.banner_text()), ("Ask", None), "the words are no longer true; the mode stays");
+        assert_eq!((rt.mode_label(), rt.notices.banner_text()), ("Ask", None), "the words are no longer true; the mode stays");
     });
     // An error is still answered by the next send.
     on(vc, &|rt, cx| rt.set_banner(Some(Banner::plain("boom")), cx));
     on(vc, &|rt, cx| rt.submit_on_provider("again".to_owned(), cx));
-    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None));
+    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).notices.banner_text(), None));
 }
 
 /// docs/90 a session reopened on a model without Auto stands in
@@ -2926,7 +2926,7 @@ fn a_reopen_does_not_say_again_why_the_mode_left_auto(cx: &mut gpui::TestAppCont
     vc.run_until_parked();
     vc.update(|_, cx| {
         let rt = view.read(cx).rt(cx);
-        assert_eq!((rt.mode_label(), rt.banner_text()), ("Ask", None));
+        assert_eq!((rt.mode_label(), rt.notices.banner_text()), ("Ask", None));
     });
 }
 
@@ -2951,7 +2951,7 @@ fn a_mode_picked_mid_turn_says_when_it_applies(cx: &mut gpui::TestAppContext) {
         if running {
             vc.update(|_, cx| {
                 let runtime = view.read(cx).runtime().clone();
-                runtime.as_mut(cx).running =
+                runtime.as_mut(cx).turn.running =
                     Some(super::super::Running { turn_id: "a-1".to_owned(), started: crate::clock::now_instant() })
             });
         }
@@ -2959,8 +2959,8 @@ fn a_mode_picked_mid_turn_says_when_it_applies(cx: &mut gpui::TestAppContext) {
         vc.run_until_parked();
         vc.update(|_, cx| {
             let rt = view.read(cx).rt(cx);
-            assert_eq!(rt.turn_running(), running);
-            assert_eq!(rt.banner_text(), want, "waits {waits}, running {running}");
+            assert_eq!(rt.turn.turn_running(), running);
+            assert_eq!(rt.notices.banner_text(), want, "waits {waits}, running {running}");
         });
         // The turn ends and the next one starts in the new mode.
         vc.update(|_, cx| {
@@ -2970,7 +2970,7 @@ fn a_mode_picked_mid_turn_says_when_it_applies(cx: &mut gpui::TestAppContext) {
             })
         });
         vc.run_until_parked();
-        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None, "it applies now"));
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).notices.banner_text(), None, "it applies now"));
     }
 }
 
@@ -2987,16 +2987,16 @@ fn a_refused_model_pick_unrecords_and_banners(cx: &mut gpui::TestAppContext) {
     vc.run_until_parked();
     // The background `ListModels` pull stays quiet: the reason row
     // explains the catalog, never a banner.
-    vc.update(|_, cx| assert!(view.read(cx).rt(cx).banner_text().is_none(), "the catalog pull stays quiet"));
+    vc.update(|_, cx| assert!(view.read(cx).rt(cx).notices.banner_text().is_none(), "the catalog pull stays quiet"));
     vc.update(|_, cx| view.update(cx, |view, cx| view.pick_model("gx-9", cx)));
     vc.run_until_parked();
     vc.update(|_, cx| {
         let view = view.read(cx);
         assert!(view.rt(cx).picks.pending_model.is_none(), "the unlanded pick is dropped");
         assert!(
-            view.rt(cx).banner_text().is_some_and(|banner| banner == "Not available in Codex."),
+            view.rt(cx).notices.banner_text().is_some_and(|banner| banner == "Not available in Codex."),
             "the refusal names the provider in plain words, drew {:?}",
-            view.rt(cx).banner_text()
+            view.rt(cx).notices.banner_text()
         );
     });
 }
@@ -3147,9 +3147,9 @@ fn a_refused_control_model_resyncs_the_chip_and_banners(cx: &mut gpui::TestAppCo
         let view = view.read(cx);
         assert!(view.rt(cx).session().expect("session").turns.is_empty());
         assert!(
-            view.rt(cx).banner_text().is_some_and(|banner| banner.contains("Model 'opus-x' not found")),
+            view.rt(cx).notices.banner_text().is_some_and(|banner| banner.contains("Model 'opus-x' not found")),
             "the CLI reason reaches the banner, drew {:?}",
-            view.rt(cx).banner_text()
+            view.rt(cx).notices.banner_text()
         );
         assert_eq!(
             view.rt(cx).picks.pending_model.as_deref(),
@@ -3191,9 +3191,9 @@ fn a_refused_control_effort_banners_and_files_nothing(cx: &mut gpui::TestAppCont
         let view = view.read(cx);
         assert!(view.rt(cx).session().expect("session").turns.is_empty());
         assert!(
-            view.rt(cx).banner_text().is_some_and(|banner| banner.contains("unsupported effort: high")),
+            view.rt(cx).notices.banner_text().is_some_and(|banner| banner.contains("unsupported effort: high")),
             "the CLI reason reaches the banner, drew {:?}",
-            view.rt(cx).banner_text()
+            view.rt(cx).notices.banner_text()
         );
         assert_eq!(
             view.rt(cx).picks.effort,
@@ -3335,7 +3335,7 @@ fn a_reopened_view_shows_history_then_appends_and_names_its_model(
             "hist-model",
             "the chip names the history's model, never the provider"
         );
-        assert!(!view.rt(cx).busy(), "the replayed finish settles the view");
+        assert!(!view.rt(cx).turn.busy(), "the replayed finish settles the view");
     });
     // The next turn arrives after history and appends after it.
     vc.update(|_, _| {
@@ -3649,9 +3649,9 @@ fn a_refused_compact_banners_its_reason(cx: &mut gpui::TestAppContext) {
     vc.run_until_parked();
     vc.update(|_, cx| {
         assert!(
-            view.read(cx).rt(cx).banner_text().is_some_and(|banner| !banner.is_empty()),
+            view.read(cx).rt(cx).notices.banner_text().is_some_and(|banner| !banner.is_empty()),
             "the refusal's reason reaches the banner, drew {:?}",
-            view.read(cx).rt(cx).banner_text()
+            view.read(cx).rt(cx).notices.banner_text()
         );
     });
 }
@@ -3698,7 +3698,7 @@ fn a_failed_provider_turn_offers_retry_on_its_card(cx: &mut gpui::TestAppContext
         vc.run_until_parked();
         drain_recording(&view, &tx, vc);
         let turn_id = vc.update(|_, cx| {
-            view.read(cx).rt(cx).running.as_ref().map(|running| running.turn_id.clone()).expect("the turn runs")
+            view.read(cx).rt(cx).turn.running.as_ref().map(|running| running.turn_id.clone()).expect("the turn runs")
         });
         tx.unbounded_send(provider::ProviderEvent::Deltas {
             session_id: Some("s-1".into()),
@@ -3825,7 +3825,7 @@ fn the_agents_md_suggestion_appends_the_note_on_yes_only(cx: &mut gpui::TestAppC
     assert!(!repo.join("AGENTS.md").exists(), "Not now writes nothing");
     vc.update(|_, cx| rt.update(cx, |rt, cx| {
         rt.suggest_agents_md("GB postcode rule", path.clone(), repo.clone(), cx);
-        assert!(rt.banner_text().is_some_and(|text| text.contains("Add it to AGENTS.md?")));
+        assert!(rt.notices.banner_text().is_some_and(|text| text.contains("Add it to AGENTS.md?")));
         rt.run_banner_action(cx);
     }));
     assert_eq!(std::fs::read_to_string(repo.join("AGENTS.md")).unwrap(), "\n## GB postcode rule\n\nNever strip spaces.\n");
@@ -3874,7 +3874,7 @@ fn the_memory_index_rides_the_first_message_once_where_the_provider_needs_it(cx:
             // docs/90 7.3: a message while a turn runs steers or waits;
             // the second message here is the next turn's, so the first
             // ends before it.
-            if let Some(turn_id) = vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().map(|r| r.turn_id.clone())) {
+            if let Some(turn_id) = vc.update(|_, cx| view.read(cx).rt(cx).turn.running.as_ref().map(|r| r.turn_id.clone())) {
                 tx.unbounded_send(provider::ProviderEvent::TurnSettled {
                     session_id: id.clone(),
                     turn_id,
@@ -3956,7 +3956,7 @@ fn automatic_compaction_runs_once_at_its_moment_and_never_while_typing(cx: &mut 
     assert_eq!(handle.commands_of("submit-input").len(), 1, "and the message still goes");
     // SAME: the message goes as it is.
     baaz_core::utility::set_test_completer(|_, _| Ok("SAME".to_owned()));
-    vc.update(|_, cx| rt.update(cx, |rt, cx| { rt.running = None; rt.submitting = false; rt.send_text("And the changelog".to_owned(), cx) }));
+    vc.update(|_, cx| rt.update(cx, |rt, cx| { rt.turn.running = None; rt.turn.submitting = false; rt.send_text("And the changelog".to_owned(), cx) }));
     vc.run_until_parked();
     assert_eq!(compacts().len(), 2, "the same topic sends as it is");
     assert_eq!(handle.commands_of("submit-input").len(), 2);
@@ -3993,7 +3993,7 @@ fn typed_escapes_a_provider_cannot_run_go_to_the_agent_as_words(cx: &mut gpui::T
         assert_eq!(sent, ["/frobnicate now"], "{provider}");
         assert!(handle.commands_of("run-shell").is_empty(), "{provider}");
         assert_eq!(handle.commands_of("compact-session").len(), 1, "{provider}: /compact compacts");
-        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).banner_text(), None, "{provider}: nothing refused"));
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).notices.banner_text(), None, "{provider}: nothing refused"));
     }
 }
 
@@ -4170,7 +4170,7 @@ fn auto_reported_on_haiku_falls_back_to_ask_without_a_catalog(cx: &mut gpui::Tes
         let view = view.read(cx);
         assert_eq!(view.rt(cx).mode_label(), "Ask");
         assert_eq!(
-            view.rt(cx).banner_text(),
+            view.rt(cx).notices.banner_text(),
             Some("Auto is not available for Haiku; Claude Code will ask before acting.")
         );
         assert_eq!(
@@ -4203,7 +4203,7 @@ fn an_open_mode_menu_checks_the_reported_mode(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.rt(cx).mode_label(), "Full access");
-        let selected = view.overlays.read(cx).menu().map(|menu| menu.selected);
+        let selected = view.menu_selected(cx);
         assert_eq!(selected, view.rt(cx).modes().iter().position(|mode| *mode == aui_protocol::PermissionMode::AllowAll));
     });
 }
@@ -4278,9 +4278,9 @@ fn plan_mode_stands_down_on_refusal(cx: &mut gpui::TestAppContext) {
         let view = view.read(cx);
         assert!(!view.rt(cx).plan_mode(), "the refused switch stands the pill back down");
         assert!(
-            view.rt(cx).banner_text().is_some_and(|banner| banner == "Not available in Muse."),
+            view.rt(cx).notices.banner_text().is_some_and(|banner| banner == "Not available in Muse."),
             "the refusal names the provider in plain words, drew {:?}",
-            view.rt(cx).banner_text()
+            view.rt(cx).notices.banner_text()
         );
     });
 }
@@ -4304,7 +4304,7 @@ fn the_one_hold_holds_a_codex_send_too(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("held".to_owned(), cx))));
     vc.run_until_parked();
     assert_eq!(handle.commands_of("submit-input").len(), 0, "the changed mode holds the send");
-    let question = vc.update(|_, cx| view.read(cx).rt(cx).billing_hold.clone()).expect("the hold's question");
+    let question = vc.update(|_, cx| view.read(cx).rt(cx).notices.billing_hold.clone()).expect("the hold's question");
     assert_eq!(
         question.text,
         billing::Hold::Changed { from: BillingMode::Subscription, to: BillingMode::PerToken }.question(id.label()),
@@ -4552,7 +4552,7 @@ fn digits_decide_a_parked_provider_tap(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         assert_eq!(
             view.read(cx)
-                .rt(cx).external_approvals
+                .rt(cx).asks.external_approvals
                 .get("ap-1")
                 .and_then(|approval| approval.decision_sent.clone()),
             Some("accept".to_owned()),
@@ -4568,7 +4568,7 @@ fn digits_decide_a_parked_provider_tap(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         assert_eq!(
             view.read(cx)
-                .rt(cx).external_approvals
+                .rt(cx).asks.external_approvals
                 .get("ap-1")
                 .and_then(|approval| approval.decision_sent.clone()),
             Some("accept".to_owned()),
@@ -4733,7 +4733,7 @@ fn a_folded_claude_turn_settles_the_view_with_single_totals(
             })
             .unwrap_or(0);
         assert_eq!(assistants, 1, "one user turn is one assistant turn");
-        assert!(!view.rt(cx).busy(), "the result settles the running state");
+        assert!(!view.rt(cx).turn.busy(), "the result settles the running state");
         let (prompt_tokens, output_tokens, _) = view.rt(cx).turn_totals();
         assert_eq!(prompt_tokens, want_in, "prompt tokens counted once");
         assert_eq!(output_tokens, want_out, "output tokens counted once");
@@ -4778,7 +4778,7 @@ fn submit_folds_the_user_bubble_and_stays_busy_before_first_event(cx: &mut gpui:
     assert_eq!(users.len(), 1, "the optimistic bubble folds on send, drew {users:?}");
     assert_eq!(users[0].1, "hello there", "the bubble shows what was typed");
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "the view works until the provider speaks");
+        assert!(view.read(cx).rt(cx).turn.busy(), "the view works until the provider speaks");
     });
 }
 
@@ -4799,8 +4799,8 @@ fn echoed_user_turn_replaces_the_optimistic_bubble_and_finish_idles(cx: &mut gpu
     assert_eq!(users.len(), 1, "the echo replaces the optimistic bubble, drew {users:?}");
     assert_eq!(users[0].1, "hello there", "the surviving bubble shows what was typed");
     let running = vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "the open turn works");
-        view.read(cx).rt(cx).running.as_ref().map(|r| r.turn_id.clone()).expect("a running turn id")
+        assert!(view.read(cx).rt(cx).turn.busy(), "the open turn works");
+        view.read(cx).rt(cx).turn.running.as_ref().map(|r| r.turn_id.clone()).expect("a running turn id")
     });
     vc.update(|_, _| {
         tx.unbounded_send(provider::ProviderEvent::Deltas {
@@ -4814,7 +4814,7 @@ fn echoed_user_turn_replaces_the_optimistic_bubble_and_finish_idles(cx: &mut gpu
     });
     vc.run_until_parked();
     vc.update(|_, cx| {
-        assert!(!view.read(cx).rt(cx).busy(), "the finished turn drops the stop button");
+        assert!(!view.read(cx).rt(cx).turn.busy(), "the finished turn drops the stop button");
     });
     assert_eq!(user_turns(&view, vc).len(), 1, "the finish keeps the one bubble");
 }
@@ -4986,7 +4986,7 @@ fn retracting_a_queue_entry_preserves_a_pending_refused_prompt(cx: &mut gpui::Te
     vc.update(|_, cx| view.read(cx).runtime().clone().update(cx, |rt, cx| {
         rt.restore_refused_draft(super::super::Draft { text: "refused".into(), ..Default::default() }, Vec::new(), cx);
         rt.restore_prompt("retracted".into(), cx);
-        assert_eq!(rt.pending_prompt.as_deref(), Some("refused\n\nretracted"));
+        assert_eq!(rt.recall.pending_prompt.as_deref(), Some("refused\n\nretracted"));
     }));
 }
 
@@ -5047,12 +5047,12 @@ fn automatic_retry_survives_the_loss_of_its_view(cx: &mut gpui::TestAppContext) 
     });
     vc.run_until_parked();
     assert_eq!(handle.commands_of("submit-input").len(), 1);
-    vc.update(|_, cx| assert_eq!(runtime.read(cx).pending_prompt.as_deref(), Some("please review")));
+    vc.update(|_, cx| assert_eq!(runtime.read(cx).recall.pending_prompt.as_deref(), Some("please review")));
     handle.inner.state.lock().unwrap().submit_error = None;
     vc.executor().advance_clock(super::super::RETRY_BACKOFF);
     vc.run_until_parked();
     assert_eq!(handle.commands_of("submit-input").len(), 2, "the runtime retried without a listener");
-    vc.update(|_, cx| assert!(runtime.read(cx).pending_prompt.is_none(), "the sent draft was consumed"));
+    vc.update(|_, cx| assert!(runtime.read(cx).recall.pending_prompt.is_none(), "the sent draft was consumed"));
     restore_state(state);
 }
 
@@ -5191,8 +5191,8 @@ fn refused_submit_drops_the_optimistic_bubble_and_idles(cx: &mut gpui::TestAppCo
     vc.run_until_parked();
     assert!(user_turns(&view, vc).is_empty(), "the refused submit folds no bubble");
     vc.update(|_, cx| {
-        assert!(!view.read(cx).rt(cx).busy(), "the refused submit idles the view");
-        assert!(view.read(cx).rt(cx).banner_text().is_some(), "the refusal banners its reason");
+        assert!(!view.read(cx).rt(cx).turn.busy(), "the refused submit idles the view");
+        assert!(view.read(cx).rt(cx).notices.banner_text().is_some(), "the refusal banners its reason");
     });
 }
 
@@ -5241,7 +5241,7 @@ fn hold_memory_baseline(
     rt: &mut SessionRuntime, cx: &mut Context<SessionRuntime>,
 ) -> futures::channel::oneshot::Sender<()> {
     let (release, held) = futures::channel::oneshot::channel();
-    rt.memory_watch.baseline = Some(cx.background_spawn(async move {
+    rt.folder.memory_watch.baseline = Some(cx.background_spawn(async move {
         held.await.expect("release the test baseline");
         (std::path::PathBuf::new(), Default::default())
     }).shared());
@@ -5291,7 +5291,7 @@ fn stop_withdraws_a_submit_held_by_the_memory_baseline(cx: &mut gpui::TestAppCon
     assert!(submitted_texts(&handle).is_empty(), "the stopped prompt reached the provider");
     vc.update(|_, cx| {
         let rt = runtime.read(cx);
-        assert_eq!(rt.pending_prompt.as_deref(), Some("held prompt"));
+        assert_eq!(rt.recall.pending_prompt.as_deref(), Some("held prompt"));
         assert_eq!(rt.attachments.files[0].text, "a folded paste");
         assert!(rt.attachments.sent_items.is_empty());
     });
@@ -5343,7 +5343,7 @@ fn early_stop_before_first_event_settles_and_restores_prompt(cx: &mut gpui::Test
     // Deliberately no `drain_recording`: the ack is in, no provider
     // event has reached the lane yet — the window Stop is reachable in.
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "the view works until the provider speaks");
+        assert!(view.read(cx).rt(cx).turn.busy(), "the view works until the provider speaks");
         view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
     });
     vc.run_until_parked();
@@ -5353,9 +5353,9 @@ fn early_stop_before_first_event_settles_and_restores_prompt(cx: &mut gpui::Test
         user_turns(&view, vc)
     );
     vc.update(|_, cx| {
-        assert!(!view.read(cx).rt(cx).busy(), "the early stop idles the view");
+        assert!(!view.read(cx).rt(cx).turn.busy(), "the early stop idles the view");
         assert_eq!(
-            view.read(cx).rt(cx).pending_prompt.as_deref(),
+            view.read(cx).rt(cx).recall.pending_prompt.as_deref(),
             Some("hello there"),
             "the retracted prompt comes back to the composer"
         );
@@ -5374,7 +5374,7 @@ fn early_stop_settles_when_the_interrupt_errors(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("hello there".to_owned(), cx))));
     vc.run_until_parked();
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "the view works until the provider speaks");
+        assert!(view.read(cx).rt(cx).turn.busy(), "the view works until the provider speaks");
         view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.interrupt(cx)));
     });
     vc.run_until_parked();
@@ -5384,9 +5384,9 @@ fn early_stop_settles_when_the_interrupt_errors(cx: &mut gpui::TestAppContext) {
         user_turns(&view, vc)
     );
     vc.update(|_, cx| {
-        assert!(!view.read(cx).rt(cx).busy(), "the failed stop still idles the view");
+        assert!(!view.read(cx).rt(cx).turn.busy(), "the failed stop still idles the view");
         assert_eq!(
-            view.read(cx).rt(cx).pending_prompt.as_deref(),
+            view.read(cx).rt(cx).recall.pending_prompt.as_deref(),
             Some("hello there"),
             "the retracted prompt comes back even when the stop errors"
         );
@@ -5421,7 +5421,7 @@ fn codex_reorder_keeps_the_running_start_instant(cx: &mut gpui::TestAppContext) 
     });
     vc.run_until_parked();
     let started_before = vc.update(|_, cx| {
-        view.read(cx).rt(cx).running.as_ref().map(|r| r.started).expect("the open turn runs")
+        view.read(cx).rt(cx).turn.running.as_ref().map(|r| r.started).expect("the open turn runs")
     });
     // Separate the two instants past any clock granularity, so a reset
     // cannot hide inside one tick.
@@ -5447,7 +5447,7 @@ fn codex_reorder_keeps_the_running_start_instant(cx: &mut gpui::TestAppContext) 
     assert_eq!(users.len(), 1, "the echo replaces the bubble, drew {users:?}");
     vc.update(|_, cx| {
         let started_after =
-            view.read(cx).rt(cx).running.as_ref().map(|r| r.started).expect("the turn still runs");
+            view.read(cx).rt(cx).turn.running.as_ref().map(|r| r.started).expect("the turn still runs");
         assert_eq!(
             started_after, started_before,
             "the reorder keeps the original start instant"
@@ -5490,9 +5490,9 @@ fn claude_subagents_keep_the_turn_running_and_draw_no_bubble(cx: &mut gpui::Test
     let users = user_turns(&view, vc);
     assert_eq!(users.len(), 1, "only the person's message is a bubble, drew {users:?}");
     assert_eq!(users[0].1, prompt);
-    vc.update(|_, cx| assert!(view.read(cx).rt(cx).running.is_some(), "the session reads working while its sub-agents run"));
+    vc.update(|_, cx| assert!(view.read(cx).rt(cx).turn.running.is_some(), "the session reads working while its sub-agents run"));
     deliver(&lines[result_at..], vc);
-    vc.update(|_, cx| assert!(view.read(cx).rt(cx).running.is_none(), "the parent's result stands the turn down"));
+    vc.update(|_, cx| assert!(view.read(cx).rt(cx).turn.running.is_none(), "the parent's result stands the turn down"));
 }
 
 /// A user echo with no optimistic bubble pending (a handoff pack) still
@@ -5695,13 +5695,13 @@ fn a_steer_mid_turn_draws_the_rest_of_the_turn_below_it(cx: &mut gpui::TestAppCo
         let after = blocks(&part);
         assert_eq!(after.len(), 2);
         assert!(matches!(after[1], Block::Approval { state: aui_protocol::ApprovalState::Pending, .. }), "the card is below the steer: {after:?}");
-        assert_eq!(rt.live_turn_id().as_deref(), Some(part.as_str()), "the live part is the one drawn unsettled");
+        assert_eq!(rt.turn.live_turn_id().as_deref(), Some(part.as_str()), "the live part is the one drawn unsettled");
     });
     send(vec![Delta::TurnFinished { turn_id: turn.into(), meta: TurnMeta::default() }]);
     vc.run_until_parked();
     vc.update(|_, cx| {
         let rt = view.read(cx).rt(cx);
-        assert!(rt.running.is_none(), "the provider's finish stands the turn down");
+        assert!(rt.turn.running.is_none(), "the provider's finish stands the turn down");
         assert_eq!(rt.session().expect("session").turns.len(), 3, "the part with work stays");
     });
     // A card below the steer settles after the finish (a question
@@ -5768,7 +5768,7 @@ fn a_codex_steer_mid_answer_keeps_the_answer_above_the_bubble(cx: &mut gpui::Tes
         let after = blocks(&part);
         assert!(matches!(after.first(), Some(Block::Text { text, .. }) if *text == numbers(48)), "{after:?}");
         assert!(matches!(after.last(), Some(Block::Marker { kind: MarkerKind::TurnCancelled, .. })), "{after:?}");
-        assert!(rt.running.is_none(), "the Stop stands the turn down");
+        assert!(rt.turn.running.is_none(), "the Stop stands the turn down");
     });
 }
 
@@ -5851,7 +5851,7 @@ fn a_steered_message_shows_until_the_provider_reads_it(cx: &mut gpui::TestAppCon
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime.update(cx, |rt, cx| rt.steer_text(words.to_owned(), cx))));
         vc.run_until_parked();
     };
-    let waiting = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).rt(cx).unread_steers().map(str::to_owned).collect::<Vec<_>>());
+    let waiting = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| view.read(cx).rt(cx).turn.unread_steers().map(str::to_owned).collect::<Vec<_>>());
     steer(vc, "use British spelling");
     steer(vc, "and keep it short");
     assert_eq!(waiting(vc), ["use British spelling", "and keep it short"]);
@@ -6064,7 +6064,7 @@ fn the_persons_stop_is_heard_and_baazs_own_interrupt_is_not(cx: &mut gpui::TestA
     assert!(heard.borrow().is_empty(), "Baaz's own interrupt is not the person's");
     run("t-2");
     vc.run_until_parked();
-    assert!(vc.update(|_, cx| runtime.read(cx).busy()), "a turn runs");
+    assert!(vc.update(|_, cx| runtime.read(cx).turn.busy()), "a turn runs");
     vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.person_interrupt(cx)));
     vc.run_until_parked();
     assert_eq!(*heard.borrow(), vec!["s-1".to_owned()]);
@@ -6136,7 +6136,7 @@ fn an_empty_running_turn_moves_below_a_steer_sent_into_it(cx: &mut gpui::TestApp
     vc.update(|_, cx| {
         let order: Vec<String> = view.read(cx).rt(cx).session().expect("session").turns.iter().map(|t| t.id().to_owned()).collect();
         assert_eq!(order, vec!["u-0", "u-1", "t-1"], "the answer follows the steer");
-        assert!(view.read(cx).rt(cx).running.is_none());
+        assert!(view.read(cx).rt(cx).turn.running.is_none());
     });
 }
 
@@ -6237,7 +6237,7 @@ fn a_finished_turn_takes_its_unanswered_taps_with_it(cx: &mut gpui::TestAppConte
     vc.update(|_, cx| {
         let rt = view.read(cx).rt(cx);
         assert_eq!(rt.waiting_on_you(), None, "nothing waits on the person once the turn ended");
-        assert!(rt.external_approvals.ids().is_empty(), "every tap left");
+        assert!(rt.asks.external_approvals.ids().is_empty(), "every tap left");
         let card = rt.session().expect("session").turns[0].blocks()[0].clone();
         assert!(matches!(card, aui_protocol::Block::Approval { state: aui_protocol::ApprovalState::Cancelled { .. }, .. }), "the pending card says withdrawn: {card:?}");
     });
@@ -6285,7 +6285,7 @@ fn one_batch_with_two_echoes_reconciles_both_pending(cx: &mut gpui::TestAppConte
     assert_eq!(users.len(), 2, "both echoes replace, never append, drew {users:?}");
     vc.update(|_, cx| {
         assert!(
-            view.read(cx).rt(cx).pending_optimistic.is_empty(),
+            view.read(cx).rt(cx).turn.pending_optimistic.is_empty(),
             "no pending optimistic turn is left behind"
         );
     });
@@ -6309,7 +6309,7 @@ fn pack_submit_busy_until_first_event_without_duplicate(cx: &mut gpui::TestAppCo
     // Deliberately no `drain_recording`: the ack is in, no provider
     // event has reached the lane yet.
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "the pack works until the provider speaks");
+        assert!(view.read(cx).rt(cx).turn.busy(), "the pack works until the provider speaks");
     });
     assert!(user_turns(&view, vc).is_empty(), "the pack folds no bubble of its own");
     drain_recording(&view, &tx, vc);
@@ -6317,10 +6317,10 @@ fn pack_submit_busy_until_first_event_without_duplicate(cx: &mut gpui::TestAppCo
     assert_eq!(users.len(), 1, "the echo lands the one bubble, drew {users:?}");
     assert_eq!(users[0].1, "pack summary", "the bubble shows the short summary");
     vc.update(|_, cx| {
-        assert!(view.read(cx).rt(cx).busy(), "the open turn works");
+        assert!(view.read(cx).rt(cx).turn.busy(), "the open turn works");
     });
     let running = vc.update(|_, cx| {
-        view.read(cx).rt(cx).running.as_ref().map(|r| r.turn_id.clone()).expect("a running turn id")
+        view.read(cx).rt(cx).turn.running.as_ref().map(|r| r.turn_id.clone()).expect("a running turn id")
     });
     vc.update(|_, _| {
         tx.unbounded_send(provider::ProviderEvent::Deltas {
@@ -6334,7 +6334,7 @@ fn pack_submit_busy_until_first_event_without_duplicate(cx: &mut gpui::TestAppCo
     });
     vc.run_until_parked();
     vc.update(|_, cx| {
-        assert!(!view.read(cx).rt(cx).busy(), "the finished pack turn drops the stop button");
+        assert!(!view.read(cx).rt(cx).turn.busy(), "the finished pack turn drops the stop button");
     });
     assert_eq!(user_turns(&view, vc).len(), 1, "the finish keeps the one bubble");
 }
@@ -6555,7 +6555,7 @@ fn deny_with_reason_by_enter_then_the_next_enter_sends(cx: &mut gpui::TestAppCon
         vc.update(|_, cx| {
             let view = view.read(cx);
             assert_eq!(view.draft_text(cx), "", "{provider_id}: the sent words leave the composer");
-            assert!(view.rt(cx).banner_text().is_none(), "{provider_id}: no refusal banner, drew {:?}", view.rt(cx).banner_text());
+            assert!(view.rt(cx).notices.banner_text().is_none(), "{provider_id}: no refusal banner, drew {:?}", view.rt(cx).notices.banner_text());
             assert!(!view.card_has_keys(cx), "{provider_id}: a settled card holds no keys");
         });
         drop(sandbox);
@@ -6615,7 +6615,7 @@ fn enter_in_the_composer_sends_with_a_card_field_open(cx: &mut gpui::TestAppCont
     // turn (held, not written to the CLI) — still the composer's, never
     // the card's.
     let held = |vc: &mut gpui::VisualTestContext| -> Vec<String> {
-        vc.update(|_, cx| view.read(cx).rt(cx).held.iter().map(|held| held.text.clone()).collect())
+        vc.update(|_, cx| view.read(cx).rt(cx).turn.held.iter().map(|held| held.text.clone()).collect())
     };
     assert_eq!(held(vc), ["words first"], "⏎ in the composer takes the words, field open or not");
     assert!(decisions(&handle).is_empty(), "the composer's ⏎ never answers the card");
@@ -6656,9 +6656,9 @@ fn an_unknown_approval_answer_drops_the_card(cx: &mut gpui::TestAppContext) {
     );
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert!(view.rt(cx).external_approvals.get("ap-1").is_none(), "the parked tap is gone");
+        assert!(view.rt(cx).asks.external_approvals.get("ap-1").is_none(), "the parked tap is gone");
         assert!(!view.card_has_keys(cx), "the dropped card holds no keys");
-        assert!(view.rt(cx).banner_text().is_none(), "no refusal banner, drew {:?}", view.rt(cx).banner_text());
+        assert!(view.rt(cx).notices.banner_text().is_none(), "no refusal banner, drew {:?}", view.rt(cx).notices.banner_text());
     });
     vc.simulate_input("after");
     vc.simulate_keystrokes("enter");
@@ -6666,7 +6666,7 @@ fn an_unknown_approval_answer_drops_the_card(cx: &mut gpui::TestAppContext) {
     // docs/90 7.3: the turn still runs on Claude Code (steering
     // Emulated): the words wait for the next turn instead of answering
     // anything.
-    assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).held.iter().map(|held| held.text.clone()).collect::<Vec<_>>()), ["after"]);
+    assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).turn.held.iter().map(|held| held.text.clone()).collect::<Vec<_>>()), ["after"]);
     assert_eq!(decisions(&handle).len(), 1, "nothing re-decides the dropped card");
 }
 
@@ -6682,7 +6682,7 @@ fn a_codex_turn_past_its_reply_never_reads_as_memory_reminders(cx: &mut gpui::Te
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("work".to_owned(), cx))));
     vc.run_until_parked();
     drain_recording(&view, &tx, vc);
-    let turn_id = vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().expect("a running turn").turn_id.clone());
+    let turn_id = vc.update(|_, cx| view.read(cx).rt(cx).turn.running.as_ref().expect("a running turn").turn_id.clone());
     vc.update(|_, _| {
         tx.unbounded_send(provider::ProviderEvent::Deltas {
             session_id: Some("s-1".to_owned()),
@@ -6697,7 +6697,7 @@ fn a_codex_turn_past_its_reply_never_reads_as_memory_reminders(cx: &mut gpui::Te
     vc.update(|_, cx| view.update(cx, |view, cx| view.refresh_render_cache(cx)));
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert!(view.rt(cx).busy(), "the turn is still open");
+        assert!(view.rt(cx).turn.busy(), "the turn is still open");
         assert!(view.rt(cx).reply_complete_for_running_turn(), "the reply arrived whole");
         assert!(!view.rt(cx).on_reminder_tail(), "only Muse reports a reminder tail");
     });
@@ -6741,7 +6741,7 @@ fn muse_reply_whole(
     tx.unbounded_send(provider::ProviderEvent::TurnRunning { session_id: "s-1".into(), turn_id: opened })
         .expect("the lane channel is open");
     vc.run_until_parked();
-    let turn_id = vc.update(|_, cx| view.read(cx).rt(cx).running.as_ref().expect("a running turn").turn_id.clone());
+    let turn_id = vc.update(|_, cx| view.read(cx).rt(cx).turn.running.as_ref().expect("a running turn").turn_id.clone());
     vc.update(|_, _| {
         tx.unbounded_send(provider::ProviderEvent::Deltas {
             session_id: Some("s-1".to_owned()),
@@ -6784,7 +6784,7 @@ fn an_attached_paste_or_quote_sets_no_goal(cx: &mut gpui::TestAppContext) {
     assert_eq!(sent.matches(goal_words).count(), 2, "both went with the message: {sent}");
     vc.update(|_, cx| {
         let rt = view.read(cx).rt(cx);
-        assert!(rt.goal.is_none() && rt.goal_offer.is_none(), "{:?} {:?}", rt.goal, rt.goal_offer);
+        assert!(rt.delegation.goal.is_none() && rt.delegation.goal_offer.is_none(), "{:?} {:?}", rt.delegation.goal, rt.delegation.goal_offer);
     });
 }
 
@@ -6930,7 +6930,7 @@ fn a_muse_reply_done_reads_finished_while_the_turn_stays_open(cx: &mut gpui::Tes
     vc.update(|_, cx| view.update(cx, |view, cx| view.refresh_render_cache(cx)));
     vc.update(|_, cx| {
         let view = view.read(cx);
-        assert!(view.rt(cx).busy(), "the turn itself is still open");
+        assert!(view.rt(cx).turn.busy(), "the turn itself is still open");
         assert!(view.rt(cx).saving_memories(), "Muse is saving memories");
         assert!(!view.rt(cx).working(), "the reply reads as a finished turn: send, not stop");
         assert!(view.inline_progress(cx).is_none(), "no working row in the transcript");
@@ -6979,7 +6979,7 @@ fn a_send_during_the_muse_tail_queues_and_goes_out_on_settle_once(cx: &mut gpui:
         let view = view.read(cx);
         assert_eq!(view.rt(cx).store.side().queued.len(), 1, "Muse holds it in its queue");
         assert!(!view.rt(cx).working(), "still the finished turn, still sendable");
-        assert_eq!(view.rt(cx).running.as_ref().map(|r| r.turn_id.clone()), Some(first.clone()));
+        assert_eq!(view.rt(cx).turn.running.as_ref().map(|r| r.turn_id.clone()), Some(first.clone()));
     });
     // Muse completes the turn: the queued submit starts.
     handle.complete_open_turn();
@@ -6989,11 +6989,11 @@ fn a_send_during_the_muse_tail_queues_and_goes_out_on_settle_once(cx: &mut gpui:
     assert_eq!(user_bubbles(vc), 1, "the echo replaced the bubble in place");
     vc.update(|_, cx| {
         let view = view.read(cx);
-        let running = view.rt(cx).running.as_ref().map(|r| r.turn_id.clone());
+        let running = view.rt(cx).turn.running.as_ref().map(|r| r.turn_id.clone());
         assert!(running.is_some() && running != Some(first.clone()), "the queued turn runs now");
         assert!(view.rt(cx).working(), "and reads as working");
         assert!(!view.rt(cx).saving_memories());
-        assert!(view.rt(cx).pending_optimistic.is_empty(), "no bubble left waiting");
+        assert!(view.rt(cx).turn.pending_optimistic.is_empty(), "no bubble left waiting");
     });
 }
 
@@ -7015,21 +7015,21 @@ fn a_plan_asked_for_before_the_last_turn_ended_is_still_a_plan(cx: &mut gpui::Te
         drain_recording(&view, &tx, vc);
     };
     muse_reply_whole(vc, &view, &tx);
-    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().as_mut(cx).plan = true));
+    vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().as_mut(cx).plan_mode.plan = true));
     assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).enter_hint()), Some("\u{23ce} queues for the next turn"));
     ask(vc, "plan one");
     assert!(handle.commands_of("steer-input").is_empty(), "a plan is not added to the running turn");
-    assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).held.len()), 1, "it waits in the strip");
+    assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).turn.held.len()), 1, "it waits in the strip");
     handle.complete_open_turn();
     drain_recording(&view, &tx, vc);
     assert_eq!(submitted_texts(&handle).len(), 2, "and goes out as its own turn");
     drain_recording(&view, &tx, vc);
-    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).plan_turns.len(), 1, "a plan turn"));
+    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).plan_mode.plan_turns.len(), 1, "a plan turn"));
     // The reply is whole and Muse saves memories: a second one queues.
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.submit_on_provider("plan two".to_owned(), cx))));
     vc.run_until_parked();
     drain_recording(&view, &tx, vc);
-    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).plan_turns.len(), 2, "both are plans"));
+    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).plan_mode.plan_turns.len(), 2, "both are plans"));
 }
 
 // ------------------------------------- task 4.1: the layout global
@@ -7448,7 +7448,7 @@ fn editing_a_message_branches_before_it_with_its_picture_back(cx: &mut gpui::Tes
     assert_eq!(origin.message.as_deref(), Some("u-2"));
     vc.update(|_, cx| {
         let rt = view.read(cx).rt(cx);
-        assert!(rt.pending_prompt.is_none() && rt.attachments.images.is_empty(), "the edited session's composer is left alone");
+        assert!(rt.recall.pending_prompt.is_none() && rt.attachments.images.is_empty(), "the edited session's composer is left alone");
     });
     // What the window does when the branch opens: its composer takes the
     // message back from the source, picture and all.
@@ -7460,7 +7460,7 @@ fn editing_a_message_branches_before_it_with_its_picture_back(cx: &mut gpui::Tes
     let sent_bytes = std::fs::read(&picture).expect("the picture");
     vc.update(|_, cx| {
         let rt = branch_rt.read(cx);
-        assert_eq!(rt.pending_prompt.as_deref(), Some("make it look like this"), "the words are back");
+        assert_eq!(rt.recall.pending_prompt.as_deref(), Some("make it look like this"), "the words are back");
         assert_eq!(rt.attachments.images.len(), 1, "the picture is back");
         let image = &rt.attachments.images[0];
         assert_eq!((image.name.as_str(), image.width, image.height), ("shot.png", 3, 2));

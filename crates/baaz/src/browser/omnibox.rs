@@ -27,7 +27,7 @@ impl Harness {
                 .and_then(|id| {
                     self.browser
                         .read(cx)
-                        .states
+                        .pages.states
                         .get(&id)
                         .map(|state| state.read(cx).url().to_string())
                         .or_else(|| self.browser.read(cx).tabs.get(id).map(|tab| tab.url.clone()))
@@ -84,17 +84,17 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.browser.update(cx, |browser, _| browser.browse_omnibox_selected = 0);
-        self.browser.update(cx, |browser, _| browser.browse_omnibox_moved = false);
-        self.browser.update(cx, |browser, _| browser.browse_completed = None);
-        self.browser.update(cx, |browser, _| browser.browse_completed_text = None);
+        self.browser.update(cx, |browser, _| browser.address.browse_omnibox_selected = 0);
+        self.browser.update(cx, |browser, _| browser.address.browse_omnibox_moved = false);
+        self.browser.update(cx, |browser, _| browser.address.browse_completed = None);
+        self.browser.update(cx, |browser, _| browser.address.browse_completed_text = None);
         // "Send selection to session…" is listed once the page says what is
         // selected.
         if let Some(tab) = self.browser.read(cx).browse_centre_shown(cx) {
             self.browser.update(cx, |browser, cx| browser.ask_selection(tab, cx));
         }
         let page_focus = self.browse_centre_state(cx).is_some_and(|state| state.read(cx).holds_keyboard());
-        self.browser.update(cx, |browser, _| browser.browse_address_page_focus = page_focus);
+        self.browser.update(cx, |browser, _| browser.address.browse_address_page_focus = page_focus);
         // The page lets go of the keyboard as the field opens, as find does: a
         // page left key would take the keystrokes back the moment the Field's
         // panel closes.
@@ -105,7 +105,7 @@ impl Harness {
             eprintln!("overlay: address focus asked; {}", crate::overlay::key_window_desc());
         }
         let text = text.to_owned();
-        match self.browser.read(cx).browse_address.clone() {
+        match self.browser.read(cx).address.browse_address.clone() {
             Some(input) => {
                 input.update(cx, |input, cx| {
                     input.set_value(text, window, cx);
@@ -148,13 +148,13 @@ impl Harness {
                         // survives only its own write: once the text differs
                         // from what Tab wrote, the person is typing something
                         // else and Enter must open that, not the old row.
-                        let typed = this.browser.read(cx).browse_address.as_ref().map(|input| input.read(cx).value().to_string());
-                        let stale = this.browser.read(cx).browse_completed_text.is_some() && this.browser.read(cx).browse_completed_text != typed;
+                        let typed = this.browser.read(cx).address.browse_address.as_ref().map(|input| input.read(cx).value().to_string());
+                        let stale = this.browser.read(cx).address.browse_completed_text.is_some() && this.browser.read(cx).address.browse_completed_text != typed;
                         this.browser.update(cx, |browser, cx| browser.move_omnibox(OmniboxStep::Reset { forget_completion: stale }, cx));
                     }
                 });
-                self.browser.update(cx, |browser, _| browser.browse_address = Some(input));
-                self.browser.update(cx, |browser, _| browser.browse_address_sub = Some(sub));
+                self.browser.update(cx, |browser, _| browser.address.browse_address = Some(input));
+                self.browser.update(cx, |browser, _| browser.address.browse_address_sub = Some(sub));
             }
         }
         cx.notify();
@@ -169,14 +169,14 @@ impl Harness {
     /// before the edit, else to the root — never a destroyed handle (the
     /// page counts only while its state still exists).
     pub(crate) fn leave_browse_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.browser.read(cx).browse_address.is_none() {
+        if self.browser.read(cx).address.browse_address.is_none() {
             return;
         }
         self.browser.update(cx, |browser, cx| browser.drop_browse_address(cx));
         if crate::layout::Layout::get(cx).mode != crate::layout::Mode::Browse {
             return;
         }
-        if self.browser.read(cx).browse_address_page_focus {
+        if self.browser.read(cx).address.browse_address_page_focus {
             if let Some(state) = self.browse_centre_state(cx) {
                 let focus = state.read(cx).focus_handle().clone();
                 window.focus(&focus, cx);
@@ -198,15 +198,15 @@ impl Harness {
         // A Tab completion remembers its ROW: Enter opens that row even
         // after the ranking moved under it — never an index into the
         // re-ranked list.
-        if let Some(target) = self.browser.read(cx).browse_completed.clone() {
+        if let Some(target) = self.browser.read(cx).address.browse_completed.clone() {
             return self.activate_omnibox_target_with(target, gesture, window, cx);
         }
-        if self.browser.read(cx).browse_omnibox_moved {
+        if self.browser.read(cx).address.browse_omnibox_moved {
             let rows = self.browse_suggestions(cx);
             if rows.is_empty() {
                 return;
             }
-            let index = self.browser.read(cx).browse_omnibox_selected.min(rows.len().saturating_sub(1));
+            let index = self.browser.read(cx).address.browse_omnibox_selected.min(rows.len().saturating_sub(1));
             let index = index.min(rows.len().saturating_sub(1));
             let Some(row) = rows.get(index).cloned() else { return };
             return self.activate_omnibox_target_with(row.target, gesture, window, cx);
@@ -325,13 +325,13 @@ impl Harness {
         if rows.is_empty() {
             return;
         }
-        let index = self.browser.read(cx).browse_omnibox_selected.min(rows.len() - 1);
+        let index = self.browser.read(cx).address.browse_omnibox_selected.min(rows.len() - 1);
         let row = rows[index].clone();
         let Some(text) = row.suggestion.complete.clone() else {
             return;
         };
-        if let Some(input) = self.browser.read(cx).browse_address.clone() {
-            self.browser.update(cx, |browser, _| browser.browse_completed_text = Some(text.clone()));
+        if let Some(input) = self.browser.read(cx).address.browse_address.clone() {
+            self.browser.update(cx, |browser, _| browser.address.browse_completed_text = Some(text.clone()));
             input.update(cx, |input, cx| {
                 input.set_value(text, window, cx);
                 input.select_all(window, cx);
@@ -543,49 +543,49 @@ impl BrowserView {
         if len == 0 {
             return;
         }
-        let index = (self.browse_omnibox_selected as isize + delta).rem_euclid(len as isize) as usize;
+        let index = (self.address.browse_omnibox_selected as isize + delta).rem_euclid(len as isize) as usize;
         self.move_omnibox(OmniboxStep::Arrow { index, forget_completion: true }, cx);
     }
 
     /// Move the omnibox's highlight — the field's one owner
     /// method — and redraw the rows when anything moved (or the text did).
     pub(crate) fn move_omnibox(&mut self, step: OmniboxStep, cx: &mut Context<Self>) {
-        let before = (self.browse_omnibox_selected, self.browse_omnibox_moved, self.browse_completed.clone(), self.browse_completed_text.clone());
+        let before = (self.address.browse_omnibox_selected, self.address.browse_omnibox_moved, self.address.browse_completed.clone(), self.address.browse_completed_text.clone());
         // A reset always redraws: it follows typing (and a fresh focus), and
         // the rows are the typed text's.
         let typed = matches!(step, OmniboxStep::Reset { .. });
         let forget = match step {
             // Back on the first row, as a fresh focus or typing leaves it.
             OmniboxStep::Reset { forget_completion } => {
-                self.browse_omnibox_selected = 0;
-                self.browse_omnibox_moved = false;
+                self.address.browse_omnibox_selected = 0;
+                self.address.browse_omnibox_moved = false;
                 forget_completion
             }
             // The arrows put the highlight on a row: it owns Enter now
             // (`commit_browse_address`).
             OmniboxStep::Arrow { index, forget_completion } => {
-                self.browse_omnibox_selected = index;
-                self.browse_omnibox_moved = true;
+                self.address.browse_omnibox_selected = index;
+                self.address.browse_omnibox_moved = true;
                 forget_completion
             }
             // The pointer over a row lights it (no ownership of Enter).
             OmniboxStep::Hover(index) => {
-                self.browse_omnibox_selected = index;
+                self.address.browse_omnibox_selected = index;
                 false
             }
             // A Tab completion of a row: its identity owns Enter.
             OmniboxStep::Complete { index, row } => {
-                self.browse_omnibox_selected = index;
-                self.browse_omnibox_moved = true;
-                self.browse_completed = Some(row);
+                self.address.browse_omnibox_selected = index;
+                self.address.browse_omnibox_moved = true;
+                self.address.browse_completed = Some(row);
                 false
             }
         };
         if forget {
-            self.browse_completed = None;
-            self.browse_completed_text = None;
+            self.address.browse_completed = None;
+            self.address.browse_completed_text = None;
         }
-        let after = (self.browse_omnibox_selected, self.browse_omnibox_moved, self.browse_completed.clone(), self.browse_completed_text.clone());
+        let after = (self.address.browse_omnibox_selected, self.address.browse_omnibox_moved, self.address.browse_completed.clone(), self.address.browse_completed_text.clone());
         if typed || before != after {
             cx.notify();
         }
@@ -594,19 +594,19 @@ impl BrowserView {
     /// The sidebar's one name field: on a folder or a space (`Some`), or
     /// gone. Redraws when it moved; whether it did.
     pub(crate) fn set_naming(&mut self, naming: Option<aui::screens::sidebar::BrowseNaming>, cx: &mut Context<Self>) -> bool {
-        if self.browse_naming == naming {
+        if self.sidebar_drag.browse_naming == naming {
             return false;
         }
-        self.browse_naming = naming;
+        self.sidebar_drag.browse_naming = naming;
         cx.notify();
         true
     }
 
     /// A tab drag ended (dropped or left): no row stands lit as its target.
     pub(crate) fn clear_drop(&mut self, cx: &mut Context<Self>) {
-        if self.browse_drop_target.is_some() || self.browse_drop_at_end {
-            self.browse_drop_target = None;
-            self.browse_drop_at_end = false;
+        if self.sidebar_drag.browse_drop_target.is_some() || self.sidebar_drag.browse_drop_at_end {
+            self.sidebar_drag.browse_drop_target = None;
+            self.sidebar_drag.browse_drop_at_end = false;
             cx.notify();
         }
     }
@@ -614,10 +614,10 @@ impl BrowserView {
     /// The tab the carried session shows in Browse (`None`: the person's
     /// own tab). Redraws when it moved; whether it did.
     pub(crate) fn set_session_tab(&mut self, tab: Option<TabId>, cx: &mut Context<Self>) -> bool {
-        if self.browse_session_tab == tab {
+        if self.sidebar_drag.browse_session_tab == tab {
             return false;
         }
-        self.browse_session_tab = tab;
+        self.sidebar_drag.browse_session_tab = tab;
         cx.notify();
         true
     }
@@ -627,13 +627,13 @@ impl BrowserView {
     /// [`Self::leave_browse_address`], for the project-adoption paths that
     /// own no window.
     pub(crate) fn drop_browse_address(&mut self, cx: &mut Context<Self>) {
-        if self.browse_address.is_some() {
-            self.browse_address = None;
-            self.browse_address_sub = None;
-            self.browse_omnibox_selected = 0;
-            self.browse_omnibox_moved = false;
-            self.browse_completed = None;
-            self.browse_completed_text = None;
+        if self.address.browse_address.is_some() {
+            self.address.browse_address = None;
+            self.address.browse_address_sub = None;
+            self.address.browse_omnibox_selected = 0;
+            self.address.browse_omnibox_moved = false;
+            self.address.browse_completed = None;
+            self.address.browse_completed_text = None;
             cx.notify();
         }
     }
@@ -642,7 +642,7 @@ impl BrowserView {
 
     /// The address field's current text, or empty at rest.
     pub(crate) fn browse_address_text(&self, cx: &gpui::App) -> String {
-        self.browse_address
+        self.address.browse_address
             .as_ref()
             .map(|input| input.read(cx).value().to_string())
             .unwrap_or_default()

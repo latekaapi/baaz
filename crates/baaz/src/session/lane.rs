@@ -12,6 +12,7 @@
 //! The runtime owns the `Provider` handle and the drain task; dropping the
 //! runtime (never a view) hangs the child up.
 
+use provider::runtime::LockOrRecover;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -207,15 +208,15 @@ impl SessionRuntime {
             let manifest = baaz_core::memory::manifest(&dir);
             (dir, manifest)
         }).shared();
-        self.memory_watch.baseline = Some(baseline.clone());
-        self.memory_watch.reading = true;
+        self.folder.memory_watch.baseline = Some(baseline.clone());
+        self.folder.memory_watch.reading = true;
         cx.spawn(async move |this, cx| {
             let (dir, manifest) = baseline.await;
             let _ = this.update(cx, |rt, cx| {
-                rt.memory_watch.baseline = None;
-                rt.memory_watch.dir = Some(dir);
-                rt.memory_watch.seen = Some(manifest);
-                rt.memory_watch.reading = false;
+                rt.folder.memory_watch.baseline = None;
+                rt.folder.memory_watch.dir = Some(dir);
+                rt.folder.memory_watch.seen = Some(manifest);
+                rt.folder.memory_watch.reading = false;
                 rt.next_memory_read(cx);
             });
         }).detach();
@@ -230,7 +231,7 @@ impl SessionRuntime {
             Block::ToolGroup { calls, .. } => calls.clone(),
             _ => return,
         };
-        let watch = &mut self.memory_watch;
+        let watch = &mut self.folder.memory_watch;
         let mut newly_ended = false;
         for call in &calls {
             if matches!(call.status, ToolStatus::Success | ToolStatus::Error | ToolStatus::Cancelled) {
@@ -246,13 +247,13 @@ impl SessionRuntime {
     /// Start the next queued memory read, unless one runs.
     fn next_memory_read(&mut self, cx: &mut Context<Self>) {
         use aui_protocol::ToolKind;
-        if self.memory_watch.reading {
+        if self.folder.memory_watch.reading {
             return;
         }
-        let Some(dir) = self.memory_watch.dir.clone() else { return };
-        let Some(calls) = self.memory_watch.queued.pop_front() else { return };
-        self.memory_watch.reading = true;
-        let before = self.memory_watch.seen.clone();
+        let Some(dir) = self.folder.memory_watch.dir.clone() else { return };
+        let Some(calls) = self.folder.memory_watch.queued.pop_front() else { return };
+        self.folder.memory_watch.reading = true;
+        let before = self.folder.memory_watch.seen.clone();
         // Baaz's own memory tools log and draw themselves.
         let own_tool = calls.iter().any(|call| matches!(&call.kind, ToolKind::Mcp { tool, .. } if matches!(tool.rsplit("__").next().unwrap_or(tool), "memory_save" | "memory_edit")));
         // A Write or Edit of a note draws its own memory row (6.5), and on
@@ -282,8 +283,8 @@ impl SessionRuntime {
     /// change a tool made, then the next read.
     fn land_memory_read(&mut self, (after, recorded): MemoryRead, dir: &std::path::Path, written: &[String], cx: &mut Context<Self>) {
         use aui_protocol::{ToolKind, ToolStatus};
-        self.memory_watch.seen = Some(after);
-        self.memory_watch.reading = false;
+        self.folder.memory_watch.seen = Some(after);
+        self.folder.memory_watch.reading = false;
         let mut appended = false;
         for (file, action, title) in recorded {
             crate::baaz_log!("memory: {file} {action} by a tool ({title})");
@@ -292,8 +293,8 @@ impl SessionRuntime {
             }
             // The 6.5 memory row ("Remembered for every agent in this
             // project · <note>", opening it), as a row of Baaz's own.
-            self.memory_watch.rows += 1;
-            let id = format!("memory-{}-{}", self.memory_watch.rows, file.trim_end_matches(".md"));
+            self.folder.memory_watch.rows += 1;
+            let id = format!("memory-{}-{}", self.folder.memory_watch.rows, file.trim_end_matches(".md"));
             let row = aui_protocol::ToolCall {
                 id: id.clone(),
                 kind: ToolKind::Write,
@@ -494,7 +495,7 @@ impl SessionRuntime {
             }
         }
         let requested = self.opening_mode();
-        let agent = provider.lock().expect("opening provider").id();
+        let agent = provider.lock_or_recover().id();
         self.install_connection(agent, provider, events, cx);
         if let Lane::Provider(lane) = &mut self.lane {
             lane.unreported_mode = requested;
@@ -603,13 +604,13 @@ impl SessionRuntime {
                 // reopen's replay (Claude Code and Codex replay a resumed
                 // session's stored turns as one batch). Its finishes settle
                 // once, together.
-                let replaying = self.running.is_none() && !self.submitting && self.pending_optimistic.is_empty();
-                self.note_steers_read(&deltas);
+                let replaying = self.turn.running.is_none() && !self.turn.submitting && self.turn.pending_optimistic.is_empty();
+                self.turn.note_steers_read(&deltas);
                 let deltas = self.reconcile_optimistic(deltas);
                 let deltas = self.split_steers(deltas, replaying);
                 // A history landing under the words of an open: it is a
                 // reopen, told when the model was picked.
-                if replaying && !self.told_of_auto() && self.mode_notice() == Some(super::ModeNotice::LeftAuto) {
+                if replaying && !self.told_of_auto() && self.notices.mode_notice() == Some(super::ModeNotice::LeftAuto) {
                     self.dismiss_mode_notice(cx);
                 }
                 let landed = self.store.apply_deltas(deltas);
@@ -645,7 +646,7 @@ impl SessionRuntime {
             }
             provider::ProviderEvent::ApprovalOutlivesTurn { session_id, approval_id } => {
                 if session_id == self.session_id {
-                    self.external_approvals.note_outlives_turn(&approval_id);
+                    self.asks.external_approvals.note_outlives_turn(&approval_id);
                 }
             }
             // The adapter's word on the approval mode — the mode it started
@@ -732,8 +733,8 @@ impl SessionRuntime {
                 if session_id != self.session_id {
                     return;
                 }
-                if self.plan != on {
-                    self.plan = on;
+                if self.plan_mode.plan != on {
+                    self.plan_mode.plan = on;
                     cx.emit(super::SessionEvent::StandingChanged);
                     cx.emit(RuntimeEvent::Changed);
                 }
@@ -746,21 +747,21 @@ impl SessionRuntime {
                 if session_id != self.session_id {
                     return;
                 }
-                if self.plan_turns.remove(&accepted) {
-                    self.plan_turns.insert(turn_id.clone());
+                if self.plan_mode.plan_turns.remove(&accepted) {
+                    self.plan_mode.plan_turns.insert(turn_id.clone());
                 }
                 // The words the ack's id was kept under follow the turn, so
                 // its failure card can offer Retry.
                 if let Some(text) = self.store.command_text(&accepted).map(str::to_owned) {
                     self.remember_command(&turn_id, &text);
                 }
-                self.turn_aliases.insert(accepted, turn_id);
+                self.turn.turn_aliases.insert(accepted, turn_id);
             }
             provider::ProviderEvent::QuestionRaised { session_id, question_id, headline } => {
                 if session_id != self.session_id {
                     return;
                 }
-                self.external_questions.record(ExternalQuestion {
+                self.asks.external_questions.record(ExternalQuestion {
                     id: question_id,
                     session_id,
                     headline,
@@ -781,10 +782,10 @@ impl SessionRuntime {
                 let usage_landed = self.store.side().totals != side.totals;
                 // docs/90 3.6: a running goal's pill counts the running
                 // turn's tokens from this total.
-                let goal_moved = usage_landed && self.goal.as_ref().is_some_and(|g| g.state == baaz_core::goals::GoalState::Running);
+                let goal_moved = usage_landed && self.delegation.goal.as_ref().is_some_and(|g| g.state == baaz_core::goals::GoalState::Running);
                 // A tail send's queue row is drawn as its bubble; once the
                 // row leaves the queue the strip has nothing to hide.
-                self.tail_queued.retain(|turn_id, _| side.queued.iter().any(|q| &q.turn_id == turn_id));
+                self.turn.tail_queued.retain(|turn_id, _| side.queued.iter().any(|q| &q.turn_id == turn_id));
                 self.store.set_side(side);
                 if goal_moved {
                     self.save_goal(cx);
@@ -807,14 +808,14 @@ impl SessionRuntime {
             // complete is a re-delivered start (a resume's replay), never
             // new work.
             provider::ProviderEvent::TurnRunning { session_id, turn_id } => {
-                if session_id != self.session_id || self.completed_turns.contains(&turn_id) {
+                if session_id != self.session_id || self.turn.completed_turns.contains(&turn_id) {
                     return;
                 }
                 self.say_turn_began(cx);
                 self.checkpoint_turn_started(&turn_id, cx);
-                self.running = Some(super::Running { turn_id, started: crate::clock::now_instant() });
-                self.submitting = false;
-                self.last_tick_secs = None;
+                self.turn.running = Some(super::Running { turn_id, started: crate::clock::now_instant() });
+                self.turn.submitting = false;
+                self.turn.last_tick_secs = None;
                 self.start_ticker(cx);
                 cx.emit(RuntimeEvent::Changed);
             }
@@ -826,11 +827,11 @@ impl SessionRuntime {
                     return;
                 }
                 // A finish may already have started the next held submission.
-                if !self.completed_turns.contains(&turn_id) {
-                    self.submitting = false;
+                if !self.turn.completed_turns.contains(&turn_id) {
+                    self.turn.submitting = false;
                 }
-                self.completed_turns.insert(turn_id.clone(), ());
-                if self.running.as_ref().is_some_and(|running| running.turn_id == turn_id) {
+                self.turn.completed_turns.insert(turn_id.clone(), ());
+                if self.turn.running.as_ref().is_some_and(|running| running.turn_id == turn_id) {
                     self.checkpoint_running_ended(cx);
                     self.clear_running();
                 }
@@ -862,12 +863,12 @@ impl SessionRuntime {
                 }
                 // Words that come back are not queued any more: a tail
                 // send's bubble for them goes (the composer has them).
-                if let Some(at) = self.pending_optimistic.iter().position(|pending| !text.is_empty() && pending.text == text) {
-                    let id = self.pending_optimistic[at].id.clone();
-                    self.tail_queued.retain(|_, bubble| *bubble != id);
+                if let Some(at) = self.turn.pending_optimistic.iter().position(|pending| !text.is_empty() && pending.text == text) {
+                    let id = self.turn.pending_optimistic[at].id.clone();
+                    self.turn.tail_queued.retain(|_, bubble| *bubble != id);
                     self.remove_optimistic_turn(&id, cx);
                 }
-                match turn_id.and_then(|turn_id| self.unqueueing.remove(&turn_id)) {
+                match turn_id.and_then(|turn_id| self.turn.unqueueing.remove(&turn_id)) {
                     // Routed by the intent captured when the row's button
                     // was clicked, with the text captured then — never by an
                     // echo that may be missing.
@@ -877,7 +878,7 @@ impl SessionRuntime {
                         super::Unqueue::Steer => self.steer_text(pending.text, cx),
                         // A-051: reclaimed by a Stop: it waits for Send.
                         super::Unqueue::Hold => {
-                            self.held.push(super::HeldSend {
+                            self.turn.held.push(super::HeldSend {
                                 id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()),
                                 text: pending.text,
                                 stopped: true,
@@ -936,7 +937,7 @@ impl SessionRuntime {
             provider::ProviderEvent::ConnectionRestored => {
                 // Only the lost banner stands down: it is the one that
                 // carries Retry now.
-                if self.banner_action() == Some(&super::BannerAction::RetryNow) {
+                if self.notices.banner_action() == Some(&super::BannerAction::RetryNow) {
                     self.set_banner(None, cx);
                 }
             }
@@ -953,15 +954,15 @@ impl SessionRuntime {
         // the adapter already settled them (docs/71 §2), and nothing
         // is left to answer them — or each sticks with no turn
         // behind it ("Finishing up…" forever, 2026-10-15).
-        self.submitting = false;
-        for optimistic in std::mem::take(&mut self.pending_optimistic) {
+        self.turn.submitting = false;
+        for optimistic in std::mem::take(&mut self.turn.pending_optimistic) {
             self.remove_optimistic_turn(&optimistic.id, cx);
         }
         // The turn ran until the child went: what it left is checkpointed.
         self.checkpoint_running_ended(cx);
         self.clear_running();
-        self.external_approvals.clear();
-        self.external_questions.clear();
+        self.asks.external_approvals.clear();
+        self.asks.external_questions.clear();
         // Every surface that read the waiting approval (the row,
         // the header, the badge) re-reads it now.
         cx.emit(super::SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
@@ -986,13 +987,13 @@ impl SessionRuntime {
         // docs/90 5.10: a child that died because its folder is
         // gone did not crash: the missing-folder banner says so, and holds
         // sends, instead of "stopped unexpectedly … Retry now".
-        if self.folder_newly_gone() || self.banner_action() == Some(&super::BannerAction::Locate) {
+        if self.folder_newly_gone() || self.notices.banner_action() == Some(&super::BannerAction::Locate) {
             self.note_folder_gone(cx);
             return;
         }
         let now = crate::clock::now_instant();
-        let twice = self.lost_at.is_some_and(|at| now.saturating_duration_since(at) < super::LOST_TWICE_WINDOW);
-        self.lost_at = Some(now);
+        let twice = self.notices.lost_at.is_some_and(|at| now.saturating_duration_since(at) < super::LOST_TWICE_WINDOW);
+        self.notices.lost_at = Some(now);
         if twice {
             let stderr_excerpt = stderr.unwrap_or_else(|| {
                 self.lane_provider()
@@ -1025,7 +1026,7 @@ impl SessionRuntime {
             cx,
             |this, result, cx| match result {
                 Ok(_) => {
-                    if this.banner_action() == Some(&super::BannerAction::RetryNow) {
+                    if this.notices.banner_action() == Some(&super::BannerAction::RetryNow) {
                         this.set_banner(None, cx);
                     } else {
                         cx.emit(RuntimeEvent::Changed);
@@ -1042,7 +1043,7 @@ impl SessionRuntime {
     /// that is the child dying again. Returns whether the lane was lost
     /// (and so the failure is accounted for here).
     pub(super) fn revive_failed(&mut self, error: &provider::ProviderError, cx: &mut Context<Self>) -> bool {
-        if self.lost_at.is_none() {
+        if self.notices.lost_at.is_none() {
             return false;
         }
         if matches!(error, provider::ProviderError::Unavailable { .. }) {
@@ -1056,8 +1057,8 @@ impl SessionRuntime {
     /// The lost lane's turn finished: it is healthy again, so a later
     /// death starts the count afresh.
     pub(super) fn note_turn_finished_live(&mut self, cx: &mut Context<Self>) {
-        self.lost_at = None;
-        if self.child_failure().is_some() {
+        self.notices.lost_at = None;
+        if self.notices.child_failure().is_some() {
             self.set_banner(Some(Banner::new(lost_banner(self.provider_kind()), Some(BannerAction::RetryNow))), cx);
         }
     }
@@ -1183,25 +1184,25 @@ impl SessionRuntime {
             return;
         };
         match &command {
-            provider::Command::SubmitInput { request_id, .. } if self.memory_watch.baseline.is_some() => {
-                let baseline = self.memory_watch.baseline.clone().expect("baseline is pending");
+            provider::Command::SubmitInput { request_id, .. } if self.folder.memory_watch.baseline.is_some() => {
+                let baseline = self.folder.memory_watch.baseline.clone().expect("baseline is pending");
                 let request_id = request_id.clone();
                 let claimed = Arc::new(AtomicBool::new(false));
-                self.memory_watch.held_submits.push(HeldSubmit {
+                self.folder.memory_watch.held_submits.push(HeldSubmit {
                     request_id: request_id.clone(), claimed: claimed.clone(), then: Box::new(then),
                 });
                 self.wire_future(cx, async move {
                     baseline.await;
                     (!claimed.swap(true, Ordering::AcqRel)).then(|| provider.send(command))
                 }, move |this, result, cx| {
-                    let held = &mut this.memory_watch.held_submits;
+                    let held = &mut this.folder.memory_watch.held_submits;
                     if let Some(index) = held.iter().position(|submit| submit.request_id == request_id) {
                         (held.remove(index).then)(this, result.expect("the submit was claimed by the sender"), cx);
                     }
                 });
             }
             provider::Command::SetGoal { .. } => {
-                self.memory_watch.goals.push_back((command, Box::new(then)));
+                self.folder.memory_watch.goals.push_back((command, Box::new(then)));
                 self.send_next_goal(provider, cx);
             }
             _ => self.provider_call(cx, provider, command, then),
@@ -1211,12 +1212,12 @@ impl SessionRuntime {
     /// Restore submissions still waiting for the opening memory snapshot.
     /// A queued completion checks ownership before dispatching the command.
     pub(super) fn stop_held_submits(&mut self, cx: &mut Context<Self>) -> bool {
-        let held = std::mem::take(&mut self.memory_watch.held_submits);
+        let held = std::mem::take(&mut self.folder.memory_watch.held_submits);
         let (in_flight, stopped): (Vec<_>, Vec<_>) = held.into_iter().partition(|submit| {
             submit.claimed.swap(true, Ordering::AcqRel)
         });
-        self.memory_watch.held_submits = in_flight;
-        let handled = !stopped.is_empty() && self.memory_watch.held_submits.is_empty() && self.pending_optimistic.iter().all(|pending| {
+        self.folder.memory_watch.held_submits = in_flight;
+        let handled = !stopped.is_empty() && self.folder.memory_watch.held_submits.is_empty() && self.turn.pending_optimistic.iter().all(|pending| {
             stopped.iter().any(|submit| pending.id.strip_prefix(crate::sent::OPTIMISTIC_PREFIX) == Some(submit.request_id.as_str()))
         });
         for submit in stopped {
@@ -1228,14 +1229,14 @@ impl SessionRuntime {
     }
 
     fn send_next_goal(&mut self, provider: SharedProvider, cx: &mut Context<Self>) {
-        if self.memory_watch.goal_in_flight {
+        if self.folder.memory_watch.goal_in_flight {
             return;
         }
-        let Some((command, then)) = self.memory_watch.goals.pop_front() else { return };
-        let baseline = self.memory_watch.baseline.clone().filter(|_| {
+        let Some((command, then)) = self.folder.memory_watch.goals.pop_front() else { return };
+        let baseline = self.folder.memory_watch.baseline.clone().filter(|_| {
             matches!(command, provider::Command::SetGoal { objective: Some(_), paused: false, .. })
         });
-        self.memory_watch.goal_in_flight = true;
+        self.folder.memory_watch.goal_in_flight = true;
         let lane = provider.clone();
         self.wire_future(cx, async move {
             if let Some(baseline) = baseline {
@@ -1244,7 +1245,7 @@ impl SessionRuntime {
             lane.send(command)
         }, move |this, result, cx| {
             then(this, result, cx);
-            this.memory_watch.goal_in_flight = false;
+            this.folder.memory_watch.goal_in_flight = false;
             this.send_next_goal(provider, cx);
         });
     }
@@ -1324,7 +1325,7 @@ impl SessionRuntime {
         // remove/start below, which would reset its start instant and make
         // the elapsed readout jump back to 0. A turn that is running before
         // and after this batch keeps its original instant and ticker.
-        let running_before = self.running.as_ref().map(|running| (running.turn_id.clone(), running.started));
+        let running_before = self.turn.running.as_ref().map(|running| (running.turn_id.clone(), running.started));
         // Removed turns re-started later in this same batch (the X1b shift
         // above) are the turn continuing, not ending: only removals with
         // no restart behind them refresh the row, after the batch below.
@@ -1355,17 +1356,17 @@ impl SessionRuntime {
                         // A steer's later part (docs/90 1.4) continues the
                         // running turn; the provider still finishes the turn
                         // itself, so the part never takes `running`.
-                        if !self.completed_turns.contains(id) && !id.contains(STEER_PART_MARK) && !self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents) {
+                        if !self.turn.completed_turns.contains(id) && !id.contains(STEER_PART_MARK) && !self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents) {
                             if !over.contains(id.as_str()) {
                                 self.say_turn_began(cx);
                                 self.checkpoint_turn_started(id, cx);
                             }
-                            self.running = Some(super::Running {
+                            self.turn.running = Some(super::Running {
                                 turn_id: id.clone(),
                                 started: crate::clock::now_instant(),
                             });
-                            self.submitting = false;
-                            self.last_tick_secs = None;
+                            self.turn.submitting = false;
+                            self.turn.last_tick_secs = None;
                             self.start_ticker(cx);
                         }
                     }
@@ -1379,7 +1380,7 @@ impl SessionRuntime {
                     }
                 },
                 Delta::TurnFinished { turn_id, meta, .. } => {
-                    self.completed_turns.insert(turn_id.clone(), ());
+                    self.turn.completed_turns.insert(turn_id.clone(), ());
                     // The chip's fallback: the last finished turn's model.
                     // Replayed history lands here first, so a reopened
                     // session names its model before any live turn runs —
@@ -1407,7 +1408,7 @@ impl SessionRuntime {
                     // still in flight. (The row that read Working forever
                     // was a parked view nobody listened to — B3b fixes that
                     // in the subscriptions, not here.)
-                    let live = self.running.as_ref().is_some_and(|r| r.turn_id == *turn_id);
+                    let live = self.turn.running.as_ref().is_some_and(|r| r.turn_id == *turn_id);
                     if live {
                         // docs/90 1.5: what the turn parked dies with it.
                         self.withdraw_turn_taps(cx);
@@ -1426,7 +1427,7 @@ impl SessionRuntime {
                             });
                         }
                     }
-                    self.submitting = false;
+                    self.turn.submitting = false;
                     // The lane's terminal: the application records the
                     // byline, the ledger row and the record bump. A
                     // replayed batch's finishes wait for the batch's end,
@@ -1451,20 +1452,20 @@ impl SessionRuntime {
                     // view closes before the menu next opens. A peek only
                     // — no wire call — and skipped while the lane is busy.
                     if let Some(report) = self.lane_usage() {
-                        crate::provider_status::record_observed_usage(self.provider_kind(), &report);
+                        crate::account_usage::record_lane_reading(self.provider_kind(), &self.session_id, &report);
                     }
                 }
                 Delta::TurnRemoved { turn_id } => {
                     let restarted = landed.iter().any(|later| matches!(later, Delta::TurnStarted { turn } if turn.id() == turn_id));
-                    if self.running.as_ref().is_some_and(|r| r.turn_id == *turn_id) && !restarted {
+                    if self.turn.running.as_ref().is_some_and(|r| r.turn_id == *turn_id) && !restarted {
                         // docs/90 1.5: a running turn removed for good (not
                         // the X1b shift, which re-starts it below).
                         self.withdraw_turn_taps(cx);
                     }
-                    if self.running.as_ref().is_some_and(|r| r.turn_id == *turn_id) {
+                    if self.turn.running.as_ref().is_some_and(|r| r.turn_id == *turn_id) {
                         self.clear_running();
                     }
-                    self.submitting = false;
+                    self.turn.submitting = false;
                     // The turn's cards leave with it: remembered below so
                     // the row re-reads once the batch lands. Re-started in
                     // this same batch (the X1b shift) is the turn
@@ -1481,7 +1482,7 @@ impl SessionRuntime {
                     // Any block is the provider speaking: a turn whose
                     // first event is content hands over from `submitting`
                     // here, exactly like an assistant start does.
-                    self.submitting = false;
+                    self.turn.submitting = false;
                     if let Block::Approval { id, state, .. } = block {
                         if *state != ApprovalState::Pending {
                             self.resolve_external_approval(id, cx);
@@ -1501,7 +1502,7 @@ impl SessionRuntime {
                     // down (its tap goes with it).
                     if let Block::Question { id, answer, .. } = block {
                         if answer.is_some() {
-                            self.external_questions.answered(id);
+                            self.asks.external_questions.answered(id);
                         }
                         cx.emit(super::SessionEvent::ProviderApprovalsChanged {
                             session_id: self.session_id.clone(),
@@ -1523,7 +1524,7 @@ impl SessionRuntime {
         if !replayed.is_empty() {
             cx.emit(super::SessionEvent::HistoryReplayed { session_id: self.session_id.clone(), turns: replayed });
         }
-        if let (Some((turn_id, started)), Some(running)) = (running_before, self.running.as_mut()) {
+        if let (Some((turn_id, started)), Some(running)) = (running_before, self.turn.running.as_mut()) {
             if running.turn_id == turn_id {
                 running.started = started;
             }
@@ -1535,8 +1536,8 @@ impl SessionRuntime {
     /// leaves no stuck bubble behind. Removing a turn the fold never saw
     /// (or already dropped) lands nothing — never an error.
     pub(super) fn remove_optimistic_turn(&mut self, turn_id: &str, cx: &mut Context<Self>) {
-        if let Some(at) = self.pending_optimistic.iter().position(|pending| pending.id == turn_id) {
-            self.pending_optimistic.remove(at);
+        if let Some(at) = self.turn.pending_optimistic.iter().position(|pending| pending.id == turn_id) {
+            self.turn.pending_optimistic.remove(at);
         }
         let removed = self.store.apply_deltas(
             vec![Delta::TurnRemoved { turn_id: turn_id.to_owned() }],
@@ -1547,18 +1548,6 @@ impl SessionRuntime {
     /// The id a mid-turn steer's later part of `turn_id` draws under.
     pub(crate) fn steer_part_id(turn_id: &str, n: usize) -> String {
         format!("{turn_id}{STEER_PART_MARK}{n}")
-    }
-
-    /// The turn drawing the running turn's newest work: its last steer part,
-    /// or the turn itself. `None` while no turn runs.
-    pub(crate) fn live_turn_id(&self) -> Option<String> {
-        let running = self.running.as_ref()?;
-        Some(
-            self.steer_splits
-                .get(&running.turn_id)
-                .and_then(|parts| parts.last())
-                .map_or_else(|| running.turn_id.clone(), |(_, id)| id.clone()),
-        )
     }
 
     /// docs/90 a history that comes back with a stopped reply's
@@ -1636,23 +1625,6 @@ impl SessionRuntime {
         self.announce_landed(&landed, cx);
     }
 
-    /// docs/90 each echoed message takes its "sent" row away.
-    fn note_steers_read(&mut self, deltas: &[Delta]) {
-        for delta in deltas {
-            let Delta::TurnStarted { turn: Turn::User { text, .. } } = delta else { continue };
-            let text = text.trim();
-            if let Some(at) = self.unread_steers.iter().position(|steer| steer.shown.trim() == text || steer.wire.trim() == text) {
-                self.unread_steers.remove(at);
-            }
-        }
-    }
-
-    /// The messages steered into the turn that is running and not read yet.
-    pub(super) fn unread_steers(&self) -> impl Iterator<Item = &str> {
-        let running = self.running.as_ref().map(|running| running.turn_id.as_str());
-        self.unread_steers.iter().filter(move |steer| running == Some(steer.turn_id.as_str())).map(|steer| steer.shown.as_str())
-    }
-
     /// docs/90 1.4: a user turn the provider echoes while
     /// one of its assistant turns is still open and already holds work (a
     /// Codex steer echoed as a `userMessage` of the same turn; any provider
@@ -1678,7 +1650,7 @@ impl SessionRuntime {
     /// event) never does.
     fn split_steers(&mut self, deltas: Vec<Delta>, replaying: bool) -> Vec<Delta> {
         let has_work = deltas.iter().any(|delta| matches!(delta, Delta::TurnStarted { turn: Turn::User { .. } }))
-            || !self.steer_splits.is_empty();
+            || !self.turn.steer_splits.is_empty();
         if !has_work {
             return deltas;
         }
@@ -1690,7 +1662,7 @@ impl SessionRuntime {
         let mut counts: HashMap<String, usize> = HashMap::new();
         let mut finished: HashSet<String> = HashSet::new();
         let mut started_here: HashSet<String> = HashSet::new();
-        let running = self.running.as_ref().map(|running| running.turn_id.clone());
+        let running = self.turn.running.as_ref().map(|running| running.turn_id.clone());
         let mut open: Option<String> = running.clone();
         if let (Some(id), Some(session)) = (&running, self.store.session()) {
             let mut held = 0;
@@ -1729,7 +1701,7 @@ impl SessionRuntime {
                 Delta::TurnStarted { turn: Turn::Assistant { ref id, .. } } => {
                     // Started afresh (a replay): its parts are from before.
                     if running.as_deref() != Some(id.as_str()) {
-                        self.steer_splits.remove(id);
+                        self.turn.steer_splits.remove(id);
                     }
                     counts.entry(id.clone()).or_default();
                     started_here.insert(id.clone());
@@ -1739,7 +1711,7 @@ impl SessionRuntime {
                 Delta::TurnStarted { turn: Turn::User { .. } } => {
                     let live_open = open.clone().filter(|id| {
                         let live = running.as_deref() == Some(id.as_str()) || (started_here.contains(id) && (!replaying || finishes.get(id).is_some_and(|finish| *finish > at)));
-                        live && !finished.contains(id) && !self.completed_turns.contains(id)
+                        live && !finished.contains(id) && !self.turn.completed_turns.contains(id)
                     });
                     // Still empty (Codex has said and done nothing
                     // yet): the turn itself moves below the echo — the
@@ -1770,7 +1742,7 @@ impl SessionRuntime {
                     let split = live_open.filter(|id| counts.get(id).copied().unwrap_or(0) > 0);
                     out.push(delta);
                     if let Some(id) = split {
-                        let parts = self.steer_splits.entry(id.clone()).or_default();
+                        let parts = self.turn.steer_splits.entry(id.clone()).or_default();
                         let part = Self::steer_part_id(&id, parts.len() + 1);
                         parts.push((counts.get(&id).copied().unwrap_or(0), part.clone()));
                         out.push(Delta::TurnStarted {
@@ -1783,32 +1755,32 @@ impl SessionRuntime {
                     if let Some(count) = counts.get_mut(&turn_id) {
                         *count += 1;
                     }
-                    let (turn_id, _) = self.steer_part_for(&turn_id, at);
+                    let (turn_id, _) = self.turn.steer_part_for(&turn_id, at);
                     out.push(Delta::BlockAdded { turn_id, block });
                 }
                 Delta::TextDelta { turn_id, block_index, text } => {
-                    let (turn_id, block_index) = self.steer_part_for(&turn_id, block_index);
+                    let (turn_id, block_index) = self.turn.steer_part_for(&turn_id, block_index);
                     out.push(Delta::TextDelta { turn_id, block_index, text });
                 }
                 Delta::ThinkingDelta { turn_id, block_index, text } => {
-                    let (turn_id, block_index) = self.steer_part_for(&turn_id, block_index);
+                    let (turn_id, block_index) = self.turn.steer_part_for(&turn_id, block_index);
                     out.push(Delta::ThinkingDelta { turn_id, block_index, text });
                 }
                 Delta::ToolOutputDelta { turn_id, block_index, text } => {
-                    let (turn_id, block_index) = self.steer_part_for(&turn_id, block_index);
+                    let (turn_id, block_index) = self.turn.steer_part_for(&turn_id, block_index);
                     out.push(Delta::ToolOutputDelta { turn_id, block_index, text });
                 }
                 Delta::BlockUpdated { turn_id, block_index, block } => {
-                    let (turn_id, block_index) = self.steer_part_for(&turn_id, block_index);
+                    let (turn_id, block_index) = self.turn.steer_part_for(&turn_id, block_index);
                     out.push(Delta::BlockUpdated { turn_id, block_index, block });
                 }
                 Delta::BlockRemoved { turn_id, block_index } => {
                     if let Some(count) = counts.get_mut(&turn_id) {
                         *count = count.saturating_sub(1);
                     }
-                    let (part, index) = self.steer_part_for(&turn_id, block_index);
+                    let (part, index) = self.turn.steer_part_for(&turn_id, block_index);
                     // Later parts start one block earlier in the turn now.
-                    if let Some(parts) = self.steer_splits.get_mut(&turn_id) {
+                    if let Some(parts) = self.turn.steer_splits.get_mut(&turn_id) {
                         for (offset, _) in parts.iter_mut().filter(|(offset, _)| *offset > block_index) {
                             *offset -= 1;
                         }
@@ -1820,7 +1792,7 @@ impl SessionRuntime {
                     // The parts stay known after the finish: a question a
                     // turn ended on settles when it is answered, after it
                     // (the answered card stood open).
-                    if let Some(mut parts) = self.steer_splits.remove(&turn_id) {
+                    if let Some(mut parts) = self.turn.steer_splits.remove(&turn_id) {
                         parts.retain(|(_, part)| {
                             let part = part.clone();
                             let empty = self
@@ -1835,14 +1807,14 @@ impl SessionRuntime {
                             !empty
                         });
                         if !parts.is_empty() {
-                            self.steer_splits.insert(turn_id.clone(), parts);
+                            self.turn.steer_splits.insert(turn_id.clone(), parts);
                         }
                     }
                     out.push(Delta::TurnFinished { turn_id, meta });
                 }
                 Delta::TurnRemoved { turn_id } => {
                     // The turn's parts leave with it.
-                    if let Some(parts) = self.steer_splits.remove(&turn_id) {
+                    if let Some(parts) = self.turn.steer_splits.remove(&turn_id) {
                         for (_, part) in parts {
                             out.push(Delta::TurnRemoved { turn_id: part });
                         }
@@ -1853,15 +1825,6 @@ impl SessionRuntime {
             }
         }
         out
-    }
-
-    /// Where whole-turn block `index` of `turn_id` lives: the steer part
-    /// holding it and its index there, or the turn itself.
-    fn steer_part_for(&self, turn_id: &str, index: usize) -> (String, usize) {
-        self.steer_splits
-            .get(turn_id)
-            .and_then(|parts| parts.iter().rev().find(|(offset, _)| *offset <= index))
-            .map_or_else(|| (turn_id.to_owned(), index), |(offset, part)| (part.clone(), index - offset))
     }
 
     /// Reconcile the provider's own user turns with the optimistic bubbles
@@ -1890,9 +1853,9 @@ impl SessionRuntime {
         // handoff pack has no optimistic turn, and Codex opens its reply on
         // `turn/started` before echoing the pack, so without it the pack's
         // acknowledgement would sit above the pack and escape being hidden.
-        let take = echoes.min(self.pending_optimistic.len());
+        let take = echoes.min(self.turn.pending_optimistic.len());
         let removed: Vec<String> =
-            self.pending_optimistic.drain(..take).map(|pending| pending.id).collect();
+            self.turn.pending_optimistic.drain(..take).map(|pending| pending.id).collect();
         // Each echo replaces the oldest waiting bubble: what that send went
         // out with is kept under the provider's own user turn from now on
         // (D-3), not under the bubble's id or its text.
@@ -1908,7 +1871,7 @@ impl SessionRuntime {
                 .store
                 .session()
                 .and_then(|session| session.turns.last().cloned())
-                .filter(|turn| !self.completed_turns.contains(turn.id())),
+                .filter(|turn| !self.turn.completed_turns.contains(turn.id())),
             _ => None,
         };
         let mut out = Vec::with_capacity(deltas.len() + removed.len() + 2);
@@ -1956,17 +1919,17 @@ impl SessionRuntime {
     /// finds no running turn syncs onto the turn the deltas already
     /// opened rather than leaving the stop button down.
     pub(super) fn adopt_open_provider_turn(&mut self, cx: &mut Context<Self>) {
-        if self.running.is_some() {
+        if self.turn.running.is_some() {
             return;
         }
         let open = self.session().and_then(|session| match session.turns.last() {
-            Some(Turn::Assistant { id, .. }) if !self.completed_turns.contains(id) => Some(id.clone()),
+            Some(Turn::Assistant { id, .. }) if !self.turn.completed_turns.contains(id) => Some(id.clone()),
             _ => None,
         });
         if let Some(turn_id) = open {
             self.checkpoint_turn_started(&turn_id, cx);
-            self.running = Some(super::Running { turn_id, started: crate::clock::now_instant() });
-            self.last_tick_secs = None;
+            self.turn.running = Some(super::Running { turn_id, started: crate::clock::now_instant() });
+            self.turn.last_tick_secs = None;
             self.start_ticker(cx);
             cx.emit(RuntimeEvent::Changed);
         }
@@ -2071,12 +2034,12 @@ impl SessionRuntime {
         cx: &mut Context<Self>,
     ) {
         for pending in approvals {
-            if self.external_approvals.get(&pending.id).is_some() {
+            if self.asks.external_approvals.get(&pending.id).is_some() {
                 continue;
             }
             // A pulled approval names no answers: its inline card carries
             // the choices, and the press reads them there.
-            self.external_approvals.inject(ExternalApproval {
+            self.asks.external_approvals.inject(ExternalApproval {
                 id: pending.id,
                 session_id: pending.session_id,
                 provider: self.provider_kind(),
@@ -2088,13 +2051,53 @@ impl SessionRuntime {
             });
         }
         for pending in questions {
-            self.external_questions.record(ExternalQuestion {
+            self.asks.external_questions.record(ExternalQuestion {
                 id: pending.id,
                 session_id: pending.session_id,
                 headline: pending.headline,
             });
         }
         cx.emit(RuntimeEvent::EntriesAppended);
+    }
+}
+
+impl super::runtime_parts::TurnFlow {
+    /// The turn drawing the running turn's newest work: its last steer part,
+    /// or the turn itself. `None` while no turn runs.
+    pub(crate) fn live_turn_id(&self) -> Option<String> {
+        let running = self.running.as_ref()?;
+        Some(
+            self.steer_splits
+                .get(&running.turn_id)
+                .and_then(|parts| parts.last())
+                .map_or_else(|| running.turn_id.clone(), |(_, id)| id.clone()),
+        )
+    }
+
+    /// docs/90 each echoed message takes its "sent" row away.
+    pub(super) fn note_steers_read(&mut self, deltas: &[Delta]) {
+        for delta in deltas {
+            let Delta::TurnStarted { turn: Turn::User { text, .. } } = delta else { continue };
+            let text = text.trim();
+            if let Some(at) = self.unread_steers.iter().position(|steer| steer.shown.trim() == text || steer.wire.trim() == text) {
+                self.unread_steers.remove(at);
+            }
+        }
+    }
+
+    /// The messages steered into the turn that is running and not read yet.
+    pub(super) fn unread_steers(&self) -> impl Iterator<Item = &str> {
+        let running = self.running.as_ref().map(|running| running.turn_id.as_str());
+        self.unread_steers.iter().filter(move |steer| running == Some(steer.turn_id.as_str())).map(|steer| steer.shown.as_str())
+    }
+
+    /// Where whole-turn block `index` of `turn_id` lives: the steer part
+    /// holding it and its index there, or the turn itself.
+    pub(super) fn steer_part_for(&self, turn_id: &str, index: usize) -> (String, usize) {
+        self.steer_splits
+            .get(turn_id)
+            .and_then(|parts| parts.iter().rev().find(|(offset, _)| *offset <= index))
+            .map_or_else(|| (turn_id.to_owned(), index), |(offset, part)| (part.clone(), index - offset))
     }
 }
 

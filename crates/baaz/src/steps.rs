@@ -152,6 +152,7 @@
 //! | `select-md:<path>:<words>` | hold a selection (docs/90 10.1) over the first place `<words>` are drawn in one block of the open rendered Markdown preview of `path`, as a drag would; fails, holding nothing, on empty words, no rendered preview of `path`, or words not drawn in one block, free |
 //! | `md-comment:<note>` | the selection bar's Comment, saved with `<note>`: the selected words, their file and source lines and the note go to the open session's composer as one chip; fails on an empty note, no held selection, its preview closed, or no session open, free |
 //! | `undo-turn:last` | the confirm for the open session's newest undoable turn, through the session menu's path; a capture (which takes no checkpoints and runs in the owner's repository) puts up the confirm from fixture data — the newest agent turn that edited files — and its button cannot apply; no session, another payload or nothing to undo fails the step, free |
+//! | `undo-confirm` | the open Undo / Revert confirm's Undo button, as its click does (⏎ never presses a dialog that changes something); no such confirm open, or an undo the session refuses, fails the step, free |
 //! | `revert-file:<path>` | the confirm for that changed file in All changes, back to `HEAD`, through the row's path; a capture puts it up from fixture data and its button cannot apply; no session or project, or no such changed row, fails the step, free |
 //! | `tick:<path>` | tick that changed file for the commit in All changes (a setter, never a toggle); no tree read or no such changed row fails the step, free |
 //! | `untick:<path>` | untick it (the same setter, off); the same failures, free |
@@ -160,6 +161,7 @@
 //! | `track-changes` | "Track changes" pressed: its sheet opens on what the first commit would take (a capture shows a fixture plan); a project that is a git repository fails the step, free |
 //! | `changes-branch:<name>` | capture aid: the capture's fixture tree on that branch, tracking `origin/<name>` and level with it (so `main` is the default branch); outside a capture, or empty, fails the step, free |
 //! | `pr-fixture:<name>` | capture aid: a recorded `gh` answer (`passing`, `failing`, `merged`, `closed`, `draft`; fixtures/gh) as the PR of the pane's root — the fixture tree clean on the PR's branch, the card at the Changes foot, and the rows' book on that root and branch. Never runs `gh`; outside a capture, with no root, or an unknown name fails the step, free |
+//! | `pr-fix` | press Fix failing checks on the PR the pane read for its root, as the card's button does (live journey J15, whose `gh` is a shim on the login path); no PR read yet or no failing check fails the step, free (the message it sends is a turn) |
 //! | `pr-details:<name>` | capture aid: `pr-fixture:<name>` with Details open over Changes (the checks and review comments), free |
 //! | `new-branch` | open New branch…'s name field on the Changes foot (idempotent); not on the default branch, or a foot without the branch line, fails the step, free |
 //! | `amend:<on\|off>` | set "Amend last commit" in the commit box (a setter); no changes, or Amend not offered (HEAD on a remote), fails the step, free |
@@ -174,6 +176,7 @@
 //! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches": no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
 //! | `skills-folders-fixture` | the shared skill folders read three fixture skills for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
 //! | `notify-auth:<off\|denied\|allowed>` | stub macOS's answer about Baaz's notifications (docs/90 9.6): `off` is the never-answered alert; Settings › Notifications reads it; free |
+//! | `accounts-fixture`, `accounts-fixture:bind` | two added Claude accounts in the capture's own baaz.db (Work, signed in and the default; Personal, whose scripted status reads signed out) for Settings › Providers › Claude Code; run before opening the page; `:bind` puts the open Claude Code session on Work (no such session fails the step), free |
 //! | `usage-fixture` | thirty days of fixture turns (three providers, four models, two projects) in the capture's own baaz.db for Settings › Usage; captures only (fails the step otherwise), free |
 //! | `goal-fixture:<running\|met\|paused\|offer>` | the open session's goal pill in that state, or the offer chip (15.1): a fixture goal (14 minutes, 6 turns, 212k tokens, `cargo test`), no turn sent, no row written; keep-awake follows as it would (15.5; held only outside a capture); no open session or an unknown word fails the step, free |
 //! | `run` | press Run on the open session: the folder's `.baaz/project.toml` `run` starts in a terminal tab of the session's own, listed in Tasks; a Run that still runs is shown, not started again; no session or no `run` declared fails the step — **starts a real process** (captures: a static server in a fixture folder only) |
@@ -219,7 +222,7 @@
 //! | `toast:<title>\|<body>` | capture aid: raise a toast through the production toast path (empty title fails the step), free |
 //! | `projects` | open the Projects palette |
 //! | `project:<path>` | adopt `path` as a project and make it current (no panel, no session) |
-//! | `project-menu` | open the header's project menu (`project-menu:<name>` opens the group row menu for the project named) |
+//! | `project-menu` | open the header's project menu (`project-menu:<name>` opens the group row menu for the project named, seated at the pointer when no `…` click stood: `pointer:x,y` on its group head first; a pointer outside the window fails the step) |
 //! | `group-by:<date\|project>` | persist the sidebar grouping and regroup |
 //! | `group-bar` | flip the current-project accent bar flag |
 //! | `needs-you-filter:<on\|off>` | set the sidebar's "Needs you" filter (a setter; anything else fails the step) |
@@ -251,7 +254,7 @@
 //! | `agent-column` | Browse: dock the card as a column, or undock it (⌘⇧E, R3); outside Browse fails the step, free |
 //! | `browser-chat-fixture:<answer\|steps\|draft>` | Browse: a read-only browser chat with a canned transcript made the card's chat, and the card opened on it — `answer` a one-step answer, `steps` a multi-step chat, `draft` a landed "Draft a reply" (R3), free: no turn |
 //! | `handoff-picker` | open the agent card's handoff picker (R3 board 3a), free |
-//! | `setup:<provider>:<install\|signin\|update>` | open the D5 setup sheet as its button would (`claude-code`, `codex`); deterministic runs show a scripted terminal with the typed command, never a shell; a kind the provider has no command for fails the step, free |
+//! | `setup:<provider>:<install\|signin\|update\|account>` | open the D5 setup sheet as its button would (`claude-code`, `codex`; `account`: Claude Code's sign-in for an added account, a fixed fixture folder); deterministic runs show a scripted terminal with the typed command, never a shell; a kind the provider has no command for fails the step, free |
 //! | `connect-menu` | open the "New sessions start in" menu: the connect screen's footer, else Settings › Providers' (fails when neither is up), free |
 //! | `connect-continue` | the connect screen's Continue as its button does: on a first run, on to "Where will you work?"; the screen down, already on that step, or no provider Connected fails the step, free |
 //! | `first-run-folder:<path>` | drop the folder `path` on the first run's folder step: it becomes the current project and a new session opens in it on the default provider (no turn); the step not showing or a path that is no folder fails the step, free |
@@ -501,6 +504,8 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "workers-pane", run: |this, _, window, cx| this.step_workers_pane(window, cx) },
     WindowVerb { verb: "goal-fixture", run: |this, rest, _, cx| this.step_goal_fixture(rest, cx) },
     WindowVerb { verb: "usage-fixture", run: |_, _, _, _| crate::usage_page::step_usage_fixture() },
+    // docs/93: two added Claude accounts (one signed out) in the capture's store.
+    WindowVerb { verb: "accounts-fixture", run: |this, rest, _, cx| crate::settings_claude_accounts::step_accounts_fixture(this, rest, cx) },
     // docs/90 9.6: stub macOS's notification answer (`off`, `denied`,
     // `allowed`) — a capture reads none.
     WindowVerb { verb: "notify-auth", run: |_, rest, _, _| step_notify_auth(rest) },
@@ -514,6 +519,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "track-changes", run: |this, _, _, cx| this.step_track_changes(cx) },
     WindowVerb { verb: "pr-fixture", run: |this, rest, _, cx| this.step_pr_fixture(rest, false, cx) },
     WindowVerb { verb: "pr-details", run: |this, rest, _, cx| this.step_pr_fixture(rest, true, cx) },
+    WindowVerb { verb: "pr-fix", run: |this, _, _, cx| this.step_pr_fix(cx) },
     WindowVerb { verb: "new-branch", run: |this, _, window, cx| this.step_new_branch(window, cx) },
     WindowVerb { verb: "amend", run: |this, rest, _, cx| this.step_changes_amend(rest, cx) },
     WindowVerb { verb: "commit", run: |this, rest, _, cx| this.step_changes_commit(rest, cx) },
@@ -525,6 +531,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "run", run: |this, _, _, cx| this.step_run(cx) },
     WindowVerb { verb: "run-wait-preview", run: |this, _, _, cx| this.step_run_wait_preview(cx) },
     WindowVerb { verb: "undo-turn", run: |this, rest, _, cx| this.step_undo_turn(rest, cx) },
+    WindowVerb { verb: "undo-confirm", run: |this, _, _, cx| this.step_undo_confirm(cx) },
     WindowVerb { verb: "revert-file", run: |this, rest, _, cx| this.step_revert_file(rest, cx) },
     WindowVerb { verb: "files-reveal", run: |this, rest, _, cx| this.step_files_reveal(rest, cx) },
     WindowVerb { verb: "row-detail", run: |this, rest, _, cx| this.step_row_detail(rest, cx) },
@@ -581,7 +588,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "show-archived", run: |this, _, _, cx| this.step_toggle_archived(cx) },
     WindowVerb { verb: "projects", run: |this, _, window, cx| this.step_projects(window, cx) },
     WindowVerb { verb: "project", run: |this, rest, _, cx| this.step_adopt(rest, cx) },
-    WindowVerb { verb: "project-menu", run: |this, rest, _, cx| this.step_project_menu(rest, cx) },
+    WindowVerb { verb: "project-menu", run: |this, rest, window, cx| this.step_project_menu(rest, window, cx) },
     WindowVerb { verb: "group-by", run: |this, rest, _, cx| this.step_group_by(rest, cx) },
     WindowVerb { verb: "title-pending", run: |this, _, _, cx| this.step_title_pending(cx) },
     WindowVerb { verb: "title-timeout", run: |this, _, _, cx| this.step_title_timeout(cx) },
@@ -1106,11 +1113,58 @@ extern "C" {
     fn CFRelease(cf: *const std::ffi::c_void);
 }
 
+/// `wait-idle`'s rule: nothing is sending, and either an answer has landed
+/// since the wait began (`answers > before`) or a turn seen running since
+/// then has ended. The second arm is the reply after an approval, which
+/// lands in the answer that asked rather than adding one.
+/// Whether `wait-idle` is done: nothing running, and either an answer
+/// arrived or a turn ran since the step began, or the latest message was
+/// already answered when it began (a turn that ended before the step:
+/// J7 on 12 Dec, whose lead answered "done" before its 60 s shot, waited
+/// out the whole bound).
+fn wait_idle_settled(before: usize, seen_running: bool, answers: usize, sending: bool, answered_at_start: bool) -> bool {
+    !sending && (answers > before || seen_running || answered_at_start)
+}
+
+#[cfg(test)]
+mod wait_idle_tests {
+    use super::wait_idle_settled;
+
+    #[test]
+    fn a_reply_after_an_approval_settles_without_a_new_answer() {
+        // Running at the start (waiting on the approval), then done: the
+        // answer count never moved, the turn ended.
+        assert!(!wait_idle_settled(1, true, 1, true, false));
+        assert!(wait_idle_settled(1, true, 1, false, false));
+    }
+
+    #[test]
+    fn the_gap_before_a_turn_starts_never_settles() {
+        // Sent, not yet running, no new answer: still waiting.
+        assert!(!wait_idle_settled(0, false, 0, false, false));
+        // A new answer with nothing sending settles, as before.
+        assert!(wait_idle_settled(0, false, 1, false, false));
+        // A new answer still streaming does not.
+        assert!(!wait_idle_settled(0, true, 1, true, false));
+    }
+
+    #[test]
+    fn a_turn_that_ended_before_the_step_settles_at_once() {
+        // J7, 12 Dec: the lead answered before the step began; nothing runs.
+        assert!(wait_idle_settled(1, false, 1, false, true));
+        // But a send the step began behind still waits for its turn.
+        assert!(!wait_idle_settled(1, false, 1, true, true));
+    }
+}
+
 /// Post a down-and-up keypress for a virtual-key code with flags, into
 /// Baaz's own pid — no new crate, just the framework. macOS only; elsewhere
 /// the `key:` step logs and presses nothing.
 #[cfg(target_os = "macos")]
 fn post_key_event(code: u16, flags: u64) {
+    // SAFETY: CGEventCreateKeyboardEvent takes a null source; each event is
+    // checked non-null before use, posted to this process's own pid and
+    // released once (it was created here, under the Create rule).
     unsafe {
         let pid = libc::getpid();
         for key_down in [true, false] {
@@ -1432,10 +1486,14 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                     );
                 }
             }
-            // `wait-idle:<ms>`: a new agent answer lands in
-            // the open session and nothing is sending, within `<ms>`. Not
-            // "sending went false": between a send's admission and its
-            // turn starting nothing reads as sending (found live, 26 Nov).
+            // `wait-idle:<ms>`: within `<ms>`, nothing is sending and either a
+            // new agent answer has landed in the open session or a turn seen
+            // running (at the start or since) has ended. Not "sending went
+            // false" alone: between a send's admission and its turn starting
+            // nothing reads as sending (found live, 26 Nov). And not "a new
+            // answer" alone: a reply after an approval lands in the answer
+            // that asked, so the count never grows (docs/95 L3-B: J2 and J5
+            // waited out their bound on a finished turn).
             if let Some(ms) = step.strip_prefix("wait-idle:") {
                 STEPS_RAN.fetch_add(1, Ordering::Relaxed);
                 let start = std::time::Instant::now();
@@ -1443,18 +1501,24 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                 let probe = |this: &Harness, cx: &gpui::App| {
                     this.active.as_ref().map(|view| {
                         let rt = view.read(cx).rt(cx);
-                        let answers = rt.session().map(|s| s.turns.iter().filter(|t| matches!(t, aui_protocol::Turn::Assistant { .. })).count()).unwrap_or(0);
-                        (answers, rt.is_sending())
+                        let turns = rt.session().map(|s| s.turns.as_slice()).unwrap_or_default();
+                        let answers = turns.iter().filter(|t| matches!(t, aui_protocol::Turn::Assistant { .. })).count();
+                        let answered = matches!(turns.last(), Some(aui_protocol::Turn::Assistant { .. }));
+                        let busy = rt.turn.busy();
+                        // Answered and idle: no turn of this step's to wait for.
+                        (answers, busy, answered && !busy)
                     })
                 };
-                let before = this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten().map(|(n, _)| n).unwrap_or(0);
+                let (before, mut seen_running, answered_at_start) =
+                    this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten().unwrap_or((0, false, false));
                 let mut settled = false;
                 while start.elapsed() < bound {
-                    if let Some((answers, sending)) = this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten() {
-                        if answers > before && !sending {
+                    if let Some((answers, sending, _)) = this.read_with(cx, |this, cx| probe(this, cx)).ok().flatten() {
+                        if wait_idle_settled(before, seen_running, answers, sending, answered_at_start) {
                             settled = true;
                             break;
                         }
+                        seen_running |= sending;
                     }
                     cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
                 }

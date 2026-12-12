@@ -976,20 +976,18 @@ impl SessionList {
                 // source speaks for it, so its label ("New session", or the
                 // first prompt set on `turn/started`) stands until the wire
                 // lists it. Only an explicit rename or a generated title
-                // overrides it — the two store sources ranked above the
-                // prompt, so the row and the header that falls back to it
-                // read the title the moment it lands; the flags still
-                // follow the store, so pin and hide work meanwhile.
+                // overrides it — a title given by the person or Baaz, ranked
+                // above the prompt ([`crate::titles::given_title`]), so the
+                // row and the header that falls back to it read the title
+                // the moment it lands; the flags still follow the store, so
+                // pin and hide work meanwhile.
                 let meta = self.overrides.get(&entry.id);
                 entry.hidden = meta.is_some_and(|m| m.hidden);
                 entry.pinned = meta.is_some_and(|m| m.pinned);
                 entry.archived = meta.is_some_and(|m| m.archived);
-                let pick = |value: Option<&str>| value.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
-                if let Some(name) = pick(meta.and_then(|m| m.name.as_deref())) {
-                    entry.label = name;
-                    entry.named = true;
-                } else if let Some(generated) = pick(meta.and_then(|m| m.generated_title.as_deref())) {
-                    entry.label = generated;
+                if let Some(given) = meta.and_then(crate::titles::given_title) {
+                    entry.label = given.to_owned();
+                    entry.named = meta.and_then(|m| m.name.as_deref()).is_some_and(|name| !name.trim().is_empty());
                 }
                 continue;
             }
@@ -1185,11 +1183,9 @@ impl SessionList {
                 let now = crate::clock::now_local();
                 for id in missing {
                     let meta = self.overrides.get(&id);
-                    let title = meta
-                        .and_then(|m| m.handoff_title.clone())
-                        .or_else(|| meta.and_then(|m| m.name.clone()))
-                        .unwrap_or_else(|| crate::sidebar::UNNAMED.to_owned());
-                    let named = meta.and_then(|m| m.handoff_title.clone()).is_some();
+                    let shown = meta.and_then(|m| crate::titles::shown_title(&crate::titles::TitleSources::of(m)));
+                    let title = shown.map_or(crate::sidebar::UNNAMED, |(_, title)| title).to_owned();
+                    let named = shown.is_some_and(|(source, _)| source <= crate::titles::TitleSource::Handoff);
                     self.sessions.push(sidebar::SessionEntry {
                         id: id.clone(),
                         label: sidebar::one_line(&title),

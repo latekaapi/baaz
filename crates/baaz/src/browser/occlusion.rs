@@ -223,17 +223,17 @@ impl BrowserView {
         // centre's liveness read it, and only the really shown page ever
         // counts (see below).
         let holds: std::collections::HashMap<TabId, bool> =
-            self.states.iter().map(|(id, state)| (*id, state.read(cx).holds_keyboard())).collect();
+            self.pages.states.iter().map(|(id, state)| (*id, state.read(cx).holds_keyboard())).collect();
         // The Baaz-drawn crashed page covers the centre page's rect. The
         // chrome popovers are resolved below, once the centre tab is known.
         let page_error_open = self
             .browse_centre_shown(cx)
-            .and_then(|id| self.states.get(&id))
+            .and_then(|id| self.pages.states.get(&id))
             .is_some_and(|state| state.read(cx).crashed().is_some());
         let base = BrowserVisibility {
             centre_browse: false,
             session_active: false,
-            drop_cover: self.drop_cover,
+            drop_cover: self.sidebar_drag.drop_cover,
             chrome_popover_open: false,
             page_error_open,
             ..covers.base
@@ -253,7 +253,7 @@ impl BrowserView {
         let (shown, frame_live) = if in_browse { (None, false) } else { (covers.pane_tab, frame_live) };
         // The Page float anchors to the pane's page: when its rect moved, the
         // float follows after this frame (`BrowserEvent::PageRectMoved`).
-        let pane_page_rect = shown.and_then(|id| self.states.get(&id)).and_then(|state| state.read(cx).page_rect());
+        let pane_page_rect = shown.and_then(|id| self.pages.states.get(&id)).and_then(|state| state.read(cx).page_rect());
         if self.pane_page_rect != pane_page_rect {
             self.pane_page_rect = pane_page_rect;
             cx.emit(BrowserEvent::PageRectMoved);
@@ -269,7 +269,7 @@ impl BrowserView {
         // dead and no flag leaks into Sessions mode. The first sight sets
         // without dismissing, so a `--steps` popover opens onto its own
         // first frame.
-        let switched = self.last_centre_shown.is_some() && self.last_centre_shown != centre_shown;
+        let switched = self.pages.last_centre_shown.is_some() && self.pages.last_centre_shown != centre_shown;
         if switched {
             // Every route to a new centre tab (close, ⌘T, popup, omnibox,
             // task folder) — not only a sidebar click — moves find: the
@@ -277,7 +277,7 @@ impl BrowserView {
             // the new tab's query from the root, which holds the mutable
             // window that `set_value` needs (`BrowserEvent::CentreSwitched`,
             // delivered after this frame).
-            cx.emit(BrowserEvent::CentreSwitched { left: self.last_centre_shown, shown: centre_shown });
+            cx.emit(BrowserEvent::CentreSwitched { left: self.pages.last_centre_shown, shown: centre_shown });
         }
         if switched || !in_browse {
             self.overlays.update(cx, |o, cx| o.close_all(&[LayerKind::Downloads], cx));
@@ -286,9 +286,9 @@ impl BrowserView {
         // Escape off the overlay stack), it has not rendered for its next
         // opening.
         if !self.overlays.read(cx).stack.is_open(LayerKind::Downloads) {
-            self.downloads_rendered = false;
+            self.downloads.downloads_rendered = false;
         }
-        self.last_centre_shown = centre_shown;
+        self.pages.last_centre_shown = centre_shown;
         // B2a-H5: covering is honest — a popover covers the page only while
         // it actually renders. A flag whose popover cannot render (no
         // downloads, no shown tab) clears instead of blanking the page
@@ -297,15 +297,15 @@ impl BrowserView {
         // its own capture.
         let downloads_empty = self.browse_downloads(cx).is_empty();
         if self.overlays.read(cx).stack.is_open(LayerKind::Downloads) && centre_shown.is_some() && !downloads_empty {
-            self.downloads_rendered = true;
+            self.downloads.downloads_rendered = true;
         }
         // The footer's popover (anchored) shows an empty list as such.
         if self.overlays.read(cx).stack.is_open(LayerKind::Downloads)
-            && self.downloads_anchor.is_none()
-            && chrome::downloads_flag_clears(centre_shown.is_some(), downloads_empty, self.downloads_rendered)
+            && self.downloads.downloads_anchor.is_none()
+            && chrome::downloads_flag_clears(centre_shown.is_some(), downloads_empty, self.downloads.downloads_rendered)
         {
             self.overlays.update(cx, |o, cx| { o.close(LayerKind::Downloads, cx); });
-            self.downloads_rendered = false;
+            self.downloads.downloads_rendered = false;
         }
         let chrome_popover_open = in_browse
             && self.overlays.read(cx).stack.is_open(LayerKind::Downloads)
@@ -317,7 +317,7 @@ impl BrowserView {
         // the stored rect below never reserves a row for a strip that just
         // closed.
         if let Some(id) = centre_shown {
-            if let Some(state) = self.states.get(&id).cloned() {
+            if let Some(state) = self.pages.states.get(&id).cloned() {
                 if state.read(cx).crashed().is_some() && self.find_strips.for_tab(id).close() {
                     state.update(cx, |state, _| state.stop_find());
                 }
@@ -328,7 +328,7 @@ impl BrowserView {
         // mouse-down release share this one rect.
         let find_open = self.find_strips.visible(centre_shown).is_some();
         let permission_open = centre_shown
-            .and_then(|id| self.states.get(&id))
+            .and_then(|id| self.pages.states.get(&id))
             .is_some_and(|state| !state.read(cx).permissions().is_empty());
         let stack = chrome::strip_stack_px(find_open, permission_open);
         let mut centre_page = covers.centre_rect;
@@ -361,21 +361,21 @@ impl BrowserView {
             .and_then(|id| self.tabs.get(id))
             .is_none_or(|tab| tab.url.is_empty() || tab.url == BLANK);
         let centre_holds = centre_live && !centre_blank && centre_shown.and_then(|id| holds.get(&id).copied()).unwrap_or(false);
-        if in_browse && centre_holds && !self.browse_last_holds {
+        if in_browse && centre_holds && !self.address.browse_last_holds {
             // The page just took the keyboard: drop the field with no
             // refocus (the frame owns no `&mut Window` here, and handing
             // focus anywhere would steal it straight back from the page).
             self.drop_browse_address(cx);
-            if self.browse_naming.is_some() {
+            if self.sidebar_drag.browse_naming.is_some() {
                 cx.emit(BrowserEvent::PageTookKeyboard);
             }
         }
-        self.browse_last_holds = centre_holds;
+        self.address.browse_last_holds = centre_holds;
         self.apply_page_visibility(shown, frame_live, centre_shown, centre_live, cx);
         // R4: a Split partner shows beside the centre; a Peek shows over it,
         // the centre (and its partner) frozen into their stand-ins beneath.
         let partner = if in_browse { self.split_partner(cx) } else { None };
-        let peeking = in_browse && self.peek.is_some();
+        let peeking = in_browse && self.peek_split.peek.is_some();
         // A click into the other half (it just took the keyboard) makes it
         // the shown tab: the rising edge, since the left page may still
         // report holding it.
@@ -383,13 +383,13 @@ impl BrowserView {
         // The page script reports a press (`take_clicked`): read both
         // halves every frame so an old press never counts later.
         let centre_clicked = centre_shown
-            .and_then(|id| self.states.get(&id).cloned())
+            .and_then(|id| self.pages.states.get(&id).cloned())
             .is_some_and(|state| state.update(cx, |state, _| state.take_clicked()));
         let partner_clicked = partner
-            .and_then(|id| self.states.get(&id).cloned())
+            .and_then(|id| self.pages.states.get(&id).cloned())
             .is_some_and(|state| state.update(cx, |state, _| state.take_clicked()));
         if let Some(partner) = partner {
-            let rising = partner_holds && !self.partner_held;
+            let rising = partner_holds && !self.peek_split.partner_held;
             if centre_live && !peeking && (partner_clicked && !centre_clicked || rising) {
                 crate::baaz_log!("browse: split focus → tab {}", partner.0);
                 // The root shows it, after this frame (it selects with the
@@ -397,12 +397,12 @@ impl BrowserView {
                 cx.emit(BrowserEvent::SplitFocus(partner));
             }
         }
-        self.partner_held = partner_holds;
-        if let Some(peek) = self.peek.as_ref() {
+        self.peek_split.partner_held = partner_holds;
+        if let Some(peek) = self.peek_split.peek.as_ref() {
             let state = peek.state.clone();
             state.update(cx, |state, cx| state.set_obscured(!(peeking && centre_live), cx));
         }
-        if !in_browse && self.peek.is_some() {
+        if !in_browse && self.peek_split.peek.is_some() {
             self.close_peek(cx);
         }
         // The shown pages stamp their tabs when they really show (never a
@@ -412,7 +412,7 @@ impl BrowserView {
             if live {
                 if let Some(id) = id {
                     let blank = self
-                        .states
+                        .pages.states
                         .get(&id)
                         .map(|state| matches!(state.read(cx).url().as_ref(), "" | BLANK))
                         .unwrap_or(true);
@@ -450,8 +450,8 @@ impl BrowserView {
         // flipping a page live and back each frame never lets it settle).
         let in_browse = crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse;
         let partner = if in_browse { self.split_partner(cx) } else { None };
-        let peeking = in_browse && self.peek.is_some();
-        let pages: Vec<(TabId, Entity<WebviewState>)> = self.states.iter().map(|(id, state)| (*id, state.clone())).collect();
+        let peeking = in_browse && self.peek_split.peek.is_some();
+        let pages: Vec<(TabId, Entity<WebviewState>)> = self.pages.states.iter().map(|(id, state)| (*id, state.clone())).collect();
         for (id, state) in pages {
             let blank = matches!(state.read(cx).url().as_ref(), "" | BLANK);
             let in_centre = Some(id) == centre || Some(id) == partner;
@@ -487,7 +487,7 @@ impl BrowserView {
         // Holes belong to the page shown now: a page that stopped being the
         // centre (another tab, Sessions, Settings) or the filling pane's
         // gets its own back whole.
-        let current = if in_browse { self.browse_centre_shown(cx).and_then(|id| self.states.get(&id).cloned()) } else { pane_page };
+        let current = if in_browse { self.browse_centre_shown(cx).and_then(|id| self.pages.states.get(&id).cloned()) } else { pane_page };
         self.occlusion.hand_holes(holes, current, cx);
     }
 
@@ -497,15 +497,15 @@ impl BrowserView {
     fn peek_split_holes(&mut self, cx: &mut gpui::App) -> Option<(gpui::Bounds<Pixels>, Pixels)> {
         let centre = self.centre_page_rect?;
         let r = gpui::px(CLOSE / 2.0);
-        if let Some(peek) = self.peek.as_ref().filter(|peek| !peek.webkit) {
+        if let Some(peek) = self.peek_split.peek.as_ref().filter(|peek| !peek.webkit) {
             let card = peek_split::peek_rect(centre);
             let hole = [peek_split::close_rect(card)].map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), CLOSE, CLOSE, CLOSE / 2.0]);
             peek.state.update(cx, |state, _| state.set_holes(hole.to_vec()));
         }
-        let pair = self.split?;
+        let pair = self.peek_split.split?;
         let shown = self.browse_centre_shown(cx)?;
         let partner = self.split_partner(cx)?;
-        let (left, right) = peek_split::split_rects(centre, self.split_ratio);
+        let (left, right) = peek_split::split_rects(centre, self.peek_split.split_ratio);
         let close = |half: gpui::Bounds<Pixels>| {
             gpui::Bounds::new(
                 gpui::point(half.origin.x + half.size.width - gpui::px(CLOSE + CLOSE_INSET), half.origin.y + gpui::px(CLOSE_INSET)),
@@ -513,7 +513,7 @@ impl BrowserView {
             )
         };
         let (shown_rect, partner_rect) = if shown == pair.left { (close(left), close(right)) } else { (close(right), close(left)) };
-        if let Some(state) = self.states.get(&partner).cloned() {
+        if let Some(state) = self.pages.states.get(&partner).cloned() {
             let b = partner_rect;
             state.update(cx, |state, _| state.set_holes(vec![[f32::from(b.origin.x), f32::from(b.origin.y), CLOSE, CLOSE, CLOSE / 2.0]]));
         }
@@ -523,7 +523,7 @@ impl BrowserView {
     /// Whether a just-covered page still waits for its picture (see
     /// [`NativeOcclusion::settling`]).
     pub(crate) fn browser_cover_settling(&self, cx: &gpui::App) -> bool {
-        NativeOcclusion::settling(self.states.values(), cx)
+        NativeOcclusion::settling(self.pages.states.values(), cx)
     }
 }
 

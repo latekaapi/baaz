@@ -407,14 +407,14 @@ impl BrowserView {
                 .on_action(this.host_listener(|_: &MoveBrowseTabDown| BrowseIntent::MoveTab(1)))
                 .on_action(this.host_listener(|_: &MoveBrowseTabUp| BrowseIntent::MoveTab(-1)))
                 .on_action(cx.listener(|this, _: &ClosePeek, _, cx| {
-                    if this.peek.is_some() {
+                    if this.peek_split.peek.is_some() {
                         this.close_peek(cx);
                     } else {
                         cx.propagate();
                     }
                 }))
                 .on_action(move |action: &PeekToTab, window, cx| {
-                    if peek.upgrade().is_some_and(|browser| browser.read(cx).peek.is_some()) {
+                    if peek.upgrade().is_some_and(|browser| browser.read(cx).peek_split.peek.is_some()) {
                         to_tab(action, window, cx);
                     } else {
                         cx.propagate();

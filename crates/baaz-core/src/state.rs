@@ -398,7 +398,7 @@ mod tests {
         let session_uuid = crate::db::as_writer(|| {
             let conn = crate::db::open_at(&path).unwrap();
             let uuid = crate::db::sessions::ensure_session(&conn, "codex", "existing", crate::db::sessions::ORIGIN_BAAZ).unwrap();
-            conn.execute_batch("DROP TABLE acp_agent; ALTER TABLE session DROP COLUMN acp_agent_id; ALTER TABLE branch DROP COLUMN fork; PRAGMA user_version = 14;").unwrap();
+            conn.execute_batch("DROP TABLE claude_account; ALTER TABLE session DROP COLUMN account_id; DROP TABLE acp_agent; ALTER TABLE session DROP COLUMN acp_agent_id; ALTER TABLE branch DROP COLUMN fork; PRAGMA user_version = 14;").unwrap();
             uuid
         });
         assert_eq!(prepare(&state).unwrap(), None);
@@ -409,6 +409,8 @@ mod tests {
             let count: i64 = conn.query_row("SELECT count(*) FROM acp_agent", [], |row| row.get(0)).unwrap();
             assert_eq!(count, 0);
             conn.query_row("SELECT count(fork) FROM branch", [], |row| row.get::<_, i64>(0)).expect("14 updates through 16");
+            conn.query_row("SELECT count(account_id) FROM session", [], |row| row.get::<_, i64>(0)).expect("and on to 17");
+            assert_eq!(crate::claude_accounts::session_account(&conn, "existing").unwrap(), crate::claude_accounts::SessionAccount::Default);
         });
     }
 
@@ -423,7 +425,7 @@ mod tests {
         crate::db::as_writer(|| {
             let conn = crate::db::open_at(&path).unwrap();
             crate::db::branches::record(&conn, "b-1", "s-1", "m-1", 1).unwrap();
-            conn.execute_batch("ALTER TABLE branch DROP COLUMN fork; PRAGMA user_version = 15;").unwrap();
+            conn.execute_batch("DROP TABLE claude_account; ALTER TABLE session DROP COLUMN account_id; ALTER TABLE branch DROP COLUMN fork; PRAGMA user_version = 15;").unwrap();
         });
         assert_eq!(prepare(&state).unwrap(), None, "a 15 is updated in place, not set aside");
         crate::db::as_writer(|| {
@@ -432,6 +434,34 @@ mod tests {
             let fork = provider::ForkSource { source: "s-1".into(), through_turn: Some("cut".into()), workspace: None };
             crate::db::branches::keep_fork(&conn, "b-1", &fork).unwrap();
             assert_eq!(crate::db::branches::fork_of(&conn, "b-1").unwrap(), Some(fork));
+            assert!(crate::claude_accounts::list(&conn).unwrap().is_empty(), "15 updates on to 17");
+        });
+    }
+
+    /// 16 → 17 (plan 95 8.3): the accounts table and `session.account_id`
+    /// arrive in place; nothing is set aside, every session stays on the
+    /// default account (`NULL`), and an account can be added and bound.
+    #[test]
+    fn claude_accounts_schema_upgrade_keeps_existing_sessions_in_place() {
+        let scratch = Fixture::new();
+        let state = scratch.0.join("state");
+        fs::create_dir(&state).unwrap();
+        let path = crate::db::path_in(&state);
+        let session_uuid = crate::db::as_writer(|| {
+            let conn = crate::db::open_at(&path).unwrap();
+            let uuid = crate::db::sessions::ensure_session(&conn, "claude-code", "kept", crate::db::sessions::ORIGIN_BAAZ).unwrap();
+            conn.execute_batch("DROP TABLE claude_account; ALTER TABLE session DROP COLUMN account_id; PRAGMA user_version = 16;").unwrap();
+            uuid
+        });
+        assert_eq!(prepare(&state).unwrap(), None, "a 16 is updated in place, not set aside");
+        crate::db::as_writer(|| {
+            let conn = crate::db::open_at(&path).unwrap();
+            assert_eq!(crate::db::sessions::exact_row(&conn, "claude-code", "kept").unwrap(), Some(session_uuid));
+            let version: i32 = conn.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
+            assert_eq!(version, 17);
+            assert_eq!(crate::claude_accounts::session_account(&conn, "kept").unwrap(), crate::claude_accounts::SessionAccount::Default);
+            let work = crate::claude_accounts::add(&conn, "Work", 1).unwrap();
+            assert!(crate::claude_accounts::bind_session(&conn, "kept", Some(&work.id)).unwrap());
         });
     }
 

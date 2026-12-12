@@ -8,7 +8,7 @@
 //! window-wide rather than per-session. The elements themselves are drawn by
 //! whoever anchors them. A dialog, a sheet, a palette and a picker are their
 //! own views (plan 4.6: [`crate::dialogs::DialogView`], the sheets, the
-//! [`crate::picker::Picker`]s), held by their stack entry and dismissed
+//! [`aui::picker::Picker`]s), held by their stack entry and dismissed
 //! through it; the root seats them and draws the toast stack; the composer's
 //! chip menus, caret popovers and `+` menu are seated by
 //! [`crate::session::SessionView`], because the design rule is that a picker
@@ -162,15 +162,11 @@ pub enum MenuKind {
     Plus,
 }
 
-/// An open menu: which one, where the keyboard is, and what has been typed.
+/// An open menu: which one, and where it hangs. A composer menu's rows,
+/// selection and query are its picker's (`session::pickers`).
 pub struct Menu {
     /// Which popover.
     pub kind: MenuKind,
-    /// The highlighted row, across all sections in order.
-    pub selected: usize,
-    /// What has been typed after the `/` or the `@`. The chip pickers do not
-    /// filter, so it stays empty for them.
-    pub filter: String,
     /// Byte offset in the draft where the `/` or `@` sits, so the caret popovers
     /// know exactly what to replace when a row is picked.
     pub at: usize,
@@ -201,37 +197,24 @@ impl Menu {
         self
     }
 
-    /// Move the selection by `delta` rows within `count`, wrapping; whether
-    /// it moved.
-    pub fn step(&mut self, delta: isize, count: usize) -> bool {
-        let before = self.selected;
-        if count == 0 {
-            self.selected = 0;
-        } else {
-            let count = count as isize;
-            self.selected = (((self.selected as isize + delta) % count + count) % count) as usize;
-        }
-        self.selected != before
-    }
-
-    /// A chip picker with the selection on `selected`.
-    pub fn picker(kind: MenuKind, selected: usize) -> Self {
-        Self { kind, selected, filter: String::new(), at: 0, project: None, project_header: false, session: None, point: None, composer: None }
+    /// A menu hung from its control (a chip, a button).
+    pub fn picker(kind: MenuKind) -> Self {
+        Self { kind, at: 0, project: None, project_header: false, session: None, point: None, composer: None }
     }
 
     /// A caret popover that started at byte `at` in the draft.
     pub fn caret(kind: MenuKind, at: usize) -> Self {
-        Self { kind, selected: 0, filter: String::new(), at, project: None, project_header: false, session: None, point: None, composer: None }
+        Self { kind, at, project: None, project_header: false, session: None, point: None, composer: None }
     }
 
     /// A project menu for `project` (`None` is Unfiled).
     pub fn project(project: Option<String>, from_header: bool) -> Self {
-        Self { kind: MenuKind::Project, selected: 0, filter: String::new(), at: 0, project, project_header: from_header, session: None, point: None, composer: None }
+        Self { kind: MenuKind::Project, at: 0, project, project_header: from_header, session: None, point: None, composer: None }
     }
 
     /// A sidebar session row's `⋯` menu for `session`.
     pub fn session_row(session: String) -> Self {
-        Self { session: Some(session), ..Self::picker(MenuKind::SessionRow, 0) }
+        Self { session: Some(session), ..Self::picker(MenuKind::SessionRow) }
     }
 
     /// The same row menu, opened by a right-click at `point`.
@@ -316,6 +299,32 @@ pub struct Overlays {
     /// (session id, query). The landing seeds that session's find bar; a
     /// later pick replaces it, and the session leaving the list drops it.
     pub(crate) pending_find: Option<(String, String)>,
+    /// The latest thing worth saying aloud (a toast, a turn finished, an
+    /// approval waiting), drawn by the window as one live region
+    /// ([`aui::feedback::announcer`]). Each [`Self::announce`] is a new
+    /// node, so the same words said twice are heard twice.
+    pub(crate) spoken: Option<Spoken>,
+}
+
+/// One announcement: its sequence number (the region's id), its words, and
+/// whether it interrupts current speech.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Spoken {
+    pub(crate) seq: u64,
+    pub(crate) text: gpui::SharedString,
+    pub(crate) assertive: bool,
+}
+
+impl Spoken {
+    /// The live region that says it, at no size.
+    pub(crate) fn region(&self) -> gpui_kit::component::live_region::LiveRegion {
+        let id = gpui::ElementId::NamedInteger("announce".into(), self.seq);
+        if self.assertive {
+            aui::feedback::announcer_assertive(id, self.text.clone())
+        } else {
+            aui::feedback::announcer(id, self.text.clone())
+        }
+    }
 }
 
 /// A shell menu's anchor ([`Overlays::note_anchor`]).
@@ -402,17 +411,6 @@ impl Overlays {
         self.stack.menu()
     }
 
-    /// Change the open popover of `kind` (its submenu flag, its selection),
-    /// if that is the open one: `edit` returns whether it changed anything.
-    pub(crate) fn edit_menu(&mut self, kind: Option<MenuKind>, edit: impl FnOnce(&mut Menu) -> bool, cx: &mut gpui::Context<Self>) {
-        let Some(menu) = self.stack.menu_mut().filter(|menu| kind.is_none_or(|kind| menu.kind == kind)) else {
-            return;
-        };
-        if edit(menu) {
-            cx.notify();
-        }
-    }
-
     /// Change the open import sheet's content: `change` answers `None` when
     /// it changed nothing (and nothing is redrawn).
     pub(crate) fn edit_import_sheet<R>(
@@ -464,17 +462,18 @@ impl Overlays {
         self.menu().is_some_and(|m| m.kind == kind)
     }
 
-    /// Move the selection by `delta` rows within `count`, wrapping.
-    pub fn move_selection(&mut self, delta: isize, count: usize, cx: &mut gpui::Context<Self>) {
-        self.edit_menu(None, |menu| menu.step(delta, count), cx);
-    }
-
     /// Show a note. Toasts are informational here — a compaction that did
     /// nothing, a command this build does not have — so they carry no action.
     /// Returns the toast's id, so callers with something to retract (a
     /// provider recheck's settled note) can dismiss it later.
     pub fn toast(&mut self, title: impl Into<String>, body: impl Into<String>, cx: &mut gpui::Context<Self>) -> String {
         self.push_toast(|id| ToastData::new(id, title.into(), body.into()).kind(ToastKind::Neutral), cx)
+    }
+
+    /// A toast that says something the person asked for did not happen
+    /// (the warning tile). Returns its id, as [`Self::toast`] does.
+    pub fn warn_toast(&mut self, title: impl Into<String>, body: impl Into<String>, cx: &mut gpui::Context<Self>) -> String {
+        self.push_toast(|id| ToastData::new(id, title.into(), body.into()).kind(ToastKind::Warn), cx)
     }
 
     /// Startup and live shortcut reloads use the same visible file warning.
@@ -484,11 +483,30 @@ impl Overlays {
         }
     }
 
+    /// Say `text` to assistive technology without moving focus; an
+    /// `assertive` one interrupts what is being read. Empty text says
+    /// nothing.
+    pub(crate) fn announce(&mut self, text: impl Into<String>, assertive: bool, cx: &mut gpui::Context<Self>) {
+        let text = text.into();
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let seq = self.spoken.as_ref().map_or(1, |s| s.seq + 1);
+        self.spoken = Some(Spoken { seq, text: text.to_owned().into(), assertive });
+        cx.notify();
+    }
+
     /// Stack the toast `make` builds under the next id, and return the id.
+    /// A toast is also said aloud: a warning interrupts, a note waits.
     fn push_toast(&mut self, make: impl FnOnce(String) -> ToastData, cx: &mut gpui::Context<Self>) -> String {
         self.next_toast += 1;
         let id = format!("toast-{}", self.next_toast);
-        self.toasts.push(make(id.clone()));
+        let toast = make(id.clone());
+        let words = spoken_toast(&toast.title, &toast.body);
+        let warn = matches!(toast.kind, ToastKind::Warn);
+        self.toasts.push(toast);
+        self.announce(words, warn, cx);
         cx.notify();
         // A note nobody dismisses used to stay for ever ("Data exported" was
         // still up 20 minutes later, and notes queue behind it). Every toast
@@ -968,9 +986,28 @@ pub fn effort_detail(effort: Option<ReasoningEffort>) -> &'static str {
     }
 }
 
+/// A toast's words as one sentence: its title, then its body when it says
+/// more.
+pub(crate) fn spoken_toast(title: &str, body: &str) -> String {
+    let (title, body) = (title.trim(), body.trim());
+    match (title.is_empty(), body.is_empty()) {
+        (_, true) => title.to_owned(),
+        (true, false) => body.to_owned(),
+        (false, false) => format!("{}. {body}", title.trim_end_matches('.')),
+    }
+}
+
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_toast_is_said_as_one_sentence() {
+        assert_eq!(super::spoken_toast("Data exported", "Saved to Downloads"), "Data exported. Saved to Downloads");
+        assert_eq!(super::spoken_toast("Saved.", "3 files"), "Saved. 3 files");
+        assert_eq!(super::spoken_toast("Copied", "  "), "Copied");
+        assert_eq!(super::spoken_toast("", "Only body"), "Only body");
+    }
+
     use super::*;
 
     #[test]
@@ -984,27 +1021,11 @@ mod tests {
             action: DialogAction::Dismiss,
             archive_target: None,
         })));
-        overlays.stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Model, 0))));
+        overlays.stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Model))));
         assert!(overlays.stack.pop().is_some());
         assert!(overlays.menu().is_none() && overlays.dialog().is_some());
         assert!(overlays.stack.pop().is_some());
         assert!(overlays.stack.pop().is_none());
-    }
-
-    #[test]
-    fn the_selection_wraps_both_ways() {
-        let mut menu = Menu::picker(MenuKind::Effort, 0);
-        assert!(menu.step(-1, 3));
-        assert_eq!(menu.selected, 2);
-        assert!(menu.step(1, 3));
-        assert_eq!(menu.selected, 0);
-    }
-
-    #[test]
-    fn an_empty_menu_keeps_the_selection_at_zero() {
-        let mut menu = Menu::caret(MenuKind::Command, 0);
-        assert!(!menu.step(1, 0));
-        assert_eq!(menu.selected, 0);
     }
 
     #[test]
@@ -1070,3 +1091,4 @@ mod tests {
         });
     }
 }
+

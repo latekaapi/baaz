@@ -63,7 +63,7 @@ impl Harness {
         // The switch leaves the address field (its dropdown belongs to
         // Browse's centre) and resets the page-holds edge.
         // `leave_browse_address` skips its refocus off Browse.
-        self.browser.update(cx, |browser, _| browser.browse_last_holds = false);
+        self.browser.update(cx, |browser, _| browser.address.browse_last_holds = false);
         self.leave_browse_address(window, cx);
         // A menu belongs to the mode it opened in; left open it would hide a
         // page. (A modal follows the mode: its entry's host is `Modal`.)

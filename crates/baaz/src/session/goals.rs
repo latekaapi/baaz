@@ -90,7 +90,7 @@ impl SessionRuntime {
     /// started by itself has none above it. What joins the turn later, from
     /// anyone, changes nothing.
     pub(crate) fn turn_is_the_persons(&self) -> bool {
-        let (Some(running), Some(session)) = (&self.running, self.session()) else { return false };
+        let (Some(running), Some(session)) = (&self.turn.running, self.session()) else { return false };
         let Some(first) = session.turns.iter().position(|turn| turn.id() == running.turn_id) else { return false };
         let mut above = session.turns[..first].iter().rev().map_while(|turn| match turn {
             aui_protocol::Turn::User { text, .. } => Some(text),
@@ -117,23 +117,23 @@ impl SessionRuntime {
                 // Its words go as the person's message too, as a goal said in
                 // a sentence does. Mid-turn it only sets the goal.
                 Typed::Set(condition) => {
-                    let says = self.provider_kind().has(provider::ProviderTrait::GoalCommand) && !self.turn_running();
+                    let says = self.provider_kind().has(provider::ProviderTrait::GoalCommand) && !self.turn.turn_running();
                     let first = says.then(|| condition.clone());
                     self.start_goal(condition, first, cx)
                 }
                 // With no goal of Baaz's to stop (a relaunch dropped it, or
                 // it was set outside Baaz), Claude Code's own `/goal clear`
                 // still reaches it.
-                Typed::Clear if !self.goal.as_ref().is_some_and(|g| g.state != GoalState::Stopped)
+                Typed::Clear if !self.delegation.goal.as_ref().is_some_and(|g| g.state != GoalState::Stopped)
                     && self.provider_kind().has(provider::ProviderTrait::GoalSlashCommand) =>
                 {
                     self.submit(text, cx)
                 }
                 Typed::Clear => self.stop_goal(cx),
-                Typed::Pause if self.goal.as_ref().is_some_and(|g| g.state.active() || g.state == GoalState::WaitingForYou) => {
+                Typed::Pause if self.delegation.goal.as_ref().is_some_and(|g| g.state.active() || g.state == GoalState::WaitingForYou) => {
                     self.pause_goal(Some("Paused by you.".into()), cx)
                 }
-                Typed::Resume if self.goal.as_ref().is_some_and(GoalState::resumable) => self.resume_goal(cx),
+                Typed::Resume if self.delegation.goal.as_ref().is_some_and(GoalState::resumable) => self.resume_goal(cx),
                 Typed::Pause | Typed::Resume => self.set_banner(Some(Banner::plain(
                     if matches!(typed, Typed::Pause) { "No running goal to pause." } else { "No paused goal to resume." },
                 )), cx),
@@ -142,17 +142,17 @@ impl SessionRuntime {
         }
         // The person answered what the goal's last turn asked: the goal
         // carries on, judged again when this turn ends (docs/90 3.3).
-        if let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::WaitingForYou) {
+        if let Some(goal) = self.delegation.goal.as_mut().filter(|g| g.state == GoalState::WaitingForYou) {
             goal.state = GoalState::Running;
             goal.reason = None;
             self.save_goal(cx);
             cx.emit(RuntimeEvent::Changed);
         }
-        let running_goal = self.goal.as_ref().is_some_and(|g| g.state.active());
+        let running_goal = self.delegation.goal.as_ref().is_some_and(|g| g.state.active());
         match baaz_core::goals::detect(&text) {
             Detected::Set(condition) if !running_goal => self.start_goal(condition, Some(text), cx),
             Detected::Offer(condition) if !running_goal => {
-                self.goal_offer = Some(condition);
+                self.delegation.goal_offer = Some(condition);
                 cx.emit(RuntimeEvent::Changed);
                 self.submit_or_steer(text, cx);
             }
@@ -180,8 +180,8 @@ impl SessionRuntime {
         goal.project_check = named == baaz_core::goals::NamedCheck::ProjectTests;
         goal.totals_mark = Some(self.store.side().totals.total_tokens);
         let native_text = goal.native_text();
-        self.goal = Some(goal);
-        self.goal_offer = None;
+        self.delegation.goal = Some(goal);
+        self.delegation.goal_offer = None;
         self.save_goal(cx);
         // docs/90 3.9: on Muse the person's message goes first, as
         // its own turn, and the goal is set when it has finished: Muse's
@@ -209,7 +209,7 @@ impl SessionRuntime {
             self.submit(opening, cx);
             // After the person's message, held here until it finishes
             // ([`Self::goal_turn_ended`]), so Stop can drop it.
-            if let Some(goal) = self.goal.as_mut() {
+            if let Some(goal) = self.delegation.goal.as_mut() {
                 goal.native_pending = held;
             }
             // Stored with it (docs/90 3.10): a quit during the message
@@ -223,14 +223,14 @@ impl SessionRuntime {
     /// The chip's "Keep going until …": the offered goal, set. The message
     /// already went; the goal's first turn is the work toward it.
     pub(crate) fn accept_goal_offer(&mut self, cx: &mut Context<Self>) {
-        if let Some(condition) = self.goal_offer.take() {
+        if let Some(condition) = self.delegation.goal_offer.take() {
             self.start_goal(condition, None, cx);
         }
     }
 
     /// The chip's dismiss: nothing is set.
     pub(crate) fn dismiss_goal_offer(&mut self, cx: &mut Context<Self>) {
-        if self.goal_offer.take().is_some() {
+        if self.delegation.goal_offer.take().is_some() {
             cx.emit(RuntimeEvent::Changed);
         }
     }
@@ -241,7 +241,7 @@ impl SessionRuntime {
         // A goal waiting for the person is judged again by the turn that
         // follows their answer to a card (docs/90 3.3).
         let goal_command = self.provider_kind().has(provider::ProviderTrait::GoalCommand);
-        let Some(goal) = self.goal.as_mut().filter(|g| matches!(g.state, GoalState::Running | GoalState::WaitingForYou)) else { return };
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| matches!(g.state, GoalState::Running | GoalState::WaitingForYou)) else { return };
         if goal.last_turn.as_deref() == Some(turn_id) {
             // Counted already (a Pause banked it), and resumed before it
             // ended: Muse's goal goes now, unjudged.
@@ -258,7 +258,7 @@ impl SessionRuntime {
             self.send_native_pending(cx);
         }
         let session_total = self.store.side().totals.total_tokens;
-        let Some(goal) = self.goal.as_mut() else { return };
+        let Some(goal) = self.delegation.goal.as_mut() else { return };
         goal.last_turn = Some(turn_id.to_owned());
         let shown = goal.shown_tokens(session_total);
         goal.count_turn(meta.tokens_in + meta.tokens_out);
@@ -287,9 +287,9 @@ impl SessionRuntime {
     /// (the pill said Paused while it worked on). So it is elsewhere,
     /// without a retract.
     pub(crate) fn pause_goal(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
-        let running_turn = self.running.as_ref().map(|r| r.turn_id.clone());
+        let running_turn = self.turn.running.as_ref().map(|r| r.turn_id.clone());
         let session_total = self.store.side().totals.total_tokens;
-        let Some(goal) = self.goal.as_mut().filter(|g| g.state.active() || g.state == GoalState::WaitingForYou) else { return };
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| g.state.active() || g.state == GoalState::WaitingForYou) else { return };
         if goal.state == GoalState::Running {
             goal.bank_run(session_total, running_turn.as_deref());
         }
@@ -302,7 +302,7 @@ impl SessionRuntime {
         if provider.has(provider::ProviderTrait::GoalCommand) && !held {
             self.send_pause_command(native, cx);
         }
-        if self.turn_running() && (held || !provider.has(provider::ProviderTrait::GoalQueuesMessages)) {
+        if self.turn.turn_running() && (held || !provider.has(provider::ProviderTrait::GoalQueuesMessages)) {
             self.stop_turn_without_retract(cx);
         }
         cx.emit(RuntimeEvent::Changed);
@@ -314,8 +314,8 @@ impl SessionRuntime {
     /// tokens and time carry on (docs/90 3.9).
     pub(crate) fn resume_goal(&mut self, cx: &mut Context<Self>) {
         let session_total = self.store.side().totals.total_tokens;
-        let turn_running = self.turn_running();
-        let Some(goal) = self.goal.as_mut().filter(|g| GoalState::resumable(g)) else { return };
+        let turn_running = self.turn.turn_running();
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| GoalState::resumable(g)) else { return };
         goal.start_run(now());
         goal.state = GoalState::Running;
         goal.reason = None;
@@ -330,7 +330,7 @@ impl SessionRuntime {
         if goal_command && pending.is_some() && turn_running {
             // Muse: the message's turn still runs; its end sets the goal
             // (never a `goal/set` on a busy session, which nothing probed).
-            if let Some(goal) = self.goal.as_mut() {
+            if let Some(goal) = self.delegation.goal.as_mut() {
                 goal.native_pending = pending;
             }
             self.save_goal(cx);
@@ -359,7 +359,7 @@ impl SessionRuntime {
     /// the `/goal` turn until the goal is met. That turn
     /// is the goal, not the person's, so it stops without a retract.
     pub(crate) fn stop_goal(&mut self, cx: &mut Context<Self>) {
-        let Some(goal) = self.goal.as_mut().filter(|g| g.state != GoalState::Stopped) else { return };
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| g.state != GoalState::Stopped) else { return };
         let settled = goal.state == GoalState::Met;
         goal.state = GoalState::Stopped;
         goal.stop_told = false;
@@ -373,7 +373,7 @@ impl SessionRuntime {
             self.send_goal_command(None, false, cx);
         }
         if !settled && !unsent && provider.has(provider::ProviderTrait::GoalSlashCommand) {
-            if self.turn_running() && self.running_turn_is_goal_command() {
+            if self.turn.turn_running() && self.running_turn_is_goal_command() {
                 self.stop_turn_without_retract(cx);
             }
             self.send_or_queue("/goal clear".to_owned(), cx);
@@ -386,7 +386,7 @@ impl SessionRuntime {
     /// The provider's own goal, held until the person's message that set
     /// it finished, goes now: Muse's `goal/set`, Claude Code's `/goal`.
     pub(crate) fn send_native_pending(&mut self, cx: &mut Context<Self>) {
-        let Some(pending) = self.goal.as_mut().and_then(|g| g.native_pending.take()) else { return };
+        let Some(pending) = self.delegation.goal.as_mut().and_then(|g| g.native_pending.take()) else { return };
         if self.provider_kind().has(provider::ProviderTrait::GoalCommand) {
             self.send_goal_command(Some(pending), false, cx);
         } else {
@@ -416,7 +416,7 @@ impl SessionRuntime {
         let command = provider::Command::InterruptTurn {
             request_id: provider::new_request_id(),
             session_id: self.session_id.clone(),
-            turn: self.running.as_ref().map(|r| r.turn_id.clone()),
+            turn: self.turn.running.as_ref().map(|r| r.turn_id.clone()),
             retract: false,
         };
         self.provider_send(command, cx, |this, result, cx| {
@@ -442,7 +442,7 @@ impl SessionRuntime {
         if text.starts_with('/') {
             return None;
         }
-        let goal = self.goal.as_mut().filter(|g| g.state == GoalState::Stopped && !g.stop_told)?;
+        let goal = self.delegation.goal.as_mut().filter(|g| g.state == GoalState::Stopped && !g.stop_told)?;
         goal.stop_told = true;
         let notice = goal.stopped_notice();
         self.save_goal(cx);
@@ -471,7 +471,7 @@ impl SessionRuntime {
             waiting.push(super::runtime::GoalInput::Progress(tokens_used));
             return;
         }
-        let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
         if goal.provider_tokens != Some(tokens_used) {
             goal.provider_tokens = Some(tokens_used);
             self.save_goal(cx);
@@ -488,7 +488,7 @@ impl SessionRuntime {
     /// Nothing can judge the goal (docs/90 3.5): the pill says the person
     /// does ("Stop it when you are satisfied").
     pub(crate) fn judge_by_person(&mut self, cx: &mut Context<Self>) {
-        let Some(goal) = self.goal.as_mut().filter(|g| !g.judged_by_person) else { return };
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| !g.judged_by_person) else { return };
         goal.judged_by_person = true;
         self.save_goal(cx);
         cx.emit(RuntimeEvent::Changed);
@@ -505,11 +505,11 @@ impl SessionRuntime {
             waiting.push(super::runtime::GoalInput::Status(status.to_owned()));
             return;
         }
-        if !self.goal.as_ref().is_some_and(|goal| goal.state == GoalState::Running) {
+        if !self.delegation.goal.as_ref().is_some_and(|goal| goal.state == GoalState::Running) {
             return;
         }
         if status == "complete" {
-            let unchecked = self.goal.as_ref().is_some_and(|goal| {
+            let unchecked = self.delegation.goal.as_ref().is_some_and(|goal| {
                 goal.check.is_none() && !(goal.project_check && baaz_core::goals::project_check_command(std::path::Path::new(&self.workspace)).is_some())
             });
             if unchecked {
@@ -532,9 +532,9 @@ impl SessionRuntime {
     /// and a settled goal counts no turn: that turn is counted here, once
     ///.
     fn bank_running_turn(&mut self) {
-        let turn = self.running.as_ref().map(|r| r.turn_id.clone());
+        let turn = self.turn.running.as_ref().map(|r| r.turn_id.clone());
         let total = self.store.side().totals.total_tokens;
-        if let Some(goal) = self.goal.as_mut() {
+        if let Some(goal) = self.delegation.goal.as_mut() {
             goal.bank_run(total, turn.as_deref());
         }
     }
@@ -543,7 +543,7 @@ impl SessionRuntime {
     /// with the next message, paused at a limit) and the check's line.
     pub(crate) fn settle_goal(&mut self, state: GoalState, check_line: Option<String>, reason: Option<String>, next: Option<String>, cx: &mut Context<Self>) {
         let goal_command = self.provider_kind().has(provider::ProviderTrait::GoalCommand);
-        let Some(goal) = self.goal.as_mut() else { return };
+        let Some(goal) = self.delegation.goal.as_mut() else { return };
         goal.state = state;
         if check_line.is_some() {
             goal.last_check = check_line;
@@ -571,7 +571,7 @@ impl SessionRuntime {
     /// A usage limit stopped the goal: it waits, and resumes by itself at
     /// `resume_at` (15.4).
     pub(crate) fn wait_goal_for_usage(&mut self, resume_at: i64, cx: &mut Context<Self>) {
-        let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
         goal.state = GoalState::UsageWait;
         goal.resume_at = Some(resume_at);
         goal.reason = Some("the provider's usage limit".to_owned());
@@ -585,7 +585,7 @@ impl SessionRuntime {
     /// (docs/90 3.10, addendum). Elsewhere the continue goes.
     pub(crate) fn end_usage_wait(&mut self, cx: &mut Context<Self>) {
         let goal_command = self.provider_kind().has(provider::ProviderTrait::GoalCommand);
-        let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::UsageWait) else { return };
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| g.state == GoalState::UsageWait) else { return };
         goal.state = GoalState::Running;
         goal.resume_at = None;
         goal.reason = None;
@@ -612,7 +612,7 @@ impl SessionRuntime {
     /// limit just comes back; its tick resumes it.
     pub(crate) fn carry_goal_after_restart(&mut self, goal: Goal, cx: &mut Context<Self>) {
         let running = goal.state == GoalState::Running;
-        self.goal = Some(goal);
+        self.delegation.goal = Some(goal);
         if running && self.provider_kind().has(provider::ProviderTrait::GoalCommand) {
             self.save_goal(cx);
             self.tasks.push(cx.spawn(async move |this, cx| {
@@ -620,7 +620,7 @@ impl SessionRuntime {
                 let _ = this.update(cx, |rt, cx| rt.set_native_goal_if_idle(cx));
             }));
         } else if running {
-            let held = self.goal.as_mut().and_then(|g| g.native_pending.take());
+            let held = self.delegation.goal.as_mut().and_then(|g| g.native_pending.take());
             self.save_goal(cx);
             self.send_or_queue(held.unwrap_or_else(|| crate::orchestra::CONTINUE_TEXT.to_owned()), cx);
         } else {
@@ -634,10 +634,10 @@ impl SessionRuntime {
     /// provider's goal is set (the held objective, else the goal's own
     /// words), which wakes its turn.
     pub(crate) fn set_native_goal_if_idle(&mut self, cx: &mut Context<Self>) {
-        if self.turn_running() || self.submitting {
+        if self.turn.turn_running() || self.turn.submitting {
             return;
         }
-        let Some(goal) = self.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| g.state == GoalState::Running) else { return };
         let objective = goal.native_pending.take().unwrap_or_else(|| goal.native_text());
         self.save_goal(cx);
         self.send_goal_command(Some(objective), false, cx);
@@ -646,7 +646,7 @@ impl SessionRuntime {
     /// Write the record (stamped now) off the UI thread.
     pub(crate) fn save_goal(&mut self, _cx: &mut Context<Self>) {
         let session_total = self.store.side().totals.total_tokens;
-        let Some(goal) = self.goal.as_mut() else { return };
+        let Some(goal) = self.delegation.goal.as_mut() else { return };
         goal.updated_at = now();
         goal.note_shown(session_total);
         let goal = goal.clone();
@@ -662,7 +662,7 @@ impl SessionRuntime {
     /// the last change).
     pub(crate) fn save_goal_at_quit(&mut self) {
         let session_total = self.store.side().totals.total_tokens;
-        let Some(goal) = self.goal.as_mut().filter(|g| g.state.active()) else { return };
+        let Some(goal) = self.delegation.goal.as_mut().filter(|g| g.state.active()) else { return };
         goal.updated_at = now();
         goal.note_shown(session_total);
         let goal = goal.clone();
@@ -678,7 +678,7 @@ impl SessionRuntime {
         self.provider_send(command, cx, |this, result, cx| {
             let Err(error) = result else { return };
             crate::baaz_log!("goal: the provider refused its goal ({error})");
-            let Some(goal) = this.goal.as_mut().filter(|g| g.state == GoalState::Paused) else { return };
+            let Some(goal) = this.delegation.goal.as_mut().filter(|g| g.state == GoalState::Paused) else { return };
             goal.reason = Some(PAUSE_REFUSED.to_owned());
             this.save_goal(cx);
             cx.emit(RuntimeEvent::Changed);
@@ -735,6 +735,7 @@ pub(crate) fn pill_model(goal: &Goal, now: i64, session_total: u64) -> Option<au
         turns: goal.turns,
         tokens: token_words(goal.shown_tokens(session_total)).into(),
         check: check.map(Into::into),
+        workers: None,
         criteria: Vec::new(),
     })
 }
@@ -748,7 +749,8 @@ impl super::SessionView {
         let rt = self.runtime.read(cx);
         let runtime = self.runtime.clone();
         let session_total = rt.store_totals();
-        let element = if let Some(model) = rt.goal.as_ref().and_then(|g| pill_model(g, now(), session_total)) {
+        let element = if let Some(mut model) = rt.delegation.goal.as_ref().and_then(|g| pill_model(g, now(), session_total)) {
+            model.workers = rt.delegation.workers_cost.clone().map(Into::into);
             aui::transcript::goal_pill("goal-pill", model)
                 .on_action(move |action, _, cx| {
                     runtime.update(cx, |rt, cx| match action {
@@ -759,7 +761,7 @@ impl super::SessionView {
                 })
                 .into_any_element()
         } else {
-            let condition = rt.goal_offer.clone()?;
+            let condition = rt.delegation.goal_offer.clone()?;
             aui::transcript::goal_offer("goal-offer", condition)
                 .on_action(move |action, _, cx| {
                     runtime.update(cx, |rt, cx| match action {

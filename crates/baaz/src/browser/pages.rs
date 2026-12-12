@@ -62,7 +62,7 @@ impl Harness {
         let signins = self.tab_signins(id, cx);
         let BuiltPage { state, signins, .. } = self.new_page(initial, signins, window, scripts, cx);
         self.browser.update(cx, |browser, cx| {
-            browser.browser_builds += 1;
+            browser.pages.browser_builds += 1;
             browser.adopt_page_in(id, state.clone(), signins, cx);
         });
         state
@@ -86,7 +86,7 @@ impl Harness {
         let owner = self.browser.read(cx).tab_owner_for_key(key);
         let id = self.ensure_owner_tab(&owner, cx);
         self.settle_page_signins(id, cx);
-        if let Some(state) = self.browser.read(cx).states.get(&id).cloned() {
+        if let Some(state) = self.browser.read(cx).pages.states.get(&id).cloned() {
             self.register_tab_page(key, id, &state, cx);
             return state;
         }
@@ -145,7 +145,7 @@ impl Harness {
             .read(cx)
             .tabs
             .active_of(&owner, space.as_deref())
-            .and_then(|id| self.browser.read(cx).states.get(&id).cloned())
+            .and_then(|id| self.browser.read(cx).pages.states.get(&id).cloned())
     }
 
 
@@ -174,7 +174,7 @@ impl Harness {
         let owner = self.shown_tab_owner(cx);
         let id = self.ensure_owner_tab(&owner, cx);
         self.settle_page_signins(id, cx);
-        if self.browser.read(cx).states.contains_key(&id) {
+        if self.browser.read(cx).pages.states.contains_key(&id) {
             return;
         }
         let state = self.build_tab_page(id, None, &[], cx);
@@ -207,7 +207,7 @@ impl Harness {
                 .read(cx)
                 .tabs
                 .active_of(&owner, self.browser.read(cx).owner_space(&owner).as_deref())
-                .is_some_and(|id| self.browser.read(cx).states.contains_key(&id));
+                .is_some_and(|id| self.browser.read(cx).pages.states.contains_key(&id));
         if exists {
             return;
         }
@@ -232,14 +232,14 @@ impl Harness {
         self.open_right_on(RightKind::Browser, cx);
         // A person's own open earns URL-field focus; a link never does —
         // undo the arm `open_right_on` owes the person.
-        self.browser.update(cx, |browser, _| browser.browser_url_focus_armed = false);
+        self.browser.update(cx, |browser, _| browser.address.browser_url_focus_armed = false);
         if crate::runtime::fake_browser() {
             self.ensure_tabs_loaded(cx);
             let owner = self.shown_tab_owner(cx);
             let id = self.ensure_owner_tab(&owner, cx);
-            let state = self.browser.read(cx).states.get(&id).cloned().or_else(|| {
+            let state = self.browser.read(cx).pages.states.get(&id).cloned().or_else(|| {
                 self.prewarm_browser_if_needed(cx);
-                self.browser.read(cx).states.get(&id).cloned()
+                self.browser.read(cx).pages.states.get(&id).cloned()
             });
             if let Some(state) = state {
                 if state.read(cx).url().as_ref() != url.as_str() {
@@ -250,10 +250,10 @@ impl Harness {
                     }
                 }
             } else {
-                self.browser.update(cx, |browser, _| browser.browser_pending_url = Some(url));
+                self.browser.update(cx, |browser, _| browser.address.browser_pending_url = Some(url));
             }
         } else {
-            self.browser.update(cx, |browser, _| browser.browser_pending_url = Some(url));
+            self.browser.update(cx, |browser, _| browser.address.browser_pending_url = Some(url));
         }
         cx.notify();
     }
@@ -263,7 +263,7 @@ impl Harness {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<WebviewState> {
-        let focus = self.browser.update(cx, |browser, _| std::mem::take(&mut browser.browser_url_focus_armed));
+        let focus = self.browser.update(cx, |browser, _| std::mem::take(&mut browser.address.browser_url_focus_armed));
         let key = self.browser_key(cx);
         // B7fix: the toggle prewarms the webview before the frame, so the
         // creation-time focus inside `browser_for` no longer fires on a
@@ -278,7 +278,7 @@ impl Harness {
                 .read(cx)
                 .tabs
                 .active_of(&owner, self.browser.read(cx).owner_space(&owner).as_deref())
-                .is_some_and(|id| self.browser.read(cx).states.contains_key(&id));
+                .is_some_and(|id| self.browser.read(cx).pages.states.contains_key(&id));
         let state = self.browser_for(&key, focus, window, cx);
         if focus && existed && state.read(cx).url() == BLANK {
             let focus_handle = state.read(cx).focus_handle().clone();
@@ -287,7 +287,7 @@ impl Harness {
         // A link's pending URL lands here on the next render (B9): the
         // event had no window, so the navigation waited for one. Consumed
         // once — later frames reuse the navigated page.
-        if let Some(url) = self.browser.update(cx, |browser, _| browser.browser_pending_url.take()) {
+        if let Some(url) = self.browser.update(cx, |browser, _| browser.address.browser_pending_url.take()) {
             if state.read(cx).url().as_ref() != url.as_str() {
                 state.update(cx, |state, _cx| state.navigate(&url));
             }
@@ -305,7 +305,7 @@ impl Harness {
         cx: &mut Context<Self>,
     ) -> Entity<WebviewState> {
         self.settle_page_signins(id, cx);
-        if let Some(state) = self.browser.read(cx).states.get(&id).cloned() {
+        if let Some(state) = self.browser.read(cx).pages.states.get(&id).cloned() {
             self.register_tab_page(key, id, &state, cx);
             return state;
         }
@@ -348,7 +348,7 @@ impl Harness {
                 match state.read(cx).screenshot().map(<[u8]>::to_vec) {
                     Some(bytes) => self.attach_browser_screenshot(bytes, window, cx),
                     None => {
-                        self.browser.update(cx, |browser, _| browser.shot_pending.insert(key));
+                        self.browser.update(cx, |browser, _| browser.reads.shot_pending.insert(key));
                     }
                 }
             }
@@ -461,16 +461,16 @@ impl BrowserView {
         }
         let mut placed_any = false;
         let shown = self.shown_for_popups(cx);
-        let openers: Vec<TabId> = self.states.keys().copied().collect();
+        let openers: Vec<TabId> = self.pages.states.keys().copied().collect();
         for opener in openers {
-            let Some(state) = self.states.get(&opener).cloned() else { continue };
+            let Some(state) = self.pages.states.get(&opener).cloned() else { continue };
             let popups = state.update(cx, |state, _| state.take_popup_backends());
             for (url, foreground, backend) in popups {
                 let foreground = chrome::popup_foreground(foreground, opener, shown);
                 let Some(id) = chrome::place_popup_tab(&mut self.tabs, opener, &url, foreground) else { continue };
                 let page = cx.new(|cx| WebviewState::new(annotation_bridge(backend), cx));
                 // The engine opened it in its opener's profile.
-                match self.page_signins.get(&opener).cloned() {
+                match self.pages.page_signins.get(&opener).cloned() {
                     Some(signins) => self.adopt_page_in(id, page, signins, cx),
                     None => self.adopt_page(id, page, cx),
                 }
@@ -515,6 +515,6 @@ impl BrowserView {
     #[cfg(test)]
     pub(crate) fn session_page(&self, session_id: &str) -> Option<Entity<WebviewState>> {
         let owner = Owner::Session(session_id.to_owned());
-        self.tabs.active_of(&owner, None).and_then(|id| self.states.get(&id).cloned())
+        self.tabs.active_of(&owner, None).and_then(|id| self.pages.states.get(&id).cloned())
     }
 }

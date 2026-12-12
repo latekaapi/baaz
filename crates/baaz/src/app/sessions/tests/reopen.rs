@@ -890,7 +890,7 @@ fn a_held_elsewhere_muse_reopen_lands_read_only_under_the_lease_notice(cx: &mut 
         let harness = baaz.read(cx);
         let view = harness.active.clone().expect("the session opened");
         assert_eq!(view.read(cx).rt(cx).session_id, "s-muse-old");
-        assert_eq!(view.read(cx).rt(cx).banner_text(), Some(crate::app::LEASE_NOTICE));
+        assert_eq!(view.read(cx).rt(cx).notices.banner_text(), Some(crate::app::LEASE_NOTICE));
         assert!(harness.open_state.provider_open_error.is_none(), "not a failed open");
         assert!(harness.overlays.read(cx).dialog().is_none(), "no dialog");
     });
@@ -913,7 +913,7 @@ fn a_stale_history_muse_reopen_pages_in_anyway(cx: &mut gpui::TestAppContext) {
         let harness = baaz.read(cx);
         let view = harness.active.clone().expect("the session opened");
         assert_eq!(view.read(cx).rt(cx).session_id, "s-muse-old");
-        assert_ne!(view.read(cx).rt(cx).banner_text(), Some(crate::app::LEASE_NOTICE));
+        assert_ne!(view.read(cx).rt(cx).notices.banner_text(), Some(crate::app::LEASE_NOTICE));
         assert!(harness.open_state.provider_open_error.is_none(), "not a failed open");
     });
     assert!(pages_of(&commands) >= 1, "the history pages in");

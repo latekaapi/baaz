@@ -468,8 +468,12 @@ enum Opens {
     Test(TestOpen),
 }
 
+#[derive(Clone, Copy)]
 enum AcpSelection<'a> {
     First,
+    /// A Claude Code lane on an account the caller chose (`None`: the
+    /// default account), docs/93 4.4.
+    Account(Option<&'a str>),
     Agent(&'a str),
     ExistingSession(&'a str),
 }
@@ -589,6 +593,13 @@ impl Registry {
         self.open_with(id, AcpSelection::First)
     }
 
+    /// Open a Claude Code lane on `account` (`None`: the default account),
+    /// chosen by the caller from a composer pick or the project's pin. An
+    /// account since removed is refused, never replaced by another.
+    pub fn open_claude_account(&self, account: Option<&str>) -> Result<Provider, ProviderError> {
+        self.open_with(ProviderId::ClaudeCode, AcpSelection::Account(account))
+    }
+
     /// Open a specific configured ACP agent.
     pub fn open_acp_agent(&self, agent_id: &str) -> Result<Provider, ProviderError> {
         self.open_with(ProviderId::Acp, AcpSelection::Agent(agent_id))
@@ -679,6 +690,7 @@ impl Registry {
         } else {
             (resolve_program(id), None)
         };
+        let account = if id == ProviderId::ClaudeCode { claude_account(&state_dir, &acp)? } else { None };
         let factory = self.providers.get(id.as_str()).map_err(|error| ProviderError::Unavailable { reason: error.to_string() })?;
         // Z5: the inherit-owner-servers opt-ins, read once per session
         // open — a flip applies to sessions started after it, never live
@@ -706,8 +718,76 @@ impl Registry {
                 .iter()
                 .find(|status| status.provider == id)
                 .is_some_and(|status| status.auth.bills_by_key()),
+            account,
         };
         factory.open(&spawn)
+    }
+}
+
+/// Prepare an added Claude account's folder like the Baaz home (docs/93
+/// 4.2), before its first sign-in.
+pub fn ensure_claude_account_home(owner_home: &Path, state_dir: &Path, id: &str) -> std::io::Result<PathBuf> {
+    provider_claude_code::home::ensure_account_home(owner_home, state_dir, id)
+}
+
+/// A new-session choice naming a Claude account rather than an ACP agent:
+/// `claude-code:<account id>`, or `claude-code:` for the default account.
+pub const CLAUDE_ACCOUNT_CHOICE: &str = "claude-code:";
+
+/// The lane a new-session choice opens on: a Claude account's choice opens
+/// Claude Code, any other names a configured ACP agent.
+pub fn choice_lane(choice: &str) -> ProviderId {
+    if choice.starts_with(CLAUDE_ACCOUNT_CHOICE) { ProviderId::ClaudeCode } else { ProviderId::Acp }
+}
+
+/// The account a Claude choice names: `None` for the default account.
+pub fn choice_account(choice: &str) -> Option<&str> {
+    choice.strip_prefix(CLAUDE_ACCOUNT_CHOICE).filter(|id| !id.is_empty())
+}
+
+/// The Claude account a lane opens on (docs/93 4.4): a saved session keeps
+/// the one it was made on, and one whose account was removed is refused,
+/// never continued on another; a new session takes the default (`None`:
+/// the default account).
+fn claude_account(state: &Path, selection: &AcpSelection<'_>) -> Result<Option<String>, ProviderError> {
+    let db = crate::db::path_in(state);
+    if !db.exists() {
+        return Ok(None);
+    }
+    let found = match selection {
+        AcpSelection::Account(None) => return Ok(None),
+        AcpSelection::Account(Some(id)) => {
+            let id = (*id).to_owned();
+            crate::db::read(db, move |db| {
+                crate::claude_accounts::list(&db.conn).map(|all| match all.into_iter().find(|a| a.id == id) {
+                    Some(account) => account_choice(crate::claude_accounts::SessionAccount::Added(account)),
+                    None => account_choice(crate::claude_accounts::SessionAccount::Removed(id)),
+                })
+            })
+        }
+        AcpSelection::ExistingSession(session) => {
+            let session = (*session).to_owned();
+            crate::db::read(db, move |db| crate::claude_accounts::session_account(&db.conn, &session).map(account_choice))
+        }
+        _ => crate::db::read(db, |db| crate::claude_accounts::default_account(&db.conn).map(Ok)),
+    };
+    match found {
+        Some(Ok(choice)) => choice,
+        // An unreadable store leaves the default account, as before accounts.
+        Some(Err(_)) | None => Ok(None),
+    }
+}
+
+fn account_choice(account: crate::claude_accounts::SessionAccount) -> Result<Option<String>, ProviderError> {
+    use crate::claude_accounts::SessionAccount;
+    match account {
+        SessionAccount::Default => Ok(None),
+        SessionAccount::Added(account) => Ok(Some(account.id)),
+        SessionAccount::Removed(_) => Err(ProviderError::launch_refusal(
+            provider::RefusalHint::None,
+            "This session's account was removed",
+            "Its transcript stays readable. To go on, use Continue in… to carry it to another account.",
+        )),
     }
 }
 
@@ -725,7 +805,7 @@ fn select_acp(
         _ => None,
     };
     let agent = catalog.and_then(|catalog| match selection {
-        AcpSelection::First => catalog.default_agent().map(|(agent, _)| agent),
+        AcpSelection::First | AcpSelection::Account(_) => catalog.default_agent().map(|(agent, _)| agent),
         AcpSelection::Agent(id) => catalog.select(Some(id)),
         AcpSelection::ExistingSession(_) => existing.as_deref().and_then(|id| catalog.select(Some(id))),
     });
@@ -1104,6 +1184,46 @@ pub fn codex_cached_model_ids() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_claude_account_choice_opens_claude_code_on_that_account() {
+        assert_eq!(choice_lane("claude-code:acc-1"), ProviderId::ClaudeCode);
+        assert_eq!(choice_lane("claude-code:"), ProviderId::ClaudeCode);
+        assert_eq!(choice_lane("review-agent"), ProviderId::Acp);
+        assert_eq!(choice_account("claude-code:acc-1"), Some("acc-1"));
+        assert_eq!(choice_account("claude-code:"), None, "the default account");
+    }
+
+    /// docs/93 4.4: a new session takes the default account, a saved one
+    /// keeps its own, and one on a removed account is refused rather than
+    /// continued on another.
+    #[test]
+    fn a_claude_lane_opens_on_its_sessions_account() {
+        let state = std::env::temp_dir().join(format!("baaz-claude-account-{}", uuid::Uuid::new_v4()));
+        let path = crate::db::path_in(&state);
+        assert_eq!(claude_account(&state, &AcpSelection::First).ok(), Some(None), "no store: the default account");
+        let work = crate::db::call(path.clone(), |db| {
+            crate::db::sessions::ensure_session(&db.conn, "claude-code", "kept", crate::db::sessions::ORIGIN_BAAZ).unwrap();
+            crate::db::sessions::ensure_session(&db.conn, "claude-code", "plain", crate::db::sessions::ORIGIN_BAAZ).unwrap();
+            let work = crate::claude_accounts::add(&db.conn, "Work", 1).unwrap();
+            crate::claude_accounts::bind_session(&db.conn, "kept", Some(&work.id)).unwrap();
+            work
+        }).unwrap();
+        assert_eq!(claude_account(&state, &AcpSelection::First).ok(), Some(None));
+        assert_eq!(claude_account(&state, &AcpSelection::ExistingSession("plain")).ok(), Some(None));
+        assert_eq!(claude_account(&state, &AcpSelection::ExistingSession("kept")).ok(), Some(Some(work.id.clone())));
+        let id = work.id.clone();
+        crate::db::call(path.clone(), move |db| crate::claude_accounts::set_default(&db.conn, Some(&id)).unwrap()).unwrap();
+        assert_eq!(claude_account(&state, &AcpSelection::First).ok(), Some(Some(work.id.clone())), "the default for new sessions");
+        let id = work.id.clone();
+        crate::db::call(path, move |db| crate::claude_accounts::remove(&db.conn, &id).unwrap()).unwrap();
+        let refused = claude_account(&state, &AcpSelection::ExistingSession("kept")).unwrap_err();
+        assert!(format!("{refused:?}").contains("account was removed"), "{refused:?}");
+        assert_eq!(claude_account(&state, &AcpSelection::First).ok(), Some(None));
+        assert_eq!(claude_account(&state, &AcpSelection::Account(None)).ok(), Some(None), "the default, picked");
+        assert!(claude_account(&state, &AcpSelection::Account(Some(&work.id))).is_err(), "a removed pick is refused");
+        let _ = std::fs::remove_dir_all(&state);
+    }
 
     #[test]
     fn removed_acp_agent_leaves_its_session_readable_and_needing_that_agent() {

@@ -95,7 +95,7 @@ impl SessionRegistry {
     /// the queue: closing
     /// such a view to stay under the cap would lose it.
     pub(crate) fn parked_with_words(&self, cx: &App) -> HashSet<String> {
-        let holds = |view: &Entity<SessionView>| !view.read(cx).draft_content_empty(cx) || view.read(cx).rt(cx).holds_messages();
+        let holds = |view: &Entity<SessionView>| !view.read(cx).draft_content_empty(cx) || view.read(cx).rt(cx).turn.holds_messages();
         self.parked.iter().filter(|parked| parked.view.as_ref().is_some_and(holds)).map(|parked| parked.id.clone()).collect()
     }
 
@@ -249,9 +249,9 @@ impl SessionRegistry {
     }
 
     /// The live runtimes with a turn in flight
-    /// ([`SessionRuntime::is_sending`]), drawn or not.
+    /// ([`TurnFlow::busy`](crate::session::runtime_parts::TurnFlow::busy)), drawn or not.
     pub(crate) fn iter_running(&self, active: Option<&Entity<SessionView>>, cx: &App) -> Vec<Entity<SessionRuntime>> {
-        self.runtimes(active, cx).into_iter().filter(|runtime| runtime.read(cx).is_sending()).collect()
+        self.runtimes(active, cx).into_iter().filter(|runtime| runtime.read(cx).turn.busy()).collect()
     }
 
     /// One subscription per live runtime and one per live view, `active`

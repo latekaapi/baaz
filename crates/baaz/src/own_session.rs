@@ -148,7 +148,7 @@ impl Harness {
     /// Run `what` on `target` now when its turn is not running, else when
     /// it ends. Answers what will happen.
     fn agent_defer(&mut self, target: &str, what: Deferred, cx: &mut Context<Self>) -> Result<Value, String> {
-        let running = self.registry.find_runtime(self.active.as_ref(), target, cx).is_some_and(|rt| rt.read(cx).is_sending());
+        let running = self.registry.find_runtime(self.active.as_ref(), target, cx).is_some_and(|rt| rt.read(cx).turn.busy());
         let when = if running { "when this turn ends" } else { "now" };
         let state = match &what {
             Deferred::Compact { .. } => format!("compacting {when}; the session shows Context compacted"),
@@ -168,7 +168,7 @@ impl Harness {
                         match this.registry.find_runtime(this.active.as_ref(), &id, cx) {
                             // Closed meanwhile (archived, deleted): nothing to do.
                             None => true,
-                            Some(rt) if rt.read(cx).is_sending() => false,
+                            Some(rt) if rt.read(cx).turn.busy() => false,
                             Some(_) => {
                                 this.run_deferred(id.clone(), what.clone(), cx);
                                 true

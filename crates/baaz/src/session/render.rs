@@ -86,7 +86,7 @@ fn sent_row(at: usize, text: &str, cx: &gpui::App) -> AnyElement {
         .border_1()
         .border_color(p.line)
         .bg(p.surface_1)
-        .ui(TextRole::Caption, cx)
+        .ui(TextRole::Body, cx)
         .text_color(p.ink)
         .child(div().flex_none().text_color(p.fg_muted).child("Sent, not read yet"))
         .child(div().flex_1().min_w(px(0.0)).truncate().child(text.replace('\n', " ")))
@@ -106,7 +106,7 @@ impl SessionView {
         // transcript, because that is what refreshes the render cache the
         // pending-approval answer is now read from (finding `performance-2`).
         self.capture.set_pending_approval(
-            self.newest_pending_approval().is_some() || self.runtime.read(cx).external_approvals.has_pending(),
+            self.newest_pending_approval().is_some() || self.runtime.read(cx).asks.external_approvals.has_pending(),
         );
         let status = self.render_status(cx);
         let needs_you = self.render_needs_you(cx);
@@ -164,10 +164,10 @@ impl SessionView {
     }
 
     pub(super) fn apply_restored_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.rt(cx).pending_prompt.is_none() {
+        if self.rt(cx).recall.pending_prompt.is_none() {
             return;
         }
-        if let Some(prompt) = self.runtime.update(cx, |rt, _| rt.pending_prompt.take()) {
+        if let Some(prompt) = self.runtime.update(cx, |rt, _| rt.recall.pending_prompt.take()) {
             let current = self.draft_text(cx);
             let text = prompt.with_draft(&current);
             if text != current {
@@ -440,8 +440,8 @@ impl SessionView {
                 && self.runtime.read(cx).provider_kind().has(provider::ProviderTrait::ForkAtTurn)
                 && crate::providers::fork_works(self.runtime.read(cx).provider_kind()),
             first_message: self.runtime.read(cx).first_message(),
-            branches: Rc::new(self.runtime.read(cx).branch_counts.clone()),
-            branches_share_folder: self.runtime.read(cx).branches_share_folder(),
+            branches: Rc::new(self.runtime.read(cx).folder.branch_counts.clone()),
+            branches_share_folder: self.runtime.read(cx).folder.branches_share_folder(),
             full_output: Rc::clone(&self.list.cached_full_output),
             show_full_output: {
                 let show = cx.listener(|this: &mut Self, id: &String, _, cx| {
@@ -601,7 +601,7 @@ impl SessionView {
             // with the carried turns on screen the back-link has nothing to
             // add, so a snapshot divider stands alone.
             handoff_back: self
-                .rt(cx).handoff_back_origin()
+                .rt(cx).handoff.handoff_back_origin()
                 .map(|origin| {
                     let source = origin.source_session.clone();
                     let open = cx.listener(|_: &mut Self, id: &String, _, cx| {
@@ -661,7 +661,7 @@ impl SessionView {
                 let tap: crate::transcript::CardHandler = Rc::new(move |id: String, window: &mut Window, cx: &mut gpui::App| ask(&id, window, cx));
                 (offered, tap)
             }),
-            undone: self.rt(cx).undone_notes(),
+            undone: self.rt(cx).folder.undone_notes(),
             find_marks: self.find_marks_for_frame(cx),
         }
     }
@@ -793,7 +793,7 @@ impl SessionView {
         let idle = !self.runtime.read(cx).working();
         // docs/90 1.4: the turn drawing the running work, by id — a running
         // turn that a steer bubble follows is still live, never folded.
-        let live_turn = self.runtime.read(cx).live_turn_id();
+        let live_turn = self.runtime.read(cx).turn.live_turn_id();
         let folds = Rc::new(folds);
         let width_report = cx.entity().downgrade();
         // The wrapper is a flex column so the virtual list's own
@@ -1410,7 +1410,7 @@ impl SessionView {
                     Textarea::new(&self.feedback)
                         .appearance(false)
                         .bordered(false)
-                        .role_size(TextRole::Caption, cx),
+                        .role_size(TextRole::Body, cx),
                 )
                 .into_any_element()
         });
@@ -1422,7 +1422,7 @@ impl SessionView {
                     Textarea::new(&self.clarify)
                         .appearance(false)
                         .bordered(false)
-                        .role_size(TextRole::Caption, cx),
+                        .role_size(TextRole::Body, cx),
                 )
                 .into_any_element()
         });
@@ -1470,7 +1470,7 @@ impl SessionView {
                 return "Waiting for your answer…".to_owned();
             }
         }
-        if self.runtime.read(cx).running.is_some() {
+        if self.runtime.read(cx).turn.running.is_some() {
             let blocks = self.live_cached_turn(cx).and_then(
                 |turn| match turn.as_ref() {
                     Turn::Assistant { blocks, .. } => Some(blocks.as_slice()),
@@ -1543,7 +1543,7 @@ impl SessionView {
         if self.runtime.read(cx).start_pending() {
             return None;
         }
-        let queued = self.runtime.read(cx).store.side().queued.len() + self.runtime.read(cx).held.len();
+        let queued = self.runtime.read(cx).store.side().queued.len() + self.runtime.read(cx).turn.held.len();
         let note = (queued > 0).then(|| format!("{queued} queued"));
         if let Some(silent_ms) = self.waiting_on_provider(cx) {
             // The registry's label, as the row's own name.
@@ -1559,7 +1559,7 @@ impl SessionView {
             return None;
         }
         {
-            let elapsed = self.runtime.read(cx).running.as_ref().map(|r| crate::clock::elapsed_since(r.started).as_millis() as u64).unwrap_or(0);
+            let elapsed = self.runtime.read(cx).turn.running.as_ref().map(|r| crate::clock::elapsed_since(r.started).as_millis() as u64).unwrap_or(0);
             // The reminder tail never reaches here: it reads as a finished
             // turn (`working` is false), with its quiet note by the composer.
             let elapsed = (elapsed > 0).then(|| transcript::elapsed(elapsed));
@@ -1576,7 +1576,7 @@ impl SessionView {
     fn waiting_on_provider(&self, cx: &gpui::App) -> Option<u64> {
         use aui_protocol::{ToolKind, ToolStatus};
         let rt = self.runtime.read(cx);
-        if rt.running.is_none() || rt.waiting_on_you().is_some() {
+        if rt.turn.running.is_none() || rt.waiting_on_you().is_some() {
             return None;
         }
         let silent_ms = (baaz_core::clock::now_ms() as i64).saturating_sub(rt.last_event_ms);
@@ -1607,7 +1607,7 @@ impl SessionView {
     /// The turn drawing the running work (docs/90 1.4: a steer's live part,
     /// else the running turn), from the transcript's end.
     fn live_cached_turn(&self, cx: &gpui::App) -> Option<&Rc<Turn>> {
-        let live = self.runtime.read(cx).live_turn_id()?;
+        let live = self.runtime.read(cx).turn.live_turn_id()?;
         self.list.cached_turns.iter().rev().find(|turn| turn.id() == live)
     }
 
@@ -1709,12 +1709,12 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// wire that said "not now" — and a plain dismiss otherwise.
     pub(super) fn render_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rt = self.runtime.read(cx);
-        let message = rt.banner_text()?.to_owned();
-        if let Some(failure) = rt.child_failure().cloned() {
+        let message = rt.notices.banner_text()?.to_owned();
+        if let Some(failure) = rt.notices.child_failure().cloned() {
             return Some(self.render_child_failure(&failure, cx));
         }
-        let action = rt.banner_action();
-        let mode = rt.mode_notice().is_some();
+        let action = rt.notices.banner_action();
+        let mode = rt.notices.mode_notice().is_some();
         if let Some(crate::session::BannerAction::SharedFolder { worktree }) = action {
             return Some(self.render_shared_folder(&message, *worktree, cx));
         }
@@ -1883,7 +1883,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// on every provider — "Send anyway" answers it, "Check again" re-reads
     /// the mode.
     pub(super) fn render_billing_hold(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let hold = self.runtime.read(cx).billing_hold.clone()?;
+        let hold = self.runtime.read(cx).notices.billing_hold.clone()?;
         let through = cx.listener(move |view: &mut Self, _: &(), window, cx| view.send_anyway(window, cx));
         let recheck = cx.listener(|_: &mut Self, _: &(), _, cx| cx.emit(SessionEvent::BillingRecheck));
         let row = banner("billing-hold", BannerKind::Waiting, vec![BannerRun::Text(hold.text.clone().into())])
@@ -1955,13 +1955,13 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
     /// Above them, what was sent into the running turn and is not read yet.
     pub(super) fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let side = self.runtime.read(cx).store.side();
-        let held = &self.runtime.read(cx).held;
-        let sent: Vec<AnyElement> = self.runtime.read(cx).unread_steers().enumerate().map(|(at, text)| sent_row(at, text, cx)).collect();
+        let held = &self.runtime.read(cx).turn.held;
+        let sent: Vec<AnyElement> = self.runtime.read(cx).turn.unread_steers().enumerate().map(|(at, text)| sent_row(at, text, cx)).collect();
         // A tail send's row is drawn as its bubble instead.
-        if sent.is_empty() && held.is_empty() && side.queued.iter().all(|q| self.runtime.read(cx).tail_queued.contains_key(&q.turn_id)) {
+        if sent.is_empty() && held.is_empty() && side.queued.iter().all(|q| self.runtime.read(cx).turn.tail_queued.contains_key(&q.turn_id)) {
             return None;
         }
-        let editing = self.runtime.read(cx).unqueueing.clone();
+        let editing = self.runtime.read(cx).turn.unqueueing.clone();
         // A-051: what a Stop left queued goes by its own row's Send.
         let waiting = self.runtime.read(cx).stopped_held().is_some();
         let held_rows: Vec<QueueStripRow> = held
@@ -1974,7 +1974,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         let rows: Vec<QueueStripRow> = side
             .queued
             .iter()
-            .filter(|q| !self.runtime.read(cx).tail_queued.contains_key(&q.turn_id))
+            .filter(|q| !self.runtime.read(cx).turn.tail_queued.contains_key(&q.turn_id))
             .map(|q| {
                 let row = QueueStripRow::new(
                     q.turn_id.clone(),
@@ -2041,8 +2041,6 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
 
     /// The `/` menu and the `@` picker, floating above the composer.
     pub(super) fn render_caret_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let menu = self.own_menu(cx)?;
-        let (kind, selected, filter) = (menu.kind, menu.selected, menu.filter.clone());
         // The rows' cap: the room above the composer, under the centre
         // header, less the panel's padding and footer — so the whole
         // panel, footer and bottom corners included, always fits. The
@@ -2051,91 +2049,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // bottom corners off a long `/` menu).
         let room = f32::from(window.viewport_size().height) - CARET_MENU_CHROME;
         let max_rows = room.min(POPOVER_MAX_H);
-        // The pointer moving over a row makes it the selection, so an arrow
-        // continues from the row that is lit rather than the last one the
-        // keyboard reached (live, 2026-10-16). The library only reports a
-        // real move, so a resting pointer never takes the highlight.
-        let overlays = self.overlays.clone();
-        let hover = move |index: usize, _: &mut Window, cx: &mut gpui::App| {
-            overlays.update(cx, |overlays, cx| {
-                overlays.edit_menu(Some(kind), |menu| std::mem::replace(&mut menu.selected, index) != index, cx);
-            });
-        };
-        let element = match kind {
-            MenuKind::Command => {
-                let (commands, skill_rows) = self.command_rows(&filter, cx);
-                let mut sections = Vec::new();
-                if !commands.is_empty() {
-                    sections.push(CommandSection::new(
-                        "Commands",
-                        commands
-                            .iter()
-                            .map(|c| CommandItem::new(c.slash(), c.slash(), c.description()))
-                            .collect(),
-                    ));
-                }
-                if !skill_rows.is_empty() {
-                    let wire = self.runtime.read(cx).provider_kind().as_str();
-                    sections.push(CommandSection::new(
-                        "Skills",
-                        skill_rows
-                            .iter()
-                            .map(|s| {
-                                // D64: Only / skills are marked with their
-                                // mode; the rest wear their scope.
-                                let tag = if matches!(
-                                    s.activation,
-                                    crate::skills::Activation::UserInvocableOnly
-                                ) {
-                                    format!("Only /{}", s.name)
-                                } else {
-                                    s.scope().to_owned()
-                                };
-                                // docs/90 4.11: the row reads as this provider
-                                // mentions the skill (`$name` on Codex).
-                                CommandItem::new(s.id.clone(), crate::skill_folders::mention(wire, s), s.summary())
-                                    .source_tag(tag)
-                            })
-                            .collect(),
-                    ));
-                }
-                if sections.is_empty() {
-                    return None;
-                }
-                let pick = cx.listener(|this: &mut Self, id: &SharedString, window, cx| {
-                    this.select_command(id, window, cx);
-                });
-                let menu = command_menu("command-menu", format!("/{filter}"), sections, selected).max_rows_height(max_rows);
-                let menu = if crate::runtime::captures() { menu.at_rest() } else { menu };
-                menu.on_select(move |id, window, cx| pick(id, window, cx)).on_hover(hover).into_any_element()
-            }
-            MenuKind::Mention => {
-                let rows = self.mention_rows(&filter, cx);
-                if rows.is_empty() {
-                    return None;
-                }
-                // The `@` picker is its own view (plan 4.6): the ranked rows
-                // are pushed in (it draws right after, in this same frame).
-                let picker = self.mention_picker(cx)?;
-                picker.update(cx, |picker, cx| {
-                    picker.push_facts(cx, |delegate| {
-                        delegate.paths = rows;
-                        delegate.max_rows = max_rows;
-                    })
-                });
-                picker.into_any_element()
-            }
-            // The chip pickers are anchored to their chips, and the shell's
-            // menus to their own buttons — none of them hangs off the caret.
-            MenuKind::Model | MenuKind::Effort | MenuKind::Mode | MenuKind::Provider | MenuKind::Folder => return None,
-            MenuKind::Overflow
-            | MenuKind::ViewOptions
-            | MenuKind::Account
-            | MenuKind::Project
-                | MenuKind::SessionRow
-                | MenuKind::RightViews
-                | MenuKind::Plus => return None,
-        };
+        let element = self.push_caret_rows(Some(max_rows), cx)?;
         Some(
             popover_layer(
                 div()
@@ -2346,7 +2260,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             .docked(true)
             .raised(true)
             .mode(agent_mode.unwrap_or_else(|| rt.mode_label().into()))
-            .plan(!acp && rt.plan)
+            .plan(!acp && rt.plan_mode.plan)
             // docs/90 10.4: a leading `!` makes the draft a shell line.
             .shell(crate::session::is_shell_line(&self.composer.read(cx).value()))
             .chips(
@@ -2401,7 +2315,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             // `performance-8`).
             .can_send(
                 !blocked
-                    && !self.runtime.read(cx).input_locked
+                    && !self.runtime.read(cx).handoff.input_locked
                     && !self.runtime.read(cx).attachments_pending()
                     && (!self.draft_empty || self.runtime.read(cx).carries_a_message()),
             )
@@ -2426,8 +2340,8 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         for (anchor, menu) in self.render_pickers(cx) {
             element = element.chip_menu(anchor, menu);
         }
-        if let Some(agent) = agent {
-            crate::providers::with_agent_name(agent.name, || gpui::RenderOnce::render(element, window, cx).into_any_element())
+        if let Some((mark, name)) = agent.map(|agent| (ProviderId::Acp.icon(), agent.name)).or_else(|| self.runtime.read(cx).claude_chip_name().map(|name| (ProviderId::ClaudeCode.icon(), name))) {
+            crate::providers::with_provider_name(mark, name, || gpui::RenderOnce::render(element, window, cx).into_any_element())
         } else {
             element.into_any_element()
         }
@@ -2498,215 +2412,6 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         });
         Some(aui::composer::ComposerNewRow { folder: row.folder.clone().into(), worktree, busy })
     }
-
-    pub(super) fn render_pickers(&self, cx: &mut Context<Self>) -> Vec<(ComposerChipAnchor, AnyElement)> {
-        let Some((kind, selected)) = self.own_menu(cx).map(|m| (m.kind, m.selected)) else {
-            return Vec::new();
-        };
-        let close = cx.listener(|this: &mut Self, _: &(), _, cx| this.close_menu(cx));
-        match kind {
-            MenuKind::Model => {
-                // The model picker is its own view (plan 4.6): the rows are
-                // pushed in (it draws right after, in this same frame).
-                let Some(picker) = self.model_picker(cx) else { return Vec::new() };
-                let rows = self.model_menu_rows(cx);
-                let note = self.runtime.read(cx).unlisted_model_note().map(SharedString::from);
-                picker.update(cx, |picker, cx| {
-                    picker.push_facts(cx, |delegate| {
-                        delegate.rows = rows;
-                        delegate.note = note;
-                    })
-                });
-                vec![(ComposerChipAnchor::Model, picker.into_any_element())]
-            }
-            // The folder picker is its own view too; its rows were pushed
-            // when it opened.
-            MenuKind::Folder => {
-                let Some(picker) = self.folder_picker(cx) else { return Vec::new() };
-                vec![(ComposerChipAnchor::Folder, picker.into_any_element())]
-            }
-            MenuKind::Effort if !self.runtime.read(cx).effort_levels().is_empty() => {
-                // D4 (docs/41 §2.10; the owner chose the slider, 2026-10-14):
-                // the levels as stops, Default a row under the separator.
-                let listed = self.runtime.read(cx).effort_options();
-                let options = listed.options().unwrap_or_default();
-                let levels: Vec<PickerRow> = options
-                    .iter()
-                    .filter(|o| o.effort.is_some())
-                    .map(|o| PickerRow::new(crate::overlays::effort_row_id(o.effort), crate::overlays::effort_label(o.effort), o.detail.clone()))
-                    .collect();
-                // The Default row's own detail: the model's default level
-                // where the provider names one (muse 1.4.9).
-                let base = options
-                    .iter()
-                    .find(|o| o.effort.is_none())
-                    .map_or_else(|| crate::overlays::effort_detail(None).to_owned(), |o| o.detail.clone());
-                // A note says more than the base line, and the row has one
-                // line: the two joined cut the note off.
-                let default_detail = listed.note().map_or(base, str::to_owned);
-                let default_row = PickerRow::new(crate::overlays::effort_row_id(None), crate::overlays::effort_label(None), default_detail);
-                let current = self.runtime.read(cx).picks.effort.and_then(|e| self.runtime.read(cx).effort_levels().iter().position(|l| *l == e));
-                let change = cx.listener(|this: &mut Self, id: &SharedString, _, cx| {
-                    if let Some(effort) = this.runtime.read(cx).effort_levels().into_iter().find(|e| crate::overlays::effort_row_id(Some(*e)) == id.as_ref()) {
-                        this.runtime.update(cx, |rt, cx| rt.set_effort(Some(effort), cx));
-                    }
-                });
-                let pick_default = cx.listener(|this: &mut Self, _: &SharedString, _, cx| this.pick_effort(None, cx));
-                let menu = effort_slider_menu("effort-menu", levels, current, default_row, true)
-                    .align_end(true)
-                    .on_change(move |id, window, cx| change(id, window, cx))
-                    .on_pick(move |id, window, cx| pick_default(id, window, cx))
-                    .on_close(move |window, cx| close(&(), window, cx));
-                let menu = if crate::runtime::captures() { menu.at_rest() } else { menu };
-                vec![(ComposerChipAnchor::Effort, menu.into_any_element())]
-            }
-            MenuKind::Effort => {
-                // The rows come from the provider for the selected model,
-                // never from a constant: a model change re-derives them.
-                // With no control the menu carries the typed reason row,
-                // the way the model picker does for an empty catalog.
-                let listed = self.runtime.read(cx).effort_options();
-                let mut rows: Vec<PickerRow> = listed
-                    .options()
-                    .map(|options| {
-                        options
-                            .iter()
-                            .map(|option| {
-                                PickerRow::new(
-                                    crate::overlays::effort_row_id(option.effort),
-                                    crate::overlays::effort_label(option.effort),
-                                    option.detail.clone(),
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if rows.is_empty() {
-                    if let crate::overlays::EffortOptions::Unavailable(reason) = &listed {
-                        rows.push(PickerRow::new(
-                            crate::overlays::EFFORT_UNAVAILABLE_ROW.to_owned(),
-                            "Effort unavailable".to_owned(),
-                            reason.clone(),
-                        ));
-                    }
-                }
-                // The off-catalog note rides the Default row's muted detail
-                // line: the rows stay the levels, and the note explains
-                // whose validation they carry.
-                if let Some(note) = listed.note() {
-                    if let Some(first) = rows.first_mut() {
-                        *first = PickerRow::new(
-                            crate::overlays::effort_row_id(None),
-                            crate::overlays::effort_label(None),
-                            note.to_owned(),
-                        );
-                    }
-                }
-                let pick = cx.listener(|this: &mut Self, id: &SharedString, _, cx| {
-                    if id.as_ref() == crate::overlays::EFFORT_UNAVAILABLE_ROW {
-                        if let crate::overlays::EffortOptions::Unavailable(reason) =
-                            this.runtime.read(cx).effort_options()
-                        {
-                            this.toast("Effort unavailable", reason, cx);
-                        }
-                        this.close_menu(cx);
-                        return;
-                    }
-                    if let Some(options) = this.runtime.read(cx).effort_options().options() {
-                        if let Some(option) = options
-                            .iter()
-                            .find(|o| crate::overlays::effort_row_id(o.effort) == id.as_ref())
-                        {
-                            this.pick_effort(option.effort, cx);
-                        }
-                    }
-                });
-                let menu = effort_menu("effort-menu", rows, selected, true)
-                    .align_end(true)
-                    .on_pick(move |id, window, cx| pick(id, window, cx))
-                    .on_close(move |window, cx| close(&(), window, cx));
-                let menu = if crate::runtime::captures() { menu.at_rest() } else { menu };
-                vec![(ComposerChipAnchor::Effort, menu.into_any_element())]
-            }
-            MenuKind::Mode => {
-                // The session provider's own modes, in its words: the registry's declaration, never a fixed list.
-                let agent_modes = self.runtime.read(cx).agent_modes();
-                let rows: Vec<PickerRow> = if let Some(modes) = agent_modes {
-                    modes.available.into_iter().map(|mode| PickerRow::new(mode.id, mode.name, "")).collect()
-                } else { self
-                    .runtime
-                    .read(cx)
-                    .provider_kind()
-                    .descriptor()
-                    .modes
-                    .iter()
-                    .map(|declared| {
-                        // An unavailable mode says why on its detail line;
-                        // the pick restates it rather than switching.
-                        let detail = self
-                            .rt(cx)
-                            .mode_unavailable(declared.id)
-                            .unwrap_or_else(|| declared.description.to_owned());
-                        PickerRow::new(format!("{:?}", declared.id), declared.label, detail)
-                    })
-                    .collect() };
-                let pick = cx.listener(|this: &mut Self, id: &SharedString, _, cx| {
-                    if this.runtime.read(cx).agent_modes().is_some() {
-                        this.pick_agent_mode(id.to_string(), cx);
-                        return;
-                    }
-                    let mode = this.runtime.read(cx).modes().into_iter().find(|m| format!("{m:?}") == id.as_ref());
-                    if let Some(mode) = mode {
-                        this.pick_mode(mode, cx);
-                    }
-                });
-                let menu = mode_menu("mode-menu", rows, selected, true)
-                    .align_end(true)
-                    .on_pick(move |id, window, cx| pick(id, window, cx))
-                    .on_close(move |window, cx| close(&(), window, cx));
-                let menu = if crate::runtime::captures() { menu.at_rest() } else { menu };
-                vec![(ComposerChipAnchor::Mode, menu.into_any_element())]
-            }
-            MenuKind::Provider => {
-                let rows = provider_picker_rows(self.provider_choices(cx));
-                let pick = cx.listener(|this: &mut Self, id: &SharedString, _, cx| {
-                    this.pick_provider(id.as_ref(), cx);
-                });
-                // A started session hands its conversation off to the selected provider.
-                let title = if self.runtime.read(cx).has_turns() { "Continue in…" } else { "Provider" };
-                let menu = provider_menu("provider-menu", rows, selected, true)
-                    .title(title)
-                    .on_pick(move |id, window, cx| pick(id, window, cx))
-                    .on_close(move |window, cx| close(&(), window, cx));
-                let menu = if crate::runtime::captures() { menu.at_rest() } else { menu };
-                vec![(ComposerChipAnchor::Provider, menu.into_any_element())]
-            }
-            MenuKind::Command
-            | MenuKind::Mention
-            | MenuKind::Overflow
-            | MenuKind::ViewOptions
-            | MenuKind::Account
-            | MenuKind::Project
-                | MenuKind::SessionRow
-                | MenuKind::RightViews
-                | MenuKind::Plus => Vec::new(),
-        }
-    }
-}
-
-fn provider_picker_rows(rows: Vec<super::composer::ProviderRow>) -> Vec<PickerRow> {
-    rows.into_iter().map(|row| {
-        let mark = if row.id.starts_with("acp:") {
-            Some(ProviderId::Acp.icon())
-        } else {
-            ProviderId::parse_known(&row.id).map(|id| id.icon())
-        };
-        let row = PickerRow::new(row.id, row.label, row.detail);
-        match mark {
-            Some(mark) => row.mark(mark),
-            None => row,
-        }
-    }).collect()
 }
 
 /// The 1-based line highlight a link target carries (B9), end exclusive:

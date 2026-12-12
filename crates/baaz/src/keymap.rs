@@ -106,7 +106,7 @@ pub(crate) const KEYMAP: &[KeymapEntry] = &[
     KeymapEntry { action: "OpenEffortMenu", keystroke: "ctrl-cmd-e", context: Some(aui::keys::ROOT_CONTEXT), category: "picker", label: "Open reasoning-effort picker" },
     KeymapEntry { action: "OpenModeMenu", keystroke: "cmd-shift-p", context: Some(aui::keys::ROOT_CONTEXT), category: "picker", label: "Open approval-mode picker" },
     KeymapEntry { action: "FocusSearch", keystroke: "cmd-shift-f", context: Some(aui::keys::ROOT_CONTEXT), category: "search", label: "Focus sidebar search" },
-    KeymapEntry { action: "CloseWindow", keystroke: "cmd-w", context: Some(aui::keys::ROOT_CONTEXT), category: "window", label: "Close window" },
+    KeymapEntry { action: "CloseWindow", keystroke: "cmd-w", context: Some(crate::app::SESSIONS_ROOT_CONTEXT), category: "window", label: "Close window" },
     KeymapEntry { action: "QuitApp", keystroke: "cmd-q", context: Some(aui::keys::ROOT_CONTEXT), category: "window", label: "Quit app" },
     KeymapEntry { action: "MinimizeWindow", keystroke: "cmd-m", context: Some(aui::keys::ROOT_CONTEXT), category: "window", label: "Minimize window" },
     KeymapEntry { action: "OpenSettings", keystroke: "cmd-,", context: None, category: "settings", label: "Open settings" },
@@ -413,10 +413,32 @@ fn claimable_keystroke(keystroke: &gpui::Keystroke) -> bool {
     })
 }
 
+/// The Sessions-root actions a focused page keeps: its own find answers ⌘F
+/// and ⌘G there, so the transcript's find never claims them.
+const PAGE_KEEPS_IN_SESSIONS: &[&str] = &["FindInTranscript", "FindNextInTranscript", "FindPrevInTranscript"];
+
+/// Whether a binding in `context` claims its chord from a focused page as an
+/// app-level key, in either mode: a root row, or a Sessions-root row (bound
+/// `AuiRoot && !BaazBrowse` so that Browse's same-node `BaazBrowse` row
+/// never ties it — docs/95 6.4) other than the ones the page keeps. ⌘W is
+/// such a row: `CloseWindow` in Sessions, `CloseBrowseTab` in Browse, so it
+/// claims in both modes, as it did when both bound on the root node.
+fn claims_at_root(context: &str, binding: &gpui::KeyBinding) -> bool {
+    context == aui::keys::ROOT_CONTEXT
+        || (context == crate::app::SESSIONS_ROOT_CONTEXT
+            && !binding
+                .action()
+                .name()
+                .rsplit("::")
+                .next()
+                .is_some_and(|action| PAGE_KEEPS_IN_SESSIONS.contains(&action)))
+}
+
 /// The app-level keystrokes claimed while a Chromium page holds the keyboard:
 /// [`AUI_ROOT_KEYS`] first, then the single-keystroke bindings from
 /// `bindings` (the loaded keymap — defaults plus the user file) whose context
-/// is global (`None`), `AuiRoot`, or [`crate::app::BROWSE_CONTEXT`], minus
+/// is global (`None`), `AuiRoot` (or Sessions-root, see [`claims_at_root`]),
+/// or [`crate::app::BROWSE_CONTEXT`], minus
 /// [`PAGE_OWNED`] and typing keys.
 /// The library keys seed the set before the bindings run so the user file
 /// still gets the last word: a `null` eviction removes a library key exactly
@@ -426,8 +448,8 @@ fn claimable_keystroke(keystroke: &gpui::Keystroke) -> bool {
 /// The `BaazBrowse` rows join the set unconditionally — not only while
 /// Browse is current. Claiming only takes the keystroke back from the page;
 /// gpui's own context dispatch still scopes what fires, so in Sessions ⌘W
-/// reaches `CloseWindow` while in Browse the outer `BaazBrowse` wrapper
-/// wins with `CloseBrowseTab`. A mode-dependent snapshot would go stale on
+/// reaches `CloseWindow` (bound Sessions-only) while in Browse it reaches
+/// `CloseBrowseTab`. A mode-dependent snapshot would go stale on
 /// every switch; the union never does. The live-mode filter lives one
 /// layer down, in [`claims_keystroke`]: `BaazBrowse`-only chords claim
 /// only while Browse is live, so a page in Sessions keeps them.
@@ -448,7 +470,7 @@ pub(crate) fn claimed_shortcuts(bindings: &[gpui::KeyBinding]) -> Vec<gpui::Keys
             None => true,
             Some(predicate) => {
                 let context = predicate.to_string();
-                context == aui::keys::ROOT_CONTEXT || context == crate::app::BROWSE_CONTEXT
+                claims_at_root(&context, binding) || context == crate::app::BROWSE_CONTEXT
             }
         };
         if !app_level {
@@ -545,7 +567,7 @@ pub(crate) fn browse_only_shortcuts(bindings: &[gpui::KeyBinding]) -> Vec<gpui::
                     } else if !browse.contains(&parsed) {
                         browse.push(parsed);
                     }
-                } else if context == aui::keys::ROOT_CONTEXT {
+                } else if claims_at_root(&context, binding) {
                     if no_action {
                         app_level.retain(|claimed| claimed != &parsed);
                     } else if !app_level.contains(&parsed) {

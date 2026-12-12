@@ -45,7 +45,7 @@ fn probe_entry_covers_several_states_offline() {
 /// sub-page, and each sub-page renders that provider's card.
 #[test]
 fn providers_section_renders_cards_not_dialog_rows() {
-    let settings = read_repo("crates/baaz/src/settings.rs");
+    let settings = module_source("settings");
     pin(&settings, "settings_providers_overview", "providers overview page branch");
     pin(&settings, "settings_provider_subpage", "provider sub-page with cards");
     pin(&settings, "settings-card-", "cards render on the sub-page");
@@ -102,7 +102,7 @@ fn signin_starts_each_providers_own_flow() {
 /// "Set up providers…" row opens the connect screen.
 #[test]
 fn providers_page_has_close_and_setup_row() {
-    let settings = read_repo("crates/baaz/src/settings.rs");
+    let settings = module_source("settings");
     pin(&settings, "settings_breadcrumb", "breadcrumb in the header");
     pin(&settings, "settings-close", "close button id");
     pin(&settings, "Close settings", "close button label");

@@ -312,7 +312,9 @@ impl Harness {
                     self.show_agent_handoff_confirm(runtime.read(cx).session_id.clone(), agent.clone(), cx);
                 } else {
                     let (mode, effort) = runtime.read(cx).draft_settings();
-                    self.replace_unsent_draft(runtime, ProviderId::Acp, (mode, effort, None), Some(agent.clone()), cx);
+                    // An ACP agent or a Claude account (docs/93).
+                    let lane = crate::providers::choice_lane(agent);
+                    self.replace_unsent_draft(runtime, lane, (mode, effort, None), Some(agent.clone()), cx);
                 }
             }
             // A model picked before the first turn on a provider whose
@@ -427,10 +429,8 @@ impl Harness {
             // the selection lands on what the page already shows.
             SessionEvent::OpenSkill { name } => {
                 let name = name.clone();
-                self.with_skills_page(cx, |page, cx| {
-                    page.open_skills(cx);
-                    page.select_skill(name, cx);
-                });
+                self.open_skills(cx);
+                self.with_skills_page(cx, |page, cx| page.select_skill(name, cx));
             }
             // A transcript or terminal link (B9): `http(s)` opens in
             // Baaz's Browser pane (the navigation lands on the next
@@ -707,7 +707,10 @@ impl Harness {
         // anything blocks on. The `(session_id, turn_id)` key makes
         // a replayed turn a no-op insert rather than a duplicate, and a
         // batch is one write.
-        self.wire_call(cx, move || crate::usage::record_backfilled(&rows), |_this, (), _cx| {});
+        // Once a worker's turn is in the ledger, its lead's Workers block
+        // re-reads what the workers spent (docs/95 8.2).
+        let ledgered = session_id.clone();
+        self.wire_call(cx, move || crate::usage::record_backfilled(&rows), move |this, (), cx| this.worker_attention_changed(&ledgered, cx));
         // Baaz's own transcript store: the session's turns
         // from the earliest settled one's ask on — only that tail is cloned
         // off the UI thread, and the store writes it when it already holds

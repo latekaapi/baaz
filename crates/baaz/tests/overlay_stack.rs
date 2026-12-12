@@ -3,7 +3,7 @@
 //! baaz is a binary, so the shape is pinned in source text: the page's
 //! cover is the stack's answer, each dialog, sheet and palette is its own
 //! view dismissed through the stack, and every list is picked through the
-//! one `Picker`. The behaviour (Escape pops the
+//! one `Picker` (the library's, `aui::picker`, since plan 95 5.6). The behaviour (Escape pops the
 //! newest entry and gives the keyboard back, a covering entry covers the
 //! page, a menu's button toggles it, a sheet's own Escape closes the menu
 //! over it first, a picker redraws without the root) is pinned by gpui tests
@@ -47,18 +47,18 @@ fn the_page_cover_is_the_stacks_answer() {
     assert!(covers.contains("let overlay_open = self.overlays.read(cx).stack.covers_page(cx);"), "the stack answers for every overlay");
 }
 
-/// Plan 4.6b: one picker. ⌘K and its lists, the Projects palette, the model
-/// picker, the hand-off picker and the `@` file mention each construct a
-/// `Picker<…>` over their own delegate, and no second picker type stands
-/// beside it (the selection, the arrows, ↩ and the dismissal are the one
-/// view's).
+/// Plan 4.6b, plan 95 5.6: one picker, the library's. ⌘K and its lists,
+/// the Projects palette, every composer chip menu, the `/` and `@` menus
+/// and the hand-off picker each construct an `aui::picker::Picker<…>` over
+/// their own delegate; the app keeps no picker of its own, and no menu
+/// keeps a selection or a query beside it (the selection, the arrows, ↩
+/// and the dismissal are the one view's).
 #[test]
 fn one_picker_type_serves_every_list() {
-    let picker = source("picker.rs");
-    assert!(picker.contains("pub(crate) struct Picker<D: PickerDelegate> {"), "the one picker");
-    assert!(picker.contains("pub(crate) trait PickerDelegate"), "the one delegate contract");
+    assert!(!resolve("picker.rs").exists(), "the app keeps no picker of its own: it is `aui::picker`");
     let palette = source("palette.rs");
     assert!(palette.contains("pub(crate) type PaletteView = Picker<PaletteDelegate>;"), "the palette is a picker");
+    assert!(palette.contains("use aui::picker::{"), "the palette's picker is the library's");
     let show = body(&palette, "    pub(crate) fn show_palette(");
     for (list, constructor) in [("⌘K (Commands) and Projects", "Picker::with_own_field("), ("search", "Picker::with_field("), ("resume and fork", "Picker::new(")] {
         assert!(show.contains(constructor), "{list} constructs a Picker through `{constructor}`");
@@ -66,19 +66,26 @@ fn one_picker_type_serves_every_list() {
     let projects = body(&palette, "    pub(crate) fn open_projects(");
     assert!(projects.contains("self.show_palette(PaletteKind::Projects, cx)"), "the Projects palette is the palette picker");
     let pickers = source("session/pickers.rs");
-    assert!(pickers.contains("pub(crate) type ModelPicker = Picker<ModelDelegate>;"), "the model picker is a picker");
-    assert!(pickers.contains("pub(crate) type MentionPicker = Picker<MentionDelegate>;"), "the @ mention is a picker");
-    assert!(body(&pickers, "    pub(super) fn open_model_picker(").contains("Picker::new(delegate, cx)"), "the model chip constructs a Picker");
-    assert!(body(&pickers, "    pub(super) fn open_mention_picker(").contains("Picker::new(delegate, cx)"), "an @ constructs a Picker");
+    assert!(pickers.contains("use aui::picker::{"), "the composer's pickers are the library's");
+    for (picker, ty) in [("every chip menu", "pub(crate) type ChipPicker = Picker<ChipDelegate>;"), ("the @ mention", "pub(crate) type MentionPicker = Picker<MentionDelegate>;"), ("the / menu", "pub(crate) type CommandPicker = Picker<CommandDelegate>;")] {
+        assert!(pickers.contains(ty), "{picker} is a picker");
+    }
+    assert!(body(&pickers, "    fn open_chip(").contains("Picker::new(ChipDelegate { chip, facts }, cx)"), "a chip constructs a Picker");
+    let caret = body(&pickers, "    pub(super) fn open_caret_picker(");
+    assert!(caret.contains("Picker::new(MentionDelegate::default(), cx)") && caret.contains("Picker::new(CommandDelegate::default(), cx)"), "a `/` or an `@` constructs a Picker");
+    let overlays = source("overlays.rs");
+    let menu = body(&overlays, "pub struct Menu {");
+    assert!(!menu.contains("selected") && !menu.contains("filter"), "a menu keeps no selection or query beside its picker");
     let handoff = source("app/browser_handoff.rs");
-    assert!(handoff.contains("pub(crate) type HandoffPicker = crate::picker::Picker<HandoffDelegate>;"), "the hand-off picker is a picker");
-    assert!(body(&handoff, "    pub(crate) fn toggle_handoff_picker(").contains("crate::picker::Picker::with_own_field("), "the card constructs a Picker");
+    assert!(handoff.contains("pub(crate) type HandoffPicker = aui::picker::Picker<HandoffDelegate>;"), "the hand-off picker is a picker");
+    assert!(body(&handoff, "    pub(crate) fn toggle_handoff_picker(").contains("aui::picker::Picker::with_own_field("), "the card constructs a Picker");
     // Every delegate implements the one contract.
     for (file, delegate) in [
         ("palette.rs", "impl PickerDelegate for PaletteDelegate"),
-        ("session/pickers.rs", "impl PickerDelegate for ModelDelegate"),
+        ("session/pickers.rs", "impl PickerDelegate for ChipDelegate"),
         ("session/pickers.rs", "impl PickerDelegate for MentionDelegate"),
-        ("app/browser_handoff.rs", "impl crate::picker::PickerDelegate for HandoffDelegate"),
+        ("session/pickers.rs", "impl PickerDelegate for CommandDelegate"),
+        ("app/browser_handoff.rs", "impl aui::picker::PickerDelegate for HandoffDelegate"),
     ] {
         assert!(source(file).contains(delegate), "{file}: `{delegate}`");
     }
@@ -102,8 +109,8 @@ fn each_overlay_view_dismisses_through_the_stack() {
         assert!(text.contains(&format!("impl gpui::EventEmitter<gpui::DismissEvent> for {view} {{}}")), "{file}: {view} emits DismissEvent");
         assert!(text.contains(&format!("impl Render for {view} {{")), "{file}: {view} renders itself");
     }
-    let picker = source("picker.rs");
-    assert!(picker.contains("impl<D: PickerDelegate> EventEmitter<DismissEvent> for Picker<D> {}"), "the picker emits DismissEvent");
+    // The picker (`aui::picker`) emits DismissEvent; the library's own
+    // tests pin that.
     let app = source("app.rs");
     let push = body(&app, "    pub(crate) fn push_overlay_view<V: gpui::ManagedView>(");
     assert!(push.contains("this.dismiss_overlay_view(view.entity_id(), cx);"), "a view's DismissEvent pops its entry");
