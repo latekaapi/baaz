@@ -3300,11 +3300,11 @@ fn tool_card(id: &str, name: &str, input: &serde_json::Value) -> ToolCard {
         "Grep" | "Glob" => {
             (ToolKind::Search, Verbs::of(&ToolKind::Search), field(&["pattern", "query"]), ToolBody::None)
         }
-        // The CLI's lookup of its own tools; `select:A,B` is its query for
-        // tools by name, which the row lists plainly.
+        // The CLI's lookup of its own tools; `select:A,B` (by name) lists them plainly, an MCP tool by its
+        // tool name alone (its call row names the server), never `mcp__server__tool` (checkpoint C, J9).
         "ToolSearch" => {
             let query = field(&["query"]);
-            let target = query.strip_prefix("select:").map(|names| names.split(',').map(str::trim).collect::<Vec<_>>().join(", "));
+            let target = query.strip_prefix("select:").map(|names| names.split(',').map(|n| mcp_split(n.trim()).map_or_else(|| n.trim().to_owned(), |(_, tool)| tool)).collect::<Vec<_>>().join(", "));
             (ToolKind::Search, Verbs::fixed("Looked up tools"), target.unwrap_or(query), ToolBody::None)
         }
         // B12: one-line web cards: the header names the URL or query, and

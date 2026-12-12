@@ -55,7 +55,7 @@ fn project_menu_openers_survive_without_the_crumb() {
         "the Skills header still opens the menu (the page asks, the root opens it)"
     );
     let steps = source("steps.rs");
-    assert!(steps.contains("this.step_project_menu(rest, cx)"), "the project-menu step still opens it");
+    assert!(steps.contains("this.step_project_menu(rest, window, cx)"), "the project-menu step still opens it");
 }
 
 /// Switching projects still goes through the palette: the

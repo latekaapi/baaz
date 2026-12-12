@@ -2895,6 +2895,10 @@ fn unmodelled_tools_get_one_line_summaries() {
     );
     assert_eq!(one_line("first\nsecond\nthird"), "first");
     assert!(one_line(&"x".repeat(200)).ends_with('…'));
+    // A lookup by name lists an MCP tool as its call row names it, never
+    // the raw `mcp__server__tool` (checkpoint C review, J9).
+    let card = tool_card("t-2", "ToolSearch", &serde_json::json!({"query": "select:mcp__baaz__browser_snapshot,Read"}));
+    assert_eq!(card.target.as_str(), "browser_snapshot, Read");
 }
 
 /// B12fix: the Artifact tool folds to a one-line summary, never the
