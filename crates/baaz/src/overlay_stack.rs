@@ -626,7 +626,7 @@ mod tests {
     fn escape_pops_the_newest_entry_first() {
         let mut stack = OverlayStack::default();
         stack.push(Entry::new(dialog()));
-        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Model, 0))));
+        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Model))));
         assert_eq!(stack.pop().map(|entry| entry.kind()), Some(LayerKind::Menu));
         assert_eq!(stack.top(), Some(LayerKind::Dialog));
         assert_eq!(stack.pop().map(|entry| entry.kind()), Some(LayerKind::Dialog));
@@ -636,9 +636,9 @@ mod tests {
     #[test]
     fn opening_a_kind_that_is_open_replaces_it_on_top() {
         let mut stack = OverlayStack::default();
-        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Model, 0))));
+        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Model))));
         stack.push(Entry::new(Layer::Palette(Palette { kind: PaletteKind::Commands })));
-        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Effort, 2))));
+        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Effort))));
         assert_eq!(stack.top(), Some(LayerKind::Menu));
         assert_eq!(stack.menu().map(|menu| menu.kind), Some(MenuKind::Effort));
         stack.pop();
@@ -650,7 +650,7 @@ mod tests {
     fn only_a_main_window_cover_covers_the_page() {
         let mut stack = OverlayStack::default();
         assert!(!stack.covers_page_in(false));
-        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Account, 0))));
+        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Account))));
         assert!(!stack.covers_page_in(false), "the account menu stays inside the sidebar");
         stack.push(Entry::new(dialog()));
         assert!(!stack.covers_page_in(true), "Browse hosts a dialog in the overlay window, above the live page");

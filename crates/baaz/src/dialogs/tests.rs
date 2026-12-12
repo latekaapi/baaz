@@ -272,7 +272,7 @@ fn composer_menu_arrows_move_the_selection_from_the_field(cx: &mut gpui::TestApp
     vc.simulate_input("/");
     vc.run_until_parked();
     let selected = |vc: &mut gpui::VisualTestContext| {
-        vc.update(|_, cx| baaz.read(cx).overlays.read(cx).menu().map(|m| m.selected))
+        vc.update(|_, cx| view.read(cx).menu_selected(cx))
     };
     assert_eq!(selected(vc), Some(0), "typing / opens the command menu");
     vc.simulate_keystrokes("down");
@@ -528,7 +528,7 @@ fn a_palette_query_that_matches_nothing_says_so(cx: &mut gpui::TestAppContext) {
 #[test]
 fn each_palette_says_what_its_empty_list_means() {
     use crate::palette::{PaletteDelegate, PaletteRows};
-    use crate::picker::PickerDelegate as _;
+    use aui::picker::PickerDelegate as _;
     let commands = |query: &str| {
         let mut delegate = PaletteDelegate::new(PaletteKind::Commands, PaletteRows::Commands(Vec::new(), Vec::new()), false);
         delegate.update_matches(query);
@@ -1273,11 +1273,11 @@ fn the_pickers_redraw_without_notifying_the_root(cx: &mut gpui::TestAppContext) 
     // The composer's model picker: the composer's arrows move it.
     vc.update(|_, cx| view.update(cx, |view, cx| view.toggle_picker(MenuKind::Model, cx)));
     vc.run_until_parked();
-    let model = vc.update(|_, cx| view.read(cx).model_picker(cx)).expect("the model picker opened");
+    let model = vc.update(|_, cx| view.read(cx).chip_picker(cx)).expect("the model picker opened");
     vc.update(|_, cx| {
         model.update(cx, |picker, cx| {
             picker.push_facts(cx, |delegate| {
-                delegate.rows = vec![aui::composer::PickerRow::new("a", "A", ""), aui::composer::PickerRow::new("b", "B", "")];
+                delegate.facts.rows = vec![aui::composer::PickerRow::new("a", "A", ""), aui::composer::PickerRow::new("b", "B", "")];
             });
             picker.select(0, cx);
         })

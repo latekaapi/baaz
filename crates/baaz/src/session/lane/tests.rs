@@ -2829,7 +2829,7 @@ fn a_model_without_auto_falls_back_to_ask_on_the_pick(cx: &mut gpui::TestAppCont
     });
     vc.update(|_, cx| view.update(cx, |view, cx| view.toggle_picker(MenuKind::Mode, cx)));
     vc.update(|_, cx| {
-        let checked = view.read(cx).overlays.read(cx).menu().map(|menu| menu.selected);
+        let checked = view.read(cx).menu_selected(cx);
         assert_eq!(checked, view.read(cx).rt(cx).modes().iter().position(|mode| *mode == PermissionMode::PromptUnmatched));
     });
     vc.update(|_, cx| view.update(cx, |view, cx| view.close_menu(cx)));
@@ -4203,7 +4203,7 @@ fn an_open_mode_menu_checks_the_reported_mode(cx: &mut gpui::TestAppContext) {
     vc.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.rt(cx).mode_label(), "Full access");
-        let selected = view.overlays.read(cx).menu().map(|menu| menu.selected);
+        let selected = view.menu_selected(cx);
         assert_eq!(selected, view.rt(cx).modes().iter().position(|mode| *mode == aui_protocol::PermissionMode::AllowAll));
     });
 }

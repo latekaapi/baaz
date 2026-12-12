@@ -17,8 +17,8 @@ use super::Harness;
 use crate::browser::Owner;
 use crate::providers::ProviderMark as _;
 
-/// The hand-off picker: one [`crate::picker::Picker`] over the card.
-pub(crate) type HandoffPicker = crate::picker::Picker<HandoffDelegate>;
+/// The hand-off picker: one [`aui::picker::Picker`] over the card.
+pub(crate) type HandoffPicker = aui::picker::Picker<HandoffDelegate>;
 
 /// One row the picker may list, where it hands off to, and the words the
 /// query matches (a session's label and project, a project's name).
@@ -80,7 +80,7 @@ impl HandoffDelegate {
     }
 }
 
-impl crate::picker::PickerDelegate for HandoffDelegate {
+impl aui::picker::PickerDelegate for HandoffDelegate {
     type Row = aui::browse::handoff::HandoffRow;
     type Pick = HandoffTarget;
 
@@ -107,6 +107,14 @@ impl crate::picker::PickerDelegate for HandoffDelegate {
         HandoffTarget::parse(id)
     }
 
+    fn label(&self) -> gpui::SharedString {
+        match self.seat {
+            PickerSeat::Card => "Hand off to",
+            PickerSeat::Attach(_) => "Add to which session",
+        }
+        .into()
+    }
+
     fn render_match(&self, ix: usize, _selected: bool) -> Self::Row {
         self.candidate(ix).map(|c| c.row.clone()).expect("a match in range")
     }
@@ -114,7 +122,7 @@ impl crate::picker::PickerDelegate for HandoffDelegate {
     fn render_picker(
         &self,
         mut rows: Vec<Self::Row>,
-        frame: crate::picker::PickerFrame,
+        frame: aui::picker::PickerFrame,
         _window: &mut Window,
         _cx: &mut Context<HandoffPicker>,
     ) -> gpui::AnyElement {
@@ -290,8 +298,8 @@ impl Harness {
             return;
         }
         let delegate = HandoffDelegate { candidates: self.handoff_candidates(cx), matches: (Vec::new(), Vec::new()), seat: PickerSeat::Card };
-        let view = cx.new(|cx| crate::picker::Picker::with_own_field(delegate, "Find a session or project", cx));
-        let picked = cx.subscribe(&view, |this: &mut Self, _, event: &crate::picker::Picked<HandoffTarget>, cx| {
+        let view = cx.new(|cx| aui::picker::Picker::with_own_field(delegate, "Find a session or project", cx));
+        let picked = cx.subscribe(&view, |this: &mut Self, _, event: &aui::picker::Picked<HandoffTarget>, cx| {
             let target = event.0.clone();
             this.run_on_main(cx, move |this, window, cx| this.hand_off_browser_chat(target, window, cx));
         });
@@ -321,8 +329,8 @@ impl Harness {
     pub(crate) fn open_attach_picker(&mut self, parcel: crate::browser::Parcel, cx: &mut Context<Self>) {
         let seat = PickerSeat::Attach(attach_note(parcel.noun()));
         let delegate = HandoffDelegate { candidates: self.handoff_candidates(cx), matches: (Vec::new(), Vec::new()), seat };
-        let view = cx.new(|cx| crate::picker::Picker::with_own_field(delegate, "Add to which session?", cx));
-        let picked = cx.subscribe(&view, |this: &mut Self, _, event: &crate::picker::Picked<HandoffTarget>, cx| {
+        let view = cx.new(|cx| aui::picker::Picker::with_own_field(delegate, "Add to which session?", cx));
+        let picked = cx.subscribe(&view, |this: &mut Self, _, event: &aui::picker::Picked<HandoffTarget>, cx| {
             let target = event.0.clone();
             this.run_on_main(cx, move |this, window, cx| this.attach_picked(target, window, cx));
         });

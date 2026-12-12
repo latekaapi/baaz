@@ -464,7 +464,6 @@ fn codex_off_catalog_model_lists_and_offers_the_union(cx: &mut gpui::TestAppCont
 /// listed model, and a Claude Code session, get none.
 #[gpui::test]
 fn codex_unlisted_model_gets_the_menu_note(cx: &mut gpui::TestAppContext) {
-    use crate::session::pickers::ModelPicker;
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let vc = cx.add_empty_window();
     let view = lane_view(vc, "codex", "s-unlisted");
@@ -484,8 +483,8 @@ fn codex_unlisted_model_gets_the_menu_note(cx: &mut gpui::TestAppContext) {
         // The open menu carries it under the rows.
         view.update(cx, |view, cx| view.toggle_picker(MenuKind::Model, cx));
         view.update(cx, |view, cx| {
-            let picker: gpui::Entity<ModelPicker> = view.model_picker(cx).expect("the model picker is open");
-            let note = picker.read(cx).delegate.note.clone();
+            let picker = view.chip_picker(cx).expect("the model picker is open");
+            let note = picker.read(cx).delegate.facts.note.clone();
             assert!(note.is_some_and(|n| n.starts_with("gpt-6.2-sol")), "the menu draws the note");
         });
     });
@@ -783,7 +782,7 @@ fn an_existing_session_changes_effort_and_the_chip_updates(cx: &mut gpui::TestAp
         view.update(cx, |view, cx| view.toggle_picker(MenuKind::Effort, cx));
         view.update(cx, |view, cx| {
             use crate::overlays::EffortOptions;
-            let selected = view.overlays.read(cx).menu().map(|m| m.selected);
+            let selected = view.menu_selected(cx);
             let EffortOptions::Available(options) = view.rt(cx).effort_options() else {
                 panic!("the picked row lists while turns are in");
             };

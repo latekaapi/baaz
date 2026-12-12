@@ -749,7 +749,7 @@ fn a_fresh_session_offers_every_provider_as_a_swap() {
     // empty session. Ids stay the wire ids the pick handler parses
     // back; only the labels differ per menu state.
     for current in ProviderId::all() {
-        let rows = provider_picker_rows(SessionRuntime::provider_rows(current, false));
+        let rows = crate::session::pickers::provider_picker_rows(SessionRuntime::provider_rows(current, false));
         assert_eq!(rows.len(), 3);
         for (row, id) in rows.iter().zip(ProviderId::all()) {
             assert_eq!(row.id.as_ref(), id.as_str());
@@ -764,7 +764,7 @@ fn a_fresh_session_offers_every_provider_as_a_swap() {
 /// pick, not a row of its own).
 #[test]
 fn a_session_with_turns_still_lists_providers_only() {
-    let rows = provider_picker_rows(SessionRuntime::provider_rows(ProviderId::Muse, true));
+    let rows = crate::session::pickers::provider_picker_rows(SessionRuntime::provider_rows(ProviderId::Muse, true));
     let ids: Vec<&str> = rows.iter().map(|row| row.id.as_ref()).collect();
     assert_eq!(ids, vec!["claude-code", "codex", "muse"], "the one provider order");
     for (row, id) in rows.iter().zip(ProviderId::all()) {

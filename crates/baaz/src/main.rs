@@ -95,7 +95,6 @@ mod overlay_stack;
 mod overlays;
 #[cfg(feature = "probe")]
 mod perf_budget;
-mod picker;
 #[cfg(feature = "probe")]
 mod perf_turn;
 mod branches;

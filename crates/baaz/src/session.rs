@@ -3277,7 +3277,7 @@ mod tests {
             view.update(cx, |view, cx| view.toggle_picker(MenuKind::Model, cx));
         });
         vc.update(|_, cx| {
-            let selected = view.read(cx).model_picker(cx).map(|picker| picker.read(cx).selected());
+            let selected = view.read(cx).menu_selected(cx);
             assert_eq!(selected, Some(1), "the menu checks the row the chip names");
             view.update(cx, |view, cx| view.close_menu(cx));
         });
@@ -3294,7 +3294,7 @@ mod tests {
             view.update(cx, |view, cx| view.toggle_picker(MenuKind::Model, cx));
         });
         vc.update(|_, cx| {
-            let selected = view.read(cx).model_picker(cx).map(|picker| picker.read(cx).selected());
+            let selected = view.read(cx).menu_selected(cx);
             assert_eq!(selected, Some(2), "with no match no row is checked");
         });
     }
