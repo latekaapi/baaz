@@ -164,6 +164,10 @@ pub(crate) struct PeekSplitState {
     pub split_dragging: bool,
     /// Whether the Split partner held the keyboard last frame.
     pub partner_held: bool,
+    /// A closed Peek's keyboard: what held it before the Peek took it, left
+    /// here by [`BrowserView::close_peek`] (which has no window) for the
+    /// root's settle to give back through the overlay rule (docs/95 5.8).
+    pub focus_back: Option<gpui::FocusHandle>,
 }
 
 /// Downloads: where the popover anchors, whether it drew, and each

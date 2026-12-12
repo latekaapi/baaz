@@ -53,6 +53,9 @@ pub(crate) struct Peek {
     /// The sign-ins selected when this native or scripted page was created.
     pub(super) signins: SignIns,
     pub(crate) webkit: bool,
+    /// What held the keyboard before this Peek took it: closing it gives
+    /// the keyboard back there (docs/95 5.8).
+    focus_back: Option<gpui::FocusHandle>,
     #[cfg(target_os = "macos")]
     _keys: Option<super::webkit_peek::KeyMonitor>,
 }
@@ -218,13 +221,19 @@ impl Harness {
             cx.notify();
             return;
         }
-        self.browser.update(cx, |browser, cx| browser.close_peek(cx));
+        // What held the keyboard before any Peek took it: a Peek that replaces
+        // another inherits the old one's, never the old page.
+        let focus_back = self.browser.read(cx).peek_split.peek.as_ref().map_or_else(|| window.focused(cx), |old| old.focus_back.clone());
+        self.browser.update(cx, |browser, cx| {
+            browser.close_peek(cx);
+            browser.peek_split.focus_back = None;
+        });
         let super::pages::BuiltPage { state, signins, webkit } = self.new_page(url, signins, Some(window), &[], cx);
         // The page sits inside the card's 1 px edge, so it takes the edge's
         // inner radius: R_XL less the line (docs/95 3.5).
         state.update(cx, |state, _| state.set_corner_radius(aui_tokens::scale::R_XL - 1.0));
         let peek = Peek {
-            url: url.to_owned(), state, opener, signins, webkit,
+            url: url.to_owned(), state, opener, signins, webkit, focus_back,
             #[cfg(target_os = "macos")]
             _keys: if webkit { super::webkit_peek::KeyMonitor::install(window, cx) } else { None },
         };
@@ -353,12 +362,15 @@ impl BrowserView {
         }
     }
 
-    /// Close the Peek (Esc, ×, a click on the page beneath).
+    /// Close the Peek (Esc, ×, a click on the page beneath). What held the
+    /// keyboard before it is left for the root to give back
+    /// ([`PeekSplitState::focus_back`](super::view_parts::PeekSplitState::focus_back)).
     pub(crate) fn close_peek(&mut self, cx: &mut Context<Self>) {
         self.peek_split.peek_watch = None;
         if let Some(peek) = self.peek_split.peek.take() {
             // Its page may hold the keyboard: hand it back before it goes.
             peek.state.update(cx, |state, _| state.release_keyboard());
+            self.peek_split.focus_back = peek.focus_back;
             PEEK_OPEN.store(false, Ordering::Relaxed);
             cx.notify();
         }

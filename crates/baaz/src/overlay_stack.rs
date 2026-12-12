@@ -169,6 +169,66 @@ pub(crate) enum LayerKind {
     PrBaseMenu,
 }
 
+/// What an overlay does with the main window's keyboard (docs/95 5.8):
+/// closing any overlay gives the keyboard back to what had it when it
+/// opened, by this rule. [`OverlayStack::push`] captures what held it,
+/// [`OverlayStack::close`] and [`OverlayStack::pop`] queue the restore, and
+/// the root's settle (`Harness::restore_overlay_focus`) applies it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeyboardRule {
+    /// Takes nothing of the main window's: the popovers and row menus focus
+    /// nothing of their own, the composer's menus (the caret menus and the
+    /// chip pickers) leave the caret in the field, and what an overlay window
+    /// draws takes that window's keyboard. Nothing to give back — unless the
+    /// entry names where it goes ([`Entry::restore_to`]).
+    Leaves,
+    /// Takes it, and gives it back only while what held it is still free:
+    /// a sheet or an inline rename hands its own close to a deliberate focus
+    /// (a rename ends in the composer), which the restore leaves alone.
+    Borrows,
+    /// Takes it, and always gives it back: the modals and the menus focus an
+    /// element of their own that unmounts with them, and the window goes on
+    /// reporting it — or a handle the closing action focused that the frame
+    /// never mounts — as focused. A keystroke against an unmounted handle
+    /// skips every root action, so these never leave the keyboard there.
+    Reclaims,
+}
+
+/// The [`KeyboardRule`] for an overlay of `kind` (`menu`: which menu, for
+/// [`LayerKind::Menu`]).
+pub(crate) fn keyboard_rule(kind: LayerKind, menu: Option<MenuKind>) -> KeyboardRule {
+    match kind {
+        LayerKind::Dialog | LayerKind::Palette | LayerKind::AttachPicker => KeyboardRule::Reclaims,
+        LayerKind::Menu => match menu {
+            Some(MenuKind::Command | MenuKind::Mention | MenuKind::Model | MenuKind::Effort | MenuKind::Mode | MenuKind::Provider | MenuKind::Plus) => {
+                KeyboardRule::Leaves
+            }
+            _ => KeyboardRule::Reclaims,
+        },
+        LayerKind::MuseSheet
+        | LayerKind::SetupSheet
+        | LayerKind::ImportSheet
+        | LayerKind::ChromeImport
+        | LayerKind::RenameSession
+        | LayerKind::RenameProject => KeyboardRule::Borrows,
+        LayerKind::BrowseMenu
+        | LayerKind::SiteInfo
+        | LayerKind::Bookmark
+        | LayerKind::Downloads
+        | LayerKind::FilesMenu
+        | LayerKind::PageMenu
+        | LayerKind::AssistantMenu
+        | LayerKind::EditorMenu
+        | LayerKind::ConnectMenu
+        | LayerKind::DefaultProviderMenu
+        | LayerKind::HandoffPicker
+        | LayerKind::SkillsAddMenu
+        | LayerKind::SkillsOverflow
+        | LayerKind::Meter
+        | LayerKind::PrBaseMenu => KeyboardRule::Leaves,
+    }
+}
+
 impl Layer {
     /// The layer's kind.
     pub(crate) fn kind(&self) -> LayerKind {
@@ -219,44 +279,25 @@ impl Layer {
         }
     }
 
+    /// What this layer does with the main window's keyboard: the one rule,
+    /// by kind ([`keyboard_rule`]).
+    fn keyboard(&self) -> KeyboardRule {
+        keyboard_rule(self.kind(), match self {
+            Layer::Menu(menu) => Some(menu.kind),
+            _ => None,
+        })
+    }
+
     /// Whether this layer takes the main window's keyboard from what held
-    /// it — and so gives it back when it closes. The composer's own menus
-    /// (the caret menus and the chip pickers) leave the caret in the field;
-    /// the popovers and row menus focus nothing of their own; and what an
-    /// overlay window draws takes that window's keyboard, never the main
-    /// window's. An inline rename types in its own field (opened from a
-    /// menu row, it takes the keyboard over from the menu, see
-    /// [`OverlayStack::push`]); it hands the keyboard to the composer itself
-    /// when it ends, which a free-only restore leaves alone.
+    /// it — and so gives it back when it closes ([`KeyboardRule`]).
     fn takes_keyboard(&self) -> bool {
-        match self {
-            Layer::Dialog(_)
-            | Layer::Palette(_)
-            | Layer::AttachPicker(_)
-            | Layer::MuseSheet
-            | Layer::SetupSheet(_)
-            | Layer::ImportSheet(_)
-            | Layer::ChromeImport(_)
-            | Layer::RenameSession(_)
-            | Layer::RenameProject(_) => true,
-            Layer::Menu(menu) => !matches!(
-                menu.kind,
-                MenuKind::Command | MenuKind::Mention | MenuKind::Model | MenuKind::Effort | MenuKind::Mode | MenuKind::Provider | MenuKind::Plus
-            ),
-            _ => false,
-        }
+        self.keyboard() != KeyboardRule::Leaves
     }
 
     /// Whether closing this layer always hands the keyboard back, even when
-    /// something else looks focused: the modals and the menus focus an
-    /// element of their own that unmounts with them, and the window goes on
-    /// reporting it — or a handle the closing action focused that this frame
-    /// never mounts — as focused. A keystroke against an unmounted handle
-    /// skips every root action, so these never leave the keyboard there.
-    /// The rest (a sheet, a rename) hand their own close to a deliberate
-    /// focus, which a free-only restore leaves alone.
+    /// something else looks focused ([`KeyboardRule::Reclaims`]).
     fn reclaims_keyboard(&self) -> bool {
-        matches!(self, Layer::Dialog(_) | Layer::Palette(_) | Layer::AttachPicker(_) | Layer::Menu(_))
+        self.keyboard() == KeyboardRule::Reclaims
     }
 
     /// Where this layer draws: the panels Browse floats over its page draw
@@ -459,6 +500,16 @@ impl OverlayStack {
         self.restore = Some(Restore { to: entry.restore.clone(), held: self.focused.clone(), force, depth });
     }
 
+    /// Give the keyboard back to `to` as a [`KeyboardRule::Borrows`] overlay
+    /// does — while what held it is still free — for a surface that took the
+    /// keyboard outside the stack (a closed Peek, docs/95 5.8). A restore an
+    /// entry already queued this frame wins: it is older.
+    pub(crate) fn give_back(&mut self, to: FocusHandle) {
+        if self.restore.is_none() {
+            self.restore = Some(Restore { to: Some(to), held: self.focused.clone(), force: false, depth: self.entries.len() });
+        }
+    }
+
     /// Close every entry of the `kinds`, as a mode switch does.
     pub(crate) fn close_all(&mut self, kinds: &[LayerKind]) {
         for kind in kinds {
@@ -659,4 +710,191 @@ mod tests {
         stack.push(Entry::new(Layer::SiteInfo));
         assert!(!stack.covers_page_in(false), "a panel covers nothing");
     }
+
+    /// One of every overlay kind, and every menu: the bookmark popover
+    /// aside (its view needs a window and a field — its row is in
+    /// [`the_bookmark_popover_leaves_the_keyboard`]). The match is
+    /// exhaustive, so a new kind cannot open without a row here.
+    fn samples() -> Vec<Layer> {
+        let menus = [
+            MenuKind::Model,
+            MenuKind::Effort,
+            MenuKind::Mode,
+            MenuKind::Provider,
+            MenuKind::Folder,
+            MenuKind::Command,
+            MenuKind::Mention,
+            MenuKind::Overflow,
+            MenuKind::ViewOptions,
+            MenuKind::Account,
+            MenuKind::Project,
+            MenuKind::SessionRow,
+            MenuKind::RightViews,
+            MenuKind::Plus,
+        ];
+        let at = gpui::point(gpui::px(0.0), gpui::px(0.0));
+        let mut layers: Vec<Layer> = KINDS
+            .into_iter()
+            .filter_map(|kind| match kind {
+                LayerKind::Dialog => Some(dialog()),
+                LayerKind::Palette => Some(Layer::Palette(Palette { kind: PaletteKind::Commands })),
+                LayerKind::Menu => None,
+                LayerKind::BrowseMenu => Some(Layer::BrowseMenu(aui::screens::sidebar::BrowseMenu {
+                    target: aui::screens::sidebar::BrowseMenuTarget::Folder("f".into()),
+                    at,
+                })),
+                LayerKind::SiteInfo => Some(Layer::SiteInfo),
+                LayerKind::Bookmark => None,
+                LayerKind::Downloads => Some(Layer::Downloads),
+                LayerKind::FilesMenu => Some(Layer::FilesMenu(crate::right_files::FilesMenu { root: "/r".into(), id: "a".into(), is_dir: false, at })),
+                LayerKind::PageMenu => Some(Layer::PageMenu),
+                LayerKind::AssistantMenu => Some(Layer::AssistantMenu),
+                LayerKind::EditorMenu => Some(Layer::EditorMenu),
+                LayerKind::ConnectMenu => Some(Layer::ConnectMenu),
+                LayerKind::DefaultProviderMenu => Some(Layer::DefaultProviderMenu),
+                LayerKind::HandoffPicker => Some(Layer::HandoffPicker),
+                LayerKind::AttachPicker => Some(Layer::AttachPicker(Box::new(crate::browser::Parcel::Text("x".into())))),
+                LayerKind::MuseSheet => Some(Layer::MuseSheet),
+                LayerKind::SetupSheet => Some(Layer::SetupSheet(crate::setup::SetupSheet {
+                    provider: crate::providers::ProviderId::Codex,
+                    kind: crate::setup::SetupKind::Install,
+                })),
+                LayerKind::ImportSheet => Some(Layer::ImportSheet(crate::import_ui::ImportSheet {
+                    stage: crate::import_ui::SheetStage::Choose,
+                    choice: None,
+                    show_unreadable: false,
+                })),
+                LayerKind::ChromeImport => Some(Layer::ChromeImport(crate::chrome_import_ui::ChromeImportSheet {
+                    profiles: Vec::new(),
+                    selected: 0,
+                    counts: None,
+                    bookmarks: true,
+                    history: true,
+                    stage: crate::chrome_import_ui::Stage::Choose,
+                    epoch: 0,
+                    importing: false,
+                })),
+                LayerKind::RenameSession => Some(Layer::RenameSession("s".into())),
+                LayerKind::RenameProject => Some(Layer::RenameProject("p".into())),
+                LayerKind::SkillsAddMenu => Some(Layer::SkillsAddMenu),
+                LayerKind::SkillsOverflow => Some(Layer::SkillsOverflow),
+                LayerKind::Meter => Some(Layer::Meter),
+                LayerKind::PrBaseMenu => Some(Layer::PrBaseMenu),
+            })
+            .collect();
+        layers.extend(menus.into_iter().map(|kind| Layer::Menu(Menu::picker(kind))));
+        layers
+    }
+
+    const KINDS: [LayerKind; 25] = [
+        LayerKind::Dialog,
+        LayerKind::Palette,
+        LayerKind::Menu,
+        LayerKind::BrowseMenu,
+        LayerKind::SiteInfo,
+        LayerKind::Bookmark,
+        LayerKind::Downloads,
+        LayerKind::FilesMenu,
+        LayerKind::PageMenu,
+        LayerKind::AssistantMenu,
+        LayerKind::EditorMenu,
+        LayerKind::ConnectMenu,
+        LayerKind::DefaultProviderMenu,
+        LayerKind::HandoffPicker,
+        LayerKind::AttachPicker,
+        LayerKind::MuseSheet,
+        LayerKind::SetupSheet,
+        LayerKind::ImportSheet,
+        LayerKind::ChromeImport,
+        LayerKind::RenameSession,
+        LayerKind::RenameProject,
+        LayerKind::SkillsAddMenu,
+        LayerKind::SkillsOverflow,
+        LayerKind::Meter,
+        LayerKind::PrBaseMenu,
+    ];
+
+    /// docs/95 5.8: closing any overlay — by its own close or by Escape —
+    /// gives the keyboard back to what had it when it opened, by the one
+    /// rule. While open, the overlay's own field held the keyboard.
+    #[gpui::test]
+    fn closing_any_overlay_gives_the_keyboard_back_to_what_had_it(cx: &mut gpui::TestAppContext) {
+        let (held, inside) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        let count = samples().len();
+        assert_eq!(count, KINDS.len() - 2 + 14, "every kind but Menu and Bookmark, and every menu");
+        for at in 0..count {
+            for by_escape in [false, true] {
+                let layer = samples().swap_remove(at);
+                let (kind, rule) = (layer.kind(), layer.keyboard());
+                let mut stack = OverlayStack::default();
+                stack.note_focus(Some(held.clone()));
+                stack.push(Entry::new(layer));
+                stack.note_focus(Some(inside.clone()));
+                if by_escape {
+                    stack.pop();
+                } else {
+                    stack.close(kind);
+                }
+                let restore = stack.take_restore();
+                let what = format!("{kind:?} ({rule:?}, escape: {by_escape})");
+                match rule {
+                    KeyboardRule::Leaves => assert!(restore.is_none(), "{what}: took nothing, gives nothing back"),
+                    KeyboardRule::Borrows | KeyboardRule::Reclaims => {
+                        let restore = restore.unwrap_or_else(|| panic!("{what}: queues a restore"));
+                        assert_eq!(restore.to.as_ref(), Some(&held), "{what}: back to what had it");
+                        assert_eq!(restore.held.as_ref(), Some(&inside), "{what}: knows what held it last");
+                        assert_eq!(restore.force, rule == KeyboardRule::Reclaims, "{what}: forces only when it reclaims");
+                    }
+                }
+                assert!(stack.take_restore().is_none(), "{what}: one restore per close");
+            }
+        }
+    }
+
+    /// The bookmark popover draws in the overlay window and takes that
+    /// window's keyboard, never the main window's.
+    #[test]
+    fn the_bookmark_popover_leaves_the_keyboard() {
+        assert_eq!(keyboard_rule(LayerKind::Bookmark, None), KeyboardRule::Leaves);
+    }
+
+    /// The composer's menus leave the caret in the field, and name the
+    /// composer as where the keyboard goes when they close — even when a
+    /// click in the menu moved it.
+    #[gpui::test]
+    fn a_composer_menu_gives_the_keyboard_to_the_composer(cx: &mut gpui::TestAppContext) {
+        let (composer, other) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        let mut stack = OverlayStack::default();
+        stack.note_focus(Some(other.clone()));
+        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Model))).restore_to(composer.clone()));
+        stack.pop();
+        let restore = stack.take_restore().expect("a restore is queued");
+        assert_eq!(restore.to.as_ref(), Some(&composer));
+        assert!(!restore.force, "the caret stays where the person put it");
+    }
+
+    /// Overlays that close together (a mode switch) give the keyboard to
+    /// what the oldest of them took it from; one opened as another closed
+    /// (a palette row that opens a dialog) takes over its restore.
+    #[gpui::test]
+    fn stacked_overlays_give_back_what_the_oldest_took(cx: &mut gpui::TestAppContext) {
+        let (held, palette_field) = cx.update(|cx| (cx.focus_handle(), cx.focus_handle()));
+        let mut stack = OverlayStack::default();
+        stack.note_focus(Some(held.clone()));
+        stack.push(Entry::new(Layer::Palette(Palette { kind: PaletteKind::Commands })));
+        stack.note_focus(Some(palette_field.clone()));
+        stack.push(Entry::new(Layer::Menu(Menu::picker(MenuKind::Account))));
+        stack.close_all(&[LayerKind::Menu, LayerKind::Palette]);
+        assert_eq!(stack.take_restore().and_then(|restore| restore.to).as_ref(), Some(&held));
+        // A palette row opens a dialog in the same frame.
+        stack.note_focus(Some(held.clone()));
+        stack.push(Entry::new(Layer::Palette(Palette { kind: PaletteKind::Commands })));
+        stack.note_focus(Some(palette_field.clone()));
+        stack.close(LayerKind::Palette);
+        stack.push(Entry::new(dialog()));
+        assert!(stack.take_restore().is_none(), "the dialog took over the palette's restore");
+        stack.pop();
+        assert_eq!(stack.take_restore().and_then(|restore| restore.to).as_ref(), Some(&held));
+    }
+
 }

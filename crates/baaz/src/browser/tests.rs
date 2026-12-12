@@ -1059,6 +1059,47 @@ fn peek_answers_cmd_enter_and_escape_from_inside(cx: &mut gpui::TestAppContext) 
     restore_state(state);
 }
 
+/// docs/95 5.8: closing a Peek gives the keyboard back to what had it —
+/// the page beneath — by the overlay rule.
+#[gpui::test]
+fn closing_a_peek_gives_the_keyboard_back_to_the_page_beneath(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("peek-focus");
+    let (baaz, vc) = rooted_browse(cx, &state.2, "https://example.org/");
+    let page = vc.update(|window, cx| {
+        let opener = baaz.read(cx).browser.read(cx).browse_centre_shown(cx).expect("a tab in front");
+        let page = baaz.read(cx).browser.read(cx).pages.states.get(&opener).expect("the tab has a page").read(cx).focus_handle().clone();
+        window.focus(&page, cx);
+        (opener, page)
+    });
+    let (opener, page) = page;
+    vc.run_until_parked();
+    let peek = |vc: &mut gpui::VisualTestContext, url: &str| {
+        vc.update(|window, cx| baaz.update(cx, |h, cx| h.open_peek(opener, url, window, cx)));
+        vc.run_until_parked();
+        vc.update(|window, cx| window.simulate_next_frame(cx));
+        vc.run_until_parked();
+    };
+    let focused_page = |vc: &mut gpui::VisualTestContext| vc.update(|window, cx| page.is_focused(window) && window.focused(cx).is_some());
+    peek(vc, "https://www.iana.org/");
+    assert!(!focused_page(vc), "the Peek took the keyboard");
+    vc.simulate_keystrokes("escape");
+    vc.run_until_parked();
+    vc.update(|window, cx| window.simulate_next_frame(cx));
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| baaz.read(cx).browser.read(cx).peek_split.peek.is_none()), "Esc closed it");
+    assert!(focused_page(vc), "the page beneath has the keyboard again");
+    // A Peek opened over an open Peek (same sign-ins) navigates it and
+    // keeps what the first took: one Esc still gives the page back.
+    peek(vc, "https://www.iana.org/");
+    peek(vc, "https://example.com/");
+    vc.simulate_keystrokes("escape");
+    vc.run_until_parked();
+    vc.update(|window, cx| window.simulate_next_frame(cx));
+    vc.run_until_parked();
+    assert!(focused_page(vc), "back to the page, not the first Peek's");
+    restore_state(state);
+}
+
 /// A-062: a tab whose own navigation turned into a download is not left
 /// naming the file's address over a blank page: it reads as the page it
 /// never left (here a new tab's blank).

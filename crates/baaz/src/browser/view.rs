@@ -180,6 +180,7 @@ impl BrowserView {
                 split_ratio: 0.5,
                 split_dragging: false,
                 partner_held: false,
+                focus_back: None,
             },
             downloads: Default::default(),
             default_browser: Default::default(),

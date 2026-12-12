@@ -384,6 +384,11 @@ impl Harness {
     /// field. Captures park on the root, so a capture never depends on
     /// where the keyboard was. Answers whether a restore was queued.
     fn restore_overlay_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A closed Peek gives its keyboard back by the same rule.
+        let peek_back = self.browser.read(cx).peek_split.focus_back.is_some();
+        if let Some(to) = peek_back.then(|| self.browser.update(cx, |browser, _| browser.peek_split.focus_back.take())).flatten() {
+            self.overlays.update(cx, |overlays, _| overlays.stack.give_back(to));
+        }
         let Some(restore) = self.overlays.update(cx, |overlays, _| overlays.stack.take_restore()) else {
             return false;
         };
