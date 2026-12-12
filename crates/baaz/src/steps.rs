@@ -222,7 +222,7 @@
 //! | `toast:<title>\|<body>` | capture aid: raise a toast through the production toast path (empty title fails the step), free |
 //! | `projects` | open the Projects palette |
 //! | `project:<path>` | adopt `path` as a project and make it current (no panel, no session) |
-//! | `project-menu` | open the header's project menu (`project-menu:<name>` opens the group row menu for the project named) |
+//! | `project-menu` | open the header's project menu (`project-menu:<name>` opens the group row menu for the project named, seated at the pointer when no `…` click stood: `pointer:x,y` on its group head first; a pointer outside the window fails the step) |
 //! | `group-by:<date\|project>` | persist the sidebar grouping and regroup |
 //! | `group-bar` | flip the current-project accent bar flag |
 //! | `needs-you-filter:<on\|off>` | set the sidebar's "Needs you" filter (a setter; anything else fails the step) |
@@ -588,7 +588,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "show-archived", run: |this, _, _, cx| this.step_toggle_archived(cx) },
     WindowVerb { verb: "projects", run: |this, _, window, cx| this.step_projects(window, cx) },
     WindowVerb { verb: "project", run: |this, rest, _, cx| this.step_adopt(rest, cx) },
-    WindowVerb { verb: "project-menu", run: |this, rest, _, cx| this.step_project_menu(rest, cx) },
+    WindowVerb { verb: "project-menu", run: |this, rest, window, cx| this.step_project_menu(rest, window, cx) },
     WindowVerb { verb: "group-by", run: |this, rest, _, cx| this.step_group_by(rest, cx) },
     WindowVerb { verb: "title-pending", run: |this, _, _, cx| this.step_title_pending(cx) },
     WindowVerb { verb: "title-timeout", run: |this, _, _, cx| this.step_title_timeout(cx) },

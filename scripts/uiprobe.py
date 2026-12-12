@@ -1552,7 +1552,7 @@ ENTRIES.update({
     # turns) — its provider menu reads "Continue in…". No baselines yet.
     # docs/93 4.4: with an added account, the project menu offers which
     # account the project's new Claude Code sessions take.
-    "project-menu-accounts":   _populated("accounts-fixture;" + _PROJECTS + ";project-menu:acme-web"),
+    "project-menu-accounts":   _populated("accounts-fixture;" + _PROJECTS + ";pointer:225,517;wait:300;project-menu:acme-web"),
     "sidebar-row-menu":        _populated(_PROJECTS + ";fixture-record:p-int-2;sidebar-hover:p-int-2;row-menu:p-int-2"),
     "sidebar-delete-confirm":  _populated(_PROJECTS + ";fixture-record:p-int-2;row-action:p-int-2,delete"),
     # The confirm's own Delete button: the row is gone from the sidebar.

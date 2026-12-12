@@ -414,7 +414,15 @@ impl SetupHost {
                 if let Some(extra) = parts.next() {
                     return Err(format!("unexpected extra payload {extra:?}"));
                 }
-                let folder = baaz_core::claude_accounts::folder(&crate::store::support_dir(), "new");
+                // A capture's state folder is new on every attempt, so its
+                // path in the typed line never settled (Stage 8 pass, 13 Dec):
+                // there the line names a fixed sample folder.
+                let support = if crate::runtime::captures() {
+                    std::path::PathBuf::from("/Users/ada/Library/Application Support/Baaz")
+                } else {
+                    crate::store::support_dir()
+                };
+                let folder = baaz_core::claude_accounts::folder(&support, "new");
                 self.open_account(baaz_core::claude_accounts::sign_in_line(&folder), window, cx);
                 return Ok(());
             }
