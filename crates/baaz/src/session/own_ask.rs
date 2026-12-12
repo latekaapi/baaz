@@ -262,6 +262,7 @@ impl SessionRuntime {
             resolved_by: None,
             changes: Vec::new(),
         };
+        crate::baaz_log!("provider approval {id}: Baaz asks the person ({}; a turn {})", question.tool, if self.turn.busy() { "runs" } else { "does not run" });
         let landed = self.append_client_block(&id, card);
         self.announce_landed(&landed, cx);
         self.asks.own_asks.waiting.insert(id.clone(), Waiting { allows: question.allows, undone: question.undone, reply });

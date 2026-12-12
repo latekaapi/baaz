@@ -73,8 +73,8 @@
                 "setmode:auto", "wait:500",
                 "send:Use your terminal tool to run: echo hi-from-agent. Then reply done.",
                 "wait:30000",
-        "shot:working",
-        "wait-idle:150000", "shot:agent-ran", "terminal-place:pane", "wait:1500", "shot:in-pane"]
+        "shot:working", "choose:1", "wait:3000",
+        "wait-idle:150000", "reply-has:done", "shot:agent-ran", "terminal-place:pane", "wait:1500", "shot:in-pane"]
     },
     "J9": {
       "title": "Browse: new tab, a local page, Peek, Split, the agent card, History",
