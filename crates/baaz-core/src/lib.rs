@@ -29,6 +29,7 @@ pub mod browser_prefs;
 pub mod byline;
 pub mod checkpoints;
 pub mod checks;
+pub mod claude_accounts;
 pub mod clock;
 pub mod code_index;
 pub mod code_symbols;

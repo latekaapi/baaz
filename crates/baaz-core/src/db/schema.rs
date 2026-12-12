@@ -3,23 +3,51 @@
 use rusqlite::{params, Connection};
 
 /// The schema written by this build.
-pub const VERSION: i32 = 16;
+pub const VERSION: i32 = 17;
+
+/// 14 → 15: the configured ACP agents, and which one a session uses.
+macro_rules! acp_agents {
+    () => {
+        "CREATE TABLE acp_agent(
+            id TEXT PRIMARY KEY,
+            position INTEGER NOT NULL UNIQUE,
+            config TEXT NOT NULL
+        );
+        ALTER TABLE session ADD COLUMN acp_agent_id TEXT;"
+    };
+}
 
 /// 15 → 16 (A-018): a branch keeps the fork it opened as, so a reopen
 /// before its first turn can open as that fork again.
-const BRANCH_FORK: &str = "ALTER TABLE branch ADD COLUMN fork TEXT;";
+macro_rules! branch_fork {
+    () => {
+        "ALTER TABLE branch ADD COLUMN fork TEXT;"
+    };
+}
 
-/// The whole update from `version` to [`VERSION`], one transaction.
+/// 16 → 17 (docs/93, plan 95 8.3): the owner's added Claude accounts, and
+/// which one a session runs on (`NULL`: the default account, so every
+/// session that existed before keeps running as it did).
+macro_rules! claude_accounts {
+    () => {
+        "CREATE TABLE claude_account(
+            id TEXT PRIMARY KEY,
+            position INTEGER NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            colour TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        ALTER TABLE session ADD COLUMN account_id TEXT;"
+    };
+}
+
+/// The whole update from `version` to [`VERSION`], one transaction: every
+/// step after `version`, in order.
 fn update_from(version: i32) -> Option<&'static str> {
     match version {
-        14 => Some("CREATE TABLE acp_agent(
-                        id TEXT PRIMARY KEY,
-                        position INTEGER NOT NULL UNIQUE,
-                        config TEXT NOT NULL
-                    );
-                    ALTER TABLE session ADD COLUMN acp_agent_id TEXT;
-                    ALTER TABLE branch ADD COLUMN fork TEXT;"),
-        15 => Some(BRANCH_FORK),
+        14 => Some(concat!(acp_agents!(), branch_fork!(), claude_accounts!())),
+        15 => Some(concat!(branch_fork!(), claude_accounts!())),
+        16 => Some(claude_accounts!()),
         _ => None,
     }
 }
