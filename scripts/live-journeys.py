@@ -241,11 +241,19 @@ def phases_of(journey):
     return [{"steps": journey["steps"]}]
 
 
-def clone_repo():
-    """A fresh clone of the audit's test repo (`at/repo`, committed files only)."""
+def clone_repo(branch=None):
+    """A fresh clone of the audit's test repo (`at/repo`, committed files only).
+    `branch` (a journey's `"branch"`) checks out that feature branch with an
+    upstream at the same commit, written locally — nothing is pushed, so the
+    audit's repo is never touched — as a PR's branch looks after a push."""
     root = tempfile.mkdtemp(prefix="bzr.", dir=TMP)
     dst = os.path.join(root, "repo")
     subprocess.run(["git", "clone", "-q", os.path.join(AUDIT, "at", "repo"), dst], check=True)
+    if branch:
+        git = ["git", "-C", dst]
+        subprocess.run(git + ["checkout", "-q", "-b", branch], check=True)
+        subprocess.run(git + ["update-ref", f"refs/remotes/origin/{branch}", "HEAD"], check=True)
+        subprocess.run(git + ["branch", "-q", f"--set-upstream-to=origin/{branch}"], check=True)
     return dst
 
 
@@ -298,7 +306,7 @@ def run_one(stage, jid, journey, variant, args):
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     state = seed_state(journey)
-    repo = clone_repo() if journey.get("repo") else ""
+    repo = clone_repo(journey.get("branch")) if journey.get("repo") else ""
     app = os.path.abspath(args.app) if args.app else frozen_app(stage)
     binary = os.path.join(app, "Contents", "MacOS", "Baaz")
     frozen = os.path.join(os.path.dirname(app), "FROZEN")
@@ -327,7 +335,8 @@ def run_one(stage, jid, journey, variant, args):
             path += ":" + os.path.expanduser("~/.local/bin") + ":/opt/homebrew/bin"
         env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "LOGNAME": os.environ.get("USER", ""),
                "SHELL": "/bin/zsh", "TMPDIR": TMP + "/", "PATH": path, "BAAZ_STATE_DIR": state,
-               "BAAZ_OVERLAY_STICKY": "1", **journey.get("env", {}), **phase.get("env", {})}
+               "BAAZ_OVERLAY_STICKY": "1",
+               **{k: sub(v) for k, v in {**journey.get("env", {}), **phase.get("env", {})}.items()}}
         helper("park")
         log_path = os.path.join(out, f"out{pi + 1}.log")
         log_out = open(log_path, "w")

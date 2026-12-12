@@ -1,0 +1,12 @@
+#!/bin/sh
+# A stand-in `gh` for live journey J15 (docs/95-testing.md): the recorded
+# answers in fixtures/gh, never the network. `pr view` answers the failing
+# PR, its line comments are none, and every failed job's log is the
+# recorded one. Anything else fails, as gh would offline.
+here=$(cd "$(dirname "$0")/.." && pwd)
+case "$1 $2" in
+  "pr view") cat "$here/pr-failing.json" ;;
+  "api "*) echo "[]" ;;
+  "run view") cat "$here/run-failed-log.txt" ;;
+  *) echo "gh shim: no recorded answer for: $*" >&2; exit 1 ;;
+esac

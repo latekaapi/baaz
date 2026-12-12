@@ -129,6 +129,18 @@
       "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:claude-code", "wait:2000", "plan", "wait:500",
                 "send:Plan how to add a goodbye function to src. Keep the plan to three steps.", "wait:90000", "shot:plan-card"]
     },
+    "J15": {
+      "title": "Fix CI from the PR: the card reads the failing PR through a gh shim, Fix failing checks sends the logs, the agent answers",
+      "kind": "real",
+      "provider": "codex",
+      "turns": 1,
+      "seed": "audit",
+      "repo": true,
+      "branch": "fix-checkout",
+      "env": {"BAAZ_LOGIN_PATH": "{harness}/fixtures/gh/shim:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
+      "timeout_s": 360,
+      "steps": ["wait:6000", "new-in:{repo}", "wait:3000", "setprovider:codex", "wait:2000", "setmode:auto", "wait:500", "right:changes", "wait:8000", "shot:card", "pr-fix", "wait:6000", "shot:sent", "wait-idle:240000", "shot:answered"]
+    },
     "V1": {"title": "Replay: transcript full", "kind": "replay", "turns": 0, "seed": "plain", "timeout_s": 90,
            "variants": ["dark", "light", "compact", "large"],
            "args": ["--no-connect", "--login", "signed-in", "--replay", "{harness}/fixtures/msp/synthetic-full.jsonl"],

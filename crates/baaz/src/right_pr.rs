@@ -216,6 +216,23 @@ impl RightPane {
     }
 
     #[cfg(feature = "probe")]
+    /// `pr-fix`'s pane half: press Fix failing checks on the PR the pane
+    /// read for `root`, as the card's button does. No PR read yet, or none
+    /// with a failing check, is an `Err` (the button is not shown then).
+    pub(crate) fn step_pr_fix(&mut self, root: &Path, cx: &mut Context<Self>) -> Result<(), String> {
+        let pr = match &self.changes_ui(root).pr {
+            Some(Some(pr)) => pr.clone(),
+            Some(None) => return Err("the pane read no PR for this branch".into()),
+            None => return Err("the pane has not read a PR yet".into()),
+        };
+        if !pr.check_list.iter().any(|check| check.state == CheckState::Failing) {
+            return Err(format!("PR #{} has no failing check", pr.number));
+        }
+        self.fix_failing_checks(root, &pr, cx);
+        Ok(())
+    }
+
+    #[cfg(feature = "probe")]
     /// `pr-fixture:<name>`'s pane half: a recorded `gh` answer as the PR of
     /// the capture's fixture tree — the tree clean, on the PR's branch,
     /// level with its upstream, so the foot is the card. Only in a
@@ -522,6 +539,14 @@ impl Harness {
         if let Some(id) = self.active_id(cx) {
             self.archive_session(id, Some(window), cx);
         }
+    }
+
+    #[cfg(feature = "probe")]
+    /// `pr-fix`: Fix failing checks on the pane's PR (J15). Its logs come
+    /// from whatever `gh` the login path finds (the journey's shim).
+    pub(crate) fn step_pr_fix(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        let (root, _) = self.right_project(cx).ok_or("no project for the right pane")?;
+        self.with_right_pane(cx, |pane, cx| pane.step_pr_fix(&root, cx))
     }
 
     #[cfg(feature = "probe")]
