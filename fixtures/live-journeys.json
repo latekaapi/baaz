@@ -100,6 +100,11 @@
                 "settings:usage", "wait:1500", "shot:usage", "settings:shortcuts", "wait:1000", "shot:shortcuts",
                 "settings:data", "wait:1000", "shot:data", "skills:page", "wait:1500", "shot:skills"]
     },
+    "D1": {
+      "title": "Data safety: a fresh copy of owner-state2 (schema 15) opens, updates in place with its backup, every session and project kept",
+      "kind": "real", "turns": 0, "seed": "copy", "copy_from": "~/Projects/c91-wt/audit/owner-state2", "keep_state": true, "timeout_s": 120,
+      "steps": ["wait:15000", "shot:opened"]
+    },
     "J11": {
       "title": "Scale on a copy of owner-state2: sidebar sweep, Needs you, search",
       "kind": "real", "turns": 0, "seed": "copy", "copy_from": "~/Projects/c91-wt/live95/owner-state2-run", "timeout_s": 240,

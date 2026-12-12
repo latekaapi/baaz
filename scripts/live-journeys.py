@@ -398,14 +398,14 @@ def run_one(stage, jid, journey, variant, args):
     expected = sum(1 for p in phases_of(journey) for k, _ in expand_steps(p["steps"], variant)[1] if k == "shot")
     result["ok"] = (not result["failure"] and all(s["ok"] for s in result["shots"])
                     and len(result["shots"]) == expected)
+    if journey.get("keep_state"):
+        result["state"] = state  # in result.json too, so the kept state can be found
     with open(os.path.join(out, "result.json"), "w") as f:
         json.dump(result, f, indent=2)
     if not journey.get("keep_state"):
         shutil.rmtree(state, ignore_errors=True)
         if repo:
             shutil.rmtree(os.path.dirname(repo), ignore_errors=True)
-    else:
-        result["state"] = state
     return result
 
 
