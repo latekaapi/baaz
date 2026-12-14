@@ -100,12 +100,22 @@ impl SessionRuntime {
 
     // ----------------------------------------------------------------- retry
 
+    /// The provider owns this retry until it clears the plan, even if the
+    /// backoff clock has reached zero.
+    pub(super) fn provider_retrying(&self) -> bool {
+        self.store.side().retry.is_some()
+    }
+
     /// "Retry" on an error card: resend the failed turn's own input.
     ///
     /// The wire never gives a prompt back, so this only works where the app
     /// remembered it — which is every turn it sent itself. A turn that arrived
     /// through a backfill has no text here, and the card hides the button.
     pub fn retry_turn(&mut self, turn_id: String, cx: &mut Context<Self>) {
+        // A click can outlive the frame that offered it.
+        if self.provider_retrying() {
+            return;
+        }
         let Some(text) = self.remembered_text(&turn_id) else { return };
         match text.strip_prefix('!') {
             Some(command) => self.run_user_shell(command.to_owned(), cx),
@@ -123,6 +133,9 @@ impl SessionRuntime {
 
     /// Which failed turns the retry button may be offered on.
     pub(super) fn retryable_turns(&self) -> HashSet<String> {
+        if self.provider_retrying() {
+            return HashSet::new();
+        }
         self.store.command_ids().map(str::to_owned).collect()
     }
 

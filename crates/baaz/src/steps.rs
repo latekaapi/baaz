@@ -96,7 +96,7 @@
 //! | `bench:<n>` | drive N back-to-back frames for `BAAZ_FRAME_STATS` |
 //! | `fork` | `session/fork` at the newest completed turn |
 //! | `reply-has:<words>` | fails unless the open session's newest answer quotes `<words>`: after a branch, ask it to repeat the fork-point turn, and a fork whose history is drawn but was never loaded fails, free |
-//! | `retry` | retry the newest failed turn |
+//! | `retry` | retry the newest failed turn unless the provider is already retrying |
 //! | `search:<query>` | open the search palette, optionally on a query |
 //! | `open:<session_id>` | open a session as an outside activation does (palette, boot; scripting only) — arms the one-shot reveal |
 //! | `click:<session_id>` | open a session as a sidebar click does (scripting only) — never arms the reveal, never moves the list |

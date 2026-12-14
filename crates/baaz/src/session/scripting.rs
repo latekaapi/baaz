@@ -851,10 +851,13 @@ impl SessionView {
 }
 
 impl SessionRuntime {
-    /// `retry`: retry the newest failed turn. Fails when no turn failed, or
+    /// `retry`: retry the newest failed turn. Fails during automatic retry, when no turn failed, or
     /// when this app does not remember what the failed turn sent (a turn
     /// that arrived through a backfill), so there is nothing to resend.
     pub(crate) fn step_retry(&mut self, cx: &mut Context<Self>) -> StepResult {
+        if self.provider_retrying() {
+            return Err("the provider is already retrying".into());
+        }
         let turn_id = self.newest_failed_turn().ok_or("no failed turn to retry")?;
         if self.remembered_text(&turn_id).is_none() {
             return Err(format!("the failed turn `{turn_id}` was not sent from here; nothing to resend"));

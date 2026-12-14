@@ -834,8 +834,7 @@ pub struct Cards {
     pub back: CardHandler,
     /// "Retry" on an error card: the id of the turn that failed.
     pub retry: CardHandler,
-    /// Which failed turns still have their prompt text, so the button is only
-    /// offered where pressing it would do something.
+    /// Remembered prompts eligible for a manual retry. Empty during an automatic retry.
     pub retryable_turns: HashSet<String>,
 }
 
@@ -2859,9 +2858,8 @@ fn plan_block_card(
     card.into_any_element()
 }
 
-/// A failed turn. The retry resends the failed turn's own input, so it is
-/// only offered when the app still has that text: a button that would send an
-/// empty prompt is worse than no button.
+/// Retry sends this turn's own input. Offer it only while its text is
+/// available and the provider has no automatic retry underway.
 fn error_block_card(
     id: ElementId,
     turn_id: &str,

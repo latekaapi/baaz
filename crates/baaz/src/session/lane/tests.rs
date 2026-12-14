@@ -2585,6 +2585,57 @@ fn a_rejected_command_never_shows_the_raw_refusal(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn an_automatic_retry_disables_the_older_error_card_until_it_finishes(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, Turn, TurnMeta};
+    use provider::facts::{RetryPlan, SessionSide};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| runtime.update(cx, |rt, _| rt.store.record_command("old", "summarise the changes")));
+    let send = |event| tx.unbounded_send(event).expect("lane open");
+    send(provider::ProviderEvent::Deltas {
+        session_id: Some("s-1".into()),
+        deltas: vec![
+            Delta::TurnStarted { turn: Turn::Assistant {
+                id: "old".into(), meta: TurnMeta::default(), timestamp: None,
+                blocks: vec![Block::Error { title: "Disconnected".into(), detail: "No reply".into(), retryable: true }],
+            } },
+            Delta::TurnFinished { turn_id: "old".into(), meta: TurnMeta::default() },
+        ],
+    });
+    vc.run_until_parked();
+    let cards = |vc: &mut gpui::VisualTestContext| vc.update(|window, cx| view.update(cx, |v, cx| v.card_intents(window, cx)));
+    let previous = cards(vc);
+    assert!(previous.retryable_turns.contains("old"));
+    let facts = |retry| provider::ProviderEvent::SessionFacts {
+        session_id: "s-1".into(), side: SessionSide { retry, ..Default::default() },
+    };
+    send(facts(Some(RetryPlan {
+        turn_id: "new".into(), attempt: 2, max_attempts: 5, delay_ms: 8000, reason: "rate limited".into(),
+    })));
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| matches!(runtime.read(cx).retry_countdown(), Some((2, 5, _, _)))));
+    let offered = cards(vc).retryable_turns.contains("old");
+    // A press delivered from the preceding frame must also be harmless.
+    vc.update(|window, cx| (previous.retry)("old".into(), window, cx));
+    vc.run_until_parked();
+    assert_eq!((offered, handle.commands_of("submit-input").len()), (false, 0));
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        assert_eq!(rt.newest_failed_turn().as_deref(), Some("old"));
+        assert!(rt.step_retry(cx).is_err());
+    }));
+    send(facts(None));
+    vc.run_until_parked();
+    let ready = cards(vc);
+    assert!(ready.retryable_turns.contains("old"));
+    vc.update(|window, cx| (ready.retry)("old".into(), window, cx));
+    vc.run_until_parked();
+    assert_eq!(handle.commands_of("submit-input").len(), 1);
+}
+
+#[gpui::test]
 fn retry_resubmits_the_remembered_text_on_the_lane(cx: &mut gpui::TestAppContext) {
     cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
     let vc = cx.add_empty_window();
