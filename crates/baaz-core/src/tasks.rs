@@ -352,7 +352,7 @@ pub fn child_mode(parent: aui_protocol::PermissionMode, role: Role) -> aui_proto
 /// Over its ceiling: tokens used, or minutes since it started.
 pub fn over_budget(task: &Task, now: i64) -> Option<String> {
     if task.used_tokens >= task.budget.tokens {
-        return Some(format!("used {} tokens of its {}", task.used_tokens, task.budget.tokens));
+        return Some(format!("spent {} of {} tokens", task.used_tokens, task.budget.tokens));
     }
     let minutes = task.started_at.map(|at| (now - at).max(0) / 60_000).unwrap_or(0);
     (minutes >= i64::from(task.budget.minutes)).then(|| format!("ran {minutes} minutes of its {}", task.budget.minutes))

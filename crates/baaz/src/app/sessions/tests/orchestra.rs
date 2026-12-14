@@ -571,6 +571,51 @@ fn a_restart_mid_task_resumes_its_worker(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
+#[gpui::test]
+fn worker_budget_stops_after_one_finished_turn_before_any_prod(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("worker-budget");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Review the plan", "role": "reviewer", "provider": "codex", "budget": {"tokens": 1}
+    })));
+    let id = out["result"]["task"].as_str().unwrap();
+    let worker = worker_of(&baaz, vc, id);
+    let runtime = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap());
+    assert_eq!(status_of(id).status, baaz_core::tasks::Status::Running);
+    super::goals::finish_turn(&runtime, vc, 1, "I read the plan.");
+    settle(vc);
+    let row = crate::usage::find_recorded(&worker, "goal-turn-1").expect("the finished turn reached the ledger");
+    assert_eq!(row.tokens_in + row.tokens_out, 1200);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(crate::orchestra::now(), cx)));
+    settle(vc);
+    let task = status_of(id);
+    assert_eq!(task.status, baaz_core::tasks::Status::NeedsYou, "a worker over its ceiling cannot stay running");
+    assert_eq!(task.used_tokens, 1200);
+    assert_eq!(task.verdict.unwrap()["needs_you"], "spent 1200 of 1 tokens");
+    assert!(!sent.lock().unwrap().iter().any(|(text, _)| text == baaz_core::tasks::UNREPORTED_TEXT));
+    cleanup(&root, state);
+}
+
+#[gpui::test]
+fn worker_budget_interrupts_an_in_flight_turn_at_the_time_limit(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("worker-budget-time");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "[hold 1200000] slow job", "provider": "codex", "budget": {"minutes": 1}
+    })));
+    let id = out["result"]["task"].as_str().unwrap();
+    let at = status_of(id).started_at.unwrap() + 60_000;
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(at, cx)));
+    settle(vc);
+    assert_eq!(status_of(id).status, baaz_core::tasks::Status::NeedsYou);
+    assert_eq!(sent.lock().unwrap().iter().filter(|(text, _)| text.starts_with("interrupt:")).count(), 1);
+    cleanup(&root, state);
+}
+
 ///  through the window on a frozen clock: a quiet worker
 /// mid-turn is nudged at 10 minutes and interrupted and nudged again 5
 /// later; once its turn has ended with no report, prods it

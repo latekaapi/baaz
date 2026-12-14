@@ -18,16 +18,33 @@ fn record_json(task: &Task) -> String {
     serde_json::to_string(task).expect("a task serialises")
 }
 
+/// Charge the worker's new assistant turn in the ledger transaction. A
+/// watched session is not a delegate, even when it watches the same worker.
+pub(super) fn charge_turn(conn: &Connection, row: &crate::usage::UsageRow) -> rusqlite::Result<()> {
+    let tokens = row.tokens_in.max(0).saturating_add(row.tokens_out.max(0));
+    super::exec(conn,
+        "UPDATE task SET record = json_set(record, '$.used_tokens',
+             CAST(COALESCE(json_extract(record, '$.used_tokens'), 0) + ?3 AS INTEGER))
+         WHERE worker_session = ?1 AND json_valid(record)
+           AND json_extract(record, '$.provider') = ?2 AND json_extract(record, '$.watched') = 0",
+        params![row.session_id, row.provider, tokens],
+    )?;
+    Ok(())
+}
+
 /// Write `task` (insert or replace) and, in the same transaction, queue
 /// `effect` for it. Returns the outbox row's id when one was queued.
 pub fn save_with(conn: &mut Connection, task: &Task, effect: Option<&Effect>) -> rusqlite::Result<Option<i64>> {
     super::check_writer("save task");
     let tx = conn.transaction()?;
+    // A caller can hold an older snapshot while the ledger advances.
+    // The task's total is cumulative across attempts and never goes back.
     tx.execute(
         "INSERT INTO task(id, lead_session, worker_session, record, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(id) DO UPDATE SET worker_session = ?3, record = ?4, updated_at = ?6",
-        params![task.id, task.lead_session, task.worker_session, record_json(task), task.created_at, task.updated_at],
+         ON CONFLICT(id) DO UPDATE SET worker_session = ?3, updated_at = ?6,
+             record = json_set(?4, '$.used_tokens', MAX(?7, COALESCE(json_extract(task.record, '$.used_tokens'), 0)))",
+        params![task.id, task.lead_session, task.worker_session, record_json(task), task.created_at, task.updated_at, task.used_tokens],
     )?;
     let queued = match effect {
         Some(effect) => {
@@ -110,6 +127,29 @@ pub fn mark_done(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 mod tests {
     use super::*;
     use crate::tasks::{reconcile, sample, Reconcile, Status};
+
+    #[test]
+    fn worker_budget_charges_new_turns_once_and_survives_stale_saves() {
+        let mut conn = super::super::open_memory();
+        let mut task = sample("task", Status::Running);
+        task.worker_session = Some("worker".into());
+        save(&mut conn, &task).unwrap();
+        let mut watch = sample("watch", Status::Running);
+        watch.worker_session = task.worker_session.clone();
+        watch.watched = true;
+        save(&mut conn, &watch).unwrap();
+        let meta = aui_protocol::TurnMeta { tokens_in: 7, tokens_out: 3, ..Default::default() };
+        let first = crate::usage::row_from_finished("worker", "v", "one", 1, &meta).with_provider("codex");
+        let other = first.clone().with_provider("claude-code");
+        let second = crate::usage::row_from_finished("worker", "v", "two", 2, &meta).with_provider("codex");
+        assert!(crate::usage::record_turn(&conn, &first).unwrap());
+        assert_eq!(load(&conn, "task").unwrap().unwrap().used_tokens, 10);
+        assert_eq!(super::super::turns::record_ledger(&mut conn, &[first, other, second]).unwrap(), 2);
+        assert_eq!(load(&conn, "task").unwrap().unwrap().used_tokens, 20);
+        assert_eq!(load(&conn, "watch").unwrap().unwrap().used_tokens, 0);
+        save(&mut conn, &task).unwrap();
+        assert_eq!(load(&conn, "task").unwrap().unwrap().used_tokens, 20);
+    }
 
     /// A task and its start are one write; the start stays pending until
     /// done; a reopen (a fresh connection to the same file) reads the task
