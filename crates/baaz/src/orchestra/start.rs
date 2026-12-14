@@ -515,7 +515,7 @@ impl Harness {
                 .background_spawn(async move {
                     let all = with_db(|conn| crate::db::tasks::load_all(conn).unwrap_or_default()).unwrap_or_default();
                     let mut task = task;
-                    match core::place_for(&task, &all, &root_bg) {
+                    let placed = match core::place_for(&task, &all, &root_bg) {
                         core::Place::Folder(folder) => (task, folder, None, None),
                         core::Place::NewWorktree if isolated || !baaz_core::worktrees::in_git_repository(std::path::Path::new(&root_bg)) => {
                             // No git (or a capture): the writer shares the
@@ -531,14 +531,35 @@ impl Harness {
                                 (task, folder, Some(worktree), Some(carried))
                             }
                             Err(why) => {
-                                crate::baaz_log!("orchestra: no worktree for {} ({why}); it works in the root", task.id);
-                                (task, root_bg, None, None)
+                                let reason = format!("The writer did not start. Its worktree could not be created: {why}");
+                                crate::baaz_log!("orchestra: {}: {reason}", task.id);
+                                let lead = task.lead_session.clone();
+                                let _ = task.move_to(Status::NeedsYou, now());
+                                task.verdict = Some(json!({"needs_you": reason}));
+                                let saved = with_db(move |conn| save_task(conn, &task)).unwrap_or(false);
+                                return Err((lead, reason, saved));
                             }
                         },
-                    }
+                    };
+                    Ok(placed)
                 })
                 .await;
-            let (task, workspace, worktree, carried) = placed;
+            let (task, workspace, worktree, carried) = match placed {
+                Ok(placed) => placed,
+                Err((lead, reason, saved)) => {
+                    if let Some((call, mut answer)) = pending {
+                        if saved {
+                            answer["status"] = json!(Status::NeedsYou.as_str());
+                            answer["note"] = json!(reason);
+                            call.answer(Ok(answer));
+                        } else {
+                            call.answer(Err(refuse(Refusal::new(Code::WrongState, format!("{reason} The task status could not be saved.")))));
+                        }
+                    }
+                    let _ = this.update(cx, |this, cx| this.refresh_workers(&lead, cx));
+                    return;
+                }
+            };
             if let Some((call, mut answer)) = pending {
                 if let (Some(carried), Some(object)) = (carried, answer.as_object_mut()) {
                     object.insert("worktree".into(), carried);

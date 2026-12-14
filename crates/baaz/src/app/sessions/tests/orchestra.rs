@@ -97,6 +97,47 @@ fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(
     cleanup(&root, state);
 }
 
+#[gpui::test]
+fn a_failed_worktree_never_starts_a_writer_in_the_lead_folder(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let state = hermetic_state("writer-placement");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let opens = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = opens.clone();
+    let counted = crate::providers::Registry::test(move |id| {
+        count.fetch_add(1, Ordering::SeqCst);
+        factory.open(id)
+    });
+    let (baaz, vc, lead) = session_with(cx, &root, counted);
+    opens.store(0, Ordering::SeqCst);
+    sent.lock().unwrap().clear();
+    let dirty = b"keep my uncommitted work\n";
+    std::fs::write(root.join("a.txt"), dirty).unwrap();
+    // Fail the reservation inside create(), after reading the real lead snapshot.
+    crate::db::call(crate::db::path(), |db| db.conn.execute_batch(
+        "CREATE TEMP TRIGGER refuse_writer BEFORE INSERT ON worktree
+         BEGIN SELECT RAISE(ABORT, 'injected reservation failure'); END;"
+    ).unwrap()).unwrap();
+
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Rewrite a.txt", "provider": "codex", "role": "writer"
+    })));
+    vc.run_until_parked();
+    let task = status_of(out["result"]["task"].as_str().unwrap());
+    assert_eq!(opens.load(Ordering::SeqCst), 0, "no provider may open when isolation fails");
+    assert!(sent.lock().unwrap().is_empty());
+    assert_eq!(std::fs::read(root.join("a.txt")).unwrap(), dirty);
+    assert_eq!(super::checkpoints::git(&root, &["status", "--porcelain"]), "M a.txt");
+    assert_eq!(task.status, baaz_core::tasks::Status::NeedsYou);
+    assert!(task.worker_session.is_none());
+    let verdict = task.verdict.unwrap();
+    assert!(verdict["needs_you"].as_str().unwrap().contains("injected reservation failure"));
+    assert_eq!(out["result"]["status"], "needs_you");
+    assert_eq!(out["result"]["note"], verdict["needs_you"]);
+    cleanup(&root, state);
+}
+
 /// a writer works in a worktree of its own (a branch off the
 /// project, under Baaz's state dir), and a reviewer that follows it reads
 /// that worktree in Read-only, whatever the lead's mode.
