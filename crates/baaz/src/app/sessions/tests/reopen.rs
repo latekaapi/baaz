@@ -779,6 +779,39 @@ fn a_reopen_with_a_fresh_stored_transcript_pages_nothing(cx: &mut gpui::TestAppC
     restore_state(state);
 }
 
+#[gpui::test]
+fn a_reopened_default_stays_default_when_the_thread_reports_high(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("default-effort-reopen");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let (factory, commands) = recording_resumable_factory_replying(None);
+    vc.update(|window, cx| baaz.update(cx, |harness, cx| {
+        harness.providers = harness.providers.with_opens_of(&factory);
+        mark_muse_up(harness);
+        z4_seed_stored_codex(harness, cx);
+        assert!(harness.session_list.read(cx).overrides["s-codex-old"].effort.is_none());
+        harness.resume_quiet("s-codex-old".into(), window, cx);
+    }));
+    vc.run_until_parked();
+    let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().expect("opened").read(cx).runtime().clone());
+    let report = provider::ProviderEvent::EffortInForce { session_id: "s-codex-old".into(), effort: Some("high".into()) };
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        assert_eq!(rt.session_id, "s-codex-old");
+        rt.test_provider_event(report.clone(), cx);
+        assert_eq!(crate::overlays::effort_label(rt.draft_settings().1), "Default");
+        rt.send_or_queue("Continue".into(), cx);
+    }));
+    vc.run_until_parked();
+    assert!(commands.lock().expect("commands").iter().any(|command| matches!(command,
+        provider::Command::SubmitInput { effort: None, .. })));
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        rt.test_provider_event(report, cx);
+        assert_eq!(crate::overlays::effort_label(rt.draft_settings().1), "High", "the next turn releases the held pick");
+    }));
+    restore_state(state);
+}
+
 /// A session reopens in the mode and effort it was left in, not in
 /// what its project's last pick became since; a first reopen of a session
 /// with none kept takes the project's pick.

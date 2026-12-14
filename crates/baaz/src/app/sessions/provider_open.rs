@@ -362,8 +362,10 @@ impl Harness {
         if self.kept_standing(session_id, cx).is_some_and(|(_, plan)| plan) {
             view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.set_plan(true, cx)));
         }
-        if let Some(effort) = kept {
-            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.hold_effort(Some(effort), cx)));
+        // No stored level means Default on resume. Hold it until the
+        // next turn. Fresh drafts can still adopt a reported level.
+        if resumed_in.is_some() || kept.is_some() {
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.hold_effort(kept, cx)));
         }
     }
 
