@@ -668,7 +668,7 @@ fn workers_spend_uses_only_the_turn_on_the_workers_provider(cx: &mut gpui::TestA
         crate::db::tasks::save(&mut db.conn, &task).unwrap();
         for (provider, tokens) in [("codex", 23), ("claude-code", 91)] {
             let meta = aui_protocol::TurnMeta { tokens_in: tokens, tokens_out: 2, ..Default::default() };
-            let row = crate::usage::row_from_finished("x", "v", "one", 1, &meta).with_provider(provider);
+            let row = crate::usage::row_from_finished("x", "v", "one", 1, &meta).with_provider(provider).with_billing(provider::BillingMode::Subscription);
             assert!(crate::usage::record_turn(&db.conn, &row).unwrap());
         }
     }).unwrap();

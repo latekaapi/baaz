@@ -292,7 +292,7 @@ impl Harness {
         // `cost` (docs/95 8.2): the running fixture with what its workers
         // spent, as the ledger would add it up — nothing is read or written.
         let spent = (rest.trim() == "cost").then(|| baaz_core::db::usage_daily::Totals {
-            key: String::new(), turns: 9, tokens_in: 1_150_000, tokens_out: 84_000, cache_read: 0, cost_usd: 3.4, estimate_usd: 0.0, unpriced_turns: 0,
+            key: String::new(), turns: 9, tokens_in: 1_150_000, tokens_out: 84_000, cache_read: 0, cost_usd: 3.4, estimate_usd: 0.0, unpriced_turns: 0, missing_costs: 0,
         });
         let lead_view = self.active.clone().ok_or("no open session to lead")?;
         let lead = lead_view.read(cx).rt(cx).session_id.clone();
@@ -433,11 +433,11 @@ pub(crate) enum WorkerLive {
 /// What the workers spent, as the block and the goal pill word it:
 /// `1.2M tokens · $3.40`, an estimate at API prices on a subscription,
 /// "billed · amount not reported" for a per-token turn that reported
-/// none (A-056). `None` before any worker turn finished.
+/// none (A-056). Compaction spend can precede the first finished turn.
 pub(crate) fn cost_words(spent: &baaz_core::db::usage_daily::Totals) -> Option<String> {
-    (spent.turns > 0).then(|| {
+    (spent.turns > 0 || spent.cost_usd > 0.0 || spent.estimate_usd > 0.0 || spent.missing_costs > 0).then(|| {
         let tokens = crate::usage_page::tokens_words(spent.tokens_in + spent.tokens_out);
-        format!("{tokens} tokens \u{b7} {}", crate::usage_page::cost_words(spent.cost_usd, spent.estimate_usd, spent.unpriced_turns))
+        format!("{tokens} tokens \u{b7} {}", crate::usage_page::row_cost(spent))
     })
 }
 

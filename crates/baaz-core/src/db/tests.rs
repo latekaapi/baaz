@@ -428,6 +428,7 @@ fn acp_identity_repair_only_restores_exact_missing_ids_once() {
     super::as_writer(|| {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(include_str!("baaz.sql")).unwrap();
+        super::schema::before_usage_prices(&conn);
         conn.pragma_update(None, "user_version", 17).unwrap();
         let agent = uuid::Uuid::new_v4().to_string();
         let kept = uuid::Uuid::new_v4().to_string();

@@ -171,6 +171,9 @@ CREATE TABLE usage_daily(
     cache_read INTEGER NOT NULL,
     cost_usd REAL NOT NULL,
     estimate_usd REAL NOT NULL DEFAULT 0,
+    unpriced_turns INTEGER NOT NULL DEFAULT 0,
+    missing_costs INTEGER NOT NULL DEFAULT 0,
+    legacy_unpriced INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(day, provider, model, project)
 );
 
