@@ -8,7 +8,7 @@
 //! ([`mark_done`]), and the reopen reads what is still pending
 //! ([`pending`]).
 //!
-//! Keyed by session id: `task.lead_session`, `task.worker_session`.
+//! Keyed by session id: `task.lead_session`, `task.worker_session` and past worker attempts.
 
 use rusqlite::{params, Connection, OptionalExtension as _};
 
@@ -102,6 +102,40 @@ pub fn for_worker(conn: &Connection, worker_session: &str) -> rusqlite::Result<O
     Ok(record.and_then(parse))
 }
 
+/// Forget or rename an earlier worker in the same transaction as its
+/// session. Rewrite just the array so unknown fields on the task survive.
+pub(super) fn change_past_workers(conn: &Connection, provider: &str, old: &str, new: Option<&str>) -> rusqlite::Result<()> {
+    use crate::tasks::PastWorker;
+    let mut query = conn.prepare_cached(
+        "SELECT id, json_extract(record, '$.past_workers') FROM task
+         WHERE json_array_length(record, '$.past_workers') > 0"
+    )?;
+    let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, json) in rows {
+        let Ok(mut past) = serde_json::from_str::<Vec<PastWorker>>(&json) else { continue };
+        let mut changed = false;
+        past.retain_mut(|worker| {
+            let session = match worker {
+                PastWorker::Scoped { provider: key, .. } if !provider.is_empty() && key != provider => return true,
+                PastWorker::Scoped { session, .. } | PastWorker::Legacy(session) => session,
+            };
+            if session != old {
+                return true;
+            }
+            changed = true;
+            let Some(new) = new else { return false };
+            *session = new.to_owned();
+            true
+        });
+        if changed {
+            let updated = serde_json::to_string(&past).expect("worker attempts serialise");
+            super::exec(conn, "UPDATE task SET record = json_set(record, '$.past_workers', json(?2)) WHERE id = ?1", params![id, updated])?;
+        }
+    }
+    Ok(())
+}
+
 /// Outbox items not yet carried out, in the order they were queued. An
 /// effect this build cannot read is skipped (and stays pending).
 pub fn pending(conn: &Connection) -> rusqlite::Result<Vec<OutboxItem>> {
@@ -127,6 +161,28 @@ pub fn mark_done(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 mod tests {
     use super::*;
     use crate::tasks::{reconcile, sample, Reconcile, Status};
+
+    #[test]
+    fn workers_spend_keeps_each_retry_provider_through_rekey_and_forget() {
+        use super::super::sessions;
+        let mut conn = super::super::open_memory();
+        let mut task = sample("retry", Status::Failed);
+        for provider in ["codex", "claude-code"] {
+            task.status = Status::Failed;
+            task.provider = provider.into();
+            task.worker_session = Some("x".into());
+            task.retry(2).unwrap();
+        }
+        save(&mut conn, &task).unwrap();
+        let history = |conn: &Connection| serde_json::to_value(load(conn, "retry").unwrap().unwrap()).unwrap()["past_workers"].clone();
+        assert_eq!(history(&conn)[0]["provider"], "codex");
+        assert_eq!(history(&conn)[1]["provider"], "claude-code");
+        sessions::rekey(&mut conn, "codex", "x", "y", &[]).unwrap();
+        assert_eq!(history(&conn)[0]["session"], "y");
+        assert_eq!(history(&conn)[1]["session"], "x");
+        sessions::forget(&mut conn, &mut sessions::FrontState::default(), "codex", "y").unwrap();
+        assert_eq!(history(&conn), serde_json::json!([{"provider": "claude-code", "session": "x"}]));
+    }
 
     #[test]
     fn worker_budget_charges_new_turns_once_and_survives_stale_saves() {

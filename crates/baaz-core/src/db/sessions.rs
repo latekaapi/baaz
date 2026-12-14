@@ -506,15 +506,13 @@ pub(crate) fn forget(conn: &mut Connection, front: &mut FrontState, provider: &s
         "DELETE FROM branch WHERE session = ?1 OR source = ?1",
         "DELETE FROM opened WHERE session = ?1 OR opener = ?1",
         "DELETE FROM task WHERE lead_session = ?1 OR worker_session = ?1",
-        "UPDATE task SET record = json_set(record, '$.past_workers',
-            (SELECT json_group_array(value) FROM json_each(record, '$.past_workers') WHERE value != ?1))
-         WHERE EXISTS (SELECT 1 FROM json_each(record, '$.past_workers') WHERE value = ?1)",
         "DELETE FROM task_outbox WHERE json_extract(effect, '$.kind') = 'wake_lead' AND json_extract(effect, '$.lead_session') = ?1",
         "DELETE FROM import_item WHERE provider_session_id = ?1",
         "UPDATE worktree SET created_by_session = NULL WHERE created_by_session = ?1",
     ] {
         super::exec(&tx, sql, params![id])?;
     }
+    super::tasks::change_past_workers(&tx, provider, id, None)?;
     tx.commit()?;
     front.owned.remove(id);
     front.meta.remove(id);
@@ -556,9 +554,6 @@ pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str,
         "UPDATE opened SET opener = ?2 WHERE opener = ?1",
         "UPDATE task SET lead_session = ?2, record = json_set(record, '$.lead_session', ?2) WHERE lead_session = ?1",
         "UPDATE task SET worker_session = ?2, record = json_set(record, '$.worker_session', ?2) WHERE worker_session = ?1",
-        "UPDATE task SET record = json_set(record, '$.past_workers',
-            (SELECT json_group_array(CASE WHEN value = ?1 THEN ?2 ELSE value END) FROM json_each(record, '$.past_workers')))
-         WHERE EXISTS (SELECT 1 FROM json_each(record, '$.past_workers') WHERE value = ?1)",
         "UPDATE task_outbox SET effect = json_set(effect, '$.lead_session', ?2)
          WHERE json_extract(effect, '$.kind') = 'wake_lead' AND json_extract(effect, '$.lead_session') = ?1",
         "UPDATE import_item SET provider_session_id = ?2 WHERE provider_session_id = ?1",
@@ -571,6 +566,7 @@ pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str,
             super::exec(&tx, sql, params![old, new])?;
         }
     }
+    super::tasks::change_past_workers(&tx, provider, old, Some(new))?;
     // docs/93: the minted row keeps the account the provisional one was on.
     if let (Some(from), Some(to)) = (exact_row(&tx, provider, old)?, exact_row(&tx, provider, new)?) {
         super::exec(&tx, "UPDATE session SET account_id = COALESCE(account_id, (SELECT account_id FROM session WHERE id = ?1)) WHERE id = ?2", params![from, to])?;

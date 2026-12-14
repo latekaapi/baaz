@@ -27,7 +27,7 @@ pub(super) fn worker_task(caller: String) -> Result<Task, Refusal> {
             return Ok(task);
         }
         let all = crate::db::tasks::load_all(conn).unwrap_or_default();
-        if let Some(task) = all.iter().find(|t| t.past_workers.contains(&caller)) {
+        if let Some(task) = all.iter().find(|t| t.past_workers.iter().any(|past| past.key().1 == caller)) {
             return Err(Refusal::new(Code::StaleGeneration, format!("task {} was retried; this session ran an earlier attempt", task.id)));
         }
         Err(Refusal::new(Code::NotFound, "this session was not given a task"))

@@ -120,6 +120,35 @@ pub fn totals(conn: &Connection, by: By, days: u32, now: i64, per_token: &[&str]
     rows.collect()
 }
 
+/// Resolve worker attempts to the ledger's session UUIDs. Count a session
+/// only once even if it is also watched. An old unscoped worker is usable
+/// only when its id belongs to a single provider.
+pub fn worker_totals(conn: &Connection, tasks: &[crate::tasks::Task]) -> rusqlite::Result<Totals> {
+    use rusqlite::OptionalExtension as _;
+    let mut ids = std::collections::BTreeSet::new();
+    for task in tasks {
+        let current = task.worker_session.as_deref().map(|id| (Some(task.provider.as_str()), id));
+        for (provider, id) in current.into_iter().chain(task.past_workers.iter().map(|past| past.key())) {
+            let legacy: String;
+            let key = match provider {
+                Some(key) => key,
+                None => {
+                    let Some(only) = conn.query_row(
+                        "SELECT MIN(provider_key) FROM session WHERE provider_session_id = ?1 HAVING COUNT(*) = 1",
+                        [id], |row| row.get(0),
+                    ).optional()? else { continue };
+                    legacy = only;
+                    &legacy
+                }
+            };
+            if let Some(uuid) = super::sessions::exact_row(conn, key, id)? {
+                ids.insert(uuid);
+            }
+        }
+    }
+    sessions_totals(conn, &ids.into_iter().collect::<Vec<_>>())
+}
+
 /// What `sessions` spent together, over every finished turn of theirs (a
 /// lead's workers, docs/95 8.2): tokens, the cost billed per token, the
 /// estimate at API prices of the rest, and the per-token turns that
@@ -302,6 +331,28 @@ mod tests {
         assert_eq!((unpriced("muse"), unpriced("codex")), (2, 0));
         assert_eq!(totals(&conn, By::Day, 7, now, &["muse"]).unwrap()[0].unpriced_turns, 2, "a day mixing providers counts only Muse's");
         assert_eq!(totals(&conn, By::Provider, 7, now, &[]).unwrap().iter().map(|t| t.unpriced_turns).sum::<i64>(), 0);
+    }
+
+    #[test]
+    fn workers_spend_counts_a_single_exact_row_even_across_retries() {
+        use crate::tasks::{sample, PastWorker, Status};
+        let conn = crate::db::open_memory();
+        for (provider, tokens) in [("codex", 23), ("claude-code", 91)] {
+            let meta = aui_protocol::TurnMeta { tokens_in: tokens, tokens_out: 2, ..Default::default() };
+            let row = crate::usage::row_from_finished("x", "v", "one", 1, &meta).with_provider(provider);
+            assert!(crate::usage::record_turn(&conn, &row).unwrap());
+        }
+        let mut task = sample("t", Status::Failed);
+        task.worker_session = Some("x".into());
+        let total = |t: &crate::tasks::Task| worker_totals(&conn, std::slice::from_ref(t)).unwrap();
+        assert_eq!((total(&task).turns, total(&task).tokens_in), (1, 23));
+        task.retry(2).unwrap();
+        task.provider = "claude-code".into();
+        task.past_workers.push(PastWorker::Legacy("x".into()));
+        assert_eq!((total(&task).turns, total(&task).tokens_in), (1, 23), "never guess an ambiguous legacy id");
+        task.worker_session = Some("x".into());
+        let sum = worker_totals(&conn, &[task.clone(), task]).unwrap();
+        assert_eq!((sum.turns, sum.tokens_in), (2, 114));
     }
 
     /// 8.2: a lead's workers together — tokens summed, a per-token cost

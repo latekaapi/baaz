@@ -572,6 +572,32 @@ fn a_restart_mid_task_resumes_its_worker(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn workers_spend_uses_only_the_turn_on_the_workers_provider(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("workers-spend");
+    let root = folder(&state.2, true);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Review the plan", "role": "reviewer", "provider": "codex"
+    })));
+    let mut task = status_of(out["result"]["task"].as_str().unwrap());
+    task.worker_session = Some("x".into());
+    crate::db::call(crate::db::path(), move |db| {
+        crate::db::tasks::save(&mut db.conn, &task).unwrap();
+        for (provider, tokens) in [("codex", 23), ("claude-code", 91)] {
+            let meta = aui_protocol::TurnMeta { tokens_in: tokens, tokens_out: 2, ..Default::default() };
+            let row = crate::usage::row_from_finished("x", "v", "one", 1, &meta).with_provider(provider);
+            assert!(crate::usage::record_turn(&db.conn, &row).unwrap());
+        }
+    }).unwrap();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.refresh_workers(&lead, cx)));
+    settle(vc);
+    let cost = vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).delegation.workers_cost.clone());
+    assert_eq!(cost.as_deref(), Some("25 tokens · included"), "only the one turn on the worker's provider");
+    cleanup(&root, state);
+}
+
+#[gpui::test]
 fn worker_budget_stops_after_one_finished_turn_before_any_prod(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("worker-budget");
     let root = folder(&state.2, true);

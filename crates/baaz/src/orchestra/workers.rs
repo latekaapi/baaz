@@ -96,8 +96,7 @@ impl Harness {
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let tasks = crate::db::tasks::for_lead(conn, &key).unwrap_or_default();
-                        let ids: Vec<String> = tasks.iter().flat_map(|t| t.worker_session.iter().chain(t.past_workers.iter()).cloned()).collect();
-                        let spent = baaz_core::db::usage_daily::sessions_totals(conn, &ids).ok();
+                        let spent = baaz_core::db::usage_daily::worker_totals(conn, &tasks).ok();
                         (tasks, spent)
                     })
                     .unwrap_or_default()
