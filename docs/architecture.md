@@ -61,6 +61,8 @@ The locations below describe runtime data. Baaz resolves its state root through 
 
 Install an agent that supports ACP over stdio. In **Settings › Providers**, choose **Add agent** and enter its name, command with arguments, and optional environment assignments, one per line. Baaz checks the connection and surfaces sign-in instructions if the agent requires them. Choose the configured agent in the session's provider picker.
 
+**Continuing after Stop in Antigravity (Preview).** If you stop a reply, Baaz keeps the partial text in the transcript. The agent may lose that text from its context. To continue, quote the last line in your next message and ask Antigravity to pick up from there.
+
 The [settings flow](../crates/baaz/src/settings_agents.rs) writes an [`Agent`](../crates/baaz-core/src/acp_agents.rs) through the [`Catalog`](../crates/baaz-core/src/acp_agents.rs). The catalog stores ordered configurations and stable IDs in the main database. A session keeps its agent ID, so renaming an agent preserves the binding. Removing an agent leaves its session readable. Reconnecting requires that agent. All configured agents use the same [ACP adapter](../crates/provider-acp).
 
 ## Known limits
