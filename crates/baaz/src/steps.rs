@@ -252,7 +252,7 @@
 //! | `page-focus` | give the active browser page the keyboard, free |
 //! | `agent-card` | Browse: open or close the agent card as ⌘J and ⌘E do (R3); outside Browse fails the step, free |
 //! | `agent-column` | Browse: dock the card as a column, or undock it (⌘⇧E, R3); outside Browse fails the step, free |
-//! | `browser-chat-fixture:<answer\|steps\|draft>` | Browse: a read-only browser chat with a canned transcript made the card's chat, and the card opened on it — `answer` a one-step answer, `steps` a multi-step chat, `draft` a landed "Draft a reply" (R3), free: no turn |
+//! | `browser-chat-fixture:<answer\|steps\|snapshot\|draft>` | Browse: a read-only browser chat with a canned transcript made the card's chat, and the card opened on it — `answer` a one-step answer, `steps` a multi-step chat, `snapshot` a page read after tool lookup, `draft` a landed "Draft a reply" (R3), free: no turn |
 //! | `handoff-picker` | open the agent card's handoff picker (R3 board 3a), free |
 //! | `setup:<provider>:<install\|signin\|update\|account>` | open the D5 setup sheet as its button would (`claude-code`, `codex`; `account`: Claude Code's sign-in for an added account, a fixed fixture folder); deterministic runs show a scripted terminal with the typed command, never a shell; a kind the provider has no command for fails the step, free |
 //! | `connect-menu` | open the "New sessions start in" menu: the connect screen's footer, else Settings › Providers' (fails when neither is up), free |
@@ -628,7 +628,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "page-focus", run: |this, _, window, cx| this.step_page_focus(window, cx) },
     // R3, free (no turn, no wire): the agent window over a Browse page.
     // `agent-card` / `agent-column` toggle as ⌘J or ⌘E / ⌘⇧E do;
-    // `browser-chat-fixture:<answer|steps|draft>` makes a read-only browser
+    // `browser-chat-fixture:<answer|steps|snapshot|draft>` makes a read-only browser
     // chat with a canned transcript and opens the card on it;
     // `handoff-picker` opens the card's picker.
     WindowVerb {

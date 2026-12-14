@@ -35,6 +35,41 @@ pub(crate) fn own_tool_words(call: &ToolCall) -> Option<(String, String)> {
     Some((verb.to_owned(), what.split_whitespace().collect::<Vec<_>>().join(" ")))
 }
 
+const PAGE_READ: transcript_core::Verbs = transcript_core::Verbs { present: "Reading the page", past: "Read the page" };
+
+/// The two parts of one page read in a browser chat. Only an exact,
+/// successful single-tool lookup can be folded into the following call.
+pub(crate) enum SnapshotStep {
+    Lookup,
+    Read(&'static str),
+}
+
+pub(crate) fn snapshot_step(kind: &ToolKind, body: &ToolBody, verb: &str, target: &str, status: ToolStatus) -> Option<SnapshotStep> {
+    let read = || {
+        let running = matches!(status, ToolStatus::Pending | ToolStatus::Running);
+        Some(SnapshotStep::Read(if running { PAGE_READ.present } else { PAGE_READ.past }))
+    };
+    let lookup = || (status == ToolStatus::Success).then_some(SnapshotStep::Lookup);
+    match kind {
+        // The native tool search arrives as a Search with no structured body.
+        ToolKind::Search if verb == "Looked up tools"
+            && target.strip_suffix(" · 1 tool").unwrap_or(target) == names::BROWSER_SNAPSHOT => lookup(),
+        ToolKind::Mcp { server, tool } if server == "baaz" => match mcp_bridge::bare_tool_name(tool) {
+            names::BROWSER_SNAPSHOT => read(),
+            mcp_bridge::TOOL_SEARCH => {
+                let ToolBody::Mcp { params, .. } = body else { return None };
+                match mcp_bridge::bare_tool_name(param(params, "call")) {
+                    names::BROWSER_SNAPSHOT => read(),
+                    "" if mcp_bridge::bare_tool_name(param(params, "query")) == names::BROWSER_SNAPSHOT => lookup(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// What a worker handed its lead, when `call` is its accepted `report`:
 /// its answer, whatever it wrote beside it.
 pub(crate) fn reported_result(call: &ToolCall) -> Option<String> {
@@ -76,7 +111,7 @@ fn words(tool: &str, params: Params, result: &str) -> Option<(&'static str, &'st
             "name" => ("Naming a page", "Named a page", said("name")),
             _ => ("Looking at its pages", "Looked at its pages", none()),
         },
-        names::BROWSER_SNAPSHOT | names::BROWSER_READ => ("Reading the page", "Read the page", none()),
+        names::BROWSER_SNAPSHOT | names::BROWSER_READ => (PAGE_READ.present, PAGE_READ.past, none()),
         names::BROWSER_SCREENSHOT => ("Taking a screenshot", transcript_core::Verbs::SCREENSHOT.past, none()),
         names::BROWSER_WAIT => ("Waiting for the page", "Waited for the page", none()),
         names::BROWSER_RUN => ("Running a script on the page", "Ran a script on the page", none()),
