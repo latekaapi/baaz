@@ -758,6 +758,7 @@ impl super::SessionView {
         let element = if let Some(mut model) = rt.delegation.goal.as_ref().and_then(|g| pill_model(g, now(), session_total)) {
             model.workers = rt.delegation.workers_cost.clone().map(Into::into);
             aui::transcript::goal_pill("goal-pill", model)
+                .preview()
                 .on_action(move |action, _, cx| {
                     runtime.update(cx, |rt, cx| match action {
                         aui::transcript::GoalAction::Pause => rt.pause_goal(Some("Paused by you.".into()), cx),
@@ -769,6 +770,7 @@ impl super::SessionView {
         } else {
             let condition = rt.delegation.goal_offer.clone()?;
             aui::transcript::goal_offer("goal-offer", condition)
+                .preview()
                 .on_action(move |action, _, cx| {
                     runtime.update(cx, |rt, cx| match action {
                         aui::transcript::GoalOfferAction::Accept => rt.accept_goal_offer(cx),

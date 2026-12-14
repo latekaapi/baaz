@@ -528,7 +528,7 @@ impl SessionView {
         let settled = rt.delegation.workers.iter().all(|w| w.state.settled());
         let open = rt.delegation.workers_open.unwrap_or(!settled);
         let runtime = self.runtime.clone();
-        let mut block = aui::transcript::workers_block("workers-block", rt.delegation.workers.clone(), open);
+        let mut block = aui::transcript::workers_block("workers-block", rt.delegation.workers.clone(), open).preview();
         if let Some(cost) = rt.delegation.workers_cost.clone() {
             block = block.cost(cost);
         }

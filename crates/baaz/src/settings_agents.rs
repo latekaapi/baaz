@@ -314,10 +314,12 @@ impl SettingsPage {
             }
         }
         let add = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, window, cx| this.agent_intent(AgentIntent::Open(None), Some(window), cx));
-        column.child(h_flex().child(
-            button("settings-add-agent", "Add agent").accessibility_label("Add agent")
-                .disabled(self.agents.pending.is_some()).on_click(add),
-        )).into_any_element()
+        column.child(
+            h_flex().items_center().gap(px(scale::SP_2))
+                .child(button("settings-add-agent", "Add agent").accessibility_label("Add agent")
+                    .disabled(self.agents.pending.is_some()).on_click(add))
+                .child(aui::data::preview_tag("add-agent-preview", "Add agent")),
+        ).into_any_element()
     }
 
     pub(crate) fn render_agent_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
