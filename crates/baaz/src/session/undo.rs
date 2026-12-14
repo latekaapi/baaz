@@ -34,8 +34,8 @@ const NAMED_FILES: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum UndoAction {
     /// One finished turn's own change, `pre..post`; `number` is its place
-    /// among the session's agent turns.
-    Turn { turn_id: String, number: usize, pre: String, post: String },
+    /// among the session's agent turns. The impact is for the dialog only.
+    Turn { turn_id: String, number: usize, pre: String, post: String, impact: crate::undo::CommitImpact },
     /// One file back to `HEAD`. `new`: no commit holds it, so going back
     /// deletes it — the confirm says so (A-044).
     FileToHead { path: String, new: bool },
@@ -130,6 +130,19 @@ fn files_word(n: usize) -> String {
 /// The confirm's title, body and primary button.
 pub(crate) fn confirm_copy(action: &UndoAction, files: &[String]) -> (String, String, &'static str) {
     match action {
+        UndoAction::Turn { number, impact, .. } if !impact.committed.is_empty() => {
+            let mut detail = String::new();
+            if !impact.deletions.is_empty() {
+                detail.push_str(&format!("Undo deletes {} from your working tree. ", name_files(&impact.deletions)));
+            }
+            let restored: Vec<_> = files.iter().filter(|path| impact.deletions.binary_search(path).is_err()).cloned().collect();
+            if !restored.is_empty() {
+                detail.push_str(&format!("Undo reverses the changes from turn {number} to {}. ", name_files(&restored)));
+            }
+            detail.push_str(&format!("Committed changes to {} stay in Git history. ", name_files(&impact.committed)));
+            detail.push_str("Your other edits stay, and the agent is told with your next message.");
+            ("Undo this turn?".to_owned(), detail, "Undo")
+        }
         UndoAction::Turn { number, .. } => (
             "Undo this turn?".to_owned(),
             format!(
@@ -322,7 +335,8 @@ impl SessionRuntime {
                     let key = known.or_else(|| session_key(&provider, &id)).ok_or("no session record")?;
                     let (pre, post) = turn_ends(&dir, &key, &turn).ok_or("the turn's checkpoints are gone")?;
                     let files = crate::undo::turn_files(&dir, &pre, &post).map_err(|refusal| refusal.to_string())?;
-                    Ok::<_, String>((UndoAction::Turn { turn_id: turn, number, pre, post }, files))
+                    let impact = crate::undo::commit_impact(&dir, &pre, &files).map_err(|refusal| refusal.to_string())?;
+                    Ok::<_, String>((UndoAction::Turn { turn_id: turn, number, pre, post, impact }, files))
                 })
                 .await;
             let _ = this.update(cx, |this: &mut Self, cx| {
@@ -560,7 +574,7 @@ impl SessionRuntime {
             .ok_or("no agent turn in this transcript edited a file")?;
         let root = self.workspace_path().trim_end_matches('/').to_owned();
         let files: Vec<String> = files.iter().map(|f| f.strip_prefix(&format!("{root}/")).unwrap_or(f).to_owned()).collect();
-        let action = UndoAction::Turn { turn_id, number, pre: "fixture-pre".into(), post: "fixture-post".into() };
+        let action = UndoAction::Turn { turn_id, number, pre: "fixture-pre".into(), post: "fixture-post".into(), impact: Default::default() };
         self.put_up_confirm(action, files, PathBuf::from(root), None, cx);
         Ok(())
     }

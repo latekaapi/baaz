@@ -96,6 +96,46 @@ fn read(root: &Path, path: &str) -> String {
 }
 
 #[test]
+fn commit_impact_distinguishes_edits_from_additions_and_unrelated_commits() {
+    let scratch = Scratch::new("committed");
+    let root = repo(&scratch);
+    let path = " leading space.txt";
+    std::fs::write(root.join(path), "old").expect("create");
+    run(&root, &["add", "--", path]);
+    run(&root, &["commit", "-q", "-m", "original"]);
+    let (pre, post) = turn(&root, "k", "t1", |root| {
+        std::fs::write(root.join(path), "new").expect("update");
+        std::fs::write(root.join("a.txt"), "draft").expect("edit");
+    });
+    let files = turn_files(&root, &pre, &post).expect("turn paths");
+    let impact = || commit_impact(&root, &pre, &files).expect("preview");
+    assert_eq!(impact(), CommitImpact::default());
+    std::fs::write(root.join("b.txt"), "unrelated").expect("other");
+    run(&root, &["add", "--", "b.txt"]);
+    run(&root, &["commit", "-q", "-m", "other edit"]);
+    assert_eq!(impact(), CommitImpact::default(), "a changed HEAD alone is insufficient");
+    run(&root, &["add", "--", path]);
+    assert_eq!(impact(), CommitImpact::default(), "staging is not a commit");
+    run(&root, &["commit", "-q", "-m", "commit the edit"]);
+    assert_eq!(impact(), CommitImpact { committed: vec![path.into()], deletions: Vec::new() });
+}
+
+#[test]
+fn commit_impact_includes_a_first_commit_after_an_unborn_checkpoint() {
+    let scratch = Scratch::new("first");
+    let root = &scratch.0;
+    run(root, &["init", "-q", "-b", "main"]);
+    run(root, &["config", "user.email", "t@example.com"]);
+    run(root, &["config", "user.name", "T"]);
+    let (pre, post) = turn(root, "k", "t1", |root| std::fs::write(root.join("notes.md"), "one").expect("write"));
+    let files = turn_files(root, &pre, &post).expect("turn paths");
+    assert_eq!(commit_impact(root, &pre, &files), Ok(CommitImpact::default()));
+    run(root, &["add", "--", "notes.md"]);
+    run(root, &["commit", "-q", "-m", "first"]);
+    assert_eq!(commit_impact(root, &pre, &files), Ok(CommitImpact { committed: files.clone(), deletions: files.clone() }));
+}
+
+#[test]
 fn undoing_the_last_turn_restores_its_files_and_keeps_the_persons_other_edit() {
     let scratch = Scratch::new("last");
     let root = repo(&scratch);
