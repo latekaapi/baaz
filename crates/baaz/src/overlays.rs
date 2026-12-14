@@ -770,12 +770,13 @@ impl Command {
         Command::Help,
     ];
 
-    /// The command as typed, leading slash included.
     /// The provider capability the command's work needs, when it needs one
     /// that not every provider has: the menus offer the command only where
     /// [`crate::providers::offers`] says so.
     pub fn needs(&self) -> Option<provider::Capability> {
         match self {
+            Command::Model => Some(provider::Capability::ModelCatalog),
+            Command::Effort => Some(provider::Capability::SessionConfig),
             Command::Compact => Some(provider::Capability::CompactSession),
             Command::Fork => Some(provider::Capability::ForkSession),
             _ => None,
@@ -804,6 +805,7 @@ impl Command {
         self.needs().is_none_or(|capability| crate::providers::offers(id, capability))
     }
 
+    /// The command as typed, leading slash included.
     pub fn slash(&self) -> &'static str {
         match self {
             Command::Model => "/model",
