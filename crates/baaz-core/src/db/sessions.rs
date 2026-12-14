@@ -48,14 +48,54 @@ pub const ORIGIN_LISTED: &str = "listed";
 /// The `origin` of a session Baaz started.
 pub const ORIGIN_BAAZ: &str = "baaz";
 
+/// Only a configured agent's UUID, never a display name or a bare wire id.
+fn agent_from_id(id: &str) -> Option<&str> {
+    crate::providers::configured_acp_agent_id(id).filter(|agent| uuid::Uuid::parse_str(agent).is_ok())
+}
+
+/// Repair the missing bindings left by metadata-first saves. Mark this
+/// data-only migration in the same transaction as the repairs so older
+/// builds can still open the unchanged schema.
+pub(super) fn repair_agent_bindings(conn: &mut Connection) -> rusqlite::Result<()> {
+    const KEY: &str = "acp_agent_bindings_repaired";
+    if super::schema::meta(conn, KEY)?.is_some() {
+        return Ok(());
+    }
+    let missing = "SELECT id, provider_session_id FROM session WHERE provider_key = 'acp' AND acp_agent_id IS NULL";
+    if let Some(path) = conn.path().filter(|s| !s.is_empty()).map(std::path::Path::new) {
+        if conn.prepare(missing)?.exists([])? {
+            super::integrity::before_migration(conn, path, super::schema::VERSION, super::integrity::free_bytes(path))
+                .map_err(rusqlite::Error::InvalidParameterName)?;
+        }
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if tx.execute("INSERT INTO meta(key, value) VALUES (?1, '1') ON CONFLICT(key) DO NOTHING", [KEY])? == 0 {
+        return tx.commit();
+    }
+    let rows = tx.prepare(missing)?.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut skipped = 0;
+    for (uuid, id) in rows {
+        if let Some(agent) = agent_from_id(&id) {
+            super::exec(&tx, "UPDATE session SET acp_agent_id = ?1 WHERE id = ?2 AND acp_agent_id IS NULL", params![agent, uuid])?;
+        } else {
+            skipped += 1;
+        }
+    }
+    tx.commit()?;
+    if skipped > 0 {
+        crate::baaz_log!("db: {skipped} ACP sessions had no recoverable agent id");
+    }
+    Ok(())
+}
+
 /// The row for `(provider, id)`, made when missing. `provider` `''` asks
 /// for whatever row the id already has (the record's first, then the
 /// newest), else makes an unattributed one. A named provider takes the
 /// exact row, else adopts the id's unattributed row (re-keying it in
 /// place, same uuid), else makes one.
 pub fn ensure_session(conn: &Connection, provider: &str, id: &str, origin: &str) -> rusqlite::Result<String> {
-    let agent_id = (provider == "acp").then(|| crate::providers::configured_acp_agent_id(id)).flatten()
-        .filter(|agent| uuid::Uuid::parse_str(agent).is_ok());
+    let agent_id = (provider == "acp").then(|| agent_from_id(id)).flatten();
     if provider.is_empty() {
         if let Some(uuid) = any_row(conn, id)? {
             return Ok(uuid);
@@ -176,17 +216,12 @@ fn owned_row(
             (Some(key), Some(provider)) if key.is_empty() => {
                 // The first record for an unattributed row: re-key it, or
                 // fold it into the row that provider already has.
-                match exact_row(conn, provider, id)? {
-                    Some(existing) => {
-                        absorb(conn, &uuid, &existing)?;
-                        owned.insert(id.to_owned(), existing.clone());
-                        return Ok(existing);
-                    }
-                    None => {
-                        super::exec(conn, "UPDATE session SET provider_key = ?1 WHERE id = ?2", params![provider, uuid])?;
-                        return Ok(uuid);
-                    }
+                let target = ensure_session(conn, provider, id, origin)?;
+                if target != uuid {
+                    absorb(conn, &uuid, &target)?;
+                    owned.insert(id.to_owned(), target.clone());
                 }
+                return Ok(target);
             }
             (Some(_), Some(provider)) => {
                 // The window's id now names another provider's session (the

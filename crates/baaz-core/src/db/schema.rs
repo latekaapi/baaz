@@ -59,7 +59,8 @@ pub(crate) fn supports(version: i32) -> bool {
 /// Open the session schema, preserving rows on supported upgrades.
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     super::check_writer("initialize schema");
-    initialize(conn, VERSION, include_str!("baaz.sql"), update_from)
+    initialize(conn, VERSION, include_str!("baaz.sql"), update_from)?;
+    super::sessions::repair_agent_bindings(conn)
 }
 
 /// Create the complete schema, or run a supported update after taking a backup.
