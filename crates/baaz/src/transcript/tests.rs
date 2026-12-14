@@ -1156,21 +1156,35 @@ fn live_run_collapses_to_one_row_with_the_right_verb_target() {
     assert_eq!(turn_mapped_rows(&turn, false, &empty_toggled(), true), 2);
 }
 
+#[test]
+fn a_child_exit_records_the_interrupted_reply_and_leaves_recovery_to_the_banner() {
+    assert_eq!(STORED_CHILD_EXITS, [("codex-child-exited", ProviderId::Codex), ("claude-child-exited", ProviderId::ClaudeCode)]);
+    for (kind, provider) in STORED_CHILD_EXITS {
+        let title = format!("{} stopped unexpectedly", provider.label());
+        let card = |retryable| Block::Error { title: title.clone(), detail: "process exited".into(), retryable };
+        assert_eq!(compact_exit(&card(false)), Some(("This reply was interrupted", "process exited")));
+        assert_eq!(generic_header(kind, "error").0, "This reply was interrupted");
+        assert!(compact_exit(&card(true)).is_none(), "a retryable error keeps its own card");
+    }
+    let other = Block::Error { title: "Build stopped unexpectedly".into(), detail: "exit 1".into(), retryable: false };
+    assert!(compact_exit(&other).is_none());
+}
+
 /// Stored and newly emitted child-loss cards share their preview and placement.
 #[test]
 fn a_dead_childs_card_reads_in_words_not_identifiers() {
     assert_eq!(
         generic_header("codex-child-exited", "error"),
-        ("Codex stopped unexpectedly".into(), ""),
+        ("This reply was interrupted", ""),
         "no codex-child-exited / error in the transcript"
     );
     assert_eq!(
         generic_header("claude-child-exited", "error"),
-        ("Claude Code stopped unexpectedly".into(), "")
+        ("This reply was interrupted", "")
     );
     for (kind, provider) in STORED_CHILD_EXITS {
         let card = Block::Error { title: format!("{} stopped unexpectedly", provider.label()), detail: "fixture exit".into(), retryable: false };
-        assert_eq!(compact_exit(&card), Some((generic_header(kind, "error").0.as_ref(), "fixture exit")));
+        assert_eq!(compact_exit(&card), Some((generic_header(kind, "error").0, "fixture exit")));
         let turn = Turn::Assistant {
             id: "lost".into(), blocks: vec![read_call("log"), card], meta: TurnMeta::default(), timestamp: None,
         };
@@ -1178,7 +1192,7 @@ fn a_dead_childs_card_reads_in_words_not_identifiers() {
         assert_eq!(plan.folded, vec![0, 1], "the child-loss preview stays with the work");
         assert!(plan.visible.is_empty());
     }
-    assert_eq!(generic_header("webSearch", "completed"), ("webSearch".into(), "completed"), "other cards keep theirs");
+    assert_eq!(generic_header("webSearch", "completed"), ("webSearch", "completed"), "other cards keep theirs");
 }
 
 #[test]

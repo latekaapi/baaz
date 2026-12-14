@@ -2211,8 +2211,8 @@ fn generic_card(key: &str, id: ElementId, kind: &str, status: &str, text: &str, 
         .into_any_element()
 }
 
-/// Previously stored child-loss rows used these generic item kinds. Both
-/// representations keep the same collapsible preview and fold placement.
+// Keep the recovery action in the banner. Old and current records describe the reply.
+const INTERRUPTED_REPLY: &str = "This reply was interrupted";
 const STORED_CHILD_EXITS: [(&str, ProviderId); 2] = [
     ("codex-child-exited", ProviderId::Codex),
     ("claude-child-exited", ProviderId::ClaudeCode),
@@ -2221,14 +2221,12 @@ const STORED_CHILD_EXITS: [(&str, ProviderId); 2] = [
 fn compact_exit(block: &Block) -> Option<(&str, &str)> {
     let Block::Error { title, detail, retryable: false } = block else { return None };
     let label = title.strip_suffix(" stopped unexpectedly")?;
-    STORED_CHILD_EXITS.iter().any(|(_, provider)| provider.label() == label).then_some((title, detail))
+    STORED_CHILD_EXITS.iter().any(|(_, provider)| provider.label() == label).then_some((INTERRUPTED_REPLY, detail))
 }
 
-fn generic_header<'a>(kind: &'a str, status: &'a str) -> (std::borrow::Cow<'a, str>, &'a str) {
-    match STORED_CHILD_EXITS.iter().find(|(stored, _)| kind == *stored) {
-        Some((_, provider)) => (format!("{} stopped unexpectedly", provider.label()).into(), ""),
-        None => (kind.into(), status),
-    }
+fn generic_header<'a>(kind: &'a str, status: &'a str) -> (&'a str, &'a str) {
+    STORED_CHILD_EXITS.iter().find(|(stored, _)| kind == *stored)
+        .map_or((kind, status), |_| (INTERRUPTED_REPLY, ""))
 }
 
 /// Whether the agent said anything after the block at `index`. Once true it
@@ -2312,7 +2310,7 @@ fn block(
         }
         Block::Generic { kind, status, text } => {
             let (kind, status) = generic_header(kind, status);
-            generic_card(key, id, &kind, status, text, folds)
+            generic_card(key, id, kind, status, text, folds)
         }
         Block::Marker { kind, text } => marker(id, kind, text, folds, cx),
         Block::Handoff { .. } => handoff_block_card(id, block, folds),
