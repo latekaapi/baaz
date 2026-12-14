@@ -2256,22 +2256,6 @@ impl SessionRuntime {
         self.set_banner(Some(Banner::plain(format!("This session did not start: {message}"))), cx);
     }
 
-    /// Lock and relabel the draft together, or restore it if the open failed.
-    pub(crate) fn set_switching_to(&mut self, provider: Option<ProviderId>, agent: Option<&str>, cx: &mut Context<Self>) {
-        self.handoff.input_locked = provider.is_some();
-        self.picks.switching_to = provider.map(|provider| picks::DraftSwitch {
-            provider,
-            connecting: (provider == ProviderId::Acp).then(|| {
-                format!("Connecting to {}…", agent.unwrap_or_else(|| provider.label())).into()
-            }),
-        });
-        cx.emit(RuntimeEvent::Changed);
-    }
-
-    fn connecting_agent(&self) -> Option<&SharedString> {
-        self.picks.switching_to.as_ref()?.connecting.as_ref()
-    }
-
     /// The new-session row's facts, or `None` to hide it.
     /// The window sets them on every activation.
     pub(crate) fn set_new_row(&mut self, row: Option<pickers::NewRow>, cx: &mut Context<Self>) {

@@ -381,6 +381,22 @@ impl SessionRuntime {
         self.store.side().context.as_ref()
     }
 
+    /// Lock and relabel the draft together, or restore it if the open failed.
+    pub(crate) fn set_switching_to(&mut self, provider: Option<ProviderId>, agent: Option<&str>, cx: &mut Context<Self>) {
+        self.handoff.input_locked = provider.is_some();
+        self.picks.switching_to = provider.map(|provider| picks::DraftSwitch {
+            provider,
+            connecting: (provider == ProviderId::Acp).then(|| {
+                format!("Connecting to {}…", agent.unwrap_or_else(|| provider.label())).into()
+            }),
+        });
+        cx.emit(RuntimeEvent::Changed);
+    }
+
+    pub(super) fn connecting_agent(&self) -> Option<&SharedString> {
+        self.picks.switching_to.as_ref()?.connecting.as_ref()
+    }
+
     pub(crate) fn configured_agent(&self) -> Option<baaz_core::acp_agents::Agent> {
         let id = crate::providers::configured_acp_agent_id(&self.session_id)?;
         crate::runtime::acp_agents()?.select(Some(id))
@@ -427,6 +443,15 @@ impl SessionRuntime {
         self.lane_provider()?.session_modes()
     }
 
+    pub(super) fn composer_mode_label(&self) -> String {
+        if self.connecting_agent().is_some() {
+            return "Mode".into();
+        }
+        self.agent_modes().and_then(|modes| {
+            modes.available.into_iter().find(|mode| Some(&mode.id) == modes.current.as_ref()).map(|mode| mode.name)
+        }).unwrap_or_else(|| self.mode_label().into())
+    }
+
     pub(crate) fn mode_menu_selection(&self) -> usize {
         if let Some(modes) = self.agent_modes() {
             return modes.available.iter().position(|mode| Some(&mode.id) == modes.current.as_ref())
@@ -435,7 +460,7 @@ impl SessionRuntime {
         self.modes().iter().position(|mode| *mode == self.mode()).unwrap_or(0)
     }
 
-    /// The approval mode chip's label: the provider's own word for the
+    /// The provider's own word for the
     /// mode in force, or the protocol's when the provider declares none.
     pub fn mode_label(&self) -> &'static str {
         let mode = self.mode();
