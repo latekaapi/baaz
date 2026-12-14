@@ -381,9 +381,7 @@ pub(crate) fn general_settings_rows(layout: &Layout) -> Vec<SettingsRow> {
         SettingsRow::Switch {
             id: SharedString::from("auto_title"),
             label: SharedString::from("Name sessions automatically"),
-            detail: Some(SharedString::from(
-                "Spend one cheap call naming a new session after its first message",
-            )),
+            detail: Some(general::naming_detail().into()),
             on: layout.auto_title,
         },
         SettingsRow::Switch {
@@ -1485,7 +1483,7 @@ impl SettingsPage {
     }
 
     /// One switch row: the library's settings row, its switch named by the
-    /// row's title.
+    /// row's title and, for automatic naming, its usage disclosure.
     fn settings_switch_row(
         &self,
         row_id: &str,
@@ -1499,11 +1497,12 @@ impl SettingsPage {
         let flip = cx.listener(move |_: &mut Self, _: &SwitchIntent, _, cx| {
             cx.emit(SettingsEvent::Flip { id: id.clone(), on: !on });
         });
+        let name = if row_id == "auto_title" { format!("{label}. {detail}") } else { label.to_string() };
         settings_row(label.to_string())
             .description(detail.to_string())
             .control(
                 switch(SharedString::from(format!("settings-switch-{row_id}")), on, false)
-                    .accessibility_label(label.to_string())
+                    .accessibility_label(name)
                     .on_intent(move |intent, window, cx| flip(&intent, window, cx)),
             )
             .into_any_element()

@@ -1,6 +1,22 @@
 //! Settings › General.
 use super::*;
 
+/// One line per provider. The retry belongs to naming, not every setting on the page.
+pub(super) fn naming_detail() -> String {
+    format!(
+        "Up to two short calls after the first message may count toward your usage.\n\
+         {} uses Haiku.\n\
+         {} uses the session model at {} effort.\n\
+         {} uses Spark 1.3 when available, otherwise its default.\n\
+         {} sessions skip automatic naming.",
+        ProviderId::ClaudeCode.label(),
+        ProviderId::Codex.label(),
+        crate::utility::CODEX_UTILITY_EFFORT,
+        crate::providers::shared_label(),
+        ProviderId::Acp.label(),
+    )
+}
+
 impl SettingsPage {
     /// General: the three model-spending switches under "Model
     /// housekeeping", the transcript's fold and where files open. The
@@ -11,7 +27,7 @@ impl SettingsPage {
             self.settings_switch_row(
                 "auto_title",
                 "Name sessions automatically",
-                "Each of these spends one short call on the cheapest model. Naming runs after a session's first message.",
+                &naming_detail(),
                 crate::layout::Layout::get(cx).auto_title,
                 cx,
             ),

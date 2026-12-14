@@ -545,6 +545,47 @@ fn a_provider_sessions_title_comes_from_its_own_provider(cx: &mut gpui::TestAppC
     restore_state(state);
 }
 
+#[gpui::test]
+fn automatic_naming_stops_after_two_failing_calls(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("failed-title");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    crate::utility::set_test_completer({
+        let count = calls.clone();
+        move |provider, _| {
+            assert_eq!(provider, crate::providers::ProviderId::Codex);
+            count.set(count.get() + 1);
+            assert!(count.get() <= 2, "automatic naming exceeded its call limit");
+            Err("unavailable".into())
+        }
+    });
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            mark_muse_up(harness);
+            z4_seed_stored_codex(harness, cx);
+            harness.session_list.update(cx, |list, _| {
+                list.provider_sessions.get_mut("s-codex-old").expect("stored").turns = 0;
+                list.sessions.iter_mut().find(|e| e.id == "s-codex-old").expect("listed").turns = 0;
+            });
+            crate::layout::Layout::stage(cx, |layout| layout.auto_title = true);
+            harness.maybe_start_title("s-codex-old", Some("check the parser".into()), cx);
+        });
+    });
+    vc.run_until_parked();
+    assert_eq!(calls.get(), 2, "one attempt and one retry");
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            assert!(!harness.session_list.read(cx).titles_pending.contains("s-codex-old"));
+            harness.maybe_start_title("s-codex-old", Some("check the parser".into()), cx);
+        });
+    });
+    vc.run_until_parked();
+    assert_eq!(calls.get(), 2, "a repeated start must not spend again");
+    restore_state(state);
+}
+
 /// A Muse session's title takes the same one-shot path as the
 /// others — the completer is asked for Muse, and the side session it
 /// rides is recorded and hidden before anything is sent.

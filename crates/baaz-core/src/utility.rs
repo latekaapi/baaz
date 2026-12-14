@@ -1,14 +1,11 @@
-//! One-shot completions on a session's own provider: the cheap model calls
-//! behind generated titles, bylines and handoff summaries (docs/50 P2).
-//!
-//! Owner decision (2026-10-16): the session's own provider writes them, on
-//! its cheapest model — never Muse implicitly, so a Claude Code session's
-//! first prompt never leaves for Muse's model.
+//! One-shot completions for generated titles, bylines and handoff summaries.
+//! A session uses its own provider. The model depends on that provider's
+//! support for one-shot calls and the account's available models.
 //!
 //! - A provider whose completions run in a side session
 //!   ([`provider::ProviderTrait::SharedChild`]; Muse, which has
 //!   no one-shot verb): a hidden side session on its shared child's
-//!   cheapest model ([`provider::SharedChild::complete`]). The app mints and
+//!   selected utility model or the server default. The app mints and
 //!   records the side id first ([`SideSession`]), so the row stays hidden
 //!   even after a crash.
 //!

@@ -497,11 +497,8 @@ pub struct Layout {
     /// group-branch` flips it for captures.
     #[serde(rename = "groupBranch", default)]
     pub group_branch: bool,
-    /// Whether a first send earns one cheap model call for a generated
-    /// title (auto-titles). ON by default; off means no model call ever
-    /// happens for a title, and the row keeps its first-prompt label. The
-    /// Settings dialog's Sidebar section owns the switch (part 4 wires it);
-    /// the titler reads this field from part 2 on.
+    /// Settings › General. The first message can trigger automatic naming
+    /// with up to two calls. On by default. Off keeps the first-prompt label.
     #[serde(rename = "autoTitle", default = "default_true")]
     pub auto_title: bool,
     /// Whether a completed turn refreshes the sidebar's two-line byline

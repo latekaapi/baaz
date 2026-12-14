@@ -629,3 +629,25 @@ fn restore_defaults_shows_only_when_something_differs() {
     assert!(shortcuts_differ_from_defaults(&changed));
 }
 
+
+#[test]
+fn automatic_naming_discloses_the_limit_and_each_provider_model() {
+    let detail = general_settings_rows(&Layout::default()).into_iter().find_map(|row| match row {
+        SettingsRow::Switch { id, detail, .. } if id.as_ref() == "auto_title" => detail,
+        _ => None,
+    }).expect("automatic naming description");
+    assert!(detail.to_lowercase().contains("up to two short calls"), "wrong call limit: {detail}");
+    assert!(!detail.contains("cheapest"), "prices are not available for every model");
+    assert_eq!(crate::utility::CLAUDE_UTILITY_MODEL, "haiku");
+    assert_eq!(provider_muse::oneshot::UTILITY_MODEL_ID, "muse-spark-1.3");
+    assert!(detail.contains("Spark 1.3"));
+    for (provider, words) in [
+        (ProviderId::ClaudeCode, "Haiku"),
+        (ProviderId::Codex, "session model at low effort"),
+        (ProviderId::Muse, "default"),
+        (ProviderId::Acp, "skip automatic naming"),
+    ] {
+        assert!(detail.lines().any(|line| line.starts_with(provider.label()) && line.contains(words)),
+            "missing {} model policy in {detail}", provider.label());
+    }
+}

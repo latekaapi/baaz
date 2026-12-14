@@ -4,8 +4,8 @@
 //! [`crate::titles`] owns the title policy and [`crate::byline`] the byline
 //! policy; this module drives them. On the first `turn/started` of an
 //! unnamed session, [`Harness::maybe_start_title`] marks the attempt
-//! (persisted, once-ever), shows the pending placeholder, and runs one
-//! background completion on the session's own provider
+//! (persisted, once-ever), shows the pending placeholder, and runs up to
+//! two background calls on the session's own provider
 //! ([`crate::utility::complete`]; on Muse a hidden side session the hub
 //! answers, [`provider_muse::MuseHub::complete`]). The result lands as
 //! `generated_title`; a Muse side session is hidden the moment it is

@@ -84,7 +84,7 @@ pub struct SessionMeta {
     /// (finding F10).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derived_title: Option<String>,
-    /// The title one cheap model call wrote for this session (auto-titles):
+    /// The automatically generated title for this session:
     /// 3–6 words harvested off a throwaway side session's `turn/completed`.
     /// Ranked directly under [`Self::name`] in the label order, and never
     /// written to the server — `session/rename` stays untouched.

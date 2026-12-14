@@ -410,7 +410,7 @@ impl SessionEntry {
     /// rows whose list entries predate the derivation:
     ///
     /// 1. the name someone gave it with `/name` or the row's pencil;
-    /// 2. the generated title one cheap model call wrote (auto-titles);
+    /// 2. the automatically generated title;
     /// 3. the row's own `title`;
     /// 4. the row's own `first_user_prompt`;
     /// 5. the index's generated `title`;
