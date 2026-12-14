@@ -275,19 +275,18 @@ impl Harness {
         .detach();
     }
 
-    /// `workers-fixture:<running|settled>` (captures): the open
-    /// session as a lead of three fixture workers — their rows nested under
-    /// it in the sidebar (local rows; nothing runs), its Workers block, and
-    /// (settled) the per-criterion summary. No task row is written.
+    /// Show a lead and local worker rows, including the summary for
+    /// settled or unchecked work. Nothing runs and no task row is written.
     #[cfg(feature = "probe")]
     pub(crate) fn step_workers_fixture(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
         // `needs-you` (docs/90 1.6): the running fixture with the reviewer
         // waiting on an approval, as its runtime would report it.
+        let unchecked = rest.trim() == "unchecked";
         let (settled, asking) = match rest.trim() {
             "" | "running" => (false, false),
-            "settled" => (true, false),
+            "settled" | "unchecked" => (true, false),
             "needs-you" | "cost" => (false, rest.trim() == "needs-you"),
-            other => return Err(format!("workers-fixture: `{other}` is not running, settled, needs-you or cost")),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, unchecked, needs-you or cost")),
         };
         // `cost` (docs/95 8.2): the running fixture with what its workers
         // spent, as the ledger would add it up — nothing is read or written.
@@ -299,8 +298,12 @@ impl Harness {
         let project = self.session_list.read(cx).sessions.iter().find(|row| row.id == lead).and_then(|row| row.project.clone());
         let workspace = self.current_project(cx).map(|p| p.root.to_string_lossy().into_owned());
         let now = baaz_core::clock::now_local();
-        let workers = [("fixture-worker-write", "Write 15 questions"), ("fixture-worker-review", "Review them"), ("fixture-worker-import", "Import the approved ones")];
-        for (id, label) in workers {
+        let workers: &[(&str, &str)] = if unchecked {
+            &[("fixture-worker-review", "Review coverage")]
+        } else {
+            &[("fixture-worker-write", "Write 15 questions"), ("fixture-worker-review", "Review them"), ("fixture-worker-import", "Import the approved ones")]
+        };
+        for &(id, label) in workers {
             if !self.session_list.read(cx).sessions.iter().any(|row| row.id == id) {
                 let row = crate::sidebar::local_started_row(id, label.to_owned(), project.clone(), workspace.clone(), now);
                 self.session_list.update(cx, |list, _| list.sessions.push(row));
@@ -349,7 +352,11 @@ impl Harness {
             t
         };
         let line = |c: &str, state: &str, by: &str| json!({"criterion": c, "state": state, "by": by});
-        let tasks = if settled {
+        let tasks = if unchecked {
+            let criteria = ["List uncovered paths", "Check empty input", "Review error handling", "Report missing tests"]
+                .map(|text| line(text, "not proven", "no check ran"));
+            vec![task(workers[0].0, workers[0].1, "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": criteria})))]
+        } else if settled {
             vec![
                 task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::Passed, 6, Some(json!({"criteria": [line("15 questions on fractions", "not proven", "nothing checks it"), line("The tests pass", "met", "the check")]}))),
                 task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": [line("Each question reviewed as correct", "met", "the reviewer")]}))),
@@ -363,7 +370,7 @@ impl Harness {
                 task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Waiting, 0, None),
             ]
         };
-        // The three are one chain (write → review → import): settled, it
+        // The three-worker fixture is one chain (write → review → import). It
         // folds to one row (docs/90 5.5, D32).
         let mut tasks = tasks;
         for i in 1..tasks.len() {
