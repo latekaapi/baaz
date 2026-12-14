@@ -8,6 +8,7 @@
 use aui::screens::{UsageLimits, UsageLine, UsageRowState};
 use baaz_core::db::usage_daily::{By, Totals};
 
+use crate::dialogs::plural;
 use crate::providers::ProviderId;
 
 /// Days per range, in [`aui::screens::USAGE_RANGES`]' order.
@@ -111,9 +112,9 @@ pub(crate) fn lines(totals: &[Totals], names: &dyn Fn(&str) -> String) -> Vec<Us
         .map(|t| UsageLine {
             key: names(&t.key).into(),
             detail: if t.tokens_in + t.tokens_out == 0 && t.turns > 0 {
-                format!("{} turn{} \u{b7} no tokens reported", t.turns, if t.turns == 1 { "" } else { "s" })
+                format!("{} \u{b7} no tokens reported", plural(t.turns, "turn"))
             } else {
-                format!("{} tokens \u{b7} {}% cached \u{b7} {} turn{}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), t.turns, if t.turns == 1 { "" } else { "s" })
+                format!("{} tokens \u{b7} {}% cached \u{b7} {}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), plural(t.turns, "turn"))
             }
             .into(),
             cost: cost_words(t.cost_usd, t.estimate_usd, t.unpriced_turns).into(),
@@ -138,9 +139,9 @@ pub(crate) fn total_line(totals: &[Totals], days: u32) -> String {
     }
     let unpriced: i64 = totals.iter().map(|t| t.unpriced_turns).sum();
     if unpriced > 0 {
-        cost.push_str(&format!(", {unpriced} turn{} billed at an amount not reported", if unpriced == 1 { "" } else { "s" }));
+        cost.push_str(&format!(", {} billed at an amount not reported", plural(unpriced, "turn")));
     }
-    format!("{} tokens, {turns} turns{cost} in the last {days} days", tokens_words(tokens))
+    format!("{} tokens, {}{cost} in the last {days} days", tokens_words(tokens), plural(turns, "turn"))
 }
 
 /// The ledger split `by` over `days`, refreshed first; empty when baaz.db
@@ -201,6 +202,14 @@ mod tests {
 
     fn t(key: &str, tin: i64, tout: i64, cache: i64, turns: i64, cost: f64) -> Totals {
         Totals { key: key.into(), turns, tokens_in: tin, tokens_out: tout, cache_read: cache, cost_usd: cost, estimate_usd: 0.0, unpriced_turns: 0 }
+    }
+
+    #[test]
+    fn single_turn_usage_total_matches_the_row() {
+        let rows = [t("model", 800, 100, 0, 1, 0.25)];
+        assert_eq!(total_line(&rows, 30), "900 tokens, 1 turn, $0.25 billed in the last 30 days");
+        assert!(lines(&rows, &str::to_owned)[0].detail.ends_with("1 turn"));
+        assert_eq!(total_line(&[], 7), "0 tokens, 0 turns in the last 7 days");
     }
 
     fn today() -> chrono::NaiveDate {

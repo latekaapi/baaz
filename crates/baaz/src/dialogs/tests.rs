@@ -551,6 +551,32 @@ fn each_palette_says_what_its_empty_list_means() {
     assert_eq!(search(None), None, "no query: no empty words");
 }
 
+#[gpui::test]
+fn single_turn_resume_row_uses_the_singular(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("resume-counts");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.session_list.update(cx, |list, _| {
+                for (id, turns) in [("one", 1), ("many", 8)] {
+                    let mut entry = crate::sidebar::local_started_row(id, id.into(), None, None, chrono::Local::now());
+                    entry.turns = turns;
+                    list.sessions.push(entry);
+                }
+            });
+            harness.invalidate_list(cx);
+            let rows = harness.palette_rows(PaletteKind::Resume, cx);
+            for (id, expected) in [("one", "1 turn"), ("many", "8 turns")] {
+                let row = rows.iter().find(|row| row.0.as_ref() == id).expect("visible session");
+                assert_eq!(row.2.as_ref(), expected);
+            }
+        });
+    });
+    restore_state(state);
+}
+
 /// ↑/↓ reach the palette list past its query field.
 ///
 /// The query palettes (Search, Commands, Projects) focus a `gpui_kit`

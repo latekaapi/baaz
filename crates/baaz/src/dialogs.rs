@@ -1498,8 +1498,8 @@ impl Harness {
 }
 
 /// "1 session", "134 sessions".
-pub(crate) fn plural(n: usize, noun: &str) -> String {
-    if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
+pub(crate) fn plural<N: From<u8> + PartialEq + std::fmt::Display>(n: N, noun: &str) -> String {
+    if n == N::from(1) { format!("1 {noun}") } else { format!("{n} {noun}s") }
 }
 
 /// What the kept-state notice and Settings › Data say about a kept
