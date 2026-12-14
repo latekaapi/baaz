@@ -168,11 +168,15 @@ impl SessionRuntime {
         ))
     }
 
-    /// The composer chip's model label. Providers whose catalog marks the
+    /// The chip shows connection progress while switching to an agent.
+    /// Otherwise, providers whose catalog marks the
     /// session model use that label or a humanised model id. The others use
     /// the effective model's catalog label, the configured default label or
     /// the provider label when the model is unknown.
     pub fn model(&self) -> SharedString {
+        if let Some(message) = self.connecting_agent() {
+            return message.clone();
+        }
         if self.provider_kind().has(provider::ProviderTrait::CatalogFlagsSessionModel) {
             return SharedString::from(self.muse_model_label());
         }
@@ -388,6 +392,9 @@ impl SessionRuntime {
     /// source, so the hero and the composer never name two different
     /// things ("Ask ACP agent" over "Ask Antigravity…").
     pub(crate) fn ask_placeholder(&self) -> String {
+        if let Some(message) = self.connecting_agent() {
+            return message.to_string();
+        }
         self.configured_agent()
             .map_or_else(|| self.provider_kind().composer_placeholder(), |agent| format!("Ask {}…", agent.name))
     }

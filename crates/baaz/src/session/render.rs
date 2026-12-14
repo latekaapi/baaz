@@ -400,7 +400,7 @@ impl SessionView {
                 .unwrap_or_else(|| self.runtime.read(cx).workspace.clone())
         });
         let hint = self.runtime.read(cx).ask_placeholder();
-        transcript::empty_state(self.runtime.read(cx).provider_kind(), &display, &hint, cx)
+        transcript::empty_state(self.runtime.read(cx).display_provider(), &display, &hint, cx)
     }
 
     /// Every intent a card can raise, bound once per frame.
@@ -2250,8 +2250,9 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // v3 (canvas "Baaz v3", Composer A): one raised card with text
         // controls, on the transcript measure.
         let rt = self.runtime.read(cx);
-        let acp = rt.provider_kind() == ProviderId::Acp;
-        let agent = rt.configured_agent();
+        let connecting = rt.connecting_agent().is_some();
+        let acp = connecting || rt.provider_kind() == ProviderId::Acp;
+        let agent = rt.configured_agent().filter(|_| !connecting);
         let agent_mode = rt.agent_modes().and_then(|modes| {
             modes.available.into_iter().find(|mode| Some(&mode.id) == modes.current.as_ref()).map(|mode| mode.name)
         });
@@ -2259,7 +2260,7 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
             .continue_in(self.runtime.read(cx).has_turns())
             .docked(true)
             .raised(true)
-            .mode(agent_mode.unwrap_or_else(|| rt.mode_label().into()))
+            .mode(if connecting { "Mode".into() } else { agent_mode.unwrap_or_else(|| rt.mode_label().into()) })
             .plan(!acp && rt.plan_mode.plan)
             // docs/90 10.4: a leading `!` makes the draft a shell line.
             .shell(crate::session::is_shell_line(&self.composer.read(cx).value()))

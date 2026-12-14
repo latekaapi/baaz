@@ -1139,6 +1139,48 @@ fn y2b_switch_keeps_old_view_until_open_lands_and_carries_draft(
     restore_state(state);
 }
 
+#[gpui::test]
+fn agent_switch_replaces_the_previous_model_on_the_click(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("switch-agent");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let draft = lane_view(vc, "codex", "unsent");
+    let agent = baaz_core::acp_agents::Agent::new("Review Agent".into(), "fixture".into(), vec![], vec![]);
+    let id = agent.id().to_owned();
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.providers = harness.providers.clone().with_test_acp_agent(&state.2, agent);
+            draft.update(cx, |view, cx| view.set_draft("carry me".to_owned(), window, cx));
+            let runtime = draft.read(cx).runtime().clone();
+            runtime.update(cx, |rt, cx| rt.step_fixture_models_unlisted(cx).unwrap());
+            let before = runtime.read(cx).model();
+            let prompt = runtime.read(cx).ask_placeholder();
+            assert!(!before.is_empty());
+            harness.active = Some(draft.clone());
+
+            harness.on_session_event(runtime.clone(), &SessionEvent::PickAgent { agent: id }, cx);
+            let rt = runtime.read(cx);
+            assert!(rt.handoff.is_input_locked());
+            assert_eq!(rt.display_provider(), ProviderId::Acp);
+            assert_eq!(rt.model().as_ref(), "Connecting to Review Agent…");
+            assert_eq!(rt.ask_placeholder(), "Connecting to Review Agent…");
+            assert_ne!(rt.model(), before);
+            assert_ne!(rt.ask_placeholder(), prompt);
+
+            harness.abandon_switch(cx);
+            let rt = runtime.read(cx);
+            assert!(!rt.handoff.is_input_locked());
+            assert_eq!(rt.display_provider(), ProviderId::Codex);
+            assert_eq!(rt.model(), before);
+            assert_eq!(rt.ask_placeholder(), prompt);
+            assert_eq!(draft.read(cx).draft_text(cx), "carry me");
+        });
+    });
+    vc.run_until_parked();
+    restore_state(state);
+}
+
 /// A switch's replacement is drawn on the click, so a failed open
 /// fails the way a failed New session does: the typed failure view for
 /// the picked provider, with the carried text riding its

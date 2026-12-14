@@ -2,6 +2,11 @@ use super::*;
 use crate::overlays::{EffortOption, EffortOptions, effort_detail, effort_label};
 use provider::registry::{EffortFallback, ModelMenu};
 
+pub(super) struct DraftSwitch {
+    pub(super) provider: ProviderId,
+    pub(super) connecting: Option<SharedString>,
+}
+
 #[derive(Default)]
 pub(super) struct Picks {
     /// The skills the session's own provider offers as `/name`
@@ -53,9 +58,9 @@ pub(super) struct Picks {
     /// The session's reasoning effort. `None` is "Default", which omits the
     /// field; updated when the provider reports the effort in force.
     pub(super) effort: Option<ReasoningEffort>,
-    /// The switch's pick, for the composer chip while this view is still
-    /// drawn: the lane itself never changes, only the displayed mark.
-    pub(super) switching_to: Option<ProviderId>,
+    /// Present while the old draft is still on screen. Keep its own picks
+    /// intact for cancellation, but draw only the target agent's status.
+    pub(super) switching_to: Option<DraftSwitch>,
     /// The model this session's thread was started on, when this process
     /// started it fresh on a provider whose thread takes its model at its
     /// start ([`provider::ProviderTrait::ModelAtThreadStart`]): the outer

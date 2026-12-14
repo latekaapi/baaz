@@ -891,15 +891,17 @@ impl Harness {
             self.open_state.drafts.retain(|_, id| *id != old);
         }
         self.select_new_provider(*provider, cx);
-        runtime.update(cx, |rt, cx| {
-            rt.set_input_locked(true, cx);
-            rt.set_switching_to(Some(*provider), cx);
-        });
+        let agent_name = if *provider == ProviderId::Acp {
+            self.providers.acp_catalog().and_then(|catalog| catalog.select(agent.as_deref())).map(|agent| agent.name)
+        } else {
+            None
+        };
+        runtime.update(cx, |rt, cx| rt.set_switching_to(Some(*provider), agent_name.as_deref(), cx));
         if let Some(active) = self.active.clone().filter(|v| v.read(cx).rt(cx).session_id == old) {
-            active.read(cx).runtime().clone().update(cx, |rt, cx| {
-                rt.set_input_locked(true, cx);
-                rt.set_switching_to(Some(*provider), cx);
-            });
+            let visible = active.read(cx).runtime().clone();
+            if visible != runtime {
+                visible.update(cx, |rt, cx| rt.set_switching_to(Some(*provider), agent_name.as_deref(), cx));
+            }
         }
         self.tasks.push(cx.spawn(async move |this, cx| {
             let _ = this.update_in(cx, |this, window, cx| {

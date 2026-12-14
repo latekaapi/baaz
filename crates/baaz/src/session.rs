@@ -2256,16 +2256,20 @@ impl SessionRuntime {
         self.set_banner(Some(Banner::plain(format!("This session did not start: {message}"))), cx);
     }
 
-    /// Lock the composer while a provider switch replaces this view (Y2b).
-    pub(crate) fn set_input_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
-        self.handoff.input_locked = locked;
+    /// Lock and relabel the draft together, or restore it if the open failed.
+    pub(crate) fn set_switching_to(&mut self, provider: Option<ProviderId>, agent: Option<&str>, cx: &mut Context<Self>) {
+        self.handoff.input_locked = provider.is_some();
+        self.picks.switching_to = provider.map(|provider| picks::DraftSwitch {
+            provider,
+            connecting: (provider == ProviderId::Acp).then(|| {
+                format!("Connecting to {}…", agent.unwrap_or_else(|| provider.label())).into()
+            }),
+        });
         cx.emit(RuntimeEvent::Changed);
     }
 
-    /// Show the switch's pick on the chip while this view is still drawn.
-    pub(crate) fn set_switching_to(&mut self, provider: Option<ProviderId>, cx: &mut Context<Self>) {
-        self.picks.switching_to = provider;
-        cx.emit(RuntimeEvent::Changed);
+    fn connecting_agent(&self) -> Option<&SharedString> {
+        self.picks.switching_to.as_ref()?.connecting.as_ref()
     }
 
     /// The new-session row's facts, or `None` to hide it.
@@ -2291,7 +2295,7 @@ impl SessionRuntime {
 
     /// The provider mark the composer chip draws (Y2b display override).
     pub(crate) fn display_provider(&self) -> ProviderId {
-        self.picks.switching_to.unwrap_or_else(|| self.provider_kind())
+        self.picks.switching_to.as_ref().map_or_else(|| self.provider_kind(), |target| target.provider)
     }
 }
 
