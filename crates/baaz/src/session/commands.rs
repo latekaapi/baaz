@@ -1502,6 +1502,11 @@ impl SessionRuntime {
     /// and restarts; the newest recorded submission covers a turn whose
     /// `userMessage` has not echoed yet.
     pub fn last_user_text(&self) -> Option<String> {
+        self.last_user_line().as_deref().map(crate::sidebar::one_line)
+    }
+
+    /// The same request before the row's width limit, for rewrite eligibility.
+    pub(crate) fn last_user_line(&self) -> Option<String> {
         let sent = self.store.last_command_text().map(str::to_owned);
         let said = self.session()?.turns.iter().rev().find_map(|turn| match turn {
             Turn::User { text, .. } => Some(text.clone()),
@@ -1509,7 +1514,7 @@ impl SessionRuntime {
         });
         let text = sent.or(said)?;
         // An agent's or Baaz's message reads as its words, never its frame.
-        crate::byline::excerpt_line(baaz_core::origin::words(&text))
+        crate::byline::source_line(baaz_core::origin::words(&text))
     }
 
     /// The newest assistant text written after the last ask: the plan reply

@@ -504,13 +504,12 @@ impl Harness {
 }
 
 impl Harness {
-    /// A turn completed: the free excerpt already landed via
-    /// [`Self::record_last_summary`], and now the rewrite question — only
-    /// when the switch is on AND the excerpt is poor, the session is idle,
-    /// the pair changed, and the last start cooled down. One debounced side
-    /// session, same mechanism as a title; never on a running turn.
+    /// Decide before [`Self::record_last_summary`] replaces the previous
+    /// pair. Start a rewrite only when the switch is on, the excerpt is
+    /// poor, the session is idle, the pair changed and the last start
+    /// cooled down. A failed rewrite leaves the free excerpt in place.
     ///
-    /// `view` is the session whose turn completed — the emitter, which may
+    /// `runtime` is the session whose turn completed — the emitter, which may
     /// be parked; the open session's byline is never re-judged on another
     /// session's trigger.
     pub(super) fn maybe_rewrite_byline(&mut self, runtime: &Entity<SessionRuntime>, cx: &mut Context<Self>) {
@@ -531,8 +530,8 @@ impl Harness {
             return;
         }
         let running = runtime.read(cx).turn.busy();
-        let ask = runtime.read(cx).last_user_text();
-        let result = runtime.read(cx).last_summary_text();
+        let ask = runtime.read(cx).last_user_line();
+        let result = runtime.read(cx).last_assistant_text().as_deref().and_then(byline::source_line);
         // The pack turn and its acknowledgement are the handoff speaking,
         // never words to rewrite a byline from — but only a handoff
         // destination ever has a pack turn (Y2a, Y2a3).
@@ -545,6 +544,9 @@ impl Harness {
             return;
         }
         let poor = byline::is_poor_excerpt(ask.as_deref(), result.as_deref());
+        // Compare and send only what the free excerpt would show.
+        let ask = ask.as_deref().map(crate::sidebar::one_line);
+        let result = result.as_deref().map(crate::sidebar::one_line);
         let stored = self.session_list.read(cx).overrides.get(&session_id);
         let stored_pair =
             (stored.and_then(|m| m.last_ask.as_deref()), stored.and_then(|m| m.last_summary.as_deref()));

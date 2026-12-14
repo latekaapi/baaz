@@ -784,6 +784,11 @@ impl Harness {
         // (owner, 2026-11-12): a session made in the CLI swapped its
         // first prompt for its last reply on open.
         if live {
+            // Compare with the previous pair before replacing it with this
+            // turn's free excerpt. Any rewrite lands asynchronously.
+            if counted {
+                self.maybe_rewrite_byline(&runtime, cx);
+            }
             self.record_last_summary(&runtime, cx);
             // A turn may have landed and removed its own
             // worktree, or the folder went meanwhile.
@@ -794,11 +799,6 @@ impl Harness {
         self.reconcile_pack_turns(cx);
         if counted {
             self.title_from_transcript(&runtime, cx);
-            // The free excerpt just landed; a poor one may earn one
-            // debounced rewrite — idle sessions only, never a
-            // running turn — through the same side session as a
-            // title.
-            self.maybe_rewrite_byline(&runtime, cx);
         }
         // The lane settled: repaint on this path even if the
         // view's own notify raced the event delivery (W8c).

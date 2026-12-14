@@ -1470,6 +1470,66 @@ fn finished(turn_id: &str) -> aui_protocol::Delta {
     }
 }
 
+/// Both long replies should start a rewrite, once each and outside the
+/// debounce window. Deliver them through the real settle and excerpt path.
+#[gpui::test]
+fn two_long_exchanges_start_two_byline_rewrites(cx: &mut gpui::TestAppContext) {
+    use provider::ProviderEvent::{Deltas, TurnRunning};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("rewrite-exchanges");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    crate::utility::set_test_completer({
+        let calls = calls.clone();
+        move |provider, prompt| {
+            assert_eq!(provider, ProviderId::Codex);
+            assert!(prompt.starts_with(crate::byline::REWRITE_PROMPT_PREFIX));
+            calls.borrow_mut().push(prompt.to_owned());
+            Ok("Review the tests\nRun complete".into())
+        }
+    });
+    vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.providers = harness.providers.with_opens_of(&parking_factory());
+            mark_muse_up(harness);
+            assert!(harness.utility_available(ProviderId::Codex));
+            crate::layout::Layout::stage(cx, |layout| {
+                layout.auto_title = false;
+                layout.auto_summary = true;
+            });
+        });
+    });
+    let (id, runtime, _view) = open_quiet_lane(vc, &baaz);
+    for n in 1..=2 {
+        vc.update(|_, cx| {
+            baaz.update(cx, |harness, cx| {
+                harness.open_state.turns_admitted.insert(id.clone());
+                harness.session_list.update(cx, |list, _| {
+                    if let Some(start) = list.byline_last_start.get_mut(&id) {
+                        *start -= std::time::Duration::from_secs(crate::byline::REWRITE_DEBOUNCE_SECS + 1);
+                    }
+                });
+            });
+            let turn = format!("a-{n}");
+            let mut deltas = exchange(&format!("u-{n}"), &turn, &format!("Reply {n}. {}", "The parser tests passed. ".repeat(10)));
+            let mut body = deltas.split_off(2);
+            body.push(finished(&turn));
+            runtime.update(cx, |rt, cx| rt.fold_provider_events(vec![
+                Deltas { session_id: Some(id.clone()), deltas },
+                TurnRunning { session_id: id.clone(), turn_id: turn },
+                Deltas { session_id: Some(id.clone()), deltas: body },
+            ], cx));
+        });
+        vc.run_until_parked();
+    }
+    let calls = calls.borrow();
+    assert_eq!(calls.len(), 2, "each long exchange earns its own rewrite");
+    assert!(calls[0].contains("Reply 1.") && calls[1].contains("Reply 2."));
+    vc.update(|_, cx| assert_eq!(baaz.read(cx).session_list.read(cx).overrides[&id].last_summary.as_deref(), Some("Run complete")));
+    restore_state(state);
+}
+
 /// : a session runs to completion with no
 /// view. A turn starts; the session parks; the cap drops its view (the
 /// runtime has work, so it stays); the turn finishes on the runtime alone.
