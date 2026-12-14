@@ -37,6 +37,29 @@ pub(super) fn charge_turn(conn: &Connection, row: &crate::usage::UsageRow) -> ru
 pub fn save_with(conn: &mut Connection, task: &Task, effect: Option<&Effect>) -> rusqlite::Result<Option<i64>> {
     super::check_writer("save task");
     let tx = conn.transaction()?;
+    let queued = write(&tx, task, effect)?;
+    tx.commit()?;
+    Ok(queued)
+}
+
+/// Placement and opening can both finish after Stop or retry. Reserve the
+/// write before reloading so no other transition can slip past this check.
+pub fn update_queued(
+    conn: &mut Connection, id: &str, generation: u32, apply: impl FnOnce(&mut Task) -> Option<Effect>,
+) -> rusqlite::Result<Option<Task>> {
+    super::check_writer("update queued task");
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some(mut current) = load(&tx, id)? else { return Ok(None) };
+    if current.status != crate::tasks::Status::Queued || current.generation != generation {
+        return Ok(None);
+    }
+    let effect = apply(&mut current);
+    write(&tx, &current, effect.as_ref())?;
+    tx.commit()?;
+    Ok(Some(current))
+}
+
+fn write(tx: &rusqlite::Transaction<'_>, task: &Task, effect: Option<&Effect>) -> rusqlite::Result<Option<i64>> {
     // A caller can hold an older snapshot while the ledger advances.
     // The task's total is cumulative across attempts and never goes back.
     tx.execute(
@@ -56,7 +79,6 @@ pub fn save_with(conn: &mut Connection, task: &Task, effect: Option<&Effect>) ->
         }
         None => None,
     };
-    tx.commit()?;
     Ok(queued)
 }
 
@@ -161,6 +183,23 @@ pub fn mark_done(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 mod tests {
     use super::*;
     use crate::tasks::{reconcile, sample, Reconcile, Status};
+
+    #[test]
+    fn queued_change_requires_the_same_attempt_and_keeps_newer_edits() {
+        let mut conn = super::super::open_memory();
+        let mut task = sample("t", Status::Failed);
+        task.retry(2).unwrap();
+        task.prompt = "amended".into();
+        save(&mut conn, &task).unwrap();
+        assert!(update_queued(&mut conn, "t", 0, |_| panic!("previous attempt")).unwrap().is_none());
+        let current = update_queued(&mut conn, "t", 1, |task| {
+            task.move_to(Status::Running, 3).unwrap();
+            None
+        }).unwrap().unwrap();
+        assert_eq!(current.prompt, "amended");
+        assert!(update_queued(&mut conn, "t", 1, |_| panic!("second open")).unwrap().is_none());
+        assert!(update_queued(&mut conn, "gone", 1, |_| panic!("forgotten")).unwrap().is_none());
+    }
 
     #[test]
     fn workers_spend_keeps_each_retry_provider_through_rekey_and_forget() {

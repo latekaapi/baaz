@@ -1,6 +1,19 @@
 //! Starting work: the orchestration tools that list, open and delegate, the models and efforts a worker may take, and a worker from its start to its stop.
 use super::*;
 
+/// Apply a start result to the current queued attempt on the database
+/// writer. A missing, replaced or unsaved task must never receive a brief.
+fn update_queued(task: &Task, apply: impl FnOnce(&mut Task) -> Option<Effect> + Send + 'static) -> Option<Task> {
+    let (id, generation) = (task.id.clone(), task.generation);
+    with_db(move |conn| match crate::db::tasks::update_queued(conn, &id, generation, apply) {
+        Ok(current) => current,
+        Err(error) => {
+            crate::baaz_log!("orchestra: could not save the start of {id} ({error})");
+            None
+        }
+    }).flatten()
+}
+
 impl Harness {
     pub(super) fn caller_facts(&self, session: &str, cx: &gpui::App) -> Option<CallerFacts> {
         let runtime = self.registry.find_runtime(self.active.as_ref(), session, cx)?;
@@ -525,18 +538,29 @@ impl Harness {
                         }
                         core::Place::NewWorktree => match cut_writer_worktree(&mut task, &crate::store::support_dir(), std::path::Path::new(&root_bg), project_bg.as_deref(), &prefix) {
                             Ok((worktree, carried)) => {
-                                let saved = task.clone();
-                                with_db(move |conn| save_task(conn, &saved));
+                                let (path, base) = (task.worktree.clone(), task.base.clone());
+                                let Some(current) = update_queued(&task, move |current| {
+                                    current.worktree = path;
+                                    current.base = base;
+                                    None
+                                }) else {
+                                    let state = crate::store::support_dir();
+                                    let _ = baaz_core::worktrees::one_at_a_time(|| baaz_core::worktrees::release_ended_task(&state, &worktree, &task.id));
+                                    return Err((task.lead_session, "The task is no longer available to start.".into(), false));
+                                };
                                 let folder = worktree.path.to_string_lossy().into_owned();
-                                (task, folder, Some(worktree), Some(carried))
+                                (current, folder, Some(worktree), Some(carried))
                             }
                             Err(why) => {
                                 let reason = format!("The writer did not start. Its worktree could not be created: {why}");
                                 crate::baaz_log!("orchestra: {}: {reason}", task.id);
                                 let lead = task.lead_session.clone();
-                                let _ = task.move_to(Status::NeedsYou, now());
-                                task.verdict = Some(json!({"needs_you": reason}));
-                                let saved = with_db(move |conn| save_task(conn, &task)).unwrap_or(false);
+                                let verdict = json!({"needs_you": reason});
+                                let saved = update_queued(&task, move |current| {
+                                    let _ = current.move_to(Status::NeedsYou, now());
+                                    current.verdict = Some(verdict);
+                                    None
+                                }).is_some();
                                 return Err((lead, reason, saved));
                             }
                         },
@@ -578,29 +602,48 @@ impl Harness {
         .detach();
     }
 
-    pub(super) fn worker_opened(&mut self, mut task: Task, opened: Result<String, String>, cx: &mut Context<Self>) {
-        let session = match opened {
-            Ok(session) => session,
-            Err(why) => {
-                crate::baaz_log!("orchestra: worker for {} did not open ({why})", task.id);
-                let _ = task.move_to(Status::NeedsYou, now());
-                task.verdict = Some(json!({"needs_you": format!("the worker did not start: {why}")}));
-                let lead = task.lead_session.clone();
-                cx.background_spawn(async move {
-                    with_db(move |conn| crate::db::tasks::save_with(conn, &task, Some(&Effect::WakeLead { lead_session: lead })));
+    pub(crate) fn worker_opened(&mut self, task: Task, opened: Result<String, String>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let result = opened.clone();
+            let current = cx.background_spawn(async move {
+                update_queued(&task, move |current| match result {
+                    Ok(session) => {
+                        current.worker_session = Some(session);
+                        let _ = current.move_to(Status::Running, now());
+                        None
+                    }
+                    Err(why) => {
+                        crate::baaz_log!("orchestra: worker for {} did not open ({why})", current.id);
+                        let _ = current.move_to(Status::NeedsYou, now());
+                        current.verdict = Some(json!({"needs_you": format!("the worker did not start: {why}")}));
+                        Some(Effect::WakeLead { lead_session: current.lead_session.clone() })
+                    }
                 })
-                .detach();
-                return;
-            }
-        };
+            }).await;
+            let _ = this.update(cx, |this, cx| match (current, opened) {
+                (Some(task), Ok(session)) => this.send_worker_brief(task, session, cx),
+                (Some(task), Err(_)) => this.refresh_workers(&task.lead_session, cx),
+                (None, Ok(session)) if !this.registry.orchestra.workers.contains_key(&session) => {
+                    // The opener already parked a lane. A cancelled start
+                    // must not leave that process waiting for its first turn.
+                    if let Some((runtime, _)) = this.registry.take(&session) {
+                        runtime.update(cx, |rt, _| rt.shutdown_lane());
+                        this.registry.resubscribe(this.active.as_ref(), cx);
+                    }
+                }
+                _ => {}
+            });
+        })
+        .detach();
+    }
+
+    fn send_worker_brief(&mut self, task: Task, session: String, cx: &mut Context<Self>) {
         self.registry.orchestra.workers.insert(session.clone(), task.id.clone());
         self.registry.orchestra.agent_opened.insert(session.clone());
         let lead = task.lead_session.clone();
         self.session_list.update(cx, |list, cx| list.set_worker_lead(&session, &lead, cx));
         // docs/90 2.8: its browser readers fall back to its lead's page.
         self.terminal_service.page_tools.set_worker_lead(&session, Some(&lead));
-        task.worker_session = Some(session.clone());
-        let _ = task.move_to(Status::Running, now());
         // docs/90 5.4: the brief is the lead's, drawn as "From your lead".
         let prompt = baaz_core::origin::lead_brief(&task.lead_session, &core::worker_prompt(&task));
         let lead_for_block = task.lead_session.clone();
@@ -616,9 +659,8 @@ impl Harness {
         }
         cx.background_spawn(async move {
             with_db(move |conn| {
-                save_task(conn, &task);
                 if let Ok(pending) = crate::db::tasks::pending(conn) {
-                    for item in pending.iter().filter(|i| i.task_id == task.id && matches!(i.effect, Effect::Start { .. })) {
+                    for item in pending.iter().filter(|i| i.task_id == task.id && matches!(i.effect, Effect::Start { generation } if generation == task.generation)) {
                         let _ = crate::db::tasks::mark_done(conn, item.id);
                     }
                 }

@@ -571,6 +571,49 @@ fn a_restart_mid_task_resumes_its_worker(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
+/// Land the scripted open in a channel to hold the completion callback
+/// while the lead uses the real stop tool. No timers or provider processes.
+#[gpui::test]
+fn a_stopped_task_ignores_a_late_worker_open(cx: &mut gpui::TestAppContext) {
+    use baaz_core::tasks::Status;
+    let state = hermetic_state("held-worker-open");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    // Suppress the automatic open on the main window, then drive that
+    // same open below so we can decide when to deliver its result.
+    let main = vc.update(|_, cx| baaz.update(cx, |h, _| h.window_sync.handle.take()));
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Review the plan", "role": "reviewer", "provider": "codex"
+    })));
+    let id = out["result"]["task"].as_str().unwrap();
+    let queued = status_of(id);
+    assert_eq!(queued.status, Status::Queued);
+    let (tx, rx) = std::sync::mpsc::channel();
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.window_sync.handle = main;
+        h.open_worker(ProviderId::Codex, None, aui_protocol::PermissionMode::DenyUnmatched,
+            None, root.to_string_lossy().into_owned(), move |_, opened, _| tx.send(opened).unwrap(), window, cx);
+    }));
+    vc.run_until_parked();
+    let worker = rx.try_recv().unwrap().unwrap();
+    let stopped = reply(&pane_call(&baaz, vc, &lead, &root, "task_stop", serde_json::json!({"task": id})));
+    assert_eq!(stopped["result"]["status"], "stopped");
+    assert_eq!(status_of(id).status, Status::Stopped);
+    sent.lock().unwrap().clear();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.worker_opened(queued.clone(), Ok(worker.clone()), cx)));
+    vc.run_until_parked();
+    assert!(sent.lock().unwrap().is_empty(), "a late open sent the brief after Stop");
+    assert_eq!(status_of(id).status, Status::Stopped);
+    assert!(status_of(id).worker_session.is_none());
+    assert!(!vc.update(|_, cx| baaz.read(cx).registry.orchestra.workers.contains_key(&worker)));
+    assert!(vc.update(|_, cx| baaz.read(cx).registry.parked(&worker).is_none()), "the unused lane is released");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.worker_opened(queued, Err("late failure".into()), cx)));
+    vc.run_until_parked();
+    assert_eq!(status_of(id).status, Status::Stopped);
+    cleanup(&root, state);
+}
+
 #[gpui::test]
 fn workers_spend_uses_only_the_turn_on_the_workers_provider(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("workers-spend");
