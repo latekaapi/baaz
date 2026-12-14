@@ -540,6 +540,45 @@ fn park_approval(vc: &mut gpui::VisualTestContext, runtime: &gpui::Entity<crate:
     });
 }
 
+#[gpui::test]
+fn a_replayed_start_stays_pending_until_the_worker_opens(cx: &mut gpui::TestAppContext) {
+    use baaz_core::tasks::{Effect, Status};
+    let state = hermetic_state("replay-pending");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    // The app exits before the open can land on the window. Repeat
+    // that interruption during the first replay.
+    let main = vc.update(|_, cx| baaz.update(cx, |h, _| h.window_sync.handle.take()));
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Read the spec", "role": "reviewer", "provider": "codex"
+    })));
+    let id = out["result"]["task"].as_str().unwrap();
+    let pending = || {
+        let items = crate::db::call(crate::db::path(), |db| crate::db::tasks::pending(&db.conn).unwrap()).unwrap();
+        items.into_iter().filter(|i| i.task_id == id && matches!(i.effect, Effect::Start { generation: 0 })).collect::<Vec<_>>()
+    };
+    let original = pending();
+    assert_eq!(original.len(), 1);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.reconcile_tasks_on_open(cx)));
+    settle(vc);
+    assert_eq!(status_of(id).status, Status::Queued);
+    assert_eq!(pending(), original, "scheduling a worker is not a completed start");
+    assert!(sent.lock().unwrap().is_empty());
+
+    vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.window_sync.handle = main;
+        h.reconcile_tasks_on_open(cx);
+    }));
+    settle(vc);
+    let task = status_of(id);
+    assert_eq!(task.status, Status::Running);
+    assert_eq!(task.worker_session.unwrap(), worker_of(&baaz, vc, id));
+    assert!(pending().is_empty());
+    assert_eq!(sent.lock().unwrap().iter().filter(|s| s.0.starts_with("From your lead")).count(), 1);
+    cleanup(&root, state);
+}
+
 /// a restart mid-task resumes. The worker's session is gone
 /// from the window (as after a quit); the reconcile on open resumes it from
 /// the provider's own record in the background and tells it to continue;

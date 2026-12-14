@@ -646,7 +646,6 @@ impl Harness {
         self.terminal_service.page_tools.set_worker_lead(&session, Some(&lead));
         // docs/90 5.4: the brief is the lead's, drawn as "From your lead".
         let prompt = baaz_core::origin::lead_brief(&task.lead_session, &core::worker_prompt(&task));
-        let lead_for_block = task.lead_session.clone();
         let effort = task.effort.as_deref().and_then(baaz_core::projects::parse_effort);
         if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
             runtime.update(cx, |rt, cx| {
@@ -657,17 +656,7 @@ impl Harness {
                 rt.send_or_queue(prompt, cx);
             });
         }
-        cx.background_spawn(async move {
-            with_db(move |conn| {
-                if let Ok(pending) = crate::db::tasks::pending(conn) {
-                    for item in pending.iter().filter(|i| i.task_id == task.id && matches!(i.effect, Effect::Start { generation } if generation == task.generation)) {
-                        let _ = crate::db::tasks::mark_done(conn, item.id);
-                    }
-                }
-            });
-        })
-        .detach();
-        self.refresh_workers(&lead_for_block, cx);
+        self.refresh_workers(&lead, cx);
     }
 
     /// `task_status`: the lead's tasks (or one), each short, with what its

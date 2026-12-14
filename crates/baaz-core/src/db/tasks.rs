@@ -55,6 +55,15 @@ pub fn update_queued(
     }
     let effect = apply(&mut current);
     write(&tx, &current, effect.as_ref())?;
+    // A replay is complete only when the opened worker is durable. Never
+    // leave a running task with a pending start that would suppress resume.
+    if current.status == crate::tasks::Status::Running && current.worker_session.is_some() {
+        for item in pending(&tx)? {
+            if item.task_id == id && item.effect == (Effect::Start { generation }) {
+                mark_done(&tx, item.id)?;
+            }
+        }
+    }
     tx.commit()?;
     Ok(Some(current))
 }
@@ -183,6 +192,27 @@ pub fn mark_done(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 mod tests {
     use super::*;
     use crate::tasks::{reconcile, sample, Reconcile, Status};
+
+    #[test]
+    fn a_replayed_start_acknowledges_only_the_opened_attempt_atomically() {
+        let mut conn = super::super::open_memory();
+        let task = sample("t", Status::Queued);
+        save_with(&mut conn, &task, Some(&Effect::Start { generation: 0 })).unwrap();
+        let other = save_with(&mut conn, &task, Some(&Effect::Start { generation: 1 })).unwrap().unwrap();
+        let opened = |conn: &mut Connection| update_queued(conn, "t", 0, |t| {
+            t.worker_session = Some("worker".into());
+            t.move_to(Status::Running, 2).unwrap();
+            None
+        });
+        conn.execute_batch("CREATE TEMP TRIGGER refuse_ack BEFORE UPDATE OF done_at ON task_outbox
+            BEGIN SELECT RAISE(ABORT, 'ack failed'); END;").unwrap();
+        assert!(opened(&mut conn).is_err(), "opening and acknowledging must commit together");
+        assert_eq!(load(&conn, "t").unwrap().unwrap().status, Status::Queued);
+        assert_eq!(pending(&conn).unwrap().len(), 2);
+        conn.execute_batch("DROP TRIGGER refuse_ack").unwrap();
+        assert_eq!(opened(&mut conn).unwrap().unwrap().status, Status::Running);
+        assert_eq!(pending(&conn).unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), vec![other]);
+    }
 
     #[test]
     fn queued_change_requires_the_same_attempt_and_keeps_newer_edits() {
