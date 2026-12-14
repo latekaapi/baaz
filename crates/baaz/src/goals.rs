@@ -92,7 +92,7 @@ impl Harness {
         if runtime.read(cx).delegation.goal.as_ref().is_some_and(|g| g.state == GoalState::WaitingForYou) {
             runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Running, None, None, None, cx));
         }
-        if let Some(over) = goal.over_limit(now()) {
+        if let Some(over) = goal.over_limit(now(), runtime.read(cx).store_totals()) {
             let reason = format!("Reached {over}. Resume to keep going.");
             runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::BudgetReached, None, Some(reason), None, cx));
             self.note_goal_progress(&runtime, &reply, &workspace, cx);
