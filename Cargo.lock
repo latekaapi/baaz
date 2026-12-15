@@ -961,9 +961,12 @@ dependencies = [
 name = "baaz-remote"
 version = "0.1.0"
 dependencies = [
+ "aui-protocol",
+ "baaz-core",
  "provider",
  "serde",
  "serde_json",
+ "session-store",
 ]
 
 [[package]]

@@ -10,7 +10,10 @@ description = "The phone companion's pure core: the baaz-remote/1 wire, the proj
 publish = false
 
 [dependencies]
+aui-protocol.workspace = true
 provider.workspace = true
+session-store.workspace = true
+baaz-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

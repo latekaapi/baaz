@@ -6,4 +6,6 @@
 //! lives here, so the bridge in the app is a thin adapter, and the headless
 //! `baaz-remote-sim` runs the same code.
 
+pub mod fold;
+pub mod project;
 pub mod wire;
