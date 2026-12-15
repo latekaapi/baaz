@@ -65,10 +65,10 @@
    "behaviour": "The build can never include AGPL perception code",
    "test_first": "crates/desktop-driver/tests/licence_ratchet.rs parses Cargo.lock: no cua-perception / ort / onnx; plants a fake entry with --self-test to see it fail",
    "check": "none",
-   "status": "IN-PROGRESS",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "crates/desktop-driver/tests/licence_ratchet.rs: the_lock_has_no_perception_code, no_package_declares_a_copyleft_or_missing_licence, the_ratchet_catches_planted_entries (3 passed); planted 'cua-perception' appended to Cargo.lock and the built test binary run directly: 'forbidden in crates/desktop-driver/Cargo.lock: [\"cua-perception\"]' FAILED, lock restored, 3 passed",
+   "notes": "red: licence_ratchet: the_ratchet_catches_planted_entries panicked 'left: []' against a stub checker. cua's cua-perception crate declares MIT (license.workspace), so the guard is by name (cua-perception, ort, ort-sys, omniparser, onnx*, ort-*, tract-onnx); a second test reads every package's licence from cargo metadata (--locked, host platform) and fails on GPL/AGPL or a missing licence. The 'self-test' is a planted-entry test that always runs (libtest takes no --self-test flag). Planting into Cargo.lock under cargo test does not work: cargo normalises the lock and drops an orphan entry first, so the demo ran the built test binary directly. cargo metadata needs the network once (no --offline).",
    "owner_gate": ""
   },
   {
