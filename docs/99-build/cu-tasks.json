@@ -37,10 +37,10 @@
    "behaviour": "Spike reads the fixture's AX tree with indices and captures its window while occluded",
    "test_first": "launched with `open -g -n -W` on the explicit .app path (never exec'd from the shell); first assert the spike reports AXIsProcessTrusted()==false and CGPreflightScreenCaptureAccess()==false BEFORE CU-O2a — if either is true the launch chain is wrong, stop. Then: ignored test spike_reads_fixture run inside the spike .app (TCC from CU-O2a)",
    "check": "tree has the 9 fixture controls; PNG has the window's size; <=300 ms median of 20",
-   "status": "BLOCKED-OWNER",
-   "commit": "",
-   "evidence": "",
-   "notes": "needs CU-O1 then CU-O2a. Sign the spike with the Apple Development identity (BAAZ_SIGN_IDENTITY, from `security find-identity`), hardened runtime off for the spike; build it once: the spike is the baaz-desktop NDJSON server in an .app driven over files, so a test change needs no rebuild;  | Phase A: waits on CU-O1 (no signing identity: security find-identity shows 0) then CU-O2a. Prepared at 3420247b: scripts/desktop-spike.sh (exits 3 without BAAZ_SIGN_IDENTITY), crates/desktop-driver/tests/spike_live.rs spike_starts_untrusted + spike_reads_fixture (ignored), serve --timings for the 300 ms median; plan in cu-10-spike.md | 2026-12-16: signed spike built (scripts/desktop-spike.sh, Apple Development identity, codesign --verify --strict ok); spike_starts_untrusted PASSED before any grant (accessibility=false, screen_recording=false), evidence/CU0.3/untrusted-start.txt. Now waits only on CU-O2a.",
+   "status": "VERIFIED",
+   "commit": "73f26bc5",
+   "evidence": "evidence/CU0.3/run-pass-1.txt, run-1..3.txt, summary.txt, untrusted-start.txt",
+   "notes": "needs CU-O1 then CU-O2a. Sign the spike with the Apple Development identity (BAAZ_SIGN_IDENTITY, from `security find-identity`), hardened runtime off for the spike; build it once: the spike is the baaz-desktop NDJSON server in an .app driven over files, so a test change needs no rebuild;  | Phase A: waits on CU-O1 (no signing identity: security find-identity shows 0) then CU-O2a. Prepared at 3420247b: scripts/desktop-spike.sh (exits 3 without BAAZ_SIGN_IDENTITY), crates/desktop-driver/tests/spike_live.rs spike_starts_untrusted + spike_reads_fixture (ignored), serve --timings for the 300 ms median; plan in cu-10-spike.md | 2026-12-16: signed spike built (scripts/desktop-spike.sh, Apple Development identity, codesign --verify --strict ok); spike_starts_untrusted PASSED before any grant (accessibility=false, screen_recording=false), evidence/CU0.3/untrusted-start.txt. Now waits only on CU-O2a. | 2026-12-16 VERIFIED: 9/9 controls, shot matches the window, medians 158/156/160/148 ms (<=300). Live fixes 1493cde9 (launchd not own pid), 73f26bc5 (elements tree + text-only rows), 9685ca20 (timings, reply files).",
    "owner_gate": "CU-O2a"
   },
   {
@@ -51,10 +51,10 @@
    "behaviour": "Background click and type reach the fixture without changing the frontmost app or the pointer",
    "test_first": "launched as in CU0.3; ignored test spike_background_input: Increment x20 + type 'abc'",
    "check": "frontmost bundle id and CGEventGetLocation identical before/after; state count==20 in >=19/20 runs",
-   "status": "BLOCKED-OWNER",
-   "commit": "",
-   "evidence": "",
-   "notes": "HIDIdleTime>120 s first;  | Phase A: waits on CU-O1 then CU-O2a. spike_background_input (ignored) is written: 20 clicks + type abc, compares lsappinfo front and the CGEvent pointer before/after; run it 20 times after wait-idle | 2026-12-16: CU-O1 Apple Development part done, spike built and starts untrusted; waits on CU-O2a.",
+   "status": "VERIFIED",
+   "commit": "9685ca20",
+   "evidence": "evidence/CU0.4/summary.txt, run-*.txt (round1/ = first 18/20 round)",
+   "notes": "HIDIdleTime>120 s first;  | Phase A: waits on CU-O1 then CU-O2a. spike_background_input (ignored) is written: 20 clicks + type abc, compares lsappinfo front and the CGEvent pointer before/after; run it 20 times after wait-idle | 2026-12-16: CU-O1 Apple Development part done, spike built and starts untrusted; waits on CU-O2a. | 2026-12-16 VERIFIED: 20/20 clean runs (count 20, abc, front + pointer unchanged), each after wait-idle; runs overlapping another lane's capture batch counted CONTAMINATED and rerun (9; 5 failed, all its pointer park or check build). Round 1 18/20, both failures that park.",
    "owner_gate": "CU-O2a"
   },
   {
@@ -93,10 +93,10 @@
    "behaviour": "GO/NO-GO written with evidence",
    "test_first": "docs/99-build/cu-10-spike.md: table of CU0.2–0.6 numbers",
    "check": "GO = CU0.3, CU0.4 and CU0.5 all VERIFIED. NO-GO or unproven = stop the lane after Phase A and report; do not write another driver",
-   "status": "BLOCKED-OWNER",
-   "commit": "",
-   "evidence": "",
-   "notes": "owner reads before CU1;  | Phase A: cu-10-spike.md written with the CU0.2/CU0.5 numbers and verdict UNPROVEN; GO needs CU0.3 + CU0.4 VERIFIED, which wait on CU-O1 then CU-O2a | 2026-12-16: CU-O1 Apple Development part done, spike built and starts untrusted; waits on CU-O2a.",
+   "status": "VERIFIED",
+   "commit": "aab7251f",
+   "evidence": "docs/99-build/cu-10-spike.md",
+   "notes": "owner reads before CU1;  | Phase A: cu-10-spike.md written with the CU0.2/CU0.5 numbers and verdict UNPROVEN; GO needs CU0.3 + CU0.4 VERIFIED, which wait on CU-O1 then CU-O2a | 2026-12-16: CU-O1 Apple Development part done, spike built and starts untrusted; waits on CU-O2a. | 2026-12-16 VERIFIED: verdict GO written (CU0.3, CU0.4, CU0.5 VERIFIED).",
    "owner_gate": "CU-O2a"
   },
   {
@@ -583,10 +583,10 @@
    "behaviour": "Grant the CU0 spike app",
    "test_first": "n/a",
    "check": "After CU-O1 exists and the lane has built the signed spike once: System Settings > Privacy & Security > Accessibility and > Screen Recording & System Audio: add target/cu0/BaazDesktopSpike.app (+), turn on; allow the replayd alert once; remove both rows after CU0.",
-   "status": "BLOCKED-OWNER",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "44090410",
+   "evidence": "evidence/CU0.3/run-pass-1.txt and evidence/CU0.4/summary.txt (reads and background input that need both grants passed)",
+   "notes": "2026-12-16 DONE by the owner: BaazDesktopSpike.app granted Accessibility and Screen & System Audio Recording; spike permissions report true/true across rebuilds signed with the same identity.",
    "owner_gate": ""
   },
   {

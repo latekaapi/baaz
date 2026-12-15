@@ -1,10 +1,10 @@
 # 99 cu lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase / stage / row: Phase A CHECKPOINT reached; progress.py --phase pre says PHASE DONE; no row IN-PROGRESS
+- Phase / stage / row: Phase A DONE incl. the spike; CU0 verdict GO (2026-12-16); no row IN-PROGRESS
 - Order (owner-approved 15 Dec): CU0.1, CU0.5, CU0.2, CU1.1, CU1.2, CU1.3, CU1.6, CU1.4, CU1.5, then the spike
   rows CU0.3/0.4/0.7 once CU-O1 and CU-O2a are done (BLOCKED-OWNER until then); CU0.6 DEFERRED
-- Next actions (wait on the owner): 1) DONE 16 Dec: spike built signed, spike_starts_untrusted passed 2) after CU-O2a: spike_reads_fixture, spike_background_input x20 → CU0.3/0.4 3) CU0.7 verdict in cu-10-spike.md; Phase B only if GO
+- Next actions: Phase B (CU1.7 on) when the owner starts it; CU-O1 Developer ID Application still owner-pending (release signing only)
 - Half-done: none
 - Kit commit: 8d9d411a · HEAD: see git log · based on main: 173bfcd9
 - Real turns used: Codex 0 · Claude Code 0 · Muse 0
@@ -29,8 +29,12 @@
 
 - 2026-12-16 CU-O1 Apple Development part done (owner); Developer ID Application still pending (release only, row stays BLOCKED-OWNER)
 - 2026-12-16 spike built + signed (target/cu0/BaazDesktopSpike.app); spike_starts_untrusted PASSED before any grant; CU0.3/0.4/0.7 now wait only on CU-O2a
+- 2026-12-16 CU-O2a done (owner granted the spike app); live fixes 1493cde9 (launchd), 73f26bc5 (elements tree, text-only rows), 9685ca20 (timings, reply files)
+- 2026-12-16 CU0.3 VERIFIED 73f26bc5 — 9/9 controls, window-shaped shot, medians 158/156/160/148 ms
+- 2026-12-16 CU0.4 VERIFIED 9685ca20 — 20/20 clean background-input runs; 9 runs overlapping another lane's capture batch counted contaminated (cu-findings.md)
+- 2026-12-16 CU0.7 VERIFIED aab7251f — cu-10-spike.md verdict GO
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
 - Known red by agreement: crates/baaz tool_words (every_tool_baaz_gives_an_agent_has_words) until CU1.7 (Phase B).
-- Verdict for Phase B: UNPROVEN until the spike runs; the lane stops here.
+- Verdict for Phase B: UNPROVEN until the spike runs; the lane stops here. (16 Dec: spike ran, verdict GO.)
