@@ -1,6 +1,7 @@
 // The app shell: one column, a header and the current screen.
 import { useEffect } from "preact/hooks";
 import { loadPairings, navigate, route } from "./model";
+import { Diff } from "./screens/diff";
 import { Inbox } from "./screens/inbox";
 import { Macs } from "./screens/macs";
 import { Pair } from "./screens/pair";
@@ -12,6 +13,8 @@ function Screen() {
   const path = route.value;
   if (path === "/pair") return <Pair />;
   if (path === "/macs") return <Macs />;
+  const diff = /^\/s\/([^/]+)\/([^/]+)\/diff$/.exec(path);
+  if (diff) return <Diff key={path} pairId={diff[1]!} sid={decodeURIComponent(diff[2]!)} />;
   const session = /^\/s\/([^/]+)\/([^/]+)$/.exec(path);
   if (session) return <Session key={path} pairId={session[1]!} sid={decodeURIComponent(session[2]!)} />;
   return <Inbox />;
