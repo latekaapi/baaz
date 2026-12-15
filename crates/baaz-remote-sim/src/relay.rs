@@ -14,14 +14,14 @@ use std::time::Instant;
 
 use baaz_remote::pairing::{Abort, MacPairing, PairMsg};
 use baaz_remote::relay::{
-    allow_frame, auth_frame, bearer, close_slot_frame, open_slot_frame, pair_frame, parse, ping_frame, token_hash, AllowEntry, RelayMsg,
+    allow_frame, auth_frame, bearer, close_slot_frame, cmd_http_reply_frame, open_slot_frame, pair_frame, parse, ping_frame, token_hash, AllowEntry, RelayMsg,
     ENROLL_HEADER,
 };
 use baaz_remote::replay::ReplayWindow;
 use baaz_remote::sas;
 use baaz_remote::stream::fresh_epoch;
 use baaz_remote::seal::{peek_pair, Dir, FrameKeys};
-use baaz_remote::wire::PhoneMsg;
+use baaz_remote::wire::{MacMsg, PhoneMsg};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::http::HeaderValue;
 use tungstenite::{Message, WebSocket};
@@ -276,33 +276,61 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
                 }
             }
             RelayMsg::Sealed(frame) => {
-                let Some(pair_id) = peek_pair(&frame) else { continue };
-                if !phones.contains_key(&pair_id) {
-                    let Some(key) = state.pairs.iter().find(|p| p.pair_id == pair_id).and_then(|p| p.key()) else { continue };
-                    phones.insert(pair_id.clone(), Phone { keys: FrameKeys::derive(&key, &pair_id), conn: next_conn, window: ReplayWindow::default(), ctr: 0 });
-                    next_conn += 1;
-                }
-                let Some(phone) = phones.get_mut(&pair_id) else { continue };
-                // Dropped unread: a forged, misdirected or replayed frame.
-                let Ok((header, plain)) = phone.keys.open(Dir::P2m, &frame) else { continue };
-                let Some(sender) = header.epoch() else { continue };
-                if phone.window.accept(sender, header.c, now()).is_err() {
-                    continue;
-                }
-                let Ok(msg) = serde_json::from_slice::<PhoneMsg>(&plain) else { continue };
-                let conn = phone.conn;
+                let Some((conn, msg)) = from_phone(&mut phones, &mut next_conn, state, &frame) else { continue };
                 for (to, reply) in mac.handle(conn, msg, now()) {
                     let Some(target) = phones.values_mut().find(|p| p.conn == to) else { continue };
-                    target.ctr += 1;
-                    let body = serde_json::to_vec(&reply).map_err(|e| e.to_string())?;
-                    let sealed = target.keys.seal(Dir::M2p, epoch, target.ctr, &body);
-                    send(socket, sealed)?;
+                    send(socket, target.seal(epoch, &reply)?)?;
+                }
+            }
+            RelayMsg::CmdHttp { req, pair_id, frame } => {
+                // A notification action: the reply to it goes back on the HTTP request.
+                let Some((_, msg)) = from_phone(&mut phones, &mut next_conn, state, &frame) else { continue };
+                let mut answered = false;
+                for (to, reply) in mac.handle(HTTP_CONN, msg, now()) {
+                    if to == HTTP_CONN {
+                        let Some(phone) = phones.get_mut(&pair_id) else { continue };
+                        if !answered {
+                            send(socket, cmd_http_reply_frame(&req, &phone.seal(epoch, &reply)?))?;
+                            answered = true;
+                        }
+                        continue;
+                    }
+                    let Some(target) = phones.values_mut().find(|p| p.conn == to) else { continue };
+                    send(socket, target.seal(epoch, &reply)?)?;
                 }
             }
             RelayMsg::RelayError { code } => eprintln!("baaz-remote-sim: relay error {code}"),
             _ => continue,
         }
     }
+}
+
+impl Phone {
+    /// The next frame to this phone.
+    fn seal(&mut self, epoch: u64, msg: &MacMsg) -> Result<String, String> {
+        self.ctr += 1;
+        let body = serde_json::to_vec(msg).map_err(|e| e.to_string())?;
+        Ok(self.keys.seal(Dir::M2p, epoch, self.ctr, &body))
+    }
+}
+
+/// The connection id the Mac answers a notification action on.
+const HTTP_CONN: ConnId = ConnId::MAX;
+
+/// Opens a frame from a paired phone: its connection and message, or
+/// `None` for a forged, misdirected, replayed or unreadable frame (dropped).
+fn from_phone(phones: &mut HashMap<String, Phone>, next_conn: &mut ConnId, state: &SimState, frame: &str) -> Option<(ConnId, PhoneMsg)> {
+    let pair_id = peek_pair(frame)?;
+    if !phones.contains_key(&pair_id) {
+        let key = state.pairs.iter().find(|p| p.pair_id == pair_id).and_then(|p| p.key())?;
+        phones.insert(pair_id.clone(), Phone { keys: FrameKeys::derive(&key, &pair_id), conn: *next_conn, window: ReplayWindow::default(), ctr: 0 });
+        *next_conn += 1;
+    }
+    let phone = phones.get_mut(&pair_id)?;
+    let (header, plain) = phone.keys.open(Dir::P2m, frame).ok()?;
+    phone.window.accept(header.epoch()?, header.c, now()).ok()?;
+    let msg = serde_json::from_slice::<PhoneMsg>(&plain).ok()?;
+    Some((phone.conn, msg))
 }
 
 /// Ends the pairing in progress: nothing is kept, and the slot closes.

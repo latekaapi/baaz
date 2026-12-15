@@ -9,7 +9,12 @@
   },
   "include": [
     "src/sw.ts",
-    "src/sw-env.d.ts"
+    "src/sw-env.d.ts",
+    "src/sw-push.ts",
+    "src/store.ts",
+    "src/proto/seal.ts",
+    "src/proto/crypto.ts",
+    "src/proto/b64.ts"
   ],
   "exclude": []
 }

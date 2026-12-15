@@ -49,7 +49,7 @@ function AskCard({ link, sid, ask, readOnly }: { link: MacLink; sid: string; ask
   const off = readOnly || busy.value;
   const title = ask.kind === "plan" ? "Plan" : ask.headline;
   return (
-    <section class="ask" aria-label={title} data-kind={ask.kind}>
+    <section class="ask" aria-label={title} data-kind={ask.kind} data-ask={ask.id}>
       <p class="card-head">{title}</p>
       {ask.detail && (ask.kind === "approval" ? <pre class="mono out">{ask.detail}</pre> : <p>{ask.detail}</p>)}
       {ask.kind === "approval" && (
@@ -57,6 +57,8 @@ function AskCard({ link, sid, ask, readOnly }: { link: MacLink; sid: string; ask
           {ask.options.map((o) => (
             <button
               key={o.choice}
+              data-answer={o.answer}
+              data-choice={o.choice}
               class={`btn ${o.answer === "once" ? "btn-primary" : ""}`}
               type="button"
               disabled={off}

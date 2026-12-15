@@ -28,6 +28,12 @@ otherwise, 413 over 128 KiB). The relay hands it to the Mac and answers
 200 with the Mac's sealed reply, 409 `{"error":"mac_offline"}` when no
 Mac is connected, or 504 `{"error":"timeout"}` after 10 s.
 
+`/v1/vapid` and `POST …/cmd` answer CORS preflights (any origin; methods
+GET and POST; headers `Authorization`, `Content-Type`) and label every
+answer `Access-Control-Allow-Origin: *`: the phone app is served from
+another origin, and the bearer, not the origin, is the credential. The
+socket routes are not opened to other origins.
+
 ## Mac authentication
 
 0. The first claim of a `mac_id` sends the owner's enrollment secret in

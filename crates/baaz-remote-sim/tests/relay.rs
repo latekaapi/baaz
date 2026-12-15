@@ -256,3 +256,36 @@ fn sim_answers_frames_held_while_it_was_away() {
     back.wait().ok();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn sim_answers_a_notification_action_on_its_http_request() {
+    use baaz_remote::seal::{Dir, FrameKeys};
+    use tungstenite::Message;
+    let dir = std::env::temp_dir().join(format!("baaz-sim-cmd-http-{}", std::process::id()));
+    let (listener, url) = fake::listen();
+    let mut child = sim(&url, &dir, "match");
+    let (mut ws, _) = fake::admit(&listener);
+    assert_eq!(fake::next(&mut ws)["t"], "open_slot");
+    let (link, _lines) = first_link(&mut child);
+    let (side, _) = fake::pair_with(&mut ws, &link, true).expect("pairing completes");
+    let keys = FrameKeys::derive(&side.k_pair, &side.pair_id);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let cmd = serde_json::json!({ "t": "cmd", "cmd_id": "c-1", "issued_at": now, "op": "stop", "sid": "sim-edit" });
+    let frame = keys.seal(Dir::P2m, fake::epoch_now(), 1, cmd.to_string().as_bytes());
+    let ask = serde_json::json!({ "t": "cmd_http", "req": "r-1", "pair_id": side.pair_id, "frame": frame });
+    ws.send(Message::text(ask.to_string())).unwrap();
+    let reply = loop {
+        let v = fake::next(&mut ws);
+        if v["t"] == "cmd_http_reply" {
+            break v;
+        }
+    };
+    assert_eq!(reply["req"], "r-1");
+    let (_, plain) = keys.open(Dir::M2p, reply["frame"].as_str().unwrap()).expect("sealed for this phone");
+    let ack: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    assert_eq!(ack["t"], "ack");
+    assert_eq!(ack["cmd_id"], "c-1");
+    child.kill().ok();
+    child.wait().ok();
+    std::fs::remove_dir_all(&dir).ok();
+}

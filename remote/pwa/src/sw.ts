@@ -1,9 +1,17 @@
 /// <reference lib="webworker" />
 // The service worker: precaches the built shell so the app opens offline.
 // All data comes over the socket, so nothing else is cached here. Push and
-// notification actions are added with their row.
-export type {};
+// its notification actions are in sw-push.ts.
+import { installPush, type PushScope } from "./sw-push";
+import { listPairings } from "./store";
+
 declare const self: ServiceWorkerGlobalScope;
+
+installPush(self as unknown as PushScope, {
+  pairing: async (pairId) => (await listPairings()).find((p) => p.pair_id === pairId),
+  fetch: (input, init) => fetch(input, init),
+  now: () => Date.now(),
+});
 
 // Filled in at build time (vite.config.ts) with every built file.
 const FILES: string[] = [__PRECACHE_FILES__];

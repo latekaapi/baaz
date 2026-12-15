@@ -12,12 +12,38 @@ export interface Env extends VapidEnv {
   RELAY_CMD_TIMEOUT_MS?: string;
 }
 
+/**
+ * The phone app lives on another origin, and its service worker posts to
+ * /cmd with a bearer header: those routes answer browsers' CORS checks.
+ * Any origin may ask; the bearer is the credential, not the origin.
+ */
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type",
+  "Access-Control-Max-Age": "600",
+};
+const CMD_ROUTE = /^\/v1\/m\/[a-z2-7]{26}\/phone\/[A-Za-z0-9_-]{1,64}\/cmd$/;
+
+function withCors(response: Response): Response {
+  const out = new Response(response.body, response);
+  out.headers.set("Access-Control-Allow-Origin", "*");
+  return out;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    const cors = url.pathname === "/v1/vapid" || CMD_ROUTE.test(url.pathname);
+    if (cors && request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === "/v1/vapid" && request.method === "GET") {
-      if (!vapidReady(env)) return new Response("no push key", { status: 503 });
-      return Response.json({ key: env.VAPID_PUBLIC });
+      if (!vapidReady(env)) return withCors(new Response("no push key", { status: 503 }));
+      return withCors(Response.json({ key: env.VAPID_PUBLIC }));
+    }
+    if (cors) {
+      const parts = url.pathname.split("/");
+      const room = env.MAC_ROOM.get(env.MAC_ROOM.idFromName(parts[3]!));
+      return withCors(await room.fetch(request));
     }
     const parts = url.pathname.split("/");
     // ["", "v1", "m", mac_id, …]

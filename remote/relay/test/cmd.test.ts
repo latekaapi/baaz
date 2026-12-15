@@ -33,6 +33,24 @@ describe("POST /cmd", () => {
     expect(await res.text()).toBe(sealedFrame("a", "ack"));
   });
 
+  it("answers the browser's CORS check, and labels its answers", async () => {
+    const mac = await newMac();
+    const pre = await SELF.fetch(`https://relay.test/v1/m/${mac.id}/phone/a/cmd`, {
+      method: "OPTIONS",
+      headers: { Origin: "https://app.test", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization, content-type" },
+    });
+    expect(pre.status).toBe(204);
+    expect(pre.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(pre.headers.get("Access-Control-Allow-Headers")).toContain("Authorization");
+    const refused = await post(mac.id, "a", null, sealedFrame("a", "x"));
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect((await SELF.fetch("https://relay.test/v1/vapid")).headers.get("Access-Control-Allow-Origin")).toBe("*");
+    // The sockets' routes are not opened to other origins.
+    const other = await SELF.fetch(`https://relay.test/v1/m/${mac.id}/mac`, { method: "OPTIONS" });
+    expect(other.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  });
+
   it("refuses a missing bearer, another pairing's frame, and says when the Mac is away or silent", async () => {
     const mac = await newMac();
     const m = await connectMac(mac);
