@@ -56,6 +56,12 @@ mod fake {
 
     /// Accepts the sim and lets it in; returns the socket after its first allow-list.
     pub fn admit(listener: &TcpListener) -> (Ws, Value) {
+        admit_with(listener, None)
+    }
+
+    /// As [`admit`], with a frame the relay hands over before its pong
+    /// (one a phone sent while the Mac was away).
+    pub fn admit_with(listener: &TcpListener, held: Option<String>) -> (Ws, Value) {
         let (stream, _) = listener.accept().unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut ws = tungstenite::accept(stream).unwrap();
@@ -65,6 +71,9 @@ mod fake {
         let allow = next(&mut ws);
         assert_eq!(allow["t"], "set_allow");
         assert_eq!(next(&mut ws)["t"], "ping");
+        if let Some(frame) = held {
+            ws.send(Message::text(frame)).unwrap();
+        }
         ws.send(Message::text(r#"{"t":"pong"}"#)).unwrap();
         (ws, allow)
     }
@@ -111,7 +120,7 @@ mod fake {
         (now << 16) | 7
     }
 
-    pub fn hello(ws: &mut Ws, side: &PhoneSide, epoch: u64, ctr: u64) -> Vec<MacMsg> {
+    pub fn hello_frame(side: &PhoneSide, epoch: u64, ctr: u64) -> String {
         let keys = FrameKeys::derive(&side.k_pair, &side.pair_id);
         let msg = PhoneMsg::Hello(PhoneHello {
             proto: PROTO.into(),
@@ -120,8 +129,17 @@ mod fake {
             device: DeviceInfo { name: "Test phone".into() },
             have: HaveList::default(),
         });
-        ws.send(Message::text(keys.seal(Dir::P2m, epoch, ctr, &serde_json::to_vec(&msg).unwrap()))).unwrap();
-        // The sim's answers, opened with the phone's keys.
+        keys.seal(Dir::P2m, epoch, ctr, &serde_json::to_vec(&msg).unwrap())
+    }
+
+    pub fn hello(ws: &mut Ws, side: &PhoneSide, epoch: u64, ctr: u64) -> Vec<MacMsg> {
+        ws.send(Message::text(hello_frame(side, epoch, ctr))).unwrap();
+        replies(ws, side)
+    }
+
+    /// The sim's next two answers, opened with the phone's keys.
+    pub fn replies(ws: &mut Ws, side: &PhoneSide) -> Vec<MacMsg> {
+        let keys = FrameKeys::derive(&side.k_pair, &side.pair_id);
         let mut out = Vec::new();
         loop {
             let v = next(ws);
@@ -207,5 +225,34 @@ fn sim_mismatch_keeps_nothing() {
     child.kill().ok();
     let kept = SimState::load_or_create(&dir, "Test Mac").unwrap();
     assert!(kept.pairs.is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn sim_answers_frames_held_while_it_was_away() {
+    let dir = std::env::temp_dir().join(format!("baaz-sim-held-{}", std::process::id()));
+    let (listener, url) = fake::listen();
+    let mut child = sim(&url, &dir, "match");
+    let (mut ws, _) = fake::admit(&listener);
+    assert_eq!(fake::next(&mut ws)["t"], "open_slot");
+    let (link, _lines) = first_link(&mut child);
+    let (side, _) = fake::pair_with(&mut ws, &link, true).expect("pairing completes");
+    child.kill().ok();
+    child.wait().ok();
+    drop(ws);
+
+    // The phone said hello while the Mac slept; the relay hands it over first thing.
+    let mut back = std::process::Command::new(env!("CARGO_BIN_EXE_baaz-remote-sim"))
+        .args(["--state", dir.to_str().unwrap(), "--relay", &url])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let held = fake::hello_frame(&side, fake::epoch_now(), 1);
+    let (mut ws, allow) = fake::admit_with(&listener, Some(held));
+    assert_eq!(allow["entries"][0]["pair_id"], side.pair_id.as_str());
+    let replies = fake::replies(&mut ws, &side);
+    assert!(matches!(replies[0], baaz_remote::wire::MacMsg::Hello(_)));
+    back.kill().ok();
+    back.wait().ok();
     std::fs::remove_dir_all(&dir).ok();
 }

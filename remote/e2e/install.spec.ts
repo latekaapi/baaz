@@ -10,7 +10,7 @@ test("installable", async ({ baseURL }) => {
   try {
     const page = context.pages()[0] ?? (await context.newPage());
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Macs" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.reload();
     expect(await page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
@@ -24,7 +24,7 @@ test("installable", async ({ baseURL }) => {
     // Offline, the shell still opens from the precache.
     await context.setOffline(true);
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Macs" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await context.setOffline(false);
     await page.screenshot({ path: test.info().outputPath("macs.png") });
   } finally {

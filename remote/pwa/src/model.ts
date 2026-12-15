@@ -1,5 +1,7 @@
 // The app's state, as signals the screens read.
-import { signal } from "@preact/signals";
+import { computed, signal } from "@preact/signals";
+import { MacLink } from "./conn";
+import type { Row } from "./proto/wire";
 import { parseLink, type PairLink } from "./proto/link";
 import { listPairings, type Pairing } from "./store";
 
@@ -34,6 +36,40 @@ export function navigate(path: string, replace = false): void {
 /** The paired Macs; null until IndexedDB has answered. */
 export const pairings = signal<Pairing[] | null>(null);
 
+/** One live link per paired Mac, by pair id. */
+export const links = signal<Map<string, MacLink>>(new Map());
+
 export async function loadPairings(): Promise<void> {
-  pairings.value = (await listPairings()).sort((a, b) => a.paired_at - b.paired_at);
+  const list = (await listPairings()).sort((a, b) => a.paired_at - b.paired_at);
+  pairings.value = list;
+  const next = new Map<string, MacLink>();
+  for (const p of list) {
+    const live = links.value.get(p.pair_id);
+    if (live) next.set(p.pair_id, live);
+    else {
+      const link = new MacLink(p);
+      link.start();
+      next.set(p.pair_id, link);
+    }
+  }
+  for (const [id, link] of links.value) if (!next.has(id)) link.stop();
+  links.value = next;
 }
+
+export interface InboxRow {
+  row: Row;
+  link: MacLink;
+}
+
+const ORDER: Record<string, number> = { needs_you: 0, working: 1, failed: 2, done_unread: 2 };
+
+/** Every Mac's rows that want attention, newest first within each section. */
+export const inbox = computed(() => {
+  const out: InboxRow[] = [];
+  for (const link of links.value.values()) {
+    for (const row of link.list.value?.rows ?? []) {
+      if (row.state in ORDER && !row.archived) out.push({ row, link });
+    }
+  }
+  return out.sort((a, b) => ORDER[a.row.state]! - ORDER[b.row.state]! || b.row.updated - a.row.updated);
+});

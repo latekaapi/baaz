@@ -53,7 +53,8 @@ export class Sim {
   }
 
   async stop(): Promise<void> {
-    if (this.child.exitCode === null) {
+    // A child killed by a signal has no exit code but a signal code.
+    if (this.child.exitCode === null && this.child.signalCode === null) {
       const done = new Promise((r) => this.child.once("exit", r));
       this.child.kill();
       await done;

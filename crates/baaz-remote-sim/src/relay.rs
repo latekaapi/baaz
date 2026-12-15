@@ -96,8 +96,15 @@ fn send(socket: &mut Socket, text: String) -> Result<(), String> {
     socket.send(Message::text(text)).map_err(|e| format!("relay socket: {e}"))
 }
 
-/// Connects, authenticates and uploads the allow-list; returns the socket.
-pub fn connect(state: &mut SimState, dir: &Path, opts: &RelayOptions) -> Result<Socket, String> {
+/// An authenticated socket, with what the relay sent before the allow-list
+/// was applied (phone frames held while this Mac was away).
+pub struct Connected {
+    pub socket: Socket,
+    pub backlog: Vec<RelayMsg>,
+}
+
+/// Connects, authenticates and uploads the allow-list.
+pub fn connect(state: &mut SimState, dir: &Path, opts: &RelayOptions) -> Result<Connected, String> {
     let identity = state.identity();
     let mac_id = identity.mac_id();
     let addr = local_addr(&opts.url)?;
@@ -120,10 +127,13 @@ pub fn connect(state: &mut SimState, dir: &Path, opts: &RelayOptions) -> Result<
     }
     upload_allow(&mut socket, state, dir, opts)?;
     send(&mut socket, ping_frame())?;
-    match read(&mut socket)? {
-        RelayMsg::Pong => Ok(socket),
-        RelayMsg::RelayError { code } => Err(format!("relay refused the allow-list: {code}")),
-        other => Err(format!("unexpected reply from the relay: {other:?}")),
+    let mut backlog = Vec::new();
+    loop {
+        match read(&mut socket)? {
+            RelayMsg::Pong => return Ok(Connected { socket, backlog }),
+            RelayMsg::RelayError { code } => return Err(format!("relay refused the allow-list: {code}")),
+            other => backlog.push(other),
+        }
     }
 }
 
@@ -189,7 +199,10 @@ pub struct Served<'a> {
 /// then sealed frames from paired phones, answered by the sim Mac. Prints
 /// `pair <link>`, `sas <the four emoji>`, `paired <pair_id>` and
 /// `pair_failed <why>` as they happen.
-pub fn serve(socket: &mut Socket, served: Served<'_>) -> Result<(), String> {
+pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
+    let Connected { mut socket, backlog } = connected;
+    let socket = &mut socket;
+    let mut backlog = backlog.into_iter();
     let Served { state, dir, opts, mac, offer } = served;
     // The sender epoch (spec §2.4): unix ms ‖ 16 random bits.
     let epoch = (now() << 16) | (fresh_epoch() & 0xffff);
@@ -210,7 +223,11 @@ pub fn serve(socket: &mut Socket, served: Served<'_>) -> Result<(), String> {
             socket.send(Message::text("ping")).map_err(|e| format!("keepalive: {e}"))?;
             last_ping = Instant::now();
         }
-        let Some(msg) = read_once(socket)? else { continue };
+        let next = match backlog.next() {
+            Some(msg) => Some(msg),
+            None => read_once(socket)?,
+        };
+        let Some(msg) = next else { continue };
         match msg {
             RelayMsg::Pair { slot, m } => {
                 let Some(offer) = pending.as_mut().filter(|o| o.slot == slot) else { continue };

@@ -1,6 +1,7 @@
 // The app shell: one column, a header and the current screen.
 import { useEffect } from "preact/hooks";
-import { loadPairings, route } from "./model";
+import { loadPairings, navigate, route } from "./model";
+import { Inbox } from "./screens/inbox";
 import { Macs } from "./screens/macs";
 import { Pair } from "./screens/pair";
 
@@ -9,7 +10,8 @@ export { navigate, route } from "./model";
 function Screen() {
   const path = route.value;
   if (path === "/pair") return <Pair />;
-  return <Macs />;
+  if (path === "/macs") return <Macs />;
+  return <Inbox />;
 }
 
 export function App() {
@@ -18,6 +20,27 @@ export function App() {
     <div class="app">
       <header class="bar">
         <span class="brand">Baaz</span>
+        <nav class="tabs" aria-label="Screens">
+          {(
+            [
+              ["/", "Inbox"],
+              ["/macs", "Macs"],
+            ] as const
+          ).map(([path, label]) => (
+            <a
+              key={path}
+              class="tab"
+              href={path}
+              aria-current={route.value === path ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(path);
+              }}
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
       </header>
       <main class="main">
         <Screen />

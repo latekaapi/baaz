@@ -41,7 +41,7 @@ function PairFlow({ link }: { link: PairLink | null }) {
       <section class="screen" aria-labelledby="pair-title">
         <h1 id="pair-title" class="title">Pair a Mac</h1>
         <p class="error" role="alert">This isn't a Baaz pairing link.</p>
-        <button class="btn" type="button" onClick={() => navigate("/", true)}>Back to Macs</button>
+        <button class="btn" type="button" onClick={() => navigate("/macs", true)}>Back to Macs</button>
       </section>
     );
   }
@@ -101,13 +101,13 @@ function PairFlow({ link }: { link: PairLink | null }) {
       {s.at === "done" && (
         <>
           <p role="status">Paired with {s.name}.</p>
-          <button class="btn btn-primary" type="button" onClick={() => navigate("/", true)}>Done</button>
+          <button class="btn btn-primary" type="button" onClick={() => navigate("/", true)}>Open inbox</button>
         </>
       )}
       {s.at === "failed" && (
         <>
           <p class="error" role="alert">{FAILED[s.why]}</p>
-          <button class="btn" type="button" onClick={() => navigate("/", true)}>Back to Macs</button>
+          <button class="btn" type="button" onClick={() => navigate("/macs", true)}>Back to Macs</button>
         </>
       )}
     </section>

@@ -9,6 +9,7 @@ declare module "node:child_process" {
   export interface ChildProcess {
     readonly stdout: Readable | null;
     readonly exitCode: number | null;
+    readonly signalCode: string | null;
     kill(signal?: string): boolean;
     once(event: "exit", listener: (...args: unknown[]) => void): this;
   }

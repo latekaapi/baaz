@@ -451,14 +451,29 @@ export class MacRoom extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
-    const at = ws.deserializeAttachment() as Attachment;
     close(ws, code === 1005 || code === 1006 ? 1000 : code, "closed");
+    await this.gone(ws);
+  }
+
+  /** A socket that drops without a closing handshake (a killed process, a lost network). */
+  async webSocketError(ws: WebSocket): Promise<void> {
+    close(ws, 1011, "error");
+    await this.gone(ws);
+  }
+
+  /** A socket went away; the Mac's phones hear when it was last seen. */
+  private async gone(ws: WebSocket): Promise<void> {
+    const at = ws.deserializeAttachment() as Attachment;
     if (at.role === "pair") this.toMac(JSON.stringify({ t: "pair_closed", slot: at.slot_id }));
-    if (at.role === "mac" && at.authed && this.mac() === undefined) {
-      const since = Date.now();
-      await this.ctx.storage.put("last_seen", since);
-      for (const phone of this.phones()) send(phone, presence(false, since));
-    }
+    if (at.role !== "mac" || !at.authed) return;
+    // The closing socket may still be listed while it closes.
+    const another = this.ctx
+      .getWebSockets("mac")
+      .some((other) => other !== ws && (other.deserializeAttachment() as { authed?: boolean }).authed && other.readyState === WebSocket.OPEN);
+    if (another) return;
+    const since = Date.now();
+    await this.ctx.storage.put("last_seen", since);
+    for (const phone of this.phones()) send(phone, presence(false, since));
   }
 }
 

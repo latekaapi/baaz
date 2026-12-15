@@ -1,7 +1,8 @@
 // The Macs this phone is paired with, and how to pair another.
 import { useSignal } from "@preact/signals";
 import { parseLink } from "../proto/link";
-import { navigate, pairings } from "../model";
+import { links, navigate, pairings } from "../model";
+import { presenceText } from "../time";
 
 function AddMac() {
   const text = useSignal("");
@@ -52,12 +53,21 @@ export function Macs() {
         </div>
       ) : (
         <ul class="list" aria-label="Paired Macs">
-          {list.map((p) => (
-            <li class="list-row" key={p.pair_id}>
-              <span class="row-title">{p.mac_name}</span>
-              <span class="row-meta">Paired {new Date(p.paired_at).toLocaleDateString()}</span>
-            </li>
-          ))}
+          {list.map((p) => {
+            const link = links.value.get(p.pair_id);
+            const presence = link?.presence.value ?? { online: null, lastSeen: null };
+            const waiting = link?.list.value?.rows.filter((r) => r.state === "needs_you" && !r.archived).length ?? 0;
+            return (
+              <li class="list-row" key={p.pair_id} data-mac={p.mac_id}>
+                <span class="row-title">{p.mac_name}</span>
+                <span class="row-meta">
+                  <span class={`dot ${presence.online ? "dot-on" : "dot-off"}`} aria-hidden="true" />
+                  <span class="presence">{presenceText(presence)}</span>
+                  {waiting > 0 ? ` · ${waiting} waiting` : ""}
+                </span>
+              </li>
+            );
+          })}
         </ul>
       )}
       <AddMac />

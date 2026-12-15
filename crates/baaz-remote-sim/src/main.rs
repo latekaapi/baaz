@@ -99,9 +99,9 @@ fn main() {
             enroll: std::env::var("BAAZ_RELAY_ENROLL").ok().filter(|s| !s.is_empty()),
             probe_token: std::env::var("BAAZ_SIM_PROBE_TOKEN").ok().filter(|s| !s.is_empty()),
         };
-        let result = connect(&mut state, &args.state, &opts).and_then(|mut socket| {
+        let result = connect(&mut state, &args.state, &opts).and_then(|connected| {
             println!("online {} {}", state.identity().mac_id(), state.name);
-            serve(&mut socket, Served { state: &mut state, dir: &args.state, opts: &opts, mac: &mut mac, offer: args.pair })
+            serve(connected, Served { state: &mut state, dir: &args.state, opts: &opts, mac: &mut mac, offer: args.pair })
         });
         if let Err(error) = result {
             eprintln!("baaz-remote-sim: {error}");
