@@ -33,3 +33,69 @@ body {
 }
 .empty-lead { margin: 0 0 var(--sp-2); font-weight: 600; }
 .empty-body { margin: 0; color: var(--fg-muted); }
+.muted { margin: 0; color: var(--fg-muted); }
+.error { margin: 0; color: var(--danger); }
+p { margin: 0; }
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  border: thin solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--sp-5);
+  background: var(--surface-1);
+}
+.card-title { margin: 0; font-size: var(--t-h3-fs); line-height: var(--t-h3-lh); font-weight: 600; }
+.field { display: flex; flex-direction: column; gap: var(--sp-2); }
+.field-label { font-size: var(--t-caption-fs); line-height: var(--t-caption-lh); color: var(--fg-muted); }
+.input {
+  min-height: var(--field-h);
+  padding: 0 var(--sp-4);
+  border: thin solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+}
+.input:focus-visible, .btn:focus-visible { outline: medium solid var(--accent-ring); outline-offset: thin; }
+.input[aria-invalid="true"] { border-color: var(--danger); }
+.btn {
+  min-height: var(--btn-h);
+  padding: 0 var(--sp-5);
+  border: thin solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.actions { display: flex; gap: var(--sp-3); }
+.actions > .btn { flex: 1; }
+.list { list-style: none; margin: 0; padding: 0; border: thin solid var(--line); border-radius: var(--r-lg); }
+.list-row { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-4) var(--sp-5); }
+.list-row + .list-row { border-top: thin solid var(--line); }
+.row-title { font-weight: 600; }
+.row-meta { font-size: var(--t-caption-fs); line-height: var(--t-caption-lh); color: var(--fg-muted); }
+.sas {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--sp-3);
+}
+.sas-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-4) var(--sp-2);
+  border: thin solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  text-align: center;
+}
+.sas-emoji { font-size: var(--t-display-fs); line-height: var(--t-display-lh); }
+.sas-name { font-size: var(--t-caption-fs); line-height: var(--t-caption-lh); color: var(--fg-muted); }

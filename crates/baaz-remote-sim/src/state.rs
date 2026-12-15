@@ -17,6 +17,28 @@ pub struct SimState {
     pub identity: String,
     /// The last allow-list version sent to the relay.
     pub allow_version: u64,
+    /// The phones paired with this sim Mac.
+    pub pairs: Vec<SimPair>,
+}
+
+/// One paired phone. The sim keeps K_pair in its state file (a test
+/// fixture); Baaz keeps it in the Keychain.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SimPair {
+    pub pair_id: String,
+    /// K_pair, hex.
+    pub k_pair: String,
+    /// Hex SHA-256 of the phone's bearer text.
+    pub token_hash: String,
+    pub device_name: String,
+}
+
+impl SimPair {
+    /// K_pair's bytes.
+    pub fn key(&self) -> Option<[u8; 32]> {
+        unhex(&self.k_pair)?.try_into().ok()
+    }
 }
 
 /// The state file in `dir`.
@@ -36,17 +58,13 @@ impl SimState {
                 return Ok(state);
             }
         }
-        let state = SimState { name: name.to_owned(), identity: hex(&Identity::generate().seed()), allow_version: 0 };
+        let state = SimState { name: name.to_owned(), identity: hex(&Identity::generate().seed()), ..SimState::default() };
         state.save(dir)?;
         Ok(state)
     }
 
     fn identity_seed(&self) -> Option<[u8; 32]> {
-        let bytes: Vec<u8> = (0..self.identity.len())
-            .step_by(2)
-            .map(|i| self.identity.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok()))
-            .collect::<Option<_>>()?;
-        bytes.try_into().ok()
+        unhex(&self.identity)?.try_into().ok()
     }
 
     /// This Mac's identity.
@@ -63,6 +81,13 @@ impl SimState {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..text.len()).step_by(2).map(|i| text.get(i..i + 2).and_then(|b| u8::from_str_radix(b, 16).ok())).collect()
+}
+
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

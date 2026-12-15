@@ -26,6 +26,12 @@ pub fn token_hash(token: &str) -> String {
 /// nobody has claimed yet is refused (403) without it.
 pub const ENROLL_HEADER: &str = "X-Baaz-Enroll";
 
+/// The bearer text a paired phone presents: its 32-byte relay token in
+/// base64url. The allow-list holds [`token_hash`] of this text.
+pub fn bearer(relay_token: &[u8]) -> String {
+    B64.encode(relay_token)
+}
+
 /// The answer to `{"t":"challenge","c":…}`. `None` when the challenge is
 /// not base64url.
 pub fn auth_frame(identity: &Identity, challenge: &str) -> Option<String> {

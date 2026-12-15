@@ -47,7 +47,7 @@ fn pairing_vectors_hold() {
         mac.receive(p3, 1_765_800_000_000).unwrap();
         let sas = mac.sas().unwrap();
         let vectors = serde_json::json!({
-            "link": link, "mac_pub": link.k, "mac_id": link.m, "slot": link.s,
+            "link": link, "link_url": link.to_url("https://app.test"), "mac_pub": link.k, "mac_id": link.m, "slot": link.s,
             "commit": B64.encode(&commit), "em_pub": B64.encode(&em), "nm": B64.encode(&nm), "sig": B64.encode(&sig),
             "ep_pub": B64.encode(&ep), "np": B64.encode(&np),
             "ss": B64.encode(mac.shared_secret_for_vectors().unwrap()),

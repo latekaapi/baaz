@@ -22,3 +22,190 @@ fn identity_belongs_to_the_state_dir() {
     assert_ne!(SimState::load_or_create(&b, "B").unwrap().identity().mac_id(), first);
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// A relay on 127.0.0.1 that is also the phone: it lets the sim in, then
+/// pairs with it through the crate's phone side and speaks sealed frames.
+mod fake {
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    use baaz_remote::pairing::{PairLink, PairMsg, PhonePairing, PhoneSide};
+    use baaz_remote::relay::{bearer, token_hash};
+    use baaz_remote::seal::{Dir, FrameKeys};
+    use baaz_remote::wire::{DeviceInfo, HaveList, MacMsg, PhoneHello, PhoneMsg, PROTO};
+    use serde_json::{json, Value};
+    use tungstenite::{Message, WebSocket};
+
+    pub type Ws = WebSocket<TcpStream>;
+
+    pub fn listen() -> (TcpListener, String) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        (listener, url)
+    }
+
+    pub fn next(ws: &mut Ws) -> Value {
+        loop {
+            match ws.read().expect("the sim stays connected") {
+                Message::Text(t) if t.as_str() == "ping" => continue,
+                Message::Text(t) => return serde_json::from_str(t.as_str()).unwrap(),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Accepts the sim and lets it in; returns the socket after its first allow-list.
+    pub fn admit(listener: &TcpListener) -> (Ws, Value) {
+        let (stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut ws = tungstenite::accept(stream).unwrap();
+        ws.send(Message::text(json!({ "t": "challenge", "c": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA" }).to_string())).unwrap();
+        assert_eq!(next(&mut ws)["t"], "auth");
+        ws.send(Message::text(r#"{"t":"authed"}"#)).unwrap();
+        let allow = next(&mut ws);
+        assert_eq!(allow["t"], "set_allow");
+        assert_eq!(next(&mut ws)["t"], "ping");
+        ws.send(Message::text(r#"{"t":"pong"}"#)).unwrap();
+        (ws, allow)
+    }
+
+    fn to_mac(ws: &mut Ws, slot: &str, msg: &PairMsg) {
+        let m = serde_json::to_string(msg).unwrap();
+        ws.send(Message::text(json!({ "t": "pair", "slot": slot, "m": m }).to_string())).unwrap();
+    }
+
+    /// The Mac's next pairing message on the slot, skipping control frames.
+    fn from_mac(ws: &mut Ws) -> Option<PairMsg> {
+        loop {
+            let v = next(ws);
+            match v["t"].as_str() {
+                Some("pair") => return serde_json::from_str(v["m"].as_str().unwrap()).ok(),
+                Some("close_slot") => return None,
+                _ => continue,
+            }
+        }
+    }
+
+    /// Runs the phone's half of pairing from the link the sim printed.
+    pub fn pair_with(ws: &mut Ws, link: &PairLink, phone_matches: bool) -> Result<(PhoneSide, Value), &'static str> {
+        let now = link.e - 1000;
+        let (mut phone, p1) = PhonePairing::start(link, "Test phone", now).unwrap();
+        to_mac(ws, &link.s, &p1);
+        let p2 = from_mac(ws).ok_or("closed before p2")?;
+        let p3 = phone.receive(p2).unwrap().unwrap();
+        to_mac(ws, &link.s, &p3);
+        let p4 = phone.confirm(phone_matches).map_err(|_| "phone said no")?.unwrap();
+        to_mac(ws, &link.s, &p4);
+        let p5 = from_mac(ws).ok_or("the Mac said no")?;
+        phone.receive(p5).unwrap();
+        let side = phone.finished().unwrap().clone();
+        let allow = next(ws);
+        assert_eq!(allow["t"], "set_allow");
+        assert_eq!(next(ws)["t"], "close_slot");
+        Ok((side, allow))
+    }
+
+    /// A sender epoch for now (unix ms ‖ 16 bits).
+    pub fn epoch_now() -> u64 {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        (now << 16) | 7
+    }
+
+    pub fn hello(ws: &mut Ws, side: &PhoneSide, epoch: u64, ctr: u64) -> Vec<MacMsg> {
+        let keys = FrameKeys::derive(&side.k_pair, &side.pair_id);
+        let msg = PhoneMsg::Hello(PhoneHello {
+            proto: PROTO.into(),
+            min: 1,
+            max: 1,
+            device: DeviceInfo { name: "Test phone".into() },
+            have: HaveList::default(),
+        });
+        ws.send(Message::text(keys.seal(Dir::P2m, epoch, ctr, &serde_json::to_vec(&msg).unwrap()))).unwrap();
+        // The sim's answers, opened with the phone's keys.
+        let mut out = Vec::new();
+        loop {
+            let v = next(ws);
+            if v["t"] == "pong" {
+                return out;
+            }
+            let frame = v.to_string();
+            let (_, plain) = keys.open(Dir::M2p, &frame).expect("sealed for this phone");
+            out.push(serde_json::from_slice(&plain).unwrap());
+            if out.len() == 2 {
+                return out;
+            }
+        }
+    }
+
+    pub fn token_of(side: &PhoneSide) -> String {
+        token_hash(&bearer(&side.relay_token))
+    }
+}
+
+fn sim(url: &str, dir: &std::path::Path, answer: &str) -> std::process::Child {
+    std::process::Command::new(env!("CARGO_BIN_EXE_baaz-remote-sim"))
+        .args(["--state", dir.to_str().unwrap(), "--name", "Test Mac", "--relay", url, "--pair", "https://phone.test", "--pair-answer", answer])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn first_link(child: &mut std::process::Child) -> (baaz_remote::pairing::PairLink, std::io::Lines<std::io::BufReader<std::process::ChildStdout>>) {
+    use std::io::BufRead;
+    let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+    loop {
+        let line = lines.next().unwrap().unwrap();
+        if let Some(url) = line.strip_prefix("pair ") {
+            assert!(url.starts_with("https://phone.test/pair#v1."));
+            return (baaz_remote::pairing::PairLink::from_url(url).unwrap(), lines);
+        }
+    }
+}
+
+#[test]
+fn sim_pairs_over_the_relay_then_answers_sealed_frames() {
+    let dir = std::env::temp_dir().join(format!("baaz-sim-pair-{}", std::process::id()));
+    let (listener, url) = fake::listen();
+    let mut child = sim(&url, &dir, "match");
+    let (mut ws, _) = fake::admit(&listener);
+    // The slot opens before the link is printed.
+    assert_eq!(fake::next(&mut ws)["t"], "open_slot");
+    let (link, mut lines) = first_link(&mut child);
+    let (side, allow) = fake::pair_with(&mut ws, &link, true).expect("pairing completes");
+    assert_eq!(side.mac_name, "Test Mac");
+    let entries = allow["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["pair_id"], side.pair_id.as_str());
+    assert_eq!(entries[0]["token_hash"], fake::token_of(&side).as_str());
+    let said: Vec<String> = lines.by_ref().take(2).map(Result::unwrap).collect();
+    assert!(said[0].starts_with("sas ") && said[0].split(' ').count() == 5, "{said:?}");
+    assert_eq!(said[1], format!("paired {}", side.pair_id));
+
+    let epoch = fake::epoch_now();
+    let replies = fake::hello(&mut ws, &side, epoch, 1);
+    assert!(matches!(replies[0], baaz_remote::wire::MacMsg::Hello(_)), "{:?}", replies[0]);
+    assert!(matches!(replies[1], baaz_remote::wire::MacMsg::ListSnapshot(_)));
+    // The same frame again is a replay: dropped, so nothing answers it.
+    ws.get_ref().set_read_timeout(Some(std::time::Duration::from_millis(800))).unwrap();
+    let again = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fake::hello(&mut ws, &side, epoch, 1)));
+    assert!(again.is_err(), "a replayed hello was answered");
+    child.kill().ok();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn sim_mismatch_keeps_nothing() {
+    let dir = std::env::temp_dir().join(format!("baaz-sim-mismatch-{}", std::process::id()));
+    let (listener, url) = fake::listen();
+    let mut child = sim(&url, &dir, "mismatch");
+    let (mut ws, _) = fake::admit(&listener);
+    assert_eq!(fake::next(&mut ws)["t"], "open_slot");
+    let (link, mut lines) = first_link(&mut child);
+    assert_eq!(fake::pair_with(&mut ws, &link, true).err(), Some("the Mac said no"));
+    let said: Vec<String> = lines.by_ref().take(2).map(Result::unwrap).collect();
+    assert_eq!(said[1], "pair_failed mismatch");
+    child.kill().ok();
+    let kept = SimState::load_or_create(&dir, "Test Mac").unwrap();
+    assert!(kept.pairs.is_empty());
+    std::fs::remove_dir_all(&dir).ok();
+}

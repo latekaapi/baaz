@@ -2,7 +2,7 @@
 // HKDF (salt = pair id), the clear header as AAD. A frame is
 // {"s":"<b64 header>.<b64 nonce>.<b64 ciphertext+tag>"}. Mirrors seal.rs.
 import { decode, encode, utf8 } from "./b64";
-import { aesKey, aesOpen, aesSeal, hkdf, randomBytes } from "./crypto";
+import { aesFrom, aesKey, aesOpen, aesSeal, hkdf, randomBytes } from "./crypto";
 
 export type Dir = "m2p" | "p2m";
 
@@ -33,6 +33,28 @@ export async function frameKeys(kPair: Uint8Array, pairId: string): Promise<Fram
     m2p: await aesKey(await rawKey(kPair, pairId, "m2p")),
     p2m: await aesKey(await rawKey(kPair, pairId, "p2m")),
   };
+}
+
+/** The frame keys from K_pair kept as a non-extractable HKDF base key. */
+export async function frameKeysFromBase(base: CryptoKey, pairId: string): Promise<FrameKeys> {
+  const salt = utf8.encode(pairId);
+  return {
+    pairId,
+    m2p: await aesFrom(base, salt, utf8.encode("baaz-remote/1 m2p")),
+    p2m: await aesFrom(base, salt, utf8.encode("baaz-remote/1 p2m")),
+  };
+}
+
+/** The pair id in a sealed frame's clear header, before opening it. */
+export function peekPair(frame: string): string | null {
+  try {
+    const s = (JSON.parse(frame) as { s?: unknown }).s;
+    if (typeof s !== "string") return null;
+    const header = JSON.parse(new TextDecoder().decode(decode(s.split(".")[0] ?? ""))) as { p?: unknown };
+    return typeof header.p === "string" ? header.p : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function seal(

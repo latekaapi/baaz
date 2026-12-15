@@ -3,37 +3,38 @@
     "r": "wss://relay.test",
     "m": "wyxim75c6m5p4ywv22ywilqweh",
     "k": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
-    "s": "5-mvVT887RWhn_-UboYuXA",
-    "t": "X4ScNC9Haky0TzNGslG2Qn0PMtGmjRKHLwEqkk1yXoM",
+    "s": "pm1fn4pSciKrs4KpL9zyaw",
+    "t": "XL3DxyaB-IXEABo-K4TfIilcGX5mGU-Gq8K7OG-UQyQ",
     "e": 1765800300000
   },
+  "link_url": "https://app.test/pair#v1.eyJyIjoid3NzOi8vcmVsYXkudGVzdCIsIm0iOiJ3eXhpbTc1YzZtNXA0eXd2MjJ5d2lscXdlaCIsImsiOiI3VWtveGlqUndzYnE2UU00a0ZtVllTbFpKenBjWV9rMk5zRkdGS3lITjlFIiwicyI6InBtMWZuNHBTY2lLcnM0S3BMOXp5YXciLCJ0IjoiWEwzRHh5YUItSVhFQUJvLUs0VGZJaWxjR1g1bUdVLUdxOEs3T0ctVVF5USIsImUiOjE3NjU4MDAzMDAwMDB9",
   "mac_pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
   "mac_id": "wyxim75c6m5p4ywv22ywilqweh",
-  "slot": "5-mvVT887RWhn_-UboYuXA",
-  "commit": "_b0W7MpRTl11Y_N1RvLl0opOu75Qq2L_ho-Q2c-rwtE",
-  "em_pub": "Qp4uGWVw7jWqjzLfBYoVTceAPhn9aWz23-Q_7W6-_0Y",
-  "nm": "Gf0aul-nSZGB7StMRvr9W4jVMitFnrOdmtdY3YMlfYA",
-  "sig": "6Z7xGI_G3XxEC0NrumjoE_Yd6dZWfggpL82OS0f2T70-X6cYQZn2yh15ZV3ypNf_zeDLMNt0PGKYPZP1woIiBA",
-  "ep_pub": "F8VXHibdXFW91E7kRa0PPCFxTXDRAl7WmyDfqlWkslE",
-  "np": "BE6BW03ItRup-ZQ6BBx-yG1iwF1wZhyDU4deugPMpYg",
-  "ss": "ZJNKeOO9iKdvuWjlDchiuIh-_RVaKniXw8yAGnxvg3E",
+  "slot": "pm1fn4pSciKrs4KpL9zyaw",
+  "commit": "HkIq0QjMPhaZnt0MQgsCIuF2MJZt_tw8h1uGnPpFSK8",
+  "em_pub": "cM61tjcEpEpgMjtttYTGOPnjLDA5GJm4zK8Qg7QBN1g",
+  "nm": "wetlnAH84rOPaHohnwAuRUiEVvf8gxcO605v4MvuY5w",
+  "sig": "Qlx2U7OcCHn-EvHNu-CECtbB4EHotlObHmajn9w9B_39amgb75kIyODjYqIhc6qqgR7XmmBbvpARIQSPkHwaDw",
+  "ep_pub": "lYqJg4N-iWR4ErGbmNK1xLoLy1xJp5Nzw2EGk9hWxCE",
+  "np": "DPTTxeAbxhkfpjUnwDHM6_AXtlZO-Tp1BQo9C3U-xp8",
+  "ss": "TaMwDtpdzbsOiWGf2Tl9nTtS09XZ5Bw9anUMqjsRoWI",
   "sas": [
-    45,
-    83,
-    197,
-    116
+    26,
+    174,
+    27,
+    62
   ],
   "emoji": [
-    "🍹",
-    "🐌",
-    "🏹",
-    "💐"
+    "🍓",
+    "🔋",
+    "🍔",
+    "🎯"
   ],
   "derived": {
-    "th": "P7fhP5WhpsjQQLxkH1M7wSv_m4dW11wke-y2uKfltUw",
-    "k_pair": "O5PUgrCW9u6Ci-v9d5XNz7L_6VSeSq9kV04rOMkvtPw",
-    "k_conf": "M_OtxMW6MrA6zltZMwiTXyX1VqEtF-fN3Z4I7mNg2qw",
-    "p4": "dJUvtWexIFXm3kb3rKqLDDl8_l1PQ8jeACFn6xRS_iY",
-    "p5_confirm": "6BR2GqhCNH_a4qbwjnZW4D4yrYd5jfh3CJc3zW4juWk"
+    "th": "ZuVHmv2_Gggmh1FAn0fqDEeBYfX92H6Zb5rgA4vy2_Q",
+    "k_pair": "lr2CZLtb7FRmER3ppuEzUYR7NwswzZfL-bRR-NHFMAg",
+    "k_conf": "epnqAz6mmp65jIHIrapAmsSw81jYXxKGffRybwsn_K4",
+    "p4": "nUplbICyLZJJlVXMyg8SbhLAdrgl3_b3XyvxEPtIGaA",
+    "p5_confirm": "q1-VajHrhQwVAqjPa46Otvbhna5TuUy1aPwcdE6F81U"
   }
 }

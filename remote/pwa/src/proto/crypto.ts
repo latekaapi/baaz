@@ -56,3 +56,41 @@ export async function aesOpen(key: CryptoKey, nonce: Uint8Array, aad: Uint8Array
 export function randomBytes(n: number): Uint8Array {
   return globalThis.crypto.getRandomValues(new Uint8Array(n));
 }
+
+/** K_pair as a non-extractable HKDF base key: the bytes cannot be read back. */
+export async function hkdfBase(raw: Uint8Array): Promise<CryptoKey> {
+  return subtle.importKey("raw", buf(raw), "HKDF", false, ["deriveKey", "deriveBits"]);
+}
+
+/** A non-extractable AES-256-GCM key derived from an HKDF base key. */
+export async function aesFrom(base: CryptoKey, salt: Uint8Array, info: Uint8Array): Promise<CryptoKey> {
+  return subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: buf(salt), info: buf(info) }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+export interface X25519Pair {
+  privateKey: CryptoKey;
+  publicKey: Uint8Array;
+}
+
+export async function x25519(): Promise<X25519Pair> {
+  const pair = (await subtle.generateKey({ name: "X25519" }, false, ["deriveBits"])) as CryptoKeyPair;
+  return { privateKey: pair.privateKey, publicKey: new Uint8Array(await subtle.exportKey("raw", pair.publicKey)) };
+}
+
+/** The X25519 shared secret with a peer's raw public key. */
+export async function x25519Agree(privateKey: CryptoKey, peer: Uint8Array): Promise<Uint8Array> {
+  const pub = await subtle.importKey("raw", buf(peer), { name: "X25519" }, false, []);
+  const algorithm = { name: "X25519", public: pub } as unknown as EcdhKeyDeriveParams;
+  return new Uint8Array(await subtle.deriveBits(algorithm, privateKey, 256));
+}
+
+/** Whether this browser has what pairing needs (Chrome 133+ for X25519, 137+ for Ed25519). */
+export async function pairingSupported(): Promise<boolean> {
+  try {
+    await subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]);
+    await subtle.importKey("raw", new Uint8Array(32).fill(1), { name: "Ed25519" }, false, ["verify"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
