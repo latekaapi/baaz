@@ -23,10 +23,10 @@
    "behaviour": "cua-driver links into a Baaz-owned binary at the pinned rev with perception excluded",
    "test_first": "cargo build -p desktop-driver; licence ratchet (CU0.5) green",
    "check": "record clean build time, binary size, cargo tree -d delta; root Cargo.lock unchanged except the desktop-core entry (desktop-driver is its own workspace, cu-spec §5.2)",
-   "status": "TODO",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "cd crates/desktop-driver && cargo build (ok) + cargo test --test licence_ratchet (3 passed over 505 locked packages: no perception/ort/onnx, no GPL/AGPL/unlicensed). Numbers: clean debug build incl. git fetch 4m40s (296 s user); release 1m59s; baaz-desktop debug 1.9 MB, release 1.15 MB, stripped 0.79 MB (only the permissions probe linked so far; re-measured in cu-10-spike.md once the native backend links the runtime); otool minos 11.0, sdk 27.2; cargo tree -d -e normal in the driver workspace: 37 duplicate lines (objc2 0.5/0.6, thiserror 1/2, rand 0.8/0.10, syn 2/3…); root Cargo.lock: unchanged by the driver (its only change on the branch is the desktop-core entry from CU1.1), root cargo tree -d unchanged at 73 lines",
+   "notes": "red: n/a for a link step; the failing state was 'no crate, no cua dependency' and the guard is CU0.5's ratchet, written and seen failing first. Pinned git deps cua-driver-sdk + cua-driver-contract at c41cbc0c. As cu-spec §5.2 predicted, platform-macos turns on cua-driver-core's default features, so regorus (rego), rquickjs (QuickJS), tokio-tungstenite + native-tls, uniffi 0.31 and screencapturekit 8.0.1 are in the driver's lock; zune-core is pinned at =0.5.1 there (Baaz has 0.5.3: the separate workspace is what keeps them apart). Git-pin vs fork: git pin kept for now; the evidence for a fork (those features cannot be turned off from outside) goes to cu-10-spike.md for CU0.7. baaz-desktop permissions only asks macOS (AXIsProcessTrusted, CGPreflightScreenCaptureAccess) and never prompts; not run from the shell (it would report the Claude app's grants).",
    "owner_gate": ""
   },
   {

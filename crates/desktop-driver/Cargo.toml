@@ -16,6 +16,12 @@ name = "baaz-desktop"
 path = "src/main.rs"
 
 [dependencies]
+# cua-driver (MIT), pinned. Only the SDK and its contract: perception is an
+# optional installed worker in cua and is never built or bundled here
+# (tests/licence_ratchet.rs).
+cua-driver-sdk = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
+cua-driver-contract = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
+serde_json = "1"
 
 [dev-dependencies]
 serde_json = "1"
