@@ -79,7 +79,7 @@ cargo run -p baaz                                # sessions with no project star
 cargo run -p baaz -- --workspace ~/code/thing    # or in this folder
 ```
 
-A distributable `.app` bundle:
+For local development, build the ad hoc `.app` bundle. For a signed, notarized DMG, follow the [release procedure](docs/86-release.md#building-a-disk-image).
 
 ```sh
 scripts/bundle.sh                    # builds target/bundle/Baaz.app
@@ -116,8 +116,7 @@ in the [changelog](CHANGELOG.md).
 
 ## Status
 
-Pre-1.0, macOS only, built from source. The bundle is ad-hoc signed (it
-runs on the machine that built it) and has no updater yet. Each provider's
+Pre-1.0, macOS only. The developer bundle is signed locally and has no updater yet. Each provider's
 protocol is versioned by its own CLI; Baaz states the oldest version it
 supports and may need updating against newer ones. Expect rough edges.
 

@@ -41,6 +41,24 @@ report can tell which one it is.
 5. Run the standard gates and `scripts/clone-leak-check.sh`. In the check build, confirm the versions in About Baaz,
    open five sites, annotate a page, close the tabs and quit. Rehearse the upgrade with an isolated profile.
 
+## Building a disk image
+
+Use a native Apple silicon shell, the Xcode tools and the [release gates](../CONTRIBUTING.md).
+The scripts build from locked sources with the pinned CEF and no probe. Set `CEF_PATH` to a fresh
+directory when changing versions. The release default is `target/check/cef`.
+
+1. Run `scripts/test-release.sh`. The test damages a signed renderer in staging and requires rejection before DMG creation.
+2. Run `scripts/release.sh --dry-run`. This rehearses the build, hardened signing and verification locally.
+   The resulting `*-dry-run.dmg` uses the check identifier and an ad hoc signature. Keep it local.
+3. For distribution, install one valid Developer ID Application identity with its private key and
+   set up `xcrun notarytool store-credentials baaz-notary` privately in the release account.
+4. Run `scripts/release.sh --distribute`. It signs each library, framework, helper and executable,
+   submits the signed disk image to Apple, waits for acceptance, staples the ticket and checks Gatekeeper.
+   Only a successful run prints the final path under `target/check/artifact.*`.
+5. Download that exact image through a browser on a clean Mac. Keep quarantine intact and run
+   `spctl -a -t open --context context:primary-signature -vv "$DMG"` with `DMG` set to the downloaded path.
+   Mount the image, copy Baaz into Applications and test first launch and both supported providers.
+
 ## Release log
 
 | Date | What moved | Gate |
