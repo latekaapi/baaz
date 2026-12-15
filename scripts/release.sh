@@ -40,6 +40,11 @@ version=$(plutil -extract CFBundleShortVersionString raw "$plist")
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "invalid bundle version"
 [[ -d $cef && $(plutil -extract CFBundleIdentifier raw "$plist") == sh.baaz.check ]] || fail "unexpected payload"
 
+# Include attribution before any bundle is sealed, and check it against
+# Cargo's own view of the release dependencies.
+python3 scripts/release-notices.py "$contents/Resources"
+python3 scripts/test-release-notices.py "$app"
+
 # The isolated production image gets its own identifiers before signing.
 if [[ $id != - ]]; then
     # Signed builds use the browser's real Safe Storage, as expected by main.

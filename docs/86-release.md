@@ -47,6 +47,14 @@ Use a native Apple silicon shell, the Xcode tools and the [release gates](../CON
 The scripts build from locked sources with the pinned CEF and no probe. Set `CEF_PATH` to a fresh
 directory when changing versions. The release default is `target/check/cef`.
 
+Install the notice generator with `cargo install --locked cargo-about --version 0.9.3 --features cli`.
+Both Cargo graphs are read locally after the build. On a new builder, prefetch the locked sources
+with `cargo fetch --locked` and `cargo fetch --locked --manifest-path crates/baaz-cef-helper/Cargo.toml`.
+Some packages omit their MIT notices. The generator fetches those listed in `SUPPLEMENTS` from
+their published revisions, verifies the checksums and caches them under `target/check/licenses`.
+About Baaz opens the bundled text, including the Chromium credits. Review the license inventory when
+updating dependencies. Cargo can supply standard terms when a package lacks its own license file.
+
 1. Run `scripts/test-release.sh`. The test damages a signed renderer in staging and requires rejection before DMG creation.
 2. Run `scripts/release.sh --dry-run`. This rehearses the build, hardened signing and verification locally.
    The resulting `*-dry-run.dmg` uses the check identifier and an ad hoc signature. Keep it local.

@@ -53,6 +53,8 @@ pub struct Dialog {
 pub enum DialogAction {
     /// Close it and carry on.
     Dismiss,
+    /// OK closes About. The notices action appears only in bundles that carry it.
+    About { notices: bool },
     /// Respawn `muse serve` and resume.
     Reconnect,
     /// Archive the dialog's `archive_target` out of the sidebar.

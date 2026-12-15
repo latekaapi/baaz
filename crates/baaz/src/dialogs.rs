@@ -232,11 +232,13 @@ impl DialogView {
                 .key_context(aui::keys::MENU_CONTEXT)
                 .track_focus(&self.focus)
                 .on_action(cx.listener(|_, _: &Cancel, _, cx| cx.emit(gpui::DismissEvent)))
-                // ⏎ presses the only button there is. A dialog that
+                // ⏎ acknowledges information without following links. A dialog that
                 // would do something waits for its own button, and an error
                 // that came up while the person typed is not closed unread.
                 .on_action(cx.listener(|this, _: &Confirm, _, cx| {
-                    if this.dialog.action == DialogAction::Dismiss && this.dialog.kind == aui::overlay::DialogKind::Info {
+                    if matches!(this.dialog.action, DialogAction::Dismiss | DialogAction::About { .. })
+                        && this.dialog.kind == aui::overlay::DialogKind::Info
+                    {
                         cx.emit(gpui::DismissEvent);
                     }
                 }))
@@ -305,13 +307,14 @@ impl Render for DialogView {
                 | DialogAction::UndoChanges
                 | DialogAction::AgentPush
         );
-        // A dialog whose primary already dismisses it carries no second
-        // button: "Dismiss  Dismiss" was what a screenshot showed. The danger
+        // A dialog whose primary already dismisses it needs no second
+        // dismissal. About can offer the packaged notices instead. The danger
         // dialog keeps Cancel beside Archive; the others keep Dismiss beside
         // Reconnect / Sign in / Done.
         let secondary = match (danger, action) {
             (true, _) => Some("Cancel"),
-            (false, DialogAction::Dismiss) => None,
+            (false, DialogAction::Dismiss | DialogAction::About { notices: false }) => None,
+            (false, DialogAction::About { notices: true }) => Some("Third-party notices"),
             (false, DialogAction::RunProject) => Some("Cancel"),
             (false, DialogAction::SetupWorktree) => Some("Skip"),
             (false, _) => Some("Dismiss"),
@@ -982,7 +985,11 @@ impl Harness {
         match event {
             DialogEvent::Primary { action, target } => self.run_dialog_primary(action, target, window, cx),
             DialogEvent::Secondary { action } => {
-                if action == DialogAction::UndoChanges {
+                if let DialogAction::About { notices: true } = action {
+                    if let Some(path) = bundled_notices().filter(|_| !crate::runtime::captures()) {
+                        cx.open_with_system(&path);
+                    }
+                } else if action == DialogAction::UndoChanges {
                     let target = self.overlays.read(cx).dialog().and_then(|d| d.archive_target.clone());
                     self.close_dialog(cx);
                     self.decline_undo_dialog(target.as_deref(), cx);
@@ -1117,7 +1124,7 @@ impl Harness {
         }
         self.close_dialog(cx);
         match action {
-            DialogAction::Dismiss => {}
+            DialogAction::Dismiss | DialogAction::About { .. } => {}
             DialogAction::Reconnect => self.retry_hub(cx),
             DialogAction::QuitWithWorkRunning => cx.quit(),
             // Confirmed through the early returns above.
@@ -1396,7 +1403,7 @@ impl Harness {
                 ),
                 kind: DialogKind::Info,
                 primary: "OK",
-                action: DialogAction::Dismiss,
+                action: DialogAction::About { notices: bundled_notices().is_some() },
                 archive_target: None,
             },
         );
@@ -1517,6 +1524,13 @@ pub(crate) fn kept_detail(kept: &baaz_core::restore::Kept) -> String {
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests;
+
+fn bundled_notices() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let macos = exe.parent()?;
+    let path = macos.parent()?.join("Resources/THIRD-PARTY-NOTICES");
+    (macos.ends_with("MacOS") && path.is_file()).then_some(path)
+}
 
 /// The web engine the running bundle carries, from its Info.plist's
 /// `BaazEngine` (written by `scripts/bundle.sh`); "a development
