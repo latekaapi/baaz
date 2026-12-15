@@ -1495,7 +1495,7 @@ fn holds_secrets(name: &str) -> bool {
 }
 
 /// The changed lines a commit draft is written from, cut at
-/// [`DRAFT_LINES_CAP`] bytes; a file that usually holds secrets gives its
+/// `DRAFT_LINES_CAP` bytes; a file that usually holds secrets gives its
 /// name only.
 fn drafted_lines(root: &Path, files: &[FileChange]) -> String {
     const DRAFT_LINES_CAP: usize = 8_000;
@@ -1590,12 +1590,7 @@ pub(crate) fn changes_screen(
         return (None, loading_body(cx).into_any_element());
     };
     let Some(tree) = tree else {
-        // A plain folder: the offer to track changes, and its sheet once
-        // pressed.
-        if let Some(sheet) = cache.changes.track.as_ref().filter(|_| cache.changes.root.as_deref() == Some(root)) {
-            return crate::right_track::track_screen(sheet, root, cx);
-        }
-        return (None, crate::right_track::not_git_state(root, cx));
+        return crate::right_track::untracked_screen(cache, root, cx);
     };
     let root_buf = root.to_path_buf();
     let ui = &cache.changes;
@@ -2109,8 +2104,8 @@ fn foot_element(ui: &ChangesUi, root: &Path, tree: &GitTree, ticked: usize, foot
     }
 }
 
-/// The Push foot's suffix: `↑n not pushed` (A-068), and only `↑n` on the default branch, whose
-/// "Push to <branch>" says the rest (checkpoint C J5: cut to "↑1 no", the branch gone).
+/// The Push footer shows `↑n not pushed`. On the default branch it shows
+/// just `↑n` to leave room for `Push to <branch>`.
 fn push_suffix(ahead: u32, default: bool) -> SharedString {
     if default { format!("↑{ahead}").into() } else { format!("↑{ahead} not pushed").into() }
 }

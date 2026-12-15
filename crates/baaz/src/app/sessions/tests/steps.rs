@@ -226,6 +226,25 @@ fn a_scripted_lane_refuses_a_send_and_the_words_come_back(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn bench_wait_requires_the_named_provider_in_the_requested_workspace(cx: &mut gpui::TestAppContext) {
+    use super::checkpoints::{cleanup, folder, session_with};
+    let state = hermetic_state("bench-ready");
+    let root = folder(&state.2, false);
+    let (baaz, vc, _) = session_with(cx, &root, scripted_factory());
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let target = format!("wait-session:codex:{}", root.display());
+        crate::steps::run_one_step(h, &target, window, cx).expect("the scripted lane is ready");
+        let other = format!("wait-session:muse:{}", root.display());
+        assert!(crate::steps::run_one_step(h, &other, window, cx).is_err());
+        assert!(crate::steps::run_one_step(h, "wait-session:codex:/", window, cx).is_err());
+        let active = h.active.take();
+        assert!(crate::steps::run_one_step(h, &target, window, cx).is_err());
+        h.active = active;
+    }));
+    cleanup(&root, state);
+}
+
+#[gpui::test]
 fn submit_reports_a_billing_hold_despite_clearing_the_composer(cx: &mut gpui::TestAppContext) {
     use super::checkpoints::{cleanup, folder, session_with};
     use baaz_core::billing::{self, BillingMode};

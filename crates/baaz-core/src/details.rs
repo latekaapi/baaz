@@ -1,4 +1,4 @@
-//! Settings › Providers › <provider>: the card's Details (D5 B4, docs/66 §3)
+//! Settings › Providers › `<provider>`: the card's Details
 //! — version, path, where the binary was found, how it is signed in — the
 //! per-provider path override behind "Change path…", and "Copy
 //! diagnostics". The rows as the library draws them (`card_details`) and

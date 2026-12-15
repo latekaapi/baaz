@@ -2,7 +2,7 @@
 //!.
 //!
 //! Each backend is an adapter crate's registration: a
-//! [`ProviderDescriptor`](provider::ProviderDescriptor) declaring the facts
+//! [`ProviderDescriptor`] declaring the facts
 //! (label, binaries, install and update commands, docs, version floor,
 //! modes, and the traits that name what it offers beyond the seam) and a
 //! [`ProviderFactory`](provider::ProviderFactory) that opens its lanes.
@@ -480,7 +480,7 @@ enum AcpSelection<'a> {
 
 impl Registry {
     /// The window's registry for `lanes`, around its terminal socket: each
-    /// registration's factory ([`REGISTRATIONS`]), made here and nowhere
+    /// registration's factory (`REGISTRATIONS`), made here and nowhere
     /// else.
     pub fn for_window(lanes: crate::runtime::Lanes, socket: PathBuf) -> Self {
         let client = crate::conn::connect_info();

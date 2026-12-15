@@ -35,7 +35,7 @@ pub(crate) enum CardUi {
 /// The agent window's own state: where the card stands, its
 /// "This page" chip and float window, the driving bar's input, and what
 /// each browser chat used and was handed off to. One field of the Browse
-/// view it floats over ([`crate::browser::BrowserView::agent_window`]).
+/// view it floats over (`AgentBridge::agent_window`).
 pub(crate) struct AgentWindowState {
     /// Where the agent card stands: closed, floating, or docked.
     pub(crate) card_ui: CardUi,
@@ -170,12 +170,16 @@ pub(crate) fn agent_transcript(
             aui_protocol::Turn::Assistant { blocks, .. } => {
                 let running = busy && index == last;
                 let mut steps = Vec::new();
+                let mut snapshot_lookup = false;
                 let mut answer = String::new();
                 // Text written before the turn's last tool call is narration
                 // ("Let me read the page…"): it folds into the steps, and only
                 // what follows the last call is the answer (steps collapse above the answer).
                 let last_tool = blocks.iter().rposition(|b| matches!(b, aui_protocol::Block::ToolCall { .. } | aui_protocol::Block::ToolGroup { .. }));
                 for (at, block) in blocks.iter().enumerate() {
+                    if !matches!(block, aui_protocol::Block::ToolCall { .. } | aui_protocol::Block::ToolGroup { .. }) {
+                        snapshot_lookup = false;
+                    }
                     if let (aui_protocol::Block::Text { text, .. }, Some(last_tool)) = (block, last_tool) {
                         if at < last_tool {
                             let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
@@ -185,13 +189,25 @@ pub(crate) fn agent_transcript(
                             continue;
                         }
                     }
+                    let mut add_tool = |kind, body, verb, target, status| {
+                        use crate::tool_words::{snapshot_step, SnapshotStep};
+                        let action = snapshot_step(kind, body, verb, target, status);
+                        let text = if let Some(SnapshotStep::Read(words)) = action {
+                            if snapshot_lookup {
+                                steps.pop();
+                            }
+                            words.to_owned()
+                        } else {
+                            agent_step_text(verb, target)
+                        };
+                        snapshot_lookup = matches!(action, Some(SnapshotStep::Lookup));
+                        steps.push(Step::new(text, agent_step_state(&status)));
+                    };
                     match block {
-                        aui_protocol::Block::ToolCall { verb, target, status, .. } => {
-                            steps.push(Step::new(agent_step_text(verb, target), agent_step_state(status)));
-                        }
+                        aui_protocol::Block::ToolCall { kind, body, verb, target, status, .. } => add_tool(kind, body, verb, target, *status),
                         aui_protocol::Block::ToolGroup { calls, .. } => {
                             for call in calls {
-                                steps.push(Step::new(agent_step_text(&call.verb, &call.target), agent_step_state(&call.status)));
+                                add_tool(&call.kind, &call.body, &call.verb, &call.target, call.status);
                             }
                         }
                         aui_protocol::Block::Text { text, .. } => {
@@ -550,18 +566,46 @@ impl Harness {
     }
 }
 
+/// The lookup and page read in the same shapes as a replayed browser chat.
+#[cfg(feature = "probe")]
+fn page_snapshot_calls() -> [aui_protocol::ToolCall; 2] {
+    use aui_protocol::{ToolBody, ToolCall, ToolKind, ToolStatus};
+    let lookup = ToolCall {
+        id: "lookup".into(),
+        kind: ToolKind::Search,
+        verb: "Looked up tools".into(),
+        target: "browser_snapshot · 1 tool".into(),
+        status: ToolStatus::Success,
+        duration_ms: Some(12),
+        body: ToolBody::None,
+        diff_stat: None,
+    };
+    let read = ToolCall {
+        id: "read".into(),
+        kind: ToolKind::Mcp { server: "baaz".into(), tool: "browser_snapshot".into() },
+        verb: "Ran".into(),
+        target: "baaz · browser_snapshot".into(),
+        status: ToolStatus::Success,
+        duration_ms: Some(50),
+        body: ToolBody::Mcp { params: Vec::new(), result_json: "{}".into() },
+        diff_stat: None,
+    };
+    [lookup, read]
+}
+
 impl Harness {
     #[cfg(feature = "probe")]
-    /// `browser-chat-fixture:<answer|steps|draft>` (free: no turn, no wire):
+    /// `browser-chat-fixture:<answer|steps|snapshot|draft>` (free: no turn, no wire):
     /// a read-only browser chat whose transcript is canned, made the card's
     /// chat, and the card opened on it: `answer` a one-step answer, `steps`
-    /// a multi-step chat, `draft` a "Draft a reply" that landed; empty is
+    /// a multi-step chat, `snapshot` a page read after looking up its tool,
+    /// `draft` a "Draft a reply" that landed; empty is
     /// `answer`. Any other payload fails the step.
     pub(crate) fn step_browser_chat_fixture(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
         use aui_protocol::{Block, Session, ToolBody, ToolKind, ToolStatus, Turn, TurnMeta};
         let kind = rest.trim();
-        if !matches!(kind, "" | "answer" | "steps" | "draft") {
-            return Err(format!("unknown fixture `{kind}`; known fixtures are answer, steps, draft"));
+        if !matches!(kind, "" | "answer" | "steps" | "snapshot" | "draft") {
+            return Err(format!("unknown fixture `{kind}`; known fixtures are answer, steps, snapshot, draft"));
         }
         let id = format!("browser-fixture-{}", if kind.is_empty() { "answer" } else { kind });
         crate::baaz_log!("browser-chat-fixture: {id} (page {:?})", self.browser.read(cx).browse_centre_shown(cx));
@@ -583,6 +627,10 @@ impl Harness {
             diff_stat: None,
         };
         let blocks = match kind {
+            "snapshot" => {
+                let [lookup, read] = page_snapshot_calls();
+                vec![Block::tool_call(lookup), Block::tool_call(read), Block::Text { text: "Within 30 days.".into(), streaming: false }]
+            }
             "steps" => vec![
                 call("Read", "shop.example/returns"),
                 call("Opened", "northgear.example/refunds"),
@@ -780,6 +828,65 @@ pub(crate) fn page_chip() -> aui::composer::ComposerChip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_snapshot_is_one_step_even_after_looking_up_the_tool() {
+        use aui::browse::agent_window::{AgentItem, Step, StepState};
+        use aui_protocol::{ActivityState, Block, Provider, Session, ToolStatus, Turn, TurnMeta};
+        let card = |blocks| {
+            let mut session = Session::new("page", Provider::Claude, "", "");
+            session.turns.push(Turn::Assistant { id: "reply".into(), blocks, meta: TurnMeta::default(), timestamp: None });
+            let mut items = agent_transcript(&session, "", "", false).items;
+            assert_eq!(items.len(), 1);
+            let AgentItem::Steps(steps) = items.remove(0) else { panic!("expected steps") };
+            steps
+        };
+        let [mut lookup, mut read] = page_snapshot_calls();
+        let steps = card(vec![Block::tool_call(lookup.clone()), Block::tool_call(read.clone())]);
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert_eq!(steps[0], Step::new("Read the page", StepState::Done));
+        let grouped = |calls| card(vec![Block::ToolGroup { calls, summary: String::new(), state: ActivityState::Done }]);
+        assert_eq!(grouped(vec![lookup.clone(), read.clone(), read.clone()]).len(), 2);
+        assert_eq!(grouped(vec![lookup.clone()]).len(), 1, "a lookup on its own stays visible");
+        read.status = ToolStatus::Error;
+        let failed = grouped(vec![lookup.clone(), read.clone()]);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].state, StepState::Failed);
+        read.status = ToolStatus::Success;
+        lookup.status = ToolStatus::Error;
+        let failed = grouped(vec![lookup.clone(), read.clone()]);
+        assert_eq!(failed.len(), 2);
+        assert_eq!(failed[0].state, StepState::Failed);
+        lookup.status = ToolStatus::Success;
+        lookup.target = "browser_tabs · 1 tool".into();
+        assert_eq!(grouped(vec![lookup, read]).len(), 2, "an unrelated lookup stays visible");
+        let [lookup, mut read] = page_snapshot_calls();
+        let intervening = Block::Text { text: "Trying another way".into(), streaming: false };
+        assert_eq!(card(vec![Block::tool_call(lookup.clone()), intervening, Block::tool_call(read.clone())]).len(), 3);
+        read.kind = aui_protocol::ToolKind::Mcp { server: "other".into(), tool: "browser_snapshot".into() };
+        assert_eq!(grouped(vec![lookup, read]).len(), 2, "leave other servers alone");
+    }
+
+    #[test]
+    fn a_page_snapshot_through_the_read_bridge_also_shows_one_step() {
+        use aui::browse::agent_window::{AgentItem, Step, StepState};
+        use aui_protocol::{Block, Provider, Session, ToolBody, ToolKind, ToolStatus, Turn, TurnMeta};
+        let wrapped = |field: &str, status| {
+            let [_, mut call] = page_snapshot_calls();
+            call.id = field.into();
+            call.kind = ToolKind::Mcp { server: "baaz".into(), tool: "tool_search".into() };
+            call.target = "baaz · tool_search".into();
+            call.body = ToolBody::Mcp { params: vec![(field.into(), "browser_snapshot".into())], result_json: "{}".into() };
+            call.status = status;
+            Block::tool_call(call)
+        };
+        let blocks = vec![wrapped("query", ToolStatus::Success), wrapped("call", ToolStatus::Running)];
+        let mut session = Session::new("page", Provider::Codex, "", "");
+        session.turns.push(Turn::Assistant { id: "reply".into(), blocks, meta: TurnMeta::default(), timestamp: None });
+        let card = agent_transcript(&session, "", "", true);
+        let [AgentItem::Steps(steps)] = card.items.as_slice() else { panic!("expected just steps") };
+        assert_eq!(*steps, [Step::new("Reading the page", StepState::Running)]);
+    }
 
     #[test]
     fn the_page_preamble_names_the_tab_and_strips_back_off() {

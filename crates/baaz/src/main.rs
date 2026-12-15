@@ -166,6 +166,7 @@ use baaz_core::tier;
 use baaz_core::titles;
 mod tool_words;
 mod transcript;
+mod updates;
 use baaz_core::usage;
 mod watchdog;
 // Under `tests/`, where the ratchets look for test-only code.
@@ -1209,6 +1210,7 @@ fn main() {
                 .detach();
             }
         }
+        crate::updates::start(cx);
         crate::quit_signals::watch(cx);
         cx.on_app_quit(|cx| {
             crate::app::quit_sequence(cx);

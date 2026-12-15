@@ -8,12 +8,13 @@
 use aui::screens::{UsageLimits, UsageLine, UsageRowState};
 use baaz_core::db::usage_daily::{By, Totals};
 
+use crate::dialogs::plural;
 use crate::providers::ProviderId;
 
-/// Days per range, in [`aui::screens::USAGE_RANGES`]' order.
+/// Days per range, in the order displayed on the Usage page.
 pub(crate) const RANGE_DAYS: [u32; 3] = [7, 30, 90];
 
-/// The split at `index`, in [`aui::screens::USAGE_SPLITS`]' order.
+/// The grouping at `index` in the Usage page's split menu.
 pub(crate) fn split_at(index: usize) -> By {
     match index {
         0 => By::Day,
@@ -36,6 +37,27 @@ pub(crate) fn tokens_words(n: i64) -> String {
 /// (Muse's frames carry none, and Baaz has no Muse rates): A-056.
 const NOT_REPORTED: &str = "billed \u{b7} amount not reported";
 
+fn dollars(amount: f64) -> String {
+    if amount < 0.005 { "< $0.01".into() } else { format!("${amount:.2}") }
+}
+
+fn estimate_words(amount: f64) -> String {
+    let prefix = if amount < 0.005 { "" } else { "\u{2248} " };
+    format!("{prefix}{} at API prices", dollars(amount))
+}
+
+/// An unknown billing mode cannot establish that a charge was included.
+pub(crate) fn row_cost(t: &Totals) -> String {
+    let words = cost_words(t.cost_usd, t.estimate_usd, t.unpriced_turns);
+    if t.missing_costs == 0 || t.unpriced_turns > 0 {
+        words
+    } else if t.cost_usd > 0.0 || t.estimate_usd > 0.0 {
+        format!("{words} \u{b7} more not reported")
+    } else {
+        "amount not reported".into()
+    }
+}
+
 /// What a row cost: dollars billed (an API-key
 /// login), an estimate at API prices (a subscription's reported cost —
 /// nothing was billed per turn), both, or "included" on a plan that
@@ -43,10 +65,10 @@ const NOT_REPORTED: &str = "billed \u{b7} amount not reported";
 /// nobody reported: a row with any reads "billed · amount not reported"
 /// (beside any dollars it has), never "included" (A-056).
 pub(crate) fn cost_words(billed: f64, estimate: f64, unpriced: i64) -> String {
-    let known = match (billed >= 0.005, estimate >= 0.005) {
-        (true, true) => format!("${billed:.2} \u{b7} \u{2248} ${estimate:.2} at API prices"),
-        (true, false) => format!("${billed:.2}"),
-        (false, true) => format!("\u{2248} ${estimate:.2} at API prices"),
+    let known = match (billed > 0.0, estimate > 0.0) {
+        (true, true) => format!("{} \u{b7} {}", dollars(billed), estimate_words(estimate)),
+        (true, false) => dollars(billed),
+        (false, true) => estimate_words(estimate),
         (false, false) if unpriced > 0 => return NOT_REPORTED.to_owned(),
         (false, false) => return "included".to_owned(),
     };
@@ -54,7 +76,7 @@ pub(crate) fn cost_words(billed: f64, estimate: f64, unpriced: i64) -> String {
 }
 
 /// A model key as the table words it, named as the model menus name it: a
-/// turn on its provider's default model that named none reads "<Provider>
+/// turn on its provider's default model that named none reads "`<Provider>`
 /// default" (its own row).
 fn model_words(key: &str) -> String {
     if let Some(provider) = key.strip_suffix(baaz_core::db::usage_daily::DEFAULT_MODEL_SUFFIX) {
@@ -111,12 +133,12 @@ pub(crate) fn lines(totals: &[Totals], names: &dyn Fn(&str) -> String) -> Vec<Us
         .map(|t| UsageLine {
             key: names(&t.key).into(),
             detail: if t.tokens_in + t.tokens_out == 0 && t.turns > 0 {
-                format!("{} turn{} \u{b7} no tokens reported", t.turns, if t.turns == 1 { "" } else { "s" })
+                format!("{} \u{b7} no tokens reported", plural(t.turns, "turn"))
             } else {
-                format!("{} tokens \u{b7} {}% cached \u{b7} {} turn{}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), t.turns, if t.turns == 1 { "" } else { "s" })
+                format!("{} tokens \u{b7} {}% cached \u{b7} {}", tokens_words(t.tokens_in + t.tokens_out), t.cache_pct(), plural(t.turns, "turn"))
             }
             .into(),
-            cost: cost_words(t.cost_usd, t.estimate_usd, t.unpriced_turns).into(),
+            cost: row_cost(t).into(),
         })
         .collect()
 }
@@ -130,33 +152,32 @@ pub(crate) fn total_line(totals: &[Totals], days: u32) -> String {
     let billed: f64 = totals.iter().map(|t| t.cost_usd).sum();
     let estimate: f64 = totals.iter().map(|t| t.estimate_usd).sum();
     let mut cost = String::new();
-    if billed >= 0.005 {
-        cost.push_str(&format!(", ${billed:.2} billed"));
+    if billed > 0.0 {
+        cost.push_str(&format!(", {} billed", dollars(billed)));
     }
-    if estimate >= 0.005 {
-        cost.push_str(&format!(", \u{2248} ${estimate:.2} at API prices"));
+    if estimate > 0.0 {
+        cost.push_str(&format!(", {}", estimate_words(estimate)));
+    }
+    if totals.iter().any(|t| t.missing_costs > t.unpriced_turns) {
+        cost.push_str(", some costs not reported");
     }
     let unpriced: i64 = totals.iter().map(|t| t.unpriced_turns).sum();
     if unpriced > 0 {
-        cost.push_str(&format!(", {unpriced} turn{} billed at an amount not reported", if unpriced == 1 { "" } else { "s" }));
+        cost.push_str(&format!(", {} billed at an amount not reported", plural(unpriced, "turn")));
     }
-    format!("{} tokens, {turns} turns{cost} in the last {days} days", tokens_words(tokens))
+    format!("{} tokens, {}{cost} in the last {days} days", tokens_words(tokens), plural(turns, "turn"))
 }
 
 /// The ledger split `by` over `days`, refreshed first; empty when baaz.db
-/// cannot answer. Runs on baaz.db's writer thread (milliseconds). A
-/// provider whose login pays per token now has its unpriced turns counted.
+/// cannot answer. Runs on baaz.db's writer thread. No current login
+/// information is consulted when reading past charges.
 pub(crate) fn totals(by: By, days: u32) -> Vec<Totals> {
     let now = baaz_core::clock::now_ms() as i64;
-    let per_token: Vec<&'static str> = ProviderId::registered()
-        .filter(|id| baaz_core::billing::mode(*id) == baaz_core::billing::BillingMode::PerToken)
-        .map(|id| id.as_str())
-        .collect();
     crate::db::call(crate::db::path(), move |opened| {
         if let Err(why) = baaz_core::db::usage_daily::refresh(&opened.conn, now) {
             crate::baaz_log!("usage: the roll-up did not refresh ({why})");
         }
-        baaz_core::db::usage_daily::totals(&opened.conn, by, days, now, &per_token).unwrap_or_default()
+        baaz_core::db::usage_daily::totals(&opened.conn, by, days, now, &[]).unwrap_or_default()
     })
     .unwrap_or_default()
 }
@@ -200,7 +221,41 @@ mod tests {
     use super::*;
 
     fn t(key: &str, tin: i64, tout: i64, cache: i64, turns: i64, cost: f64) -> Totals {
-        Totals { key: key.into(), turns, tokens_in: tin, tokens_out: tout, cache_read: cache, cost_usd: cost, estimate_usd: 0.0, unpriced_turns: 0 }
+        Totals { key: key.into(), turns, tokens_in: tin, tokens_out: tout, cache_read: cache, cost_usd: cost, estimate_usd: 0.0, unpriced_turns: 0, missing_costs: 0 }
+    }
+
+    #[test]
+    fn pricing_history_keeps_the_recorded_login_and_null_cost() {
+        use baaz_core::db::{self, usage_daily};
+        use provider::BillingMode::{PerToken, Subscription, Unknown};
+        let now = 1_795_600_000_000;
+        let cases = [("codex", PerToken, NOT_REPORTED), ("codex", Subscription, "included"), ("acp", Unknown, "amount not reported")];
+        for (provider, mode, expected) in cases {
+            let conn = db::open_memory();
+            let row = crate::usage::row_from_finished("session", "v", "one", now, &Default::default())
+                .with_provider(provider).with_billing(mode);
+            assert!(crate::usage::record_turn(&conn, &row).unwrap());
+            assert_eq!(db::turns::cost(&conn, "session", "one"), Some((None, "unknown".into())));
+            usage_daily::refresh(&conn, now).unwrap();
+            for rates in [&[][..], &[provider][..]] {
+                let rows = usage_daily::totals(&conn, By::Provider, 7, now, rates).unwrap();
+                assert_eq!(lines(&rows, &str::to_owned)[0].cost.as_ref(), expected, "{mode:?} with {rates:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn pricing_history_distinguishes_a_small_reported_charge_from_no_price() {
+        assert_eq!(cost_words(0.003, 0.0, 0), "< $0.01");
+        assert_eq!(cost_words(0.0, 0.003, 0), "< $0.01 at API prices");
+    }
+
+    #[test]
+    fn single_turn_usage_total_matches_the_row() {
+        let rows = [t("model", 800, 100, 0, 1, 0.25)];
+        assert_eq!(total_line(&rows, 30), "900 tokens, 1 turn, $0.25 billed in the last 30 days");
+        assert!(lines(&rows, &str::to_owned)[0].detail.ends_with("1 turn"));
+        assert_eq!(total_line(&[], 7), "0 tokens, 0 turns in the last 7 days");
     }
 
     fn today() -> chrono::NaiveDate {

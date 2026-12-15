@@ -1,7 +1,7 @@
 //! The second implementation, shared — and it is not optional.
 //!
 //! [`ScriptedProvider`] is the honest stand-in for "a provider that is not
-//! muse": it implements [`ProviderAdapter`](crate::ProviderAdapter) from a
+//! muse": it implements [`ProviderAdapter`] from a
 //! list of canned deltas, knows how to do almost nothing, and answers
 //! everything else with the typed refusal. Almost nothing is: open a
 //! session, take input, follow it, and take the session's settings (model,

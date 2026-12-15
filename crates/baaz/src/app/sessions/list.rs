@@ -552,23 +552,23 @@ impl Harness {
     }
 
     /// Paint the sidebar from the local index while `session/list` is still
-    /// in flight ([`SessionList::install_provisional_rows`]).
+    /// in flight ([`crate::session_list::SessionList::install_provisional_rows`]).
     pub(crate) fn install_provisional_rows(&mut self, cx: &mut gpui::App) {
         self.session_list.update(cx, |list, cx| list.install_provisional_rows(cx));
     }
 
     /// Refresh one provider row from its record and the overrides
-    /// ([`SessionList::rejoin_provider_row`]).
+    /// ([`crate::session_list::SessionList::rejoin_provider_row`]).
     pub(crate) fn rejoin_provider_row(&mut self, session_id: &str, cx: &mut gpui::App) {
         self.session_list.update(cx, |list, cx| list.rejoin_provider_row(session_id, cx));
     }
 
-    /// Re-label every row ([`SessionList::rejoin`]).
+    /// Re-label every row ([`crate::session_list::SessionList::rejoin`]).
     pub(crate) fn rejoin(&mut self, cx: &mut gpui::App) {
         self.session_list.update(cx, |list, cx| list.rejoin(cx));
     }
 
-    /// Re-label the rows `only` names ([`SessionList::rejoin_scoped`]).
+    /// Re-label the rows `only` names ([`crate::session_list::SessionList::rejoin_scoped`]).
     pub(crate) fn rejoin_scoped(&mut self, only: Option<&std::collections::HashSet<String>>, cx: &mut gpui::App) {
         self.session_list.update(cx, |list, cx| list.rejoin_scoped(only, cx));
     }
@@ -599,13 +599,13 @@ impl Harness {
 
     #[cfg(feature = "probe")]
     /// Re-derive the chain heads when a link is in play
-    /// ([`SessionList::collapse_handoff_chains`]).
+    /// ([`crate::session_list::SessionList::collapse_handoff_chains`]).
     pub(crate) fn collapse_handoff_chains(&mut self, cx: &mut gpui::App) -> bool {
         self.session_list.update(cx, |list, cx| list.collapse_handoff_chains(cx))
     }
 
     /// Rebuild the rows the provider records own
-    /// ([`SessionList::merge_provider_rows`]).
+    /// ([`crate::session_list::SessionList::merge_provider_rows`]).
     pub(crate) fn merge_provider_rows(&mut self, cx: &mut gpui::App) -> bool {
         self.session_list.update(cx, |list, cx| list.merge_provider_rows(cx))
     }

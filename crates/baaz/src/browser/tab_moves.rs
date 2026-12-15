@@ -44,7 +44,7 @@ pub(crate) fn page_draft(title: &str, url: &str, selection: Option<&str>) -> Str
 
 impl BrowserView {
     /// Ask `tab`'s live page for its selected text: the answer lands in
-    /// [`Self::selections`] on a later reconcile (soon: one is armed). A tab
+    /// [`super::view_parts::PageReads::selections`] on a later reconcile (soon: one is armed). A tab
     /// with no live page has no selection.
     pub(crate) fn ask_selection(&mut self, tab: TabId, cx: &mut Context<Self>) {
         let Some(state) = self.pages.states.get(&tab).cloned() else {

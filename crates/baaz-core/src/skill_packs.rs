@@ -10,7 +10,7 @@
 //! hooks, filters' prompts or credentials asked on a terminal; a pack's
 //! scripts are counted for the person and copied, never started. A symbolic
 //! link in a skill is left out: a copied link could point at anything. A
-//! skill over [`MOST_BYTES`] or [`MOST_FILES`] is refused, with the reason.
+//! skill over `MOST_BYTES` or `MOST_FILES` is refused, with the reason.
 //! An agent may only give a web link ([`PackSource::from_web`]).
 //!
 //! Each skill is pinned to the commit it came from

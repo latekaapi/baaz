@@ -451,7 +451,7 @@ fn claims_at_root(context: &str, binding: &gpui::KeyBinding) -> bool {
 /// reaches `CloseWindow` (bound Sessions-only) while in Browse it reaches
 /// `CloseBrowseTab`. A mode-dependent snapshot would go stale on
 /// every switch; the union never does. The live-mode filter lives one
-/// layer down, in [`claims_keystroke`]: `BaazBrowse`-only chords claim
+/// layer down, in `claims_keystroke`: `BaazBrowse`-only chords claim
 /// only while Browse is live, so a page in Sessions keeps them.
 pub(crate) fn claimed_shortcuts(bindings: &[gpui::KeyBinding]) -> Vec<gpui::Keystroke> {
     let mut claimed: Vec<gpui::Keystroke> = Vec::new();
@@ -535,7 +535,7 @@ pub(crate) fn refresh_claimed_keys(bindings: &[gpui::KeyBinding]) {
 
 /// The claimed keystrokes bound in `BaazBrowse` and in no app-level
 /// context (global or `AuiRoot`): ⌘⇧T, ⌘1–⌘9, ⌥⌘↑/↓. ⌘W and ⌘T also bind
-/// at the root, so they never land here. [`claims_keystroke`] filters
+/// at the root, so they never land here. `claims_keystroke` filters
 /// these by the live mode; the snapshot itself is mode-independent, so
 /// a rebind (never a mode switch) is what refreshes it. Pure, so unit
 /// tests pin both modes' membership without a page.
@@ -628,7 +628,7 @@ pub struct ReservedBinding {
 /// ⌘Q quits, ⌘W closes, ⌘C copies in the transcript — reserved means the
 /// *user* cannot change what they do, not that the app does without them.
 /// A user-file entry naming one warns and is dropped at load ([`load`]), and
-/// [`set_binding`]/[`unbind_binding`] return [`KeymapError::Reserved`].
+/// [`set_binding`]/`unbind_binding` return [`KeymapError::Reserved`].
 pub const RESERVED: &[ReservedBinding] = &[
     ReservedBinding {
         keystroke: "cmd-q",

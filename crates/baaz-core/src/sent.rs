@@ -179,7 +179,7 @@ pub fn pair(turns: &[Rc<Turn>], items: &[SentItem]) -> HashMap<String, SentItem>
 /// The id prefix of the optimistic bubble a send folds before its echo.
 pub const OPTIMISTIC_PREFIX: &str = "optimistic-";
 
-/// [`pair`] resumed at turn `from` (speed S4, docs/51 §10): `cursors[i]` is
+/// `pair` resumed at turn `from`: `cursors[i]` is
 /// the text-pairing cursor before turn `i`, kept from the last call, so a
 /// streaming refresh pairs only the turns it rebuilt instead of the
 /// transcript. The caller has already removed `out`'s entries for turns

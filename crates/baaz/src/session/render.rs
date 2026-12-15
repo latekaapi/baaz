@@ -321,7 +321,7 @@ impl SessionView {
     ///
     /// The split is the whole point (finding `app-core-11`). Everything that
     /// writes happens in [`Self::sync_render_cache`] and
-    /// [`Self::sync_virtual_list`]; everything below them reads
+    /// [`super::TranscriptList::sync_virtual_list`]; everything below them reads
     /// `cached_turns` / `cached_full_output` and never the live fold, so one
     /// frame draws one consistent snapshot rather than whatever the wire
     /// happened to have folded by the time a given row was built.
@@ -400,7 +400,7 @@ impl SessionView {
                 .unwrap_or_else(|| self.runtime.read(cx).workspace.clone())
         });
         let hint = self.runtime.read(cx).ask_placeholder();
-        transcript::empty_state(self.runtime.read(cx).provider_kind(), &display, &hint, cx)
+        transcript::empty_state(self.runtime.read(cx).display_provider(), &display, &hint, cx)
     }
 
     /// Every intent a card can raise, bound once per frame.
@@ -410,6 +410,7 @@ impl SessionView {
         // refcounts.
         let (mirror, live) = self.terminal_mirror_snapshot(cx);
         Folds {
+            terminal_asks: self.runtime.read(cx).asks.own_asks.terminal_asks(),
             toggled: Rc::clone(&self.toggled),
             toggle: {
                 let toggle = cx.listener(|this: &mut Self, key: &String, _, cx| {
@@ -2250,16 +2251,14 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         // v3 (canvas "Baaz v3", Composer A): one raised card with text
         // controls, on the transcript measure.
         let rt = self.runtime.read(cx);
-        let acp = rt.provider_kind() == ProviderId::Acp;
-        let agent = rt.configured_agent();
-        let agent_mode = rt.agent_modes().and_then(|modes| {
-            modes.available.into_iter().find(|mode| Some(&mode.id) == modes.current.as_ref()).map(|mode| mode.name)
-        });
-        let mut element = composer("composer", &self.composer, self.runtime.read(cx).display_provider().icon(), self.runtime.read(cx).model())
+        let connecting = rt.connecting_agent().is_some();
+        let acp = connecting || rt.provider_kind() == ProviderId::Acp;
+        let agent = rt.configured_agent().filter(|_| !connecting);
+        let mut element = composer("composer", &self.composer, rt.display_provider().icon(), rt.model())
             .continue_in(self.runtime.read(cx).has_turns())
             .docked(true)
             .raised(true)
-            .mode(agent_mode.unwrap_or_else(|| rt.mode_label().into()))
+            .mode(rt.composer_mode_label())
             .plan(!acp && rt.plan_mode.plan)
             // docs/90 10.4: a leading `!` makes the draft a shell line.
             .shell(crate::session::is_shell_line(&self.composer.read(cx).value()))

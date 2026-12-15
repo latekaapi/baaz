@@ -11,6 +11,8 @@ Fixtures (scripts/bench/fixtures/):
     `with_rollout`. docs/88 §1 quotes their sums: 744,667 and 802,517.
 """
 import json, os, sys, tempfile, unittest
+from pathlib import Path
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -117,16 +119,38 @@ class Homes(unittest.TestCase):
             self.assertEqual(os.listdir(home), ["auth.json"])
             self.assertTrue(os.path.islink(os.path.join(home, "auth.json")))
 
+    def test_clean_baaz_home_uses_supported_empty_entries(self):
+        with tempfile.TemporaryDirectory() as d:
+            owner, home = self.owner(d), Path(d) / "state" / "codex-home"
+            bench.seed_codex_home(home, "clean", baaz=True, owner=owner)
+            entries = ("auth.json", "AGENTS.md", "config.toml", "plugins", "skills")
+            self.assertEqual(sorted(os.listdir(home)), sorted(entries))
+            self.assertTrue((home / "auth.json").is_symlink())
+            for name in ("skills", "plugins"):
+                self.assertFalse((home / name).is_symlink())
+                self.assertEqual(os.listdir(home / name), [])
+            for name in ("config.toml", "AGENTS.md"):
+                self.assertFalse((home / name).is_symlink())
+                self.assertEqual((home / name).read_bytes(), b"")
+
     def test_clean_baaz_home_blocks_every_owner_entry(self):
+        # Plant the former fixture exactly. Its dangling blockers must
+        # still look absent to the CLI, but now fail the startup check.
         with tempfile.TemporaryDirectory() as d:
             owner, home = self.owner(d), os.path.join(d, "state", "codex-home")
-            bench.seed_codex_home(home, "clean", baaz=True, owner=owner)
-            self.assertEqual(sorted(os.listdir(home)), sorted(bench.CODEX_LINKED))
-            for name in bench.CODEX_LINKED:
+            os.makedirs(home)
+            os.symlink(os.path.join(owner, "auth.json"), os.path.join(home, "auth.json"))
+            for name in ("AGENTS.md", "config.toml", "plugins", "skills"):
+                os.symlink(os.path.join(d, "absent"), os.path.join(home, name))
+            entries = ("auth.json", "AGENTS.md", "config.toml", "plugins", "skills")
+            self.assertEqual(sorted(os.listdir(home)), sorted(entries))
+            for name in entries:
                 path = os.path.join(home, name)
                 self.assertTrue(os.path.islink(path))
-                # Present to Baaz's upkeep (lstat), absent to Codex (stat).
                 self.assertEqual(os.path.exists(path), name == "auth.json")
+            result = bench.subprocess.CompletedProcess([], 0, "steps: ran=1 failed=0", "")
+            with self.assertRaisesRegex(SystemExit, "unsupported clean entry"):
+                bench.preflight(os.path.dirname(home), result, ["new"], True)
 
     def test_installed_bare_home_copies_the_owner_set_minus_notify(self):
         with tempfile.TemporaryDirectory() as d:
@@ -145,6 +169,65 @@ class Homes(unittest.TestCase):
             owner, home = self.owner(d), os.path.join(d, "state", "codex-home")
             bench.seed_codex_home(home, "installed", baaz=True, owner=owner)
             self.assertEqual(os.listdir(home), ["auth.json"])
+
+
+class Preflight(unittest.TestCase):
+    def test_bare_clean_can_run_a_cli_with_a_sibling_interpreter(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(bench, "seed_codex_home"):
+            cli = Path(tmp) / "tools" / "codex"
+            result = bench.subprocess.CompletedProcess([], 0, "", "")
+            with patch.object(bench.subprocess, "run", return_value=result) as run:
+                bench.bare_codex(tmp, tmp, "hello", "fixture", "medium", 10, codex=str(cli))
+            env = run.call_args.kwargs["env"]
+            self.assertIn(str(cli.parent), env["PATH"].split(os.pathsep))
+            self.assertEqual(env["HOME"], str(Path(tmp) / "home"))
+
+    def test_rejected_connected_step_overrides_a_success_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = bench.subprocess.CompletedProcess([], 0, "steps: ran=1 failed=0", "steps: failed step send")
+            with self.assertRaisesRegex(SystemExit, "failed step"):
+                bench.preflight(tmp, result, ["send:hello"], False)
+
+    def run_fake(self, issue):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state"
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            calls = []
+
+            def fake(argv, **kwargs):
+                if "--steps" not in argv:
+                    return bench.subprocess.CompletedProcess(argv, 0, "", "")
+                steps = argv[argv.index("--steps") + 1].split(";")
+                calls.append(steps)
+                if len(calls) == 1 and issue == "retired":
+                    (state / "pre-91-fixture").mkdir()
+                if len(calls) == 2:
+                    self.assertFalse(issue, "invalid setup reached a paid send")
+                    self.assertEqual(steps[:2], [f"new-in:{repo.resolve()}", f"wait-session:codex:{repo.resolve()}"])
+                    self.assertLess(steps.index("setmodel:fixture"), steps.index("send:hello"))
+                    self.assertEqual(steps.count("send:hello"), 1)
+                    self.assertNotEqual(kwargs["env"]["HOME"], os.environ["HOME"])
+                summary = f"steps: ran={len(steps)} failed=0"
+                if issue == "failed step":
+                    summary = "baaz: steps: `setmodel:fixture` failed: no open session; ending script"
+                if issue == "not run":
+                    summary = "steps: ran=0 failed=0"
+                return bench.subprocess.CompletedProcess(argv, int(issue == "exit"), summary, "")
+
+            seed = bench.seed_codex_home
+            with patch.object(bench, "wait_for_quiet"), patch.object(bench.subprocess, "run", fake), \
+                    patch.object(bench, "seed_codex_home", lambda *a, **kw: seed(*a, owner=tmp, **kw)):
+                bench.baaz_run(str(repo), tmp, "hello", "codex", "fixture", "medium", 10, print)
+            self.assertEqual(len(calls), 2)
+
+    def test_bad_boot_stops_before_the_send(self):
+        for issue in ("retired", "failed step", "not run", "exit"):
+            with self.subTest(issue=issue), self.assertRaisesRegex(SystemExit, "preflight"):
+                self.run_fake(issue)
+
+    def test_connected_pass_waits_for_its_own_session(self):
+        self.run_fake("")
 
 
 class OpenPath(unittest.TestCase):

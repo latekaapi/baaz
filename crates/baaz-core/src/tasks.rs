@@ -189,6 +189,24 @@ impl Default for Budget {
     }
 }
 
+/// A previous attempt keeps the provider it ran on, even if the next
+/// worker runs elsewhere. Older records stored the session id alone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PastWorker {
+    Scoped { provider: String, session: String },
+    Legacy(String),
+}
+
+impl PastWorker {
+    pub fn key(&self) -> (Option<&str>, &str) {
+        match self {
+            Self::Scoped { provider, session } => (Some(provider), session),
+            Self::Legacy(id) => (None, id),
+        }
+    }
+}
+
 /// One task.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Task {
@@ -230,7 +248,7 @@ pub struct Task {
     pub watched: bool,
     /// Workers of earlier attempts: their report is a stale generation's.
     #[serde(default)]
-    pub past_workers: Vec<String>,
+    pub past_workers: Vec<PastWorker>,
     /// The commit a writer's worktree was cut from (the verdict's "a
     /// commit exists" counts from here).
     #[serde(default)]
@@ -279,7 +297,7 @@ impl Task {
         self.report = None;
         self.verdict = None;
         if let Some(old) = self.worker_session.take() {
-            self.past_workers.push(old);
+            self.past_workers.push(PastWorker::Scoped { provider: self.provider.clone(), session: old });
         }
         self.started_at = None;
         self.prodded = None;
@@ -352,7 +370,7 @@ pub fn child_mode(parent: aui_protocol::PermissionMode, role: Role) -> aui_proto
 /// Over its ceiling: tokens used, or minutes since it started.
 pub fn over_budget(task: &Task, now: i64) -> Option<String> {
     if task.used_tokens >= task.budget.tokens {
-        return Some(format!("used {} tokens of its {}", task.used_tokens, task.budget.tokens));
+        return Some(format!("spent {} of {} tokens", task.used_tokens, task.budget.tokens));
     }
     let minutes = task.started_at.map(|at| (now - at).max(0) / 60_000).unwrap_or(0);
     (minutes >= i64::from(task.budget.minutes)).then(|| format!("ran {minutes} minutes of its {}", task.budget.minutes))

@@ -42,7 +42,7 @@ The locations below describe runtime data. Baaz resolves its state root through 
 
 | Location | Contents and implementation |
 |---|---|
-| State root / `baaz.db` | One [writer thread](../crates/baaz-core/src/db/mod.rs) owns the SQLite connections. The [complete schema](../crates/baaz-core/src/db/baaz.sql) holds session metadata and provider records, worktrees, goals, tasks and the ACP agent catalog. Fresh stores start at the current schema. The [schema initializer](../crates/baaz-core/src/db/schema.rs) updates a store from version 14, 15 or 16 to the current 17 in place (ACP agents, branch forks, Claude accounts), with a backup first. [State selection](../crates/baaz-core/src/state.rs) sets aside older generations intact. |
+| State root / `baaz.db` | One [writer thread](../crates/baaz-core/src/db/mod.rs) owns the SQLite connections. The [complete schema](../crates/baaz-core/src/db/baaz.sql) holds session metadata and provider records, worktrees, goals, tasks and the ACP agent catalog. Fresh stores start at the current schema. The [schema initializer](../crates/baaz-core/src/db/schema.rs) backs up stores at versions 14 through 17 and upgrades them in place to version 18 (ACP agents, branch forks, Claude accounts and usage pricing). The next Usage refresh rebuilds the daily cache from the ledger. [State selection](../crates/baaz-core/src/state.rs) sets aside older generations intact. |
 | State root / `transcript.db` | [Cached transcript turns](../crates/baaz-core/src/transcripts.rs) and their search index. This database is separate from session metadata. |
 | State root / `layout.json`, `projects.json`, `provider.json` | Window and layout preferences, project configuration and the last provider. The [layout](../crates/baaz-core/src/layout.rs), [project](../crates/baaz-core/src/projects.rs) and [provider](../crates/baaz-core/src/providers.rs) modules use [`JsonStore`](../crates/baaz-core/src/store.rs). |
 | State root / `Browser/browser.db`, `Browser/tabs.json` | Browser [history and bookmarks](../crates/baaz-browser-core/src/history.rs) and the [saved tab model](../crates/baaz-browser-core/src/tabs.rs). |
@@ -60,6 +60,8 @@ The locations below describe runtime data. Baaz resolves its state root through 
 ## Adding an ACP agent
 
 Install an agent that supports ACP over stdio. In **Settings › Providers**, choose **Add agent** and enter its name, command with arguments, and optional environment assignments, one per line. Baaz checks the connection and surfaces sign-in instructions if the agent requires them. Choose the configured agent in the session's provider picker.
+
+**Continuing after Stop in Antigravity (Preview).** If you stop a reply, Baaz keeps the partial text in the transcript. The agent may lose that text from its context. To continue, quote the last line in your next message and ask Antigravity to pick up from there.
 
 The [settings flow](../crates/baaz/src/settings_agents.rs) writes an [`Agent`](../crates/baaz-core/src/acp_agents.rs) through the [`Catalog`](../crates/baaz-core/src/acp_agents.rs). The catalog stores ordered configurations and stable IDs in the main database. A session keeps its agent ID, so renaming an agent preserves the binding. Removing an agent leaves its session readable. Reconnecting requires that agent. All configured agents use the same [ACP adapter](../crates/provider-acp).
 

@@ -3,12 +3,9 @@
 //! pick-up rows (back and forward are the engine's own history, read off the page). Only [`typed_url`] reads the app's settings,
 //! so the gate's unit tests pin every decision without a window.
 //!
-//! The address badge reads the library's [`PageSecurity`](aui_webview::PageSecurity)
-//! through [`effective_security`]: a backend that reports nothing (`Unknown`)
-//! falls back to classifying the URL itself, so the scripted page — which
-//! only announces URL/title/loading on navigate — still shows Secure, Local,
-//! NotSecure, File and Internal correctly. A real engine's verdict is never
-//! overridden: only `Unknown` falls back.
+//! The site information popover reads [`aui_webview::WebviewState::security`]
+//! and the page certificate. The address field's URL alone cannot establish
+//! whether the connection is secure.
 
 use crate::layout::LayoutGlobal as _;
 
@@ -223,7 +220,7 @@ pub(crate) enum SuggestKind {
     History,
     /// A bookmark (R4).
     Bookmark,
-    /// The default "search with <engine>" row, always last.
+    /// The default "search with `<engine>`" row, always last.
     Search,
 }
 

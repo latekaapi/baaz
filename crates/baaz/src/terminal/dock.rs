@@ -1,5 +1,5 @@
 //! The terminal dock as its own entity (task 4.4): a
-//! [`Region`](crate::region::Region) that hangs under the composer in the
+//! [`Region`] that hangs under the composer in the
 //! centre column (D42), or sits in the right pane as its Terminal view
 //! ([`TerminalPlace`]).
 //!

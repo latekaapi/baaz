@@ -143,6 +143,19 @@ impl Harness {
         self.open_state.session_opening()
     }
 
+    /// Confirm the intended session before a script changes picks or sends.
+    pub(crate) fn step_session_ready(&self, target: &str, cx: &gpui::App) -> crate::steps::StepResult {
+        let (provider, root) = target.split_once(':').ok_or("expected provider and workspace")?;
+        let rt = self.active.as_ref().ok_or("no open session")?.read(cx).rt(cx);
+        if self.session_opening() || rt.is_starting() || rt.lane_provider().is_none() {
+            return Err("the provider lane is not ready".into());
+        }
+        if rt.provider_kind().as_str() != provider || rt.workspace_path() != root {
+            return Err("the open session has a different provider or workspace".into());
+        }
+        Ok(())
+    }
+
     /// `--steps`: drive the open session from the command line so a screenshot
     /// is reproducible. Runs once, when [`Self::steps_ready`] holds: the
     /// drain inside ([`Harness::take_steps`]) consumes the list, so a second

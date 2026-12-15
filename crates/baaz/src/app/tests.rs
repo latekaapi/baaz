@@ -1251,6 +1251,45 @@ fn a_palette_pick_of_a_kept_session_types_into_its_composer(cx: &mut gpui::TestA
     restore_state(state);
 }
 
+#[gpui::test]
+fn switching_sessions_closes_the_pinned_context_meter(cx: &mut gpui::TestAppContext) {
+    use crate::overlay_stack::LayerKind::Meter;
+    use crate::session::{SessionHost, SessionView};
+    let state = hermetic_state("meter-switch");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_signed_in(vc, &state.2);
+    open_test_session(vc, &baaz, &state.2);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let first = h.active.clone().expect("first session");
+        let host = SessionHost {
+            provider_id: "echo".into(),
+            workspace: state.2.to_string_lossy().into_owned(),
+            overlays: h.overlays.clone(),
+            capture: crate::runtime::CaptureToken::default(),
+            terminal_host: None,
+        };
+        let second = cx.new(|cx| SessionView::new("s-2".into(), host, window, cx));
+        for (view, reading) in [(&first, "50/100"), (&second, "25/100")] {
+            let rt = view.read(cx).runtime().clone();
+            rt.update(cx, |rt, cx| rt.step_context(reading, cx)).expect("reading");
+        }
+        // Use the control's actual pin action without moving the pointer.
+        assert!(first.update(cx, |view, cx| view.toggle_meter(cx)));
+        assert_eq!(h.overlays.read(cx).stack.entry(Meter).unwrap().owner, Some(first.entity_id()));
+        h.reselect_active("s-1", true, cx);
+        assert!(h.overlays.read(cx).stack.is_open(Meter), "picking the same session keeps its pin");
+        h.activate(second.clone(), true, window, cx);
+        assert_eq!(h.active.as_ref(), Some(&second));
+        assert!(!h.overlays.read(cx).stack.is_open(Meter), "the second session inherited a pinned meter");
+        assert!(second.update(cx, |view, cx| view.toggle_meter(cx)), "the first click in the second session opens it");
+        assert_eq!(h.overlays.read(cx).stack.entry(Meter).unwrap().owner, Some(second.entity_id()));
+        h.activate(first, false, window, cx);
+        assert!(!h.overlays.read(cx).stack.is_open(Meter), "switching back leaves the meter closed");
+    }));
+    restore_state(state);
+}
+
 /// A session switch exits Settings with no restore — and ⌘,
 /// spelled as the empty target, reopens the last-visited section.
 #[gpui::test]
@@ -3762,6 +3801,53 @@ fn settings_shortcut_clear_restores_the_default(cx: &mut gpui::TestAppContext) {
     let current = crate::keymap::effective_binding("NewSession", Some("AuiRoot")).expect("still bound");
     assert_eq!(current.keystroke, "cmd-n", "Clear restores the default");
     restore_shortcut_state(state);
+}
+
+#[gpui::test]
+fn memory_includes_an_unfiled_folders_notes_once(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("unfiled-notes");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let root = state.2.join("Quince");
+    let hidden = state.2.join("Hidden");
+    let empty = state.2.join("Empty");
+    for folder in [&root, &hidden, &empty] {
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+    }
+    let dir = baaz_core::memory::project_dir(&root);
+    let hidden_dir = baaz_core::memory::project_dir(&hidden);
+    let note = baaz_core::memory::Note { title: "Release checklist".into(), description: "Steps".into(), kind: "project".into(), body: "Check notes".into() };
+    baaz_core::memory::save(&dir, &note).unwrap();
+    baaz_core::memory::save(&hidden_dir, &note).unwrap();
+    let groups = vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.open_settings_page("memory", cx);
+        assert!(!h.settings_facts(cx).memory.iter().any(|group| group.dir == dir));
+        h.session_list.update(cx, |list, _| {
+            for (id, folder) in [("one", &root), ("two", &root), ("hidden", &hidden), ("empty", &empty)] {
+                let mut row = crate::sidebar::local_started_row(id, "Notes".into(), None, Some(folder.to_string_lossy().into_owned()), chrono::Local::now());
+                row.turns = 1;
+                row.running = false;
+                row.hidden = id == "hidden";
+                list.sessions.push(row);
+            }
+        });
+        h.invalidate_list(cx);
+        assert!(h.visible_sessions(cx).iter().any(|row| row.id == "one" && row.project.is_none()));
+        h.settings_facts(cx).memory
+    }));
+    let empty_dir = baaz_core::memory::project_dir(&empty);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&hidden_dir).unwrap();
+    crate::store::flush_all();
+    restore_state(state);
+    let listed: Vec<_> = groups.iter().filter(|group| group.dir == dir).collect();
+    assert_eq!(listed.len(), 1, "expected one unfiled folder group for Quince");
+    assert!(listed[0].name.contains("Quince"));
+    assert_eq!(listed[0].notes.len(), 1);
+    assert_eq!(listed[0].notes[0].title, note.title);
+    assert!(!groups.iter().any(|group| group.dir == hidden_dir || group.dir == empty_dir));
+    assert_eq!(groups.last().unwrap().name, "Personal");
 }
 
 /// A Muse row follows the hub's connection stream, open or not —

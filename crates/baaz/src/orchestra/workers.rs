@@ -96,8 +96,7 @@ impl Harness {
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let tasks = crate::db::tasks::for_lead(conn, &key).unwrap_or_default();
-                        let ids: Vec<String> = tasks.iter().flat_map(|t| t.worker_session.iter().chain(t.past_workers.iter()).cloned()).collect();
-                        let spent = baaz_core::db::usage_daily::sessions_totals(conn, &ids).ok();
+                        let spent = baaz_core::db::usage_daily::worker_totals(conn, &tasks).ok();
                         (tasks, spent)
                     })
                     .unwrap_or_default()
@@ -276,32 +275,35 @@ impl Harness {
         .detach();
     }
 
-    /// `workers-fixture:<running|settled>` (captures): the open
-    /// session as a lead of three fixture workers — their rows nested under
-    /// it in the sidebar (local rows; nothing runs), its Workers block, and
-    /// (settled) the per-criterion summary. No task row is written.
+    /// Show a lead and local worker rows, including the summary for
+    /// settled or unchecked work. Nothing runs and no task row is written.
     #[cfg(feature = "probe")]
     pub(crate) fn step_workers_fixture(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
         // `needs-you` (docs/90 1.6): the running fixture with the reviewer
         // waiting on an approval, as its runtime would report it.
+        let unchecked = rest.trim() == "unchecked";
         let (settled, asking) = match rest.trim() {
             "" | "running" => (false, false),
-            "settled" => (true, false),
+            "settled" | "unchecked" => (true, false),
             "needs-you" | "cost" => (false, rest.trim() == "needs-you"),
-            other => return Err(format!("workers-fixture: `{other}` is not running, settled, needs-you or cost")),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, unchecked, needs-you or cost")),
         };
         // `cost` (docs/95 8.2): the running fixture with what its workers
         // spent, as the ledger would add it up — nothing is read or written.
         let spent = (rest.trim() == "cost").then(|| baaz_core::db::usage_daily::Totals {
-            key: String::new(), turns: 9, tokens_in: 1_150_000, tokens_out: 84_000, cache_read: 0, cost_usd: 3.4, estimate_usd: 0.0, unpriced_turns: 0,
+            key: String::new(), turns: 9, tokens_in: 1_150_000, tokens_out: 84_000, cache_read: 0, cost_usd: 3.4, estimate_usd: 0.0, unpriced_turns: 0, missing_costs: 0,
         });
         let lead_view = self.active.clone().ok_or("no open session to lead")?;
         let lead = lead_view.read(cx).rt(cx).session_id.clone();
         let project = self.session_list.read(cx).sessions.iter().find(|row| row.id == lead).and_then(|row| row.project.clone());
         let workspace = self.current_project(cx).map(|p| p.root.to_string_lossy().into_owned());
         let now = baaz_core::clock::now_local();
-        let workers = [("fixture-worker-write", "Write 15 questions"), ("fixture-worker-review", "Review them"), ("fixture-worker-import", "Import the approved ones")];
-        for (id, label) in workers {
+        let workers: &[(&str, &str)] = if unchecked {
+            &[("fixture-worker-review", "Review coverage")]
+        } else {
+            &[("fixture-worker-write", "Write 15 questions"), ("fixture-worker-review", "Review them"), ("fixture-worker-import", "Import the approved ones")]
+        };
+        for &(id, label) in workers {
             if !self.session_list.read(cx).sessions.iter().any(|row| row.id == id) {
                 let row = crate::sidebar::local_started_row(id, label.to_owned(), project.clone(), workspace.clone(), now);
                 self.session_list.update(cx, |list, _| list.sessions.push(row));
@@ -350,7 +352,11 @@ impl Harness {
             t
         };
         let line = |c: &str, state: &str, by: &str| json!({"criterion": c, "state": state, "by": by});
-        let tasks = if settled {
+        let tasks = if unchecked {
+            let criteria = ["List uncovered paths", "Check empty input", "Review error handling", "Report missing tests"]
+                .map(|text| line(text, "not proven", "no check ran"));
+            vec![task(workers[0].0, workers[0].1, "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": criteria})))]
+        } else if settled {
             vec![
                 task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::Passed, 6, Some(json!({"criteria": [line("15 questions on fractions", "not proven", "nothing checks it"), line("The tests pass", "met", "the check")]}))),
                 task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": [line("Each question reviewed as correct", "met", "the reviewer")]}))),
@@ -364,7 +370,7 @@ impl Harness {
                 task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Waiting, 0, None),
             ]
         };
-        // The three are one chain (write → review → import): settled, it
+        // The three-worker fixture is one chain (write → review → import). It
         // folds to one row (docs/90 5.5, D32).
         let mut tasks = tasks;
         for i in 1..tasks.len() {
@@ -434,11 +440,11 @@ pub(crate) enum WorkerLive {
 /// What the workers spent, as the block and the goal pill word it:
 /// `1.2M tokens · $3.40`, an estimate at API prices on a subscription,
 /// "billed · amount not reported" for a per-token turn that reported
-/// none (A-056). `None` before any worker turn finished.
+/// none (A-056). Compaction spend can precede the first finished turn.
 pub(crate) fn cost_words(spent: &baaz_core::db::usage_daily::Totals) -> Option<String> {
-    (spent.turns > 0).then(|| {
+    (spent.turns > 0 || spent.cost_usd > 0.0 || spent.estimate_usd > 0.0 || spent.missing_costs > 0).then(|| {
         let tokens = crate::usage_page::tokens_words(spent.tokens_in + spent.tokens_out);
-        format!("{tokens} tokens \u{b7} {}", crate::usage_page::cost_words(spent.cost_usd, spent.estimate_usd, spent.unpriced_turns))
+        format!("{tokens} tokens \u{b7} {}", crate::usage_page::row_cost(spent))
     })
 }
 

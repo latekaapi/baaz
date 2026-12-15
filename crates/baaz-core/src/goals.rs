@@ -5,7 +5,7 @@
 //! * **A goal starts only from an explicit form** ([`detect`], docs/90 3.1):
 //!   "keep going until …", "keep working until …", "don't / do not stop
 //!   until …" followed by a clause (and `/goal <condition>`, typed). Only
-//!   the person's own words count ([`own_words`], docs/90 12.4): not quoted
+//!   the person's own words count (`own_words`): not quoted
 //!   text, code or blockquotes (attachments, folded pastes and quotes never
 //!   reach it). The phrase must open the message or a sentence, or follow
 //!   the sentence's own instruction ("Fix the parser and …"); a less
@@ -504,9 +504,8 @@ pub struct Goal {
     #[serde(default)]
     pub project_check: bool,
     /// The provider's own count of the goal's tokens, from its live ticks
-    /// (Codex `thread/goal/updated` `tokensUsed`, docs/90 3.6): what the
-    /// pill shows when the provider gives one, for the current run (on
-    /// top of `run_base_tokens`).
+    /// (Codex `thread/goal/updated` `tokensUsed`, docs/90 3.6). This
+    /// covers the current run and may omit input counted by turn reports.
     #[serde(default)]
     pub provider_tokens: Option<u64>,
     /// The session's running token total when the goal last counted a turn
@@ -641,19 +640,24 @@ impl Goal {
         self.tokens += tokens;
     }
 
-    /// The tokens the pill shows (from live ticks, never only the
-    /// last settle): the provider's own count when it gives one, else the
-    /// counted turns plus the running turn's so far — the session's running
-    /// total (`session_total`) past [`Goal::totals_mark`].
+    /// Lifetime tokens. A live count and completed turns overlap: use
+    /// the higher one. Without a native tick, add just the session's
+    /// increase since [`Goal::totals_mark`] to the completed turns.
     pub fn shown_tokens(&self, session_total: u64) -> u64 {
         let counted = if let Some(tokens) = self.provider_tokens {
             // The provider counts the current run only.
-            self.run_base_tokens + tokens
+            self.run_base_tokens.saturating_add(tokens)
         } else {
             let live = if self.state == GoalState::Running { self.totals_mark.map_or(0, |mark| session_total.saturating_sub(mark)) } else { 0 };
-            self.tokens + live
+            self.tokens.saturating_add(live)
         };
-        counted.max(self.seen_tokens)
+        counted.max(self.tokens).max(self.seen_tokens)
+    }
+
+    /// Lifetime and current-run totals for both the pill and the ceiling.
+    pub fn token_counts(&self, session_total: u64) -> (u64, u64) {
+        let total = self.shown_tokens(session_total);
+        (total, total.saturating_sub(self.run_base_tokens))
     }
 
     /// The record is about to be stored: what the pill shows now is kept
@@ -664,12 +668,12 @@ impl Goal {
 
     /// The ceiling reached at `now`, if any, in one line: the current
     /// run's time and tokens (a Resume starts them over).
-    pub fn over_limit(&self, now: i64) -> Option<String> {
+    pub fn over_limit(&self, now: i64, session_total: u64) -> Option<String> {
         let minutes = ((now - self.started_at).max(0) / 60_000) as u32;
         if minutes >= self.limits.minutes {
             return Some(format!("{minutes} minutes of the goal's {}", self.limits.minutes));
         }
-        let tokens = self.tokens.saturating_sub(self.run_base_tokens);
+        let (_, tokens) = self.token_counts(session_total);
         (tokens >= self.limits.tokens).then(|| format!("{tokens} tokens of the goal's {}", self.limits.tokens))
     }
 
@@ -705,6 +709,8 @@ impl Goal {
     /// pill's numbers carry on.
     pub fn start_run(&mut self, now: i64) {
         self.run_base_ms += self.run_ms(now);
+        // A native tick may have led the turn reports when the goal paused.
+        self.tokens = self.shown_tokens(0);
         self.run_base_tokens = self.tokens;
         self.provider_tokens = None;
         self.started_at = now;
@@ -717,7 +723,7 @@ impl Goal {
     /// goal again from zero adds to it. The pill's numbers carry on.
     pub fn restart_run(&mut self, now: i64) {
         if let Some(tokens) = self.provider_tokens.take() {
-            self.tokens = self.tokens.max(self.run_base_tokens + tokens);
+            self.tokens = self.tokens.max(self.run_base_tokens.saturating_add(tokens));
         }
         if self.state.active() {
             self.run_base_ms += (self.updated_at - self.started_at).max(0);
@@ -977,10 +983,10 @@ mod tests {
         assert_eq!(limits_for(provider::BillingMode::Subscription), Limits { minutes: 180, tokens: 5_000_000 });
         assert_eq!(limits_for(provider::BillingMode::PerToken), Limits { minutes: 30, tokens: 500_000 });
         let mut g = Goal::new("s", "codex", "tests pass", Some("cargo test".into()), true, limits_for(provider::BillingMode::PerToken), 0);
-        assert!(g.over_limit(29 * 60_000).is_none());
-        assert!(g.over_limit(30 * 60_000).unwrap().contains("30 minutes"));
+        assert!(g.over_limit(29 * 60_000, 0).is_none());
+        assert!(g.over_limit(30 * 60_000, 0).unwrap().contains("30 minutes"));
         g.count_turn(500_000);
-        assert!(g.over_limit(0).unwrap().contains("tokens"));
+        assert!(g.over_limit(0, 0).unwrap().contains("tokens"));
         assert_eq!(g.native_text(), "tests pass", "nothing added to the condition");
         assert_eq!(g.judged_by(), "Check: cargo test");
         assert_eq!(g.elapsed(65 * 60_000), "1h 5m");

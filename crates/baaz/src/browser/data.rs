@@ -29,7 +29,7 @@
 //! Only this module, `history.rs`, `bookmarks.rs` and `chrome_import.rs`
 //! name SQLite (`tests/browser_data_ratchet.rs`), and every `BrowserDb`
 //! call asserts it runs inside a worker job whenever the UI thread is
-//! known ([`check_off_ui`]).
+//! known ([`baaz_core::db::check_off_ui`]).
 
 use std::cell::RefCell;
 use std::collections::HashMap;

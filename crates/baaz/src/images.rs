@@ -49,7 +49,7 @@ pub struct Image {
     /// the name, no preview — and [`placeholder`] is what makes it; the work
     /// runs on the background executor and replaces this entry when it lands.
     /// Nothing may be sent while one of these is in the composer: it has no
-    /// bytes yet, so [`Image::part`] would send an empty payload.
+    /// bytes yet, so sending it would produce an empty payload.
     pub pending: bool,
 }
 

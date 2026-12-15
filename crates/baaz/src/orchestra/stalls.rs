@@ -2,8 +2,8 @@
 use super::*;
 
 impl Harness {
-    /// the stall rules over every running task's worker at
-    /// `now` (ms): nudge after 10 quiet minutes, interrupt and resend the
+    /// At `now` (ms), stop workers at their task's token or time limit
+    /// before any prod. Otherwise nudge after 10 quiet minutes, interrupt and resend the
     /// nudge after 5 more, then the task needs the person and its lead is
     /// woken. docs/90 2.7: a worker with no turn in flight has ended its
     /// turn without `report` — it is prodded at once, and after it answers
@@ -35,6 +35,14 @@ impl Harness {
                         for (worker, last, idle) in heard {
                             let Some(mut task) = crate::db::tasks::for_worker(conn, &worker).ok().flatten() else { continue };
                             if task.status != Status::Running || task.watched {
+                                continue;
+                            }
+                            if let Some(reason) = core::over_budget(&task, now) {
+                                task.stall = None;
+                                let _ = task.move_to(Status::NeedsYou, now);
+                                task.verdict = Some(json!({"needs_you": reason}));
+                                save_task(conn, &task);
+                                out.push((worker, Tick::OverBudget, task));
                                 continue;
                             }
                             let step = match idle {
@@ -82,6 +90,13 @@ impl Harness {
                 for (worker, step, task) in steps {
                     let runtime = this.registry.find_runtime(this.active.as_ref(), &worker, cx);
                     match (step, runtime) {
+                        (Tick::OverBudget, runtime) => {
+                            this.withdraw_task_cards(&task, cx);
+                            if let Some(rt) = runtime {
+                                rt.update(cx, |rt, cx| rt.interrupt(cx));
+                            }
+                            this.task_settled(task, cx);
+                        }
                         (Tick::Prod, Some(rt)) => rt.update(cx, |rt, cx| rt.send_or_queue(core::UNREPORTED_TEXT.to_owned(), cx)),
                         (Tick::Settle, _) if task.status == Status::Reported => {
                             crate::baaz_log!("orchestra: {} stopped without report twice; its last reply is its report", task.id);
@@ -118,6 +133,8 @@ pub(crate) const NUDGE_TEXT: &str = "From Baaz (not the user): you have been qui
 /// What one [`Harness::stall_tick`] did for one worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tick {
+    /// The task reached its ceiling. Interrupt any active turn and wake its lead.
+    OverBudget,
     /// Its turn ended with no report: prodded (docs/90 2.7).
     Prod,
     /// It ended again after the prod: its reply is its report, or it stopped.

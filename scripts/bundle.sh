@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bundle the release baaz binary as a macOS app.
+# Bundle the release-profile binary for development. See release.sh for distribution.
 #
 # Usage:
 #   scripts/bundle.sh
@@ -61,6 +61,15 @@ swap_in() {
     rm -rf "$OLD"
 }
 
+LOCKED=""
+if [ "${1:-}" = "--assemble" ]; then
+    # The staging path has no fallback engine, developer signature or swap.
+    set -o pipefail
+    [ "$BUNDLE_ID" = sh.baaz.check ] && [ "${BAAZ_CEF:-}" = 1 ] && [ "${BAAZ_PROBE:-}" = 0 ] || exit 2
+    [ "$(dirname "$(dirname "$BUNDLE_DIR")")" = "$ROOT/target/check" ] || exit 2
+    LOCKED=--locked
+fi
+
 if [ "${1:-}" = "--swap" ]; then
     if [ ! -d "$NEXT" ]; then
         echo "bundle: nothing parked at $NEXT"
@@ -105,9 +114,9 @@ CEF_DIR="${CEF_PATH:-$HOME/.local/share/cef}"
 # folder that already holds this archive (its archive.json names it) is used
 # as it is; a missing one is fetched, so a clean clone on a clean cache builds
 # the full app. Bump all three together with the `cef` crate.
-CEF_VERSION="154.0.33"
-CEF_ARCHIVE="cef_binary_154.0.33+ga03e714+chromium-154.0.8037.94_macosarm64_minimal.tar.bz2"
-CEF_SHA1="bfa2358a5fba8d0a016118941d9cda0bf2d06f20"
+CEF_VERSION="158.0.7"
+CEF_ARCHIVE="cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_minimal.tar.bz2"
+CEF_SHA1="065a3f6ef3b792f634a000043e66904435a40b9f"
 
 pinned_cef_matches_lock() {
     grep -A1 '^name = "cef"$' "$ROOT/Cargo.lock" | grep -q "+$CEF_VERSION\""
@@ -152,11 +161,12 @@ fi
 if [ "${BAAZ_CEF:-1}" != "0" ] && [ -d "$CEF_DIR/Chromium Embedded Framework.framework" ]; then
     WITH_CEF=1
     export CEF_PATH="$CEF_DIR"
-    cargo build --release -p baaz -p mcp-bridge --no-default-features --features "baaz/cef${PROBE_FEATURE:+,$PROBE_FEATURE}"
+    cargo build --release -p baaz -p mcp-bridge --no-default-features --features "baaz/cef${PROBE_FEATURE:+,$PROBE_FEATURE}" $LOCKED
     # The helper is its own workspace (CI never builds CEF); share the target
     # dir so the CEF wrapper compiles once.
-    cargo build --release --manifest-path "$ROOT/crates/baaz-cef-helper/Cargo.toml" --target-dir "$ROOT/target"
+    cargo build --release --manifest-path "$ROOT/crates/baaz-cef-helper/Cargo.toml" --target-dir "$ROOT/target" $LOCKED
 else
+    [ "${1:-}" != "--assemble" ] || exit 1
     WITH_CEF=0
     echo "bundle: no CEF at $CEF_DIR (or BAAZ_CEF=0): the browser pane stays on WKWebView"
     cargo build --release -p baaz -p mcp-bridge --no-default-features ${PROBE_FEATURE:+--features "$PROBE_FEATURE"}
@@ -304,6 +314,11 @@ cat >"$CONTENTS/Info.plist" <<EOF
 </dict>
 </plist>
 EOF
+
+if [ "${1:-}" = "--assemble" ]; then
+    mv "$STAGE" "$OUT"
+    exit 0
+fi
 
 # Ad-hoc sign so Gatekeeper lets `open` launch it on this machine.
 codesign --force --deep --sign - "$STAGE" >/dev/null 2>&1 || true

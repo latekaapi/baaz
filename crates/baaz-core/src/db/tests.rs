@@ -394,3 +394,59 @@ fn configured_agent_rows_were_missing_from_the_session_database() {
         assert_eq!(count, 1, "{table}.{column} must survive a restart");
     }
 }
+
+#[test]
+fn acp_identity_survives_both_save_orders() {
+    let agent = uuid::Uuid::new_v4().to_string();
+    let id = format!("acp-{agent}.d2lyZQ");
+    for meta_first in [false, true] {
+        let mut conn = super::open_memory();
+        let mut front = FrontState::default();
+        let mut facts = Overrides::new();
+        let mut records = ProviderSessionStore::new();
+        crate::provider_sessions::upsert_open(&mut records, &mut facts, "acp", &id, Some("/w".into()), None, None);
+        facts.entry(id.clone()).or_default().pinned = true;
+        let draft = if meta_first {
+            rows::save_meta(&mut conn, &mut front, facts.clone()).unwrap();
+            Some(uuid_of(&conn, "", &id).expect("unattributed draft"))
+        } else {
+            None
+        };
+        rows::save_records(&mut conn, &mut front, records.clone()).unwrap();
+        rows::save_meta(&mut conn, &mut front, facts.clone()).unwrap();
+        if draft.is_some() {
+            assert_eq!(uuid_of(&conn, "acp", &id), draft);
+        }
+        assert_eq!(count(&conn, "session"), 1);
+        assert_eq!(rows::load_front(&conn, &mut FrontState::default()).unwrap(), (facts, records));
+        assert_eq!(rows::acp_agent_id(&conn, &id).unwrap().as_deref(), Some(agent.as_str()), "meta first: {meta_first}");
+    }
+}
+
+#[test]
+fn acp_identity_repair_only_restores_exact_missing_ids_once() {
+    super::as_writer(|| {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("baaz.sql")).unwrap();
+        super::schema::before_usage_prices(&conn);
+        conn.pragma_update(None, "user_version", 17).unwrap();
+        let agent = uuid::Uuid::new_v4().to_string();
+        let kept = uuid::Uuid::new_v4().to_string();
+        let good = format!("acp-{agent}.d2lyZQ");
+        let bound = format!("acp-{agent}.Ym91bmQ");
+        let empty = format!("acp-{agent}.");
+        for (provider, id) in [("acp", &good), ("acp", &bound), ("codex", &good), ("acp", &empty)] {
+            rows::ensure_session(&conn, provider, id, "baaz").unwrap();
+        }
+        rows::ensure_session(&conn, "acp", "acp-by-name.d2lyZQ", "baaz").unwrap();
+        conn.execute("UPDATE session SET acp_agent_id = CASE WHEN provider_session_id = ?1 THEN ?2 END", params![bound, kept]).unwrap();
+        super::schema::migrate(&mut conn).unwrap();
+        assert_eq!(rows::acp_agent_id(&conn, &good).unwrap(), Some(agent), "repair the missing agent");
+        assert_eq!(rows::acp_agent_id(&conn, &bound).unwrap(), Some(kept));
+        assert_eq!(count(&conn, "session WHERE acp_agent_id IS NOT NULL"), 2, "no guessed ids or other providers");
+        let changes = conn.total_changes();
+        super::schema::migrate(&mut conn).unwrap();
+        assert_eq!(conn.total_changes(), changes, "no more writes on reopen");
+        assert_eq!(count(&conn, "session"), 5);
+    });
+}

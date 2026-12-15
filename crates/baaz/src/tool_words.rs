@@ -12,6 +12,32 @@ fn param<'a>(params: Params<'a>, name: &str) -> &'a str {
     params.iter().find(|(key, _)| key == name).map(|(_, value)| value.trim()).unwrap_or("")
 }
 
+/// The terminal input a provider shows as a shell card or a Baaz MCP call.
+pub(crate) fn terminal_input(call: &ToolCall) -> Option<(&str, String)> {
+    match (&call.kind, &call.body) {
+        (ToolKind::Shell, _) if crate::transcript::is_terminal_card(call) => Some((names::TERMINAL_RUN, call.target.clone())),
+        (ToolKind::Shell, _) if transcript_core::Verbs::terminal_other(names::TERMINAL_SEND).is_some_and(|v| call.verb == v.present) => {
+            Some((names::TERMINAL_SEND, call.target.clone()))
+        }
+        (ToolKind::Mcp { server, tool }, ToolBody::Mcp { params, .. }) if server == "baaz" => {
+            let wrapped = matches!(tool.as_str(), mcp_bridge::TOOL_RUN | mcp_bridge::TOOL_SEARCH);
+            let name = mcp_bridge::bare_tool_name(if wrapped { param(params, "call") } else { tool });
+            if !matches!(name, names::TERMINAL_RUN | names::TERMINAL_SEND) {
+                return None;
+            }
+            let args = if wrapped {
+                serde_json::from_str(param(params, "arguments")).ok()?
+            } else {
+                let keys = param(params, "keys");
+                let keys = serde_json::from_str::<Vec<String>>(keys).unwrap_or_else(|_| vec![keys.to_owned()]);
+                serde_json::json!({"command": param(params, "command"), "text": param(params, "text"), "keys": keys})
+            };
+            Some((name, transcript_core::tool::terminal_call(name, &args).1))
+        }
+        _ => None,
+    }
+}
+
 /// `call`'s verb and what it was done to, when it is one of Baaz's own
 /// tools; `None` for any other tool, which keeps its own words.
 pub(crate) fn own_tool_words(call: &ToolCall) -> Option<(String, String)> {
@@ -33,6 +59,41 @@ pub(crate) fn own_tool_words(call: &ToolCall) -> Option<(String, String)> {
     let (now, done, what) = words(tool, params, result_json)?;
     let verb = if running { now } else { done };
     Some((verb.to_owned(), what.split_whitespace().collect::<Vec<_>>().join(" ")))
+}
+
+const PAGE_READ: transcript_core::Verbs = transcript_core::Verbs { present: "Reading the page", past: "Read the page" };
+
+/// The two parts of one page read in a browser chat. Only an exact,
+/// successful single-tool lookup can be folded into the following call.
+pub(crate) enum SnapshotStep {
+    Lookup,
+    Read(&'static str),
+}
+
+pub(crate) fn snapshot_step(kind: &ToolKind, body: &ToolBody, verb: &str, target: &str, status: ToolStatus) -> Option<SnapshotStep> {
+    let read = || {
+        let running = matches!(status, ToolStatus::Pending | ToolStatus::Running);
+        Some(SnapshotStep::Read(if running { PAGE_READ.present } else { PAGE_READ.past }))
+    };
+    let lookup = || (status == ToolStatus::Success).then_some(SnapshotStep::Lookup);
+    match kind {
+        // The native tool search arrives as a Search with no structured body.
+        ToolKind::Search if verb == "Looked up tools"
+            && target.strip_suffix(" · 1 tool").unwrap_or(target) == names::BROWSER_SNAPSHOT => lookup(),
+        ToolKind::Mcp { server, tool } if server == "baaz" => match mcp_bridge::bare_tool_name(tool) {
+            names::BROWSER_SNAPSHOT => read(),
+            mcp_bridge::TOOL_SEARCH => {
+                let ToolBody::Mcp { params, .. } = body else { return None };
+                match mcp_bridge::bare_tool_name(param(params, "call")) {
+                    names::BROWSER_SNAPSHOT => read(),
+                    "" if mcp_bridge::bare_tool_name(param(params, "query")) == names::BROWSER_SNAPSHOT => lookup(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// What a worker handed its lead, when `call` is its accepted `report`:
@@ -76,7 +137,7 @@ fn words(tool: &str, params: Params, result: &str) -> Option<(&'static str, &'st
             "name" => ("Naming a page", "Named a page", said("name")),
             _ => ("Looking at its pages", "Looked at its pages", none()),
         },
-        names::BROWSER_SNAPSHOT | names::BROWSER_READ => ("Reading the page", "Read the page", none()),
+        names::BROWSER_SNAPSHOT | names::BROWSER_READ => (PAGE_READ.present, PAGE_READ.past, none()),
         names::BROWSER_SCREENSHOT => ("Taking a screenshot", transcript_core::Verbs::SCREENSHOT.past, none()),
         names::BROWSER_WAIT => ("Waiting for the page", "Waited for the page", none()),
         names::BROWSER_RUN => ("Running a script on the page", "Ran a script on the page", none()),
@@ -186,6 +247,20 @@ mod tests {
     fn said(tool: &str, params: &[(&str, &str)], result: &str) -> String {
         let (verb, what) = own_tool_words(&call(tool, params, result, ToolStatus::Success)).expect("one of Baaz's own");
         format!("{verb} {what}").trim().to_owned()
+    }
+
+    #[test]
+    fn terminal_approval_previews_wait_before_sending() {
+        for (name, key) in [("terminal_run", "command"), ("terminal_send", "text")] {
+            let pending = call(name, &[(key, "q")], "", ToolStatus::Pending);
+            let (verb, target) = crate::transcript::run_verb_target(&pending);
+            assert_eq!(target, "q");
+            assert!(verb.starts_with("Waiting"), "{name}: {verb}");
+        }
+        let keys = call("terminal_send", &[("keys", r#"["down","enter"]"#)], "", ToolStatus::Running);
+        assert_eq!(terminal_input(&keys), Some(("terminal_send", "down enter".into())));
+        let wrapped = call(mcp_bridge::TOOL_RUN, &[("call", "terminal_run"), ("arguments", r#"{"command":"echo  hi"}"#)], "", ToolStatus::Running);
+        assert_eq!(terminal_input(&wrapped), Some(("terminal_run", "echo  hi".into())));
     }
 
     #[test]

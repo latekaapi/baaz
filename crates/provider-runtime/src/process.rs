@@ -148,7 +148,7 @@ pub(crate) fn end_group(pgid: i32, grace: Duration) -> bool {
     wait_until(KILL_WAIT, || !group_alive(pgid))
 }
 
-/// End several groups at once, the way [`end_group`] ends one: SIGTERM to
+/// End several groups at once, the way `end_group` ends one: SIGTERM to
 /// every live group, one shared wait of up to `grace` for them all to empty,
 /// then SIGKILL to whatever is left and a bounded wait for that too. True
 /// when every group is gone. What a terminal task's Stop and the quit sweep

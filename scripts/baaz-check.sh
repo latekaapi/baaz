@@ -19,6 +19,17 @@ BIN="$APP/Contents/MacOS/Baaz"
 
 case "${1:-}" in
 build)
+    if [[ ${2:-} == --stage ]]; then
+        # Only the release script assembles a probe-free app in a fresh
+        # directory under target/check. Never replace a running check build.
+        set -eo pipefail
+        stage=${3:-}
+        [[ $# == 3 && ${stage%/*} == "$DIR" && ${stage##*/} =~ ^release\.[a-zA-Z0-9]{8}$ &&
+           -d "$stage" && ! -L "$stage" ]] || exit 2
+        mkdir "$stage/image"
+        BAAZ_CEF=1 BAAZ_PROBE=0 BAAZ_BUNDLE_DIR="$stage/image" BAAZ_BUNDLE_ID=sh.baaz.check \
+            exec "$ROOT/scripts/bundle.sh" --assemble
+    fi
     # The check build is driven by `--steps`: it keeps the probe the
     # owner's bundle leaves out.
     BAAZ_PROBE=1 BAAZ_BUNDLE_DIR="$DIR" BAAZ_BUNDLE_ID=sh.baaz.check exec "$ROOT/scripts/bundle.sh"

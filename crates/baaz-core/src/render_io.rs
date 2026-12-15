@@ -16,7 +16,7 @@ thread_local! {
     static RENDER_IO_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Count one blocking read toward [`io_count`] in test builds; nothing in
+/// Count one blocking read toward `io_count` in test builds; nothing in
 /// production, where the counter does not exist.
 pub fn note_io() {
     #[cfg(any(test, feature = "test-support"))]

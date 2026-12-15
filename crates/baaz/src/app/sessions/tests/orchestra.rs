@@ -97,6 +97,47 @@ fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(
     cleanup(&root, state);
 }
 
+#[gpui::test]
+fn a_failed_worktree_never_starts_a_writer_in_the_lead_folder(cx: &mut gpui::TestAppContext) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let state = hermetic_state("writer-placement");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let opens = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = opens.clone();
+    let counted = crate::providers::Registry::test(move |id| {
+        count.fetch_add(1, Ordering::SeqCst);
+        factory.open(id)
+    });
+    let (baaz, vc, lead) = session_with(cx, &root, counted);
+    opens.store(0, Ordering::SeqCst);
+    sent.lock().unwrap().clear();
+    let dirty = b"keep my uncommitted work\n";
+    std::fs::write(root.join("a.txt"), dirty).unwrap();
+    // Fail the reservation inside create(), after reading the real lead snapshot.
+    crate::db::call(crate::db::path(), |db| db.conn.execute_batch(
+        "CREATE TEMP TRIGGER refuse_writer BEFORE INSERT ON worktree
+         BEGIN SELECT RAISE(ABORT, 'injected reservation failure'); END;"
+    ).unwrap()).unwrap();
+
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Rewrite a.txt", "provider": "codex", "role": "writer"
+    })));
+    vc.run_until_parked();
+    let task = status_of(out["result"]["task"].as_str().unwrap());
+    assert_eq!(opens.load(Ordering::SeqCst), 0, "no provider may open when isolation fails");
+    assert!(sent.lock().unwrap().is_empty());
+    assert_eq!(std::fs::read(root.join("a.txt")).unwrap(), dirty);
+    assert_eq!(super::checkpoints::git(&root, &["status", "--porcelain"]), "M a.txt");
+    assert_eq!(task.status, baaz_core::tasks::Status::NeedsYou);
+    assert!(task.worker_session.is_none());
+    let verdict = task.verdict.unwrap();
+    assert!(verdict["needs_you"].as_str().unwrap().contains("injected reservation failure"));
+    assert_eq!(out["result"]["status"], "needs_you");
+    assert_eq!(out["result"]["note"], verdict["needs_you"]);
+    cleanup(&root, state);
+}
+
 /// a writer works in a worktree of its own (a branch off the
 /// project, under Baaz's state dir), and a reviewer that follows it reads
 /// that worktree in Read-only, whatever the lead's mode.
@@ -499,6 +540,45 @@ fn park_approval(vc: &mut gpui::VisualTestContext, runtime: &gpui::Entity<crate:
     });
 }
 
+#[gpui::test]
+fn a_replayed_start_stays_pending_until_the_worker_opens(cx: &mut gpui::TestAppContext) {
+    use baaz_core::tasks::{Effect, Status};
+    let state = hermetic_state("replay-pending");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    // The app exits before the open can land on the window. Repeat
+    // that interruption during the first replay.
+    let main = vc.update(|_, cx| baaz.update(cx, |h, _| h.window_sync.handle.take()));
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Read the spec", "role": "reviewer", "provider": "codex"
+    })));
+    let id = out["result"]["task"].as_str().unwrap();
+    let pending = || {
+        let items = crate::db::call(crate::db::path(), |db| crate::db::tasks::pending(&db.conn).unwrap()).unwrap();
+        items.into_iter().filter(|i| i.task_id == id && matches!(i.effect, Effect::Start { generation: 0 })).collect::<Vec<_>>()
+    };
+    let original = pending();
+    assert_eq!(original.len(), 1);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.reconcile_tasks_on_open(cx)));
+    settle(vc);
+    assert_eq!(status_of(id).status, Status::Queued);
+    assert_eq!(pending(), original, "scheduling a worker is not a completed start");
+    assert!(sent.lock().unwrap().is_empty());
+
+    vc.update(|_, cx| baaz.update(cx, |h, cx| {
+        h.window_sync.handle = main;
+        h.reconcile_tasks_on_open(cx);
+    }));
+    settle(vc);
+    let task = status_of(id);
+    assert_eq!(task.status, Status::Running);
+    assert_eq!(task.worker_session.unwrap(), worker_of(&baaz, vc, id));
+    assert!(pending().is_empty());
+    assert_eq!(sent.lock().unwrap().iter().filter(|s| s.0.starts_with("From your lead")).count(), 1);
+    cleanup(&root, state);
+}
+
 /// a restart mid-task resumes. The worker's session is gone
 /// from the window (as after a quit); the reconcile on open resumes it from
 /// the provider's own record in the background and tells it to continue;
@@ -527,6 +607,120 @@ fn a_restart_mid_task_resumes_its_worker(cx: &mut gpui::TestAppContext) {
     assert_eq!(worker_of(&baaz, vc, &task), worker, "the same session, live again");
     let active = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap().read(cx).rt(cx).session_id.clone());
     assert_eq!(active, lead);
+    cleanup(&root, state);
+}
+
+/// Land the scripted open in a channel to hold the completion callback
+/// while the lead uses the real stop tool. No timers or provider processes.
+#[gpui::test]
+fn a_stopped_task_ignores_a_late_worker_open(cx: &mut gpui::TestAppContext) {
+    use baaz_core::tasks::Status;
+    let state = hermetic_state("held-worker-open");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    // Suppress the automatic open on the main window, then drive that
+    // same open below so we can decide when to deliver its result.
+    let main = vc.update(|_, cx| baaz.update(cx, |h, _| h.window_sync.handle.take()));
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Review the plan", "role": "reviewer", "provider": "codex"
+    })));
+    let id = out["result"]["task"].as_str().unwrap();
+    let queued = status_of(id);
+    assert_eq!(queued.status, Status::Queued);
+    let (tx, rx) = std::sync::mpsc::channel();
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.window_sync.handle = main;
+        h.open_worker(ProviderId::Codex, None, aui_protocol::PermissionMode::DenyUnmatched,
+            None, root.to_string_lossy().into_owned(), move |_, opened, _| tx.send(opened).unwrap(), window, cx);
+    }));
+    vc.run_until_parked();
+    let worker = rx.try_recv().unwrap().unwrap();
+    let stopped = reply(&pane_call(&baaz, vc, &lead, &root, "task_stop", serde_json::json!({"task": id})));
+    assert_eq!(stopped["result"]["status"], "stopped");
+    assert_eq!(status_of(id).status, Status::Stopped);
+    sent.lock().unwrap().clear();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.worker_opened(queued.clone(), Ok(worker.clone()), cx)));
+    vc.run_until_parked();
+    assert!(sent.lock().unwrap().is_empty(), "a late open sent the brief after Stop");
+    assert_eq!(status_of(id).status, Status::Stopped);
+    assert!(status_of(id).worker_session.is_none());
+    assert!(!vc.update(|_, cx| baaz.read(cx).registry.orchestra.workers.contains_key(&worker)));
+    assert!(vc.update(|_, cx| baaz.read(cx).registry.parked(&worker).is_none()), "the unused lane is released");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.worker_opened(queued, Err("late failure".into()), cx)));
+    vc.run_until_parked();
+    assert_eq!(status_of(id).status, Status::Stopped);
+    cleanup(&root, state);
+}
+
+#[gpui::test]
+fn workers_spend_uses_only_the_turn_on_the_workers_provider(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("workers-spend");
+    let root = folder(&state.2, true);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Review the plan", "role": "reviewer", "provider": "codex"
+    })));
+    let mut task = status_of(out["result"]["task"].as_str().unwrap());
+    task.worker_session = Some("x".into());
+    crate::db::call(crate::db::path(), move |db| {
+        crate::db::tasks::save(&mut db.conn, &task).unwrap();
+        for (provider, tokens) in [("codex", 23), ("claude-code", 91)] {
+            let meta = aui_protocol::TurnMeta { tokens_in: tokens, tokens_out: 2, ..Default::default() };
+            let row = crate::usage::row_from_finished("x", "v", "one", 1, &meta).with_provider(provider).with_billing(provider::BillingMode::Subscription);
+            assert!(crate::usage::record_turn(&db.conn, &row).unwrap());
+        }
+    }).unwrap();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.refresh_workers(&lead, cx)));
+    settle(vc);
+    let cost = vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).rt(cx).delegation.workers_cost.clone());
+    assert_eq!(cost.as_deref(), Some("25 tokens · included"), "only the one turn on the worker's provider");
+    cleanup(&root, state);
+}
+
+#[gpui::test]
+fn worker_budget_stops_after_one_finished_turn_before_any_prod(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("worker-budget");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "Review the plan", "role": "reviewer", "provider": "codex", "budget": {"tokens": 1}
+    })));
+    let id = out["result"]["task"].as_str().unwrap();
+    let worker = worker_of(&baaz, vc, id);
+    let runtime = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap());
+    assert_eq!(status_of(id).status, baaz_core::tasks::Status::Running);
+    super::goals::finish_turn(&runtime, vc, 1, "I read the plan.");
+    settle(vc);
+    let row = crate::usage::find_recorded(&worker, "goal-turn-1").expect("the finished turn reached the ledger");
+    assert_eq!(row.tokens_in + row.tokens_out, 1200);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(crate::orchestra::now(), cx)));
+    settle(vc);
+    let task = status_of(id);
+    assert_eq!(task.status, baaz_core::tasks::Status::NeedsYou, "a worker over its ceiling cannot stay running");
+    assert_eq!(task.used_tokens, 1200);
+    assert_eq!(task.verdict.unwrap()["needs_you"], "spent 1200 of 1 tokens");
+    assert!(!sent.lock().unwrap().iter().any(|(text, _)| text == baaz_core::tasks::UNREPORTED_TEXT));
+    cleanup(&root, state);
+}
+
+#[gpui::test]
+fn worker_budget_interrupts_an_in_flight_turn_at_the_time_limit(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("worker-budget-time");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({
+        "task": "[hold 1200000] slow job", "provider": "codex", "budget": {"minutes": 1}
+    })));
+    let id = out["result"]["task"].as_str().unwrap();
+    let at = status_of(id).started_at.unwrap() + 60_000;
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(at, cx)));
+    settle(vc);
+    assert_eq!(status_of(id).status, baaz_core::tasks::Status::NeedsYou);
+    assert_eq!(sent.lock().unwrap().iter().filter(|(text, _)| text.starts_with("interrupt:")).count(), 1);
     cleanup(&root, state);
 }
 

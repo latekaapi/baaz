@@ -60,9 +60,12 @@ impl Harness {
             core::Reconcile::Replay(item) => {
                 let Some(task) = find(&item.task_id) else { return };
                 match item.effect {
-                    Effect::Start { .. } if task.status == Status::Queued => {
+                    Effect::Start { generation } if task.status == Status::Queued && task.generation == generation => {
                         let (mode, root) = (lead_mode(self, &task, cx), self.session_workspace(&task.lead_session, cx));
                         self.start_worker(task, mode, root, cx);
+                        // Opening is asynchronous. Only its successful database
+                        // transition can acknowledge this attempt.
+                        return;
                     }
                     Effect::Start { .. } => {}
                     Effect::Check => self.check_task(task, cx),
@@ -115,12 +118,24 @@ impl Harness {
                     return;
                 }
                 let (mode, root) = (lead_mode(self, &task, cx), self.session_workspace(&task.lead_session, cx));
-                let saved = task.clone();
-                cx.background_spawn(async move {
-                    with_db(move |conn| crate::db::tasks::save_with(conn, &saved, Some(&Effect::Start { generation: saved.generation })).ok());
+                // The queued attempt and its outbox row must exist before
+                // even an inline open can finish.
+                cx.spawn(async move |this, cx| {
+                    let queued = cx.background_spawn(async move {
+                        with_db(move |conn| {
+                            let current = crate::db::tasks::load(conn, &task.id).ok().flatten()?;
+                            if current.status != Status::Waiting || current.generation != task.generation {
+                                return None;
+                            }
+                            crate::db::tasks::save_with(conn, &task, Some(&Effect::Start { generation: task.generation })).ok()?;
+                            Some(task)
+                        }).flatten()
+                    }).await;
+                    if let Some(queued) = queued {
+                        let _ = this.update(cx, |this, cx| this.start_worker(queued, mode, root, cx));
+                    }
                 })
                 .detach();
-                self.start_worker(task, mode, root, cx);
             }
         }
     }

@@ -143,7 +143,7 @@ pub(crate) fn permission_capability(kind: &PermissionKind) -> &'static str {
     }
 }
 
-/// The permission strip's sentence: "<origin> wants to <capabilities>".
+/// The permission strip's sentence: "`<origin>` wants to `<capabilities>`".
 /// One kind keeps its full capability ("use your camera", "know your
 /// location"); several join as nouns ("camera and microphone",
 /// "camera, microphone and location") behind one "use your".

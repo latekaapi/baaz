@@ -1,7 +1,7 @@
 //! The browser pane's engine (Z7a, tabs B2a-H1): one webview per tab.
 //!
-//! [`WebviewState`](aui_webview::WebviewState) holds a
-//! [`WebBackend`](aui_webview::WebBackend) and what the pane knows about it.
+//! [`WebviewState`] holds a
+//! [`WebBackend`] and what the pane knows about it.
 //! This module owns the tab registry — one live state per open tab, created
 //! lazily the first time the Browser kind shows that tab — inside
 //! [`BrowserView`] (`view.rs`), Browse mode's entity, held by `Harness` as

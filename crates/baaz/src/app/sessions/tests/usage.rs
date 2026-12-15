@@ -39,6 +39,20 @@ fn the_usage_page_splits_the_ledger_and_follows_its_controls(cx: &mut gpui::Test
     cleanup(&root, state);
 }
 
+#[gpui::test]
+fn pricing_history_keeps_a_per_token_tier_after_the_login_changes(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("usage-tier");
+    let root = folder(&state.2, false);
+    let (baaz, vc, _) = super::checkpoints::session_on(cx, &root, scripted_factory(), ProviderId::Muse);
+    let rt = vc.update(|_, cx| baaz.read(cx).active.as_ref().unwrap().read(cx).runtime().clone());
+    baaz_core::billing::report(ProviderId::Muse, Some(provider::BillingMode::PerToken));
+    super::goals::finish_turn(&rt, vc, 1, "Done.");
+    baaz_core::billing::reset();
+    let rows = crate::usage_page::totals(baaz_core::db::usage_daily::By::Provider, 7);
+    assert_eq!(crate::usage_page::lines(&rows, &str::to_owned)[0].cost.as_ref(), "billed · amount not reported");
+    cleanup(&root, state);
+}
+
 /// The lane state, the window, the root, the lane's view and its session id.
 type ClaudeMaxLane<'a> = (
     (std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, std::path::PathBuf),

@@ -114,7 +114,7 @@ impl Harness {
     /// report is the verdict. A failing check gets one automatic fix-up
     /// turn with the failing tail, then needs the person. A check that
     /// could not run (a missing tool) is Baaz's and is never sent to the
-    /// worker ([`run_task_check`], docs/90 5.10). Off the UI thread; the
+    /// worker ([`super::worker_work::run_task_check`]). Off the UI thread; the
     /// check runs in the task's worktree with the lead's dependencies cloned in,
     /// one at a time per project (under the worker's own mode,
     /// which already ran its commands there).

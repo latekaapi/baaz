@@ -12,7 +12,7 @@
 //! * tool cards ([`tool`]): the verb table and its tense, the baaz terminal
 //!   tools and their cards, wall-clock durations;
 //! * diffs and their `+N/−N` stats ([`diff`]);
-//! * the todo status vocabulary ([`todo`]);
+//! * the todo status vocabulary ([`mod@todo`]);
 //! * approval cards and choices ([`approval`]), and settling them when the
 //!   child is lost ([`TranscriptBuilder::abandon_approvals`]).
 //!

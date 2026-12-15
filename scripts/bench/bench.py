@@ -14,7 +14,8 @@ Per run (task x provider x mode):
     Full access;
   * baaz: the check build (target/check, `scripts/baaz-check.sh build`) with
     its own BAAZ_STATE_DIR: one offline pass makes the project and a session
-    on the provider, one connected pass sets the model, effort and Full
+    on the provider, one connected pass opens that folder anew and waits
+    for its provider lane before setting the model, effort and Full
     access, sends the prompt once and waits for the turn to end
     (`wait-idle`); metrics come from that state's baaz.db `turn` table;
   * the task's check command runs in the repo afterwards: exit 0 = finished.
@@ -28,13 +29,12 @@ Codex fairness (docs/88 C.1):
     argv; each run's `cli_version` is read from its rollout, and a pair whose
     versions differ fails;
   * --arm clean (gating): neither side gets the owner's config.toml, skills,
-    plugins or AGENTS.md. The bare home holds only the auth.json link; the
-    Baaz home is pre-seeded with the auth.json link and a dangling link for
-    every other owner entry, which Baaz's home upkeep never replaces
-    (`ensure_linked_dir` fills only absent names) and Codex reads as absent;
+    plugins or AGENTS.md. Both launch in fresh homes so the app cannot
+    import owner settings or link skills. Only auth.json is shared. Baaz
+    gets real empty folders and files and verifies them after boot;
   * --arm installed (reported): bare gets copies of the owner's config.toml
-    (minus `notify`), skills/, plugins/ and AGENTS.md; Baaz links them as in
-    production;
+    (minus `notify`), skills/, plugins/ and AGENTS.md; Baaz uses its normal
+    home setup;
   * Codex token metrics come from each rollout's per-request `token_count`
     (consecutive repeats dropped), so both sides are counted the same way.
 
@@ -45,9 +45,11 @@ Usage:
   python3 scripts/bench/bench.py --report <results.jsonl> [--out report.md]
 
 Appends one JSON line per run to <work>/results.jsonl (a rerun skips runs already
-there) and writes <work>/report.md. Exit 0 always: a rate is a measurement.
+there) and writes <work>/report.md. A failed task is a measurement. Invalid
+startup or a rejected step stops the bench before counting that run.
 """
-import argparse, glob, json, math, os, shutil, sqlite3, subprocess, sys, tempfile, time
+import argparse, glob, json, math, os, shutil, sqlite3, subprocess, sys, tempfile, time, tomllib
+from pathlib import Path
 
 HARNESS = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TASKS = os.path.join(HARNESS, "scripts", "bench", "tasks")
@@ -95,9 +97,9 @@ def make_repo(task_dir, run_dir):
 
 
 OWNER_CODEX = os.path.expanduser("~/.codex")
-# The owner entries Baaz's Codex home links (provider-codex `LINKED_ENTRIES`).
-CODEX_LINKED = ("config.toml", "auth.json", "skills", "plugins", "AGENTS.md")
-CLEAN_BLOCKER = "/nonexistent/baaz-bench-clean-arm"
+# Only the login is linked. The application maintains the other entries.
+CLEAN_DIRS = ("skills", "plugins")
+CLEAN_FILES = ("config.toml", "AGENTS.md")
 
 
 def resolve_codex():
@@ -117,18 +119,19 @@ def resolve_codex():
 
 def seed_codex_home(home, arm, baaz, owner=OWNER_CODEX):
     """A run's Codex home for `arm`. Bare: the dir CODEX_HOME names. Baaz:
-    `<state>/codex-home`, seeded before Baaz's own upkeep runs (which only
-    fills absent names). The auth.json link is shared by every arm."""
+    `<state>/codex-home`, seeded before Baaz prepares its writable folders.
+    The auth.json link is shared by every arm."""
     os.makedirs(home, exist_ok=True)
     os.symlink(os.path.join(owner, "auth.json"), os.path.join(home, "auth.json"))
     if arm == "clean":
         if baaz:
-            for name in CODEX_LINKED:
-                if name != "auth.json":
-                    os.symlink(CLEAN_BLOCKER, os.path.join(home, name))
+            for name in CLEAN_DIRS:
+                (Path(home) / name).mkdir()
+            for name in CLEAN_FILES:
+                (Path(home) / name).touch(exist_ok=False)
         return
     if baaz:
-        return  # installed: Baaz links the owner's entries as in production
+        return  # installed: Baaz prepares its home as in production
     for name in ("skills", "plugins"):
         src = os.path.join(owner, name)
         if os.path.isdir(src):
@@ -137,6 +140,39 @@ def seed_codex_home(home, arm, baaz, owner=OWNER_CODEX):
         shutil.copy(os.path.join(owner, "AGENTS.md"), os.path.join(home, "AGENTS.md"))
     if os.path.isfile(os.path.join(owner, "config.toml")):
         open(os.path.join(home, "config.toml"), "w").write(strip_notify(open(os.path.join(owner, "config.toml")).read()))
+
+
+def clean_env(run_dir):
+    # Production refreshes config and links skills at every open. Isolate
+    # the source of that refresh too, on both sides of the comparison.
+    home = Path(run_dir) / "home"
+    home.mkdir(mode=0o700)
+    env = {k: os.environ[k] for k in ("USER", "LOGNAME", "SHELL", "TMPDIR") if k in os.environ}
+    return dict(env, HOME=str(home), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+
+
+def preflight(state, result, steps, clean):
+    """Never count an archived profile, a partial script or an invalid clean arm."""
+    state = Path(state)
+    if any(p.name.startswith("pre-") for p in state.iterdir()):
+        raise SystemExit("bench: preflight: state retired at startup")
+    lines = (result.stdout + "\n" + result.stderr).splitlines()
+    expected = f"steps: ran={len(steps)} failed=0"
+    if result.returncode or [line for line in lines if line.startswith("steps: ran=")] != [expected] or any(
+            "steps: failed step" in line or ("steps: `" in line and "` failed:" in line) for line in lines):
+        raise SystemExit("bench: preflight: failed step or incomplete pass, see pass log")
+    if not clean:
+        return
+    home = state / "codex-home"
+    for name in (*CLEAN_DIRS, *CLEAN_FILES):
+        entry = home / name
+        if entry.is_symlink() or not (entry.is_dir() if name in CLEAN_DIRS else entry.is_file()):
+            raise SystemExit(f"bench: preflight: unsupported clean entry {name}")
+    # Codex may add project trust and built-in skills to a new home.
+    if (set(tomllib.loads((home / "config.toml").read_text())) - {"projects"}
+            or (home / "AGENTS.md").stat().st_size
+            or any(p.is_symlink() for name in CLEAN_DIRS for p in (home / name).rglob("*"))):
+        raise SystemExit("bench: preflight: unexpected clean configuration or skill links")
 
 
 def strip_notify(config_toml):
@@ -243,7 +279,10 @@ def bare_claude(repo, run_dir, prompt, model, timeout, variant="base"):
 def bare_codex(repo, run_dir, prompt, model, effort, timeout, codex="codex", arm="clean"):
     home = os.path.join(run_dir, "codex-home")
     seed_codex_home(home, arm, baaz=False)
-    env = dict(os.environ, CODEX_HOME=home)
+    env = dict(clean_env(run_dir) if arm == "clean" else os.environ, CODEX_HOME=home)
+    if arm == "clean" and os.path.isabs(codex):
+        # Like Baaz's child_path_for, find node beside the npm launcher.
+        env["PATH"] += os.pathsep + os.path.dirname(codex)
     argv = [codex, "exec", "--json", "-m", model, "-c", f"model_reasoning_effort={effort}",
             "--dangerously-bypass-approvals-and-sandbox", "-C", repo, prompt]
     start = time.time()
@@ -322,31 +361,43 @@ def baaz_final_text(state, provider):
 def baaz_run(repo, run_dir, prompt, provider, model, effort, timeout, log, codex=None, arm="clean"):
     state = os.path.join(run_dir, "state")
     os.makedirs(state, exist_ok=True)
-    env = dict(os.environ, BAAZ_STATE_DIR=state)
+    repo = os.path.realpath(repo)
+    clean = provider == "codex" and arm == "clean"
+    env = dict(clean_env(run_dir) if clean else os.environ, BAAZ_STATE_DIR=state)
+    wire = WIRE[provider]
+    launch = [BAAZ, "--provider", wire, "--workspace", repo]
     if provider == "codex":
         if codex:
             env["BAAZ_CODEX"] = codex
         seed_codex_home(os.path.join(state, "codex-home"), arm, baaz=True)
     wait_for_quiet(log)
-    # Run from inside the repo: the connected pass boots its own session in
-    # the app's working folder (the offline pass's scripted session does not
-    # carry over), so that folder must be the throwaway repo.
-    p0 = subprocess.run([BAAZ, "--no-connect", "--login", "signed-in", "--steps", f"project:{repo};new;setprovider:{WIRE[provider]}",
+    setup = [f"project:{repo}", "new", f"setprovider:{wire}"]
+    p0 = subprocess.run([*launch, "--no-connect", "--login", "signed-in", "--steps", ";".join(setup),
                          "--screenshot", os.path.join(run_dir, "baaz-0.png"), "--screenshot-delay", "1500"],
-                        env=env, capture_output=True, text=True, timeout=180, cwd=repo)
+                        env=env, capture_output=True, text=True, timeout=180, cwd="/")
     open(os.path.join(run_dir, "baaz-pass0.log"), "w").write(p0.stdout + p0.stderr)
+    preflight(state, p0, setup, clean)
     remember_picks(state, provider, model, effort)
-    steps = [f"setmodel:{model}"] + ([f"seteffort:{effort}"] if effort else []) + ["setmode:AllowAll", f"send:{prompt}", f"wait-idle:{timeout * 1000}"]
+    layout = Path(state) / "layout.json"
+    prefs = json.loads(layout.read_text()) if layout.exists() else {}
+    prefs.update(autoTitle=False, autoSummary=False, handoffModelSummary=False, checkUpdates=False)
+    layout.write_text(json.dumps(prefs))
+    # The scripted draft cannot be reused by a real provider.
+    steps = [f"new-in:{repo}", f"wait-session:{wire}:{repo}", f"setmodel:{model}"]
+    if effort:
+        steps.append(f"seteffort:{effort}")
+    steps += ["setmode:AllowAll", f"send:{prompt}", f"wait-idle:{timeout * 1000}"]
     wait_for_quiet(log)
     start = time.time()
-    # Named here: a draft's provider switch is not the default (docs/90 9.4).
-    p1 = subprocess.run([BAAZ, "--provider", WIRE[provider], "--steps", ";".join(steps), "--screenshot", os.path.join(run_dir, "baaz-1.png"), "--screenshot-delay", "1500"],
-                        env=env, capture_output=True, text=True, timeout=timeout + 300, cwd=repo)
+    p1 = subprocess.run([*launch, "--steps", ";".join(steps), "--screenshot", os.path.join(run_dir, "baaz-1.png"), "--screenshot-delay", "1500"],
+                        env=env, capture_output=True, text=True, timeout=timeout + 300, cwd="/")
     wall = round(time.time() - start, 1)
     out = p1.stdout + p1.stderr
     open(os.path.join(run_dir, "baaz-pass1.log"), "w").write(out)
     shutil.copy(os.path.join(state, "logs", "baaz.log"), os.path.join(run_dir, "baaz.log")) if os.path.exists(os.path.join(state, "logs", "baaz.log")) else None
-    failed = [l for l in out.splitlines() if l.startswith("steps: failed step")]
+    subprocess.run([BAAZ, "--sweep-clones"], env=env, capture_output=True, cwd="/")
+    preflight(state, p1, steps, clean)
+    failed = []
     log_text = open(os.path.join(run_dir, "baaz.log")).read() if os.path.exists(os.path.join(run_dir, "baaz.log")) else ""
     elsewhere = sorted({l.split("workspace=", 1)[1].strip() for l in log_text.splitlines() if "provider lane workspace" in l and "workspace=" in l} - {repo, os.path.realpath(repo)})
     if elsewhere:
@@ -361,7 +412,6 @@ def baaz_run(repo, run_dir, prompt, provider, model, effort, timeout, log, codex
         rows = con.execute("SELECT COALESCE(tokens_in,0), COALESCE(tokens_out,0), COALESCE(cache_read,0)+COALESCE(cached_tokens,0), cost_usd, cost_source, duration_ms "
                            "FROM turn WHERE role='assistant' AND finished_at IS NOT NULL").fetchall()
         con.close()
-    subprocess.run([BAAZ, "--sweep-clones"], env=env, capture_output=True)
     costs = [r[3] for r in rows if r[3] is not None and r[4] != "unknown"]
     m = {"tokens_in": sum(r[0] for r in rows), "tokens_out": sum(r[1] for r in rows), "cached": sum(r[2] for r in rows),
          "cost_usd": round(sum(costs), 6) if costs else None, "final": baaz_final_text(state, provider), "agent_turns": len(rows),

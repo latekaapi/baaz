@@ -1,0 +1,8 @@
+# Declarations in the locked release graph. Keep the choice for dual
+# licenses explicit and report any new unsupported expressions at build time.
+targets = ["aarch64-apple-darwin"]
+ignore-dev-dependencies = true
+accepted = [
+    "Apache-2.0", "MIT", "BSD-3-Clause", "BSD-2-Clause", "0BSD", "BSL-1.0",
+    "bzip2-1.0.6", "CDLA-Permissive-2.0", "Unicode-3.0", "ISC", "MPL-2.0", "Zlib", "CC0-1.0",
+]

@@ -686,14 +686,14 @@ impl Harness {
                     .collect()
             })
             .unwrap_or_default();
-        // How this provider's login pays: a subscription's
-        // reported cost is an estimate at API prices, never "billed".
-        let billing = self
-            .provider_statuses(cx)
-            .iter()
-            .find(|status| status.provider == provider_kind)
-            .map(|status| status.auth.billing_mode())
-            .unwrap_or_default();
+        // Record the same mode as the send guard. A provider's tier
+        // takes precedence over the plan named by its sign-in.
+        let billing = if provider_kind.has(provider::ProviderTrait::BillingTier) {
+            baaz_core::billing::mode(provider_kind)
+        } else {
+            self.provider_statuses(cx).iter().find(|s| s.provider == provider_kind)
+                .map(|s| s.auth.billing_mode()).unwrap_or_default()
+        };
         let rows: Vec<_> = turns
             .iter()
             .map(|(turn_id, meta)| {
@@ -784,6 +784,11 @@ impl Harness {
         // (owner, 2026-11-12): a session made in the CLI swapped its
         // first prompt for its last reply on open.
         if live {
+            // Compare with the previous pair before replacing it with this
+            // turn's free excerpt. Any rewrite lands asynchronously.
+            if counted {
+                self.maybe_rewrite_byline(&runtime, cx);
+            }
             self.record_last_summary(&runtime, cx);
             // A turn may have landed and removed its own
             // worktree, or the folder went meanwhile.
@@ -794,11 +799,6 @@ impl Harness {
         self.reconcile_pack_turns(cx);
         if counted {
             self.title_from_transcript(&runtime, cx);
-            // The free excerpt just landed; a poor one may earn one
-            // debounced rewrite — idle sessions only, never a
-            // running turn — through the same side session as a
-            // title.
-            self.maybe_rewrite_byline(&runtime, cx);
         }
         // The lane settled: repaint on this path even if the
         // view's own notify raced the event delivery (W8c).
@@ -891,15 +891,17 @@ impl Harness {
             self.open_state.drafts.retain(|_, id| *id != old);
         }
         self.select_new_provider(*provider, cx);
-        runtime.update(cx, |rt, cx| {
-            rt.set_input_locked(true, cx);
-            rt.set_switching_to(Some(*provider), cx);
-        });
+        let agent_name = if *provider == ProviderId::Acp {
+            self.providers.acp_catalog().and_then(|catalog| catalog.select(agent.as_deref())).map(|agent| agent.name)
+        } else {
+            None
+        };
+        runtime.update(cx, |rt, cx| rt.set_switching_to(Some(*provider), agent_name.as_deref(), cx));
         if let Some(active) = self.active.clone().filter(|v| v.read(cx).rt(cx).session_id == old) {
-            active.read(cx).runtime().clone().update(cx, |rt, cx| {
-                rt.set_input_locked(true, cx);
-                rt.set_switching_to(Some(*provider), cx);
-            });
+            let visible = active.read(cx).runtime().clone();
+            if visible != runtime {
+                visible.update(cx, |rt, cx| rt.set_switching_to(Some(*provider), agent_name.as_deref(), cx));
+            }
         }
         self.tasks.push(cx.spawn(async move |this, cx| {
             let _ = this.update_in(cx, |this, window, cx| {

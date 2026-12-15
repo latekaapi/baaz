@@ -249,7 +249,7 @@ impl SessionRegistry {
     }
 
     /// The live runtimes with a turn in flight
-    /// ([`TurnFlow::busy`](crate::session::runtime_parts::TurnFlow::busy)), drawn or not.
+    /// (`TurnFlow::busy`), drawn or not.
     pub(crate) fn iter_running(&self, active: Option<&Entity<SessionView>>, cx: &App) -> Vec<Entity<SessionRuntime>> {
         self.runtimes(active, cx).into_iter().filter(|runtime| runtime.read(cx).turn.busy()).collect()
     }

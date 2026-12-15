@@ -175,7 +175,7 @@ impl Harness {
     /// One batch of outside URLs into the shell: web URLs become person
     /// tabs in arrival order (the last ends active); the own scheme and
     /// anything non-web are ignored with a log line. Before sign-in the
-    /// web URLs wait in [`BrowserView::pending_external_urls`](crate::browser::BrowserView::pending_external_urls) and open once
+    /// web URLs wait in `DefaultBrowser::pending_external_urls` and open once
     /// the shell is up ([`Self::flush_pending_external_urls`]).
     pub(crate) fn ingest_external_urls(
         &mut self,

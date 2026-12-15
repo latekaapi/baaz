@@ -8,7 +8,7 @@
 //!
 //! The rows ([`build_rows`]) start at Checking and fill in as probes land: a
 //! provider still probing never reads Not installed ([`headline_for`]).
-//! Continue enables once any provider is Connected ([`continue_enabled`]);
+//! Continue enables once any provider is Connected (`continue_enabled`);
 //! Continue and Skip both set `onboarding_completed` ([`complete_onboarding`]).
 //! On a first run they lead to the screen's second step, "Where will you
 //! work?" ([`ConnectStep::Folder`], [`crate::onboarding`]); reopened from
@@ -23,7 +23,7 @@
 //! The screen is a [`Region`] entity (task 4.4): [`ConnectScreen`] owns
 //! whether it stands and its footer menu, and renders the rows, the picker
 //! and the assist line from the shared
-//! [`ProviderStatusModel`](crate::provider_model::ProviderStatusModel) —
+//! [`ProviderStatusModel`] —
 //! the statuses and the Codex sign-in, which it observes, so a probe that
 //! lands redraws it without the root. What only the root knows (the
 //! provider new sessions start in, the import offer) reaches it as
@@ -132,7 +132,7 @@ pub fn version_words(status: &ProviderStatus) -> Option<String> {
 }
 
 /// The installed version, when the CLI is below Baaz's floor: the status
-/// line then reads "<version> is older than Baaz supports (<floor>)".
+/// line then reads "`<version>` is older than Baaz supports (`<floor>`)".
 pub fn too_old(status: &ProviderStatus) -> Option<(String, String)> {
     let crate::provider_status::Advisory::TooOld { need } = &status.advisory else { return None };
     Some((version_words(status)?, need.clone()))
@@ -1405,7 +1405,7 @@ impl Harness {
     }
 
     /// The quiet banner above the composer when the open session's provider
-    /// is signed out (D5 B5): a warning dot, "<Provider> is signed out. Sign
+    /// is signed out. It shows a warning dot, "`<Provider>` is signed out. Sign
     /// in to send.", Sign in. On the composer's measure, inside the band the
     /// transcript ends above. `None` anywhere else.
     pub(crate) fn render_provider_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

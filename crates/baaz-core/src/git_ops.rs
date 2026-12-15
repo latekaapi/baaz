@@ -491,7 +491,7 @@ pub fn moved_since(root: &Path, drawn: &[(String, DiffKey)]) -> Option<String> {
 
 /// One file's diff against HEAD, cut at [`DIFF_LINE_CAP`] lines. An
 /// untracked file is all additions, read no further than the untracked
-/// cap ([`capped_text`]). `None` when nothing can be read, or the file is
+/// cap (`capped_text`). `None` when nothing can be read, or the file is
 /// binary.
 pub fn read_file_diff(root: &Path, change: &FileChange) -> Option<Diff> {
     if change.change == ChangeKind::Added {
@@ -563,7 +563,7 @@ pub fn parse_one_diff(path: &str, raw: &str) -> Diff {
 
 /// Lines `range` (1-based, end exclusive) of the file as it is on disk: an
 /// unchanged run a diff row expands. Read line by line no further than the
-/// range's end; none of a binary file ([`binary`]).
+/// range's end; none of a binary file (`binary`).
 pub fn read_lines(root: &Path, path: &str, range: std::ops::Range<u32>) -> Vec<String> {
     use std::io::BufRead as _;
     let Ok(file) = std::fs::File::open(root.join(path)) else { return Vec::new() };

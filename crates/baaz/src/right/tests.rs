@@ -901,6 +901,36 @@ fn landed(root: &std::path::Path, id: &str) -> (RightCache, bool) {
     (cache, changed)
 }
 
+#[gpui::test]
+fn files_distinguishes_a_deleted_folder_from_an_empty_one(cx: &mut TestAppContext) {
+    let state = hermetic_state("files-unavailable");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    let root = state.2.join("orchard");
+    let mut cache = RightCache::default();
+    let mut shows_tree = || {
+        cache.apply_snapshot(read_snapshot(&root), Instant::now());
+        assert_eq!(cache.folder_gone(&root), !root.is_dir());
+        assert!(!cache.folder_gone(&state.2), "the missing state belongs to this root alone");
+        vc.update(|window, cx| {
+            let focus = cx.focus_handle();
+            baaz.read(cx).right_pane.clone().update(cx, |_, cx| {
+                let project = Some((root.clone(), "Orchard".into()));
+                crate::right_files::files_screen(&cache, project, 400.0, &focus, window, cx).0.is_some()
+            })
+        })
+    };
+    std::fs::create_dir(&root).unwrap();
+    assert!(shows_tree(), "an existing empty folder still offers file search");
+    std::fs::remove_dir(&root).unwrap();
+    assert!(!shows_tree(), "a deleted folder must show the gone state instead of an empty tree");
+    std::fs::create_dir(&root).unwrap();
+    assert!(shows_tree(), "the next refresh reflects a restored folder");
+    crate::store::flush_all();
+    restore_state(state);
+}
+
 #[test]
 fn landing_a_missing_path_shows_the_gone_card() {
     let root = temp_root("land-gone");

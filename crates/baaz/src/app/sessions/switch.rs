@@ -70,8 +70,7 @@ impl Harness {
         let Some(old_id) = old_id else { return };
         if let Some(old) = self.active.clone().filter(|v| v.read(cx).rt(cx).session_id == old_id) {
             old.update(cx, |v, cx| {
-                v.runtime().clone().update(cx, |rt, cx| rt.set_input_locked(false, cx));
-                v.runtime().clone().update(cx, |rt, cx| rt.set_switching_to(None, cx));
+                v.runtime().clone().update(cx, |rt, cx| rt.set_switching_to(None, None, cx));
             });
         }
         cx.notify();

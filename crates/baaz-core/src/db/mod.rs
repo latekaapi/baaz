@@ -118,7 +118,7 @@ pub fn path_in(state_dir: &Path) -> PathBuf {
 }
 
 /// One open database on the writer thread: its connection, and what the
-/// window's session list last wrote to it ([`sessions::FrontState`]), so a
+/// window's session list last wrote to it (`sessions::FrontState`), so a
 /// snapshot writes only the rows that changed.
 pub struct Opened {
     pub conn: Connection,

@@ -200,6 +200,43 @@ fn read(root: &std::path::Path, path: &str) -> String {
     std::fs::read_to_string(root.join(path)).expect("read")
 }
 
+#[gpui::test]
+fn undo_names_committed_paths_and_warns_before_deleting_a_committed_addition(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("undo-committed");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory();
+    let (baaz, vc, id) = session_with(cx, &root, factory);
+    turn(&baaz, vc, &id, "h-1", || {
+        std::fs::write(root.join("a.txt"), "one\nTWO\n").expect("edit");
+        std::fs::write(root.join("notes.md"), "new\n").expect("new file");
+        std::fs::write(root.join("scratch.txt"), "draft\n").expect("uncommitted");
+    });
+    std::fs::write(root.join("later.txt"), "other\n").expect("other edit");
+    git(&root, &["add", "--", "notes.md", "a.txt", "later.txt"]);
+    git(&root, &["commit", "-q", "-m", "Keep the notes and two edits"]);
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    std::fs::write(root.join("later.txt"), "separate edit").expect("unrelated working change");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.step_undo_turn("last", cx))).expect("ask");
+    vc.run_until_parked();
+    let (_, detail, primary, ..) = dialog(&baaz, vc).expect("confirm");
+    assert_eq!(primary, "Undo");
+    assert!(detail.contains("Committed changes to a.txt and notes.md stay in Git history."), "{detail}");
+    assert!(detail.contains("Undo deletes notes.md and scratch.txt from your working tree."), "{detail}");
+    assert!(detail.contains("scratch.txt") && !detail.contains("later.txt"), "{detail}");
+    assert_eq!(read(&root, "notes.md"), "new\n", "opening the dialog is read-only");
+    confirm(&baaz, vc);
+    assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&root, &["show", "HEAD:notes.md"]), "new");
+    assert_eq!(git(&root, &["diff", "--name-status"]), "M\ta.txt\nM\tlater.txt\nD\tnotes.md");
+    assert!(git(&root, &["diff", "--cached", "--name-only"]).is_empty());
+    assert!(!root.join("scratch.txt").exists());
+    assert_eq!(read(&root, "later.txt"), "separate edit");
+    press_toast_undo(&baaz, vc);
+    assert_eq!(read(&root, "notes.md"), "new\n");
+    assert_eq!(read(&root, "scratch.txt"), "draft\n");
+    cleanup(&root, state);
+}
+
 /// Undo this turn through the confirm: its files go back (a created one
 /// removed), the person's later file stays, the turn shows its note and no
 /// longer offers Undo, the toast offers Undo; the next send's wire text

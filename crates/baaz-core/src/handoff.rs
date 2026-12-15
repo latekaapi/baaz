@@ -525,9 +525,9 @@ pub struct HandoffRun {
     /// Model label the destination starts with.
     pub to_model: String,
     /// The card's block id in the source transcript. Mints through
-    /// [`handoff_card_id`], so it stamps its own creation wall-ms — the
+    /// `handoff_card_id`, so it stamps its own creation wall-ms — the
     /// run-age basis for the current step's elapsed counter, read back
-    /// with [`handoff_card_started_ms`] (the protocol card carries no
+    /// with `handoff_card_started_ms` (the protocol card carries no
     /// timestamps). Opaque everywhere else: cancel matches it by
     /// equality, and snapshots strip the card.
     pub card_id: String,
@@ -823,7 +823,7 @@ impl HandoffRun {
 
     /// Whether the move is still in flight: Requested through
     /// Acknowledged. Settled runs (Activated, Cancelled, Refused,
-    /// Failed) own no per-second re-render — see [`handoff_tick_wanted`].
+    /// Failed) own no per-second re-render — see `handoff_tick_wanted`.
     pub fn is_live(&self) -> bool {
         matches!(
             self.state,

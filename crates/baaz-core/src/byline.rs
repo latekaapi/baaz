@@ -9,8 +9,8 @@
 //!
 //! Only when the switch is on AND the free excerpt is poor (empty,
 //! code-only, or past twice the row's width — see [`is_poor_excerpt`]) does
-//! the app spend ONE cheap model call to rewrite the two lines, through the
-//! same side-session mechanism as auto-titles: debounced to an idle session,
+//! the app start a rewrite, with the same single retry as auto-titles,
+//! debounced to an idle session,
 //! at most one start every [`REWRITE_DEBOUNCE_SECS`], skipping turns that
 //! changed little ([`should_rewrite`]).
 
@@ -18,7 +18,7 @@ use std::time::Instant;
 
 /// At most one rewrite start per session per this many seconds. Thirty
 /// seconds is several turns at a comfortable reading pace: a session that
-/// keeps producing poor excerpts still only spends one cheap call per half
+/// keeps producing poor excerpts still starts at most one rewrite per half
 /// minute, and a session that settles spends nothing more.
 pub const REWRITE_DEBOUNCE_SECS: u64 = 30;
 
@@ -34,6 +34,12 @@ pub const POOR_LENGTH_CHARS: usize = 160;
 /// to show", which is what a code-only reply excerpts to — the rewrite
 /// predicate treats it as poor.
 pub fn excerpt_line(text: &str) -> Option<String> {
+    source_line(text).as_deref().map(crate::sidebar::one_line)
+}
+
+/// The meaningful line before the sidebar cuts it to fit. Judge length
+/// here, since two already cut lines cannot exceed the combined limit.
+pub fn source_line(text: &str) -> Option<String> {
     let mut fenced = false;
     for line in text.lines() {
         // Fenced regions are code, not prose: the ticks toggle, and
@@ -53,7 +59,7 @@ pub fn excerpt_line(text: &str) -> Option<String> {
         if flat.is_empty() {
             continue;
         }
-        return Some(crate::sidebar::one_line(&flat));
+        return Some(flat);
     }
     None
 }

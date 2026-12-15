@@ -411,7 +411,10 @@ impl Harness {
                     total: crate::usage_page::total_line(&totals, days).into(),
                 });
             }
-            "memory" => facts.memory = memory_groups_cached(self.session_list.read(cx).projects.sorted().into_iter().map(|p| (p.name.clone(), p.root.clone()))),
+            "memory" => {
+                let projects = self.session_list.read(cx).projects.sorted().into_iter().map(|p| (p.name.clone(), p.root.clone()));
+                facts.memory = memory_groups_cached(projects, &self.visible_sessions(cx));
+            }
             "data" => {
                 facts.history_pages = self.browser.read(cx).data.read(cx).history_len();
                 facts.storage = baaz_core::store::storage_size_cached();

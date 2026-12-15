@@ -129,7 +129,7 @@ fn memory_section_is_registered_and_lists_each_projects_notes() {
     let dir = baaz_core::memory::project_dir(&repo);
     let note = baaz_core::memory::Note { title: "Release day".into(), description: "When".into(), kind: "project".into(), body: "Thursdays.".into() };
     baaz_core::memory::save(&dir, &note).unwrap();
-    let groups = memory_groups([("shop".to_owned(), repo.clone()), ("shop again".to_owned(), repo.clone())].into_iter());
+    let groups = memory_groups([("shop".to_owned(), repo.clone()), ("shop again".to_owned(), repo.clone())].into_iter(), &[]);
     assert_eq!(groups.len(), 2, "one group per memory folder, then Personal: {groups:?}");
     assert_eq!(groups[0].name, "shop");
     assert_eq!(groups[0].notes.len(), 1);
@@ -560,6 +560,7 @@ fn every_rendered_setting_id_has_exactly_one_page() {
     // The layout switches are all covered, and unknown ids name no
     // page.
     for id in [
+        "check_updates",
         "auto_title",
         "auto_summary",
         "handoff_model_summary",
@@ -629,3 +630,25 @@ fn restore_defaults_shows_only_when_something_differs() {
     assert!(shortcuts_differ_from_defaults(&changed));
 }
 
+
+#[test]
+fn automatic_naming_discloses_the_limit_and_each_provider_model() {
+    let detail = general_settings_rows(&Layout::default()).into_iter().find_map(|row| match row {
+        SettingsRow::Switch { id, detail, .. } if id.as_ref() == "auto_title" => detail,
+        _ => None,
+    }).expect("automatic naming description");
+    assert!(detail.to_lowercase().contains("up to two short calls"), "wrong call limit: {detail}");
+    assert!(!detail.contains("cheapest"), "prices are not available for every model");
+    assert_eq!(crate::utility::CLAUDE_UTILITY_MODEL, "haiku");
+    assert_eq!(provider_muse::oneshot::UTILITY_MODEL_ID, "muse-spark-1.3");
+    assert!(detail.contains("Spark 1.3"));
+    for (provider, words) in [
+        (ProviderId::ClaudeCode, "Haiku"),
+        (ProviderId::Codex, "session model at low effort"),
+        (ProviderId::Muse, "default"),
+        (ProviderId::Acp, "skip automatic naming"),
+    ] {
+        assert!(detail.lines().any(|line| line.starts_with(provider.label()) && line.contains(words)),
+            "missing {} model policy in {detail}", provider.label());
+    }
+}

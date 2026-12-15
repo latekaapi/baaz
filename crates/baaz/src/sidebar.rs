@@ -245,7 +245,7 @@ impl SessionRow for SessionEntry {
 
 /// An ask as the hover card says it (docs/90 6.9): a message another
 /// session, a lead or Baaz sent reads by who sent it ("Message from deploy ·
-/// <first line>"), never by its frame; the person's own words as they are.
+/// `<first line>`"), never by its frame; the person's own words as they are.
 pub(crate) fn ask_line(text: &str) -> String {
     match baaz_core::origin::parse(text) {
         Some((origin, body)) => match baaz_core::origin::first_line(body) {
@@ -257,7 +257,7 @@ pub(crate) fn ask_line(text: &str) -> String {
 }
 
 /// How a row's mark for another session's message begins (docs/90 6.2):
-/// "Message from <session> · <first line>".
+/// "Message from `<session>` · `<first line>`".
 pub(crate) const MESSAGE_MARK: &str = "Message from ";
 
 /// The branch of the worktree `entry` runs in, when it runs in one of

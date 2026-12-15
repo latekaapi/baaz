@@ -4,12 +4,12 @@
 //! bare session id: Baaz's facts about each session
 //! ([`crate::sessions::Overrides`]) and the provider record of each session
 //! Baaz opened or imported ([`crate::provider_sessions::ProviderSessionStore`]).
-//! Both are one `session` row each: [`load_front`] builds the maps from the
-//! rows, and [`save_meta`] / [`save_records`] write a snapshot of one map
+//! Both are one `session` row each: `load_front` builds the maps from the
+//! rows, and `save_meta` / `save_records` write a snapshot of one map
 //! back, only the rows that changed since the last snapshot, in one
-//! transaction ([`FrontState`] holds that last snapshot).
+//! transaction (`FrontState` holds that last snapshot).
 //!
-//! A bare id names one row for the window ([`FrontState::owned`]). The
+//! A bare id names one row for the window (`FrontState::owned`). The
 //! table can hold the same id under two providers (D-10); the window shows
 //! the row its provider record names, else the newest, and leaves the other
 //! untouched.
@@ -48,14 +48,54 @@ pub const ORIGIN_LISTED: &str = "listed";
 /// The `origin` of a session Baaz started.
 pub const ORIGIN_BAAZ: &str = "baaz";
 
+/// Only a configured agent's UUID, never a display name or a bare wire id.
+fn agent_from_id(id: &str) -> Option<&str> {
+    crate::providers::configured_acp_agent_id(id).filter(|agent| uuid::Uuid::parse_str(agent).is_ok())
+}
+
+/// Repair the missing bindings left by metadata-first saves. Mark this
+/// data-only migration in the same transaction as the repairs so older
+/// builds can still open the unchanged schema.
+pub(super) fn repair_agent_bindings(conn: &mut Connection) -> rusqlite::Result<()> {
+    const KEY: &str = "acp_agent_bindings_repaired";
+    if super::schema::meta(conn, KEY)?.is_some() {
+        return Ok(());
+    }
+    let missing = "SELECT id, provider_session_id FROM session WHERE provider_key = 'acp' AND acp_agent_id IS NULL";
+    if let Some(path) = conn.path().filter(|s| !s.is_empty()).map(std::path::Path::new) {
+        if conn.prepare(missing)?.exists([])? {
+            super::integrity::before_migration(conn, path, super::schema::VERSION, super::integrity::free_bytes(path))
+                .map_err(rusqlite::Error::InvalidParameterName)?;
+        }
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if tx.execute("INSERT INTO meta(key, value) VALUES (?1, '1') ON CONFLICT(key) DO NOTHING", [KEY])? == 0 {
+        return tx.commit();
+    }
+    let rows = tx.prepare(missing)?.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut skipped = 0;
+    for (uuid, id) in rows {
+        if let Some(agent) = agent_from_id(&id) {
+            super::exec(&tx, "UPDATE session SET acp_agent_id = ?1 WHERE id = ?2 AND acp_agent_id IS NULL", params![agent, uuid])?;
+        } else {
+            skipped += 1;
+        }
+    }
+    tx.commit()?;
+    if skipped > 0 {
+        crate::baaz_log!("db: {skipped} ACP sessions had no recoverable agent id");
+    }
+    Ok(())
+}
+
 /// The row for `(provider, id)`, made when missing. `provider` `''` asks
 /// for whatever row the id already has (the record's first, then the
 /// newest), else makes an unattributed one. A named provider takes the
 /// exact row, else adopts the id's unattributed row (re-keying it in
 /// place, same uuid), else makes one.
 pub fn ensure_session(conn: &Connection, provider: &str, id: &str, origin: &str) -> rusqlite::Result<String> {
-    let agent_id = (provider == "acp").then(|| crate::providers::configured_acp_agent_id(id)).flatten()
-        .filter(|agent| uuid::Uuid::parse_str(agent).is_ok());
+    let agent_id = (provider == "acp").then(|| agent_from_id(id)).flatten();
     if provider.is_empty() {
         if let Some(uuid) = any_row(conn, id)? {
             return Ok(uuid);
@@ -176,17 +216,12 @@ fn owned_row(
             (Some(key), Some(provider)) if key.is_empty() => {
                 // The first record for an unattributed row: re-key it, or
                 // fold it into the row that provider already has.
-                match exact_row(conn, provider, id)? {
-                    Some(existing) => {
-                        absorb(conn, &uuid, &existing)?;
-                        owned.insert(id.to_owned(), existing.clone());
-                        return Ok(existing);
-                    }
-                    None => {
-                        super::exec(conn, "UPDATE session SET provider_key = ?1 WHERE id = ?2", params![provider, uuid])?;
-                        return Ok(uuid);
-                    }
+                let target = ensure_session(conn, provider, id, origin)?;
+                if target != uuid {
+                    absorb(conn, &uuid, &target)?;
+                    owned.insert(id.to_owned(), target.clone());
                 }
+                return Ok(target);
             }
             (Some(_), Some(provider)) => {
                 // The window's id now names another provider's session (the
@@ -506,15 +541,13 @@ pub(crate) fn forget(conn: &mut Connection, front: &mut FrontState, provider: &s
         "DELETE FROM branch WHERE session = ?1 OR source = ?1",
         "DELETE FROM opened WHERE session = ?1 OR opener = ?1",
         "DELETE FROM task WHERE lead_session = ?1 OR worker_session = ?1",
-        "UPDATE task SET record = json_set(record, '$.past_workers',
-            (SELECT json_group_array(value) FROM json_each(record, '$.past_workers') WHERE value != ?1))
-         WHERE EXISTS (SELECT 1 FROM json_each(record, '$.past_workers') WHERE value = ?1)",
         "DELETE FROM task_outbox WHERE json_extract(effect, '$.kind') = 'wake_lead' AND json_extract(effect, '$.lead_session') = ?1",
         "DELETE FROM import_item WHERE provider_session_id = ?1",
         "UPDATE worktree SET created_by_session = NULL WHERE created_by_session = ?1",
     ] {
         super::exec(&tx, sql, params![id])?;
     }
+    super::tasks::change_past_workers(&tx, provider, id, None)?;
     tx.commit()?;
     front.owned.remove(id);
     front.meta.remove(id);
@@ -556,9 +589,6 @@ pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str,
         "UPDATE opened SET opener = ?2 WHERE opener = ?1",
         "UPDATE task SET lead_session = ?2, record = json_set(record, '$.lead_session', ?2) WHERE lead_session = ?1",
         "UPDATE task SET worker_session = ?2, record = json_set(record, '$.worker_session', ?2) WHERE worker_session = ?1",
-        "UPDATE task SET record = json_set(record, '$.past_workers',
-            (SELECT json_group_array(CASE WHEN value = ?1 THEN ?2 ELSE value END) FROM json_each(record, '$.past_workers')))
-         WHERE EXISTS (SELECT 1 FROM json_each(record, '$.past_workers') WHERE value = ?1)",
         "UPDATE task_outbox SET effect = json_set(effect, '$.lead_session', ?2)
          WHERE json_extract(effect, '$.kind') = 'wake_lead' AND json_extract(effect, '$.lead_session') = ?1",
         "UPDATE import_item SET provider_session_id = ?2 WHERE provider_session_id = ?1",
@@ -571,6 +601,7 @@ pub(crate) fn rekey(conn: &mut Connection, provider: &str, old: &str, new: &str,
             super::exec(&tx, sql, params![old, new])?;
         }
     }
+    super::tasks::change_past_workers(&tx, provider, old, Some(new))?;
     // docs/93: the minted row keeps the account the provisional one was on.
     if let (Some(from), Some(to)) = (exact_row(&tx, provider, old)?, exact_row(&tx, provider, new)?) {
         super::exec(&tx, "UPDATE session SET account_id = COALESCE(account_id, (SELECT account_id FROM session WHERE id = ?1)) WHERE id = ?2", params![from, to])?;

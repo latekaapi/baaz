@@ -137,7 +137,22 @@ mod tests {
             assert!(crate::providers::fork_works(provider));
         }
         assert!(Command::Compact.offered_on(ProviderId::Muse));
-        assert!(Command::Model.offered_on(ProviderId::Codex), "commands that need nothing are always offered");
+        assert!(Command::Model.offered_on(ProviderId::Codex), "the model catalog backs /model");
+    }
+
+    #[test]
+    fn model_and_effort_commands_require_provider_support() {
+        use crate::overlays::Command;
+        use provider::Capability;
+
+        let offered = |id| (Command::Model.offered_on(id), Command::Effort.offered_on(id));
+        assert_eq!(offered(ProviderId::Acp), (false, false), "no model or effort mapping for configured agents");
+        for id in ProviderId::registered() {
+            let supports = |cap| crate::providers::capability_state(id, cap).allows_attempt();
+            assert_eq!(offered(id), (supports(Capability::ModelCatalog), supports(Capability::SessionConfig)), "{id:?}");
+        }
+        assert_eq!(Command::Model.needs(), Some(Capability::ModelCatalog));
+        assert_eq!(Command::Effort.needs(), Some(Capability::SessionConfig));
     }
 
     /// The registry's properties are where a provider's own features are

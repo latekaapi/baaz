@@ -426,7 +426,7 @@ impl SessionRuntime {
         });
     }
 
-    /// The transcript's one-line row: "Goal stopped · <condition>"
+    /// The transcript's one-line row: "Goal stopped · `<condition>`"
     /// (what Baaz did is drawn as a row, never a bubble).
     fn note_goal_stopped(&mut self, condition: &str, cx: &mut Context<Self>) {
         let id = format!("goal-stopped-{}", now());
@@ -464,8 +464,8 @@ impl SessionRuntime {
     }
 
     /// docs/90 3.6: the provider's own count of the goal's tokens moved
-    /// (a live tick): the pill shows it now, and it is stored (docs/90 11.8:
-    /// a quit at any moment keeps it).
+    /// (a live tick): refresh the pill and store the high-water mark
+    /// so a quit at any moment keeps it (docs/90 11.8).
     pub(super) fn provider_goal_progress(&mut self, tokens_used: u64, cx: &mut Context<Self>) {
         if let Some(waiting) = self.restore.goals.as_mut() {
             waiting.push(super::runtime::GoalInput::Progress(tokens_used));
@@ -727,14 +727,20 @@ pub(crate) fn pill_model(goal: &Goal, now: i64, session_total: u64) -> Option<au
     };
     // Why it waits, else the last check's line, else how it is judged
     // (docs/90 3.4: "Check: npm test", never a check added unasked).
-    let check = goal.reason.clone().or_else(|| goal.last_check.clone()).or_else(|| Some(goal.judged_by()));
+    let (total, run) = goal.token_counts(session_total);
+    let mut check = goal.reason.clone().or_else(|| goal.last_check.clone()).unwrap_or_else(|| goal.judged_by());
+    // Only a running goal spends against this ceiling. Keep the pause
+    // reason intact (a reached token limit already gives the exact spend).
+    if goal.run_base_tokens > 0 && goal.state == GoalState::Running {
+        check = format!("{} tokens this run · {check}", token_words(run));
+    }
     Some(aui::transcript::GoalPillModel {
         condition: goal.condition.clone().into(),
         state,
         elapsed: goal.elapsed(now).into(),
         turns: goal.turns,
-        tokens: token_words(goal.shown_tokens(session_total)).into(),
-        check: check.map(Into::into),
+        tokens: token_words(total).into(),
+        check: Some(check.into()),
         workers: None,
         criteria: Vec::new(),
     })
@@ -752,6 +758,7 @@ impl super::SessionView {
         let element = if let Some(mut model) = rt.delegation.goal.as_ref().and_then(|g| pill_model(g, now(), session_total)) {
             model.workers = rt.delegation.workers_cost.clone().map(Into::into);
             aui::transcript::goal_pill("goal-pill", model)
+                .preview()
                 .on_action(move |action, _, cx| {
                     runtime.update(cx, |rt, cx| match action {
                         aui::transcript::GoalAction::Pause => rt.pause_goal(Some("Paused by you.".into()), cx),
@@ -763,6 +770,7 @@ impl super::SessionView {
         } else {
             let condition = rt.delegation.goal_offer.clone()?;
             aui::transcript::goal_offer("goal-offer", condition)
+                .preview()
                 .on_action(move |action, _, cx| {
                     runtime.update(cx, |rt, cx| match action {
                         aui::transcript::GoalOfferAction::Accept => rt.accept_goal_offer(cx),
@@ -786,6 +794,39 @@ impl super::SessionView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn goal_pill_and_ceiling_count_the_same_run() {
+        let limits = baaz_core::goals::Limits { minutes: 30, tokens: 900 };
+        let mut g = Goal::new("s", "codex", "tests pass", None, true, limits, 0);
+        g.provider_tokens = Some(23);
+        g.count_turn(950);
+        let pill = pill_model(&g, 0, 0).unwrap();
+        assert_eq!(pill.tokens.as_ref(), "950", "a native tick cannot hide a completed turn");
+        assert_eq!(g.over_limit(0, 0).as_deref(), Some("950 tokens of the goal's 900"));
+
+        g.start_run(1);
+        assert!(g.over_limit(1, 0).is_none());
+        g.provider_tokens = Some(925);
+        g.count_turn(24);
+        let pill = pill_model(&g, 1, 0).unwrap();
+        assert_eq!(pill.tokens.as_ref(), "1k", "the lifetime total survives a resume");
+        assert!(pill.check.unwrap().starts_with("925 tokens this run"));
+        assert_eq!(g.over_limit(1, 0).as_deref(), Some("925 tokens of the goal's 900"));
+
+        g.start_run(2);
+        g.totals_mark = Some(5_000);
+        assert!(g.over_limit(2, 5_899).is_none());
+        let pill = pill_model(&g, 2, 5_900).unwrap();
+        assert!(pill.check.unwrap().starts_with("900 tokens this run"));
+        let reason = g.over_limit(2, 5_900);
+        assert_eq!(reason.as_deref(), Some("900 tokens of the goal's 900"));
+        g.bank_run(5_900, None);
+        g.state = GoalState::BudgetReached;
+        g.reason = reason.clone();
+        let pill = pill_model(&g, 2, 5_900).unwrap();
+        assert_eq!(pill.check.as_deref(), reason.as_deref(), "show the exact spend once");
+    }
 
     #[test]
     fn the_pill_words_tokens_and_hides_a_stopped_goal() {

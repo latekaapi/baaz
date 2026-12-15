@@ -33,8 +33,11 @@ fn cost_of(row: &UsageRow) -> (Option<f64>, &'static str) {
 /// whether the row was new.
 pub fn record_ledger_row(conn: &Connection, row: &UsageRow) -> rusqlite::Result<bool> {
     super::check_writer("record turn");
-    let uuid = super::sessions::ensure_session(conn, &row.provider, &row.session_id, super::sessions::ORIGIN_LISTED)?;
-    record_ledger_row_under(conn, &uuid, row)
+    let tx = conn.unchecked_transaction()?;
+    let uuid = super::sessions::ensure_session(&tx, &row.provider, &row.session_id, super::sessions::ORIGIN_LISTED)?;
+    let added = record_ledger_row_under(&tx, &uuid, row)?;
+    tx.commit()?;
+    Ok(added)
 }
 
 /// [`record_ledger_row`] under a session row already resolved (`uuid`):
@@ -51,6 +54,9 @@ fn record_ledger_row_under(conn: &Connection, uuid: &str, row: &UsageRow) -> rus
             row.tokens_in, row.tokens_out, row.reasoning_tokens, row.cache_read_tokens, row.cache_write_tokens,
             row.cached_tokens, cost, source, row.provider, row.billing],
     )?;
+    if changed == 1 && !row.compaction {
+        super::tasks::charge_turn(conn, row)?;
+    }
     Ok(changed == 1)
 }
 

@@ -1,6 +1,6 @@
 //! The provider lane: the one subscription that feeds a session.
 //!
-//! Part of [`SessionRuntime`](super::SessionRuntime); see [`crate::session`]
+//! Part of [`SessionRuntime`]; see [`crate::session`]
 //! for what the entity owns. Every session runtime is fed by exactly one
 //! lane for its whole life, folding `ProviderEvent`s into its `Session`
 //! model whether or not a view draws it. The lane is fixed at
@@ -1120,7 +1120,7 @@ impl SessionRuntime {
     ///
     /// [`Provider::send`](provider::Provider::send) blocks like every wire
     /// call, so the command runs on the background executor inside
-    /// [`ProviderCall::provider_call`] and the ack comes back through
+    /// [`crate::wire::ProviderCall::provider_call`] and the ack comes back through
     /// `update`. The lane mutex is held only inside that background closure
     /// and released when `send` returns — never across an await on the UI
     /// thread.
@@ -1312,7 +1312,7 @@ impl SessionRuntime {
     /// Derive the running turn from the folded transcript for providers
     /// without separate turn lifecycle events. The stop
     /// button, the "working" indicator and
-    /// [`SessionRuntime::reply_complete_for_running_turn`] all read
+    /// [`SessionRuntime::reply_complete_in_fold`] all read
     /// `self.running`, so they follow this with no second source.
     ///
     /// `replaying`: the batch landed with nothing in flight — a reopen's

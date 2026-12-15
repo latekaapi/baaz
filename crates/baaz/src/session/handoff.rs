@@ -1,9 +1,9 @@
 //! The handoff card's view half: refusal checks, card writes, the pack
 //! submit and the read-only retirement.
 //!
-//! Part of [`SessionRuntime`](super::SessionRuntime) (the handoff state is
+//! Part of [`SessionRuntime`] (the handoff state is
 //! the session's: a view over it can be dropped and built again) and
-//! [`SessionView`](super::SessionView) (the snapshot it draws); the state
+//! [`SessionView`] (the snapshot it draws); the state
 //! machine itself lives in [`crate::handoff`], owned by the application.
 //! This file only touches the session's own state, which is why it lives
 //! here.
@@ -353,7 +353,7 @@ impl super::runtime_parts::HandoffState {
     }
 
     /// The composer's read-only notice once this session retired into a
-    /// handoff's destination: "Continued in <Provider> — open the new
+    /// handoff's destination: "Continued in `<Provider>` — open the new
     /// session". `None` while the session takes sends.
     pub(crate) fn handoff_readonly_notice(&self) -> Option<String> {
         let (to, _) = self.handed_off_to.as_ref()?;

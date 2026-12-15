@@ -5,7 +5,7 @@
 //! service's drain polls each [`Job`] on the UI thread, sends the one call it is
 //! waiting on and hands back the answer on a later pass, so a slow page never
 //! stalls a frame, and every tool can be tested by scripting answers
-//! ([`script`]) with no browser at all.
+//! (`script`) with no browser at all.
 //!
 //! What a tool sees about one tab lives in [`TabAgent`]: the ref table, the last
 //! snapshot, and the console, network and error log. A tab's refs are valid for

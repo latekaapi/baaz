@@ -8,7 +8,7 @@
 //! ([`mark_done`]), and the reopen reads what is still pending
 //! ([`pending`]).
 //!
-//! Keyed by session id: `task.lead_session`, `task.worker_session`.
+//! Keyed by session id: `task.lead_session`, `task.worker_session` and past worker attempts.
 
 use rusqlite::{params, Connection, OptionalExtension as _};
 
@@ -18,16 +18,65 @@ fn record_json(task: &Task) -> String {
     serde_json::to_string(task).expect("a task serialises")
 }
 
+/// Charge the worker's new assistant turn in the ledger transaction. A
+/// watched session is not a delegate, even when it watches the same worker.
+pub(super) fn charge_turn(conn: &Connection, row: &crate::usage::UsageRow) -> rusqlite::Result<()> {
+    let tokens = row.tokens_in.max(0).saturating_add(row.tokens_out.max(0));
+    super::exec(conn,
+        "UPDATE task SET record = json_set(record, '$.used_tokens',
+             CAST(COALESCE(json_extract(record, '$.used_tokens'), 0) + ?3 AS INTEGER))
+         WHERE worker_session = ?1 AND json_valid(record)
+           AND json_extract(record, '$.provider') = ?2 AND json_extract(record, '$.watched') = 0",
+        params![row.session_id, row.provider, tokens],
+    )?;
+    Ok(())
+}
+
 /// Write `task` (insert or replace) and, in the same transaction, queue
 /// `effect` for it. Returns the outbox row's id when one was queued.
 pub fn save_with(conn: &mut Connection, task: &Task, effect: Option<&Effect>) -> rusqlite::Result<Option<i64>> {
     super::check_writer("save task");
     let tx = conn.transaction()?;
+    let queued = write(&tx, task, effect)?;
+    tx.commit()?;
+    Ok(queued)
+}
+
+/// Placement and opening can both finish after Stop or retry. Reserve the
+/// write before reloading so no other transition can slip past this check.
+pub fn update_queued(
+    conn: &mut Connection, id: &str, generation: u32, apply: impl FnOnce(&mut Task) -> Option<Effect>,
+) -> rusqlite::Result<Option<Task>> {
+    super::check_writer("update queued task");
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some(mut current) = load(&tx, id)? else { return Ok(None) };
+    if current.status != crate::tasks::Status::Queued || current.generation != generation {
+        return Ok(None);
+    }
+    let effect = apply(&mut current);
+    write(&tx, &current, effect.as_ref())?;
+    // A replay is complete only when the opened worker is durable. Never
+    // leave a running task with a pending start that would suppress resume.
+    if current.status == crate::tasks::Status::Running && current.worker_session.is_some() {
+        for item in pending(&tx)? {
+            if item.task_id == id && item.effect == (Effect::Start { generation }) {
+                mark_done(&tx, item.id)?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(Some(current))
+}
+
+fn write(tx: &rusqlite::Transaction<'_>, task: &Task, effect: Option<&Effect>) -> rusqlite::Result<Option<i64>> {
+    // A caller can hold an older snapshot while the ledger advances.
+    // The task's total is cumulative across attempts and never goes back.
     tx.execute(
         "INSERT INTO task(id, lead_session, worker_session, record, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(id) DO UPDATE SET worker_session = ?3, record = ?4, updated_at = ?6",
-        params![task.id, task.lead_session, task.worker_session, record_json(task), task.created_at, task.updated_at],
+         ON CONFLICT(id) DO UPDATE SET worker_session = ?3, updated_at = ?6,
+             record = json_set(?4, '$.used_tokens', MAX(?7, COALESCE(json_extract(task.record, '$.used_tokens'), 0)))",
+        params![task.id, task.lead_session, task.worker_session, record_json(task), task.created_at, task.updated_at, task.used_tokens],
     )?;
     let queued = match effect {
         Some(effect) => {
@@ -39,7 +88,6 @@ pub fn save_with(conn: &mut Connection, task: &Task, effect: Option<&Effect>) ->
         }
         None => None,
     };
-    tx.commit()?;
     Ok(queued)
 }
 
@@ -85,6 +133,40 @@ pub fn for_worker(conn: &Connection, worker_session: &str) -> rusqlite::Result<O
     Ok(record.and_then(parse))
 }
 
+/// Forget or rename an earlier worker in the same transaction as its
+/// session. Rewrite just the array so unknown fields on the task survive.
+pub(super) fn change_past_workers(conn: &Connection, provider: &str, old: &str, new: Option<&str>) -> rusqlite::Result<()> {
+    use crate::tasks::PastWorker;
+    let mut query = conn.prepare_cached(
+        "SELECT id, json_extract(record, '$.past_workers') FROM task
+         WHERE json_array_length(record, '$.past_workers') > 0"
+    )?;
+    let rows = query.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, json) in rows {
+        let Ok(mut past) = serde_json::from_str::<Vec<PastWorker>>(&json) else { continue };
+        let mut changed = false;
+        past.retain_mut(|worker| {
+            let session = match worker {
+                PastWorker::Scoped { provider: key, .. } if !provider.is_empty() && key != provider => return true,
+                PastWorker::Scoped { session, .. } | PastWorker::Legacy(session) => session,
+            };
+            if session != old {
+                return true;
+            }
+            changed = true;
+            let Some(new) = new else { return false };
+            *session = new.to_owned();
+            true
+        });
+        if changed {
+            let updated = serde_json::to_string(&past).expect("worker attempts serialise");
+            super::exec(conn, "UPDATE task SET record = json_set(record, '$.past_workers', json(?2)) WHERE id = ?1", params![id, updated])?;
+        }
+    }
+    Ok(())
+}
+
 /// Outbox items not yet carried out, in the order they were queued. An
 /// effect this build cannot read is skipped (and stays pending).
 pub fn pending(conn: &Connection) -> rusqlite::Result<Vec<OutboxItem>> {
@@ -110,6 +192,89 @@ pub fn mark_done(conn: &Connection, id: i64) -> rusqlite::Result<()> {
 mod tests {
     use super::*;
     use crate::tasks::{reconcile, sample, Reconcile, Status};
+
+    #[test]
+    fn a_replayed_start_acknowledges_only_the_opened_attempt_atomically() {
+        let mut conn = super::super::open_memory();
+        let task = sample("t", Status::Queued);
+        save_with(&mut conn, &task, Some(&Effect::Start { generation: 0 })).unwrap();
+        let other = save_with(&mut conn, &task, Some(&Effect::Start { generation: 1 })).unwrap().unwrap();
+        let opened = |conn: &mut Connection| update_queued(conn, "t", 0, |t| {
+            t.worker_session = Some("worker".into());
+            t.move_to(Status::Running, 2).unwrap();
+            None
+        });
+        conn.execute_batch("CREATE TEMP TRIGGER refuse_ack BEFORE UPDATE OF done_at ON task_outbox
+            BEGIN SELECT RAISE(ABORT, 'ack failed'); END;").unwrap();
+        assert!(opened(&mut conn).is_err(), "opening and acknowledging must commit together");
+        assert_eq!(load(&conn, "t").unwrap().unwrap().status, Status::Queued);
+        assert_eq!(pending(&conn).unwrap().len(), 2);
+        conn.execute_batch("DROP TRIGGER refuse_ack").unwrap();
+        assert_eq!(opened(&mut conn).unwrap().unwrap().status, Status::Running);
+        assert_eq!(pending(&conn).unwrap().iter().map(|i| i.id).collect::<Vec<_>>(), vec![other]);
+    }
+
+    #[test]
+    fn queued_change_requires_the_same_attempt_and_keeps_newer_edits() {
+        let mut conn = super::super::open_memory();
+        let mut task = sample("t", Status::Failed);
+        task.retry(2).unwrap();
+        task.prompt = "amended".into();
+        save(&mut conn, &task).unwrap();
+        assert!(update_queued(&mut conn, "t", 0, |_| panic!("previous attempt")).unwrap().is_none());
+        let current = update_queued(&mut conn, "t", 1, |task| {
+            task.move_to(Status::Running, 3).unwrap();
+            None
+        }).unwrap().unwrap();
+        assert_eq!(current.prompt, "amended");
+        assert!(update_queued(&mut conn, "t", 1, |_| panic!("second open")).unwrap().is_none());
+        assert!(update_queued(&mut conn, "gone", 1, |_| panic!("forgotten")).unwrap().is_none());
+    }
+
+    #[test]
+    fn workers_spend_keeps_each_retry_provider_through_rekey_and_forget() {
+        use super::super::sessions;
+        let mut conn = super::super::open_memory();
+        let mut task = sample("retry", Status::Failed);
+        for provider in ["codex", "claude-code"] {
+            task.status = Status::Failed;
+            task.provider = provider.into();
+            task.worker_session = Some("x".into());
+            task.retry(2).unwrap();
+        }
+        save(&mut conn, &task).unwrap();
+        let history = |conn: &Connection| serde_json::to_value(load(conn, "retry").unwrap().unwrap()).unwrap()["past_workers"].clone();
+        assert_eq!(history(&conn)[0]["provider"], "codex");
+        assert_eq!(history(&conn)[1]["provider"], "claude-code");
+        sessions::rekey(&mut conn, "codex", "x", "y", &[]).unwrap();
+        assert_eq!(history(&conn)[0]["session"], "y");
+        assert_eq!(history(&conn)[1]["session"], "x");
+        sessions::forget(&mut conn, &mut sessions::FrontState::default(), "codex", "y").unwrap();
+        assert_eq!(history(&conn), serde_json::json!([{"provider": "claude-code", "session": "x"}]));
+    }
+
+    #[test]
+    fn worker_budget_charges_new_turns_once_and_survives_stale_saves() {
+        let mut conn = super::super::open_memory();
+        let mut task = sample("task", Status::Running);
+        task.worker_session = Some("worker".into());
+        save(&mut conn, &task).unwrap();
+        let mut watch = sample("watch", Status::Running);
+        watch.worker_session = task.worker_session.clone();
+        watch.watched = true;
+        save(&mut conn, &watch).unwrap();
+        let meta = aui_protocol::TurnMeta { tokens_in: 7, tokens_out: 3, ..Default::default() };
+        let first = crate::usage::row_from_finished("worker", "v", "one", 1, &meta).with_provider("codex");
+        let other = first.clone().with_provider("claude-code");
+        let second = crate::usage::row_from_finished("worker", "v", "two", 2, &meta).with_provider("codex");
+        assert!(crate::usage::record_turn(&conn, &first).unwrap());
+        assert_eq!(load(&conn, "task").unwrap().unwrap().used_tokens, 10);
+        assert_eq!(super::super::turns::record_ledger(&mut conn, &[first, other, second]).unwrap(), 2);
+        assert_eq!(load(&conn, "task").unwrap().unwrap().used_tokens, 20);
+        assert_eq!(load(&conn, "watch").unwrap().unwrap().used_tokens, 0);
+        save(&mut conn, &task).unwrap();
+        assert_eq!(load(&conn, "task").unwrap().unwrap().used_tokens, 20);
+    }
 
     /// A task and its start are one write; the start stays pending until
     /// done; a reopen (a fresh connection to the same file) reads the task

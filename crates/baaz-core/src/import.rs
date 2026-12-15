@@ -18,9 +18,9 @@
 //!   ticks the folders that are Baaz projects and counts scripted runs
 //!   apart — the dry run;
 //! * [`execute_batch`] turns chosen sessions into records (reading each
-//!   whole file once for its turn count); the search words come later
-//!   through the P3 path ([`crate::provider_search`] reads owner-home
-//!   transcripts for ids not in Baaz's homes);
+//!   whole file once for its turn count). Search indexing later reads
+//!   the original transcripts by session id for imported sessions
+//!   outside Baaz's homes.
 //! * the [`Journal`] (`import_job` / `import_item` in `baaz.db`) is what Undo
 //!   reads — exactly the ids a run added — and what the card's tally reads.
 //!

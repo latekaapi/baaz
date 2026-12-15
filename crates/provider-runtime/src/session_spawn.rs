@@ -56,6 +56,39 @@ extern "C" {
 const POSIX_SPAWN_SETSID: libc::c_short = 0x0400;
 const POSIX_SPAWN_CLOEXEC_DEFAULT: libc::c_short = 0x4000;
 
+// Spawn routines return the error number. Signal-set operations can
+// instead return -1 and set errno.
+fn checked(rc: libc::c_int) -> std::io::Result<()> {
+    match rc {
+        0 => Ok(()),
+        -1 => Err(std::io::Error::last_os_error()),
+        error => Err(std::io::Error::from_raw_os_error(error)),
+    }
+}
+
+struct Actions(libc::posix_spawn_file_actions_t);
+struct Attributes(libc::posix_spawnattr_t);
+
+impl Drop for Actions {
+    fn drop(&mut self) {
+        // SAFETY: constructed only after successful init, owned until drop.
+        let rc = unsafe { libc::posix_spawn_file_actions_destroy(&mut self.0) };
+        if let Err(error) = checked(rc) {
+            eprintln!("could not destroy spawn file actions: {error}");
+        }
+    }
+}
+
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        // SAFETY: constructed only after successful init, owned until drop.
+        let rc = unsafe { libc::posix_spawnattr_destroy(&mut self.0) };
+        if let Err(error) = checked(rc) {
+            eprintln!("could not destroy spawn attributes: {error}");
+        }
+    }
+}
+
 /// `posix_spawnp` `program` with `args` (not including `argv[0]`) and exactly
 /// `env`, in a new session, its fds set up by `files`. Returns the pid, which
 /// is also the session and process-group id. The caller reaps it.
@@ -93,24 +126,26 @@ pub fn spawn_in_new_session(
     // SAFETY: the attr and file-action objects are initialised before use and
     // destroyed after; every pointer handed over (program, argv, envp, open
     // and chdir paths) outlives the call; argv and envp are NULL-terminated.
-    let rc = unsafe {
+    unsafe {
         let mut actions: libc::posix_spawn_file_actions_t = std::mem::zeroed();
+        checked(libc::posix_spawn_file_actions_init(&mut actions))?;
+        let mut actions = Actions(actions);
         let mut attr: libc::posix_spawnattr_t = std::mem::zeroed();
-        libc::posix_spawn_file_actions_init(&mut actions);
-        libc::posix_spawnattr_init(&mut attr);
+        checked(libc::posix_spawnattr_init(&mut attr))?;
+        let mut attr = Attributes(attr);
         let mut next_path = paths.iter();
         for action in files {
             match action {
                 FileAction::Open { fd, flags, .. } => {
                     let path = next_path.next().expect("one CString per Open or Chdir");
-                    libc::posix_spawn_file_actions_addopen(&mut actions, *fd, path.as_ptr(), *flags, 0o644);
+                    checked(libc::posix_spawn_file_actions_addopen(&mut actions.0, *fd, path.as_ptr(), *flags, 0o644))?;
                 }
                 FileAction::Dup2 { from, to } => {
-                    libc::posix_spawn_file_actions_adddup2(&mut actions, *from, *to);
+                    checked(libc::posix_spawn_file_actions_adddup2(&mut actions.0, *from, *to))?;
                 }
                 FileAction::Chdir(_) => {
                     let path = next_path.next().expect("one CString per Open or Chdir");
-                    posix_spawn_file_actions_addchdir_np(&mut actions, path.as_ptr());
+                    checked(posix_spawn_file_actions_addchdir_np(&mut actions.0, path.as_ptr()))?;
                 }
             }
         }
@@ -120,22 +155,16 @@ pub fn spawn_in_new_session(
         // never heard that its own commands ended — and the Rust runtime's
         // ignored SIGPIPE, which every shell under it would keep.
         let mut none: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut none);
-        libc::posix_spawnattr_setsigmask(&mut attr, &none);
+        checked(libc::sigemptyset(&mut none))?;
+        checked(libc::posix_spawnattr_setsigmask(&mut attr.0, &none))?;
         let mut all: libc::sigset_t = std::mem::zeroed();
-        libc::sigfillset(&mut all);
-        libc::sigdelset(&mut all, libc::SIGKILL);
-        libc::sigdelset(&mut all, libc::SIGSTOP);
-        libc::posix_spawnattr_setsigdefault(&mut attr, &all);
+        checked(libc::sigfillset(&mut all))?;
+        checked(libc::sigdelset(&mut all, libc::SIGKILL))?;
+        checked(libc::sigdelset(&mut all, libc::SIGSTOP))?;
+        checked(libc::posix_spawnattr_setsigdefault(&mut attr.0, &all))?;
         let signals = (libc::POSIX_SPAWN_SETSIGMASK | libc::POSIX_SPAWN_SETSIGDEF) as libc::c_short;
-        libc::posix_spawnattr_setflags(&mut attr, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | signals);
-        let rc = libc::posix_spawnp(&mut pid, program.as_ptr(), &actions, &attr, argv.as_ptr(), envp.as_ptr());
-        libc::posix_spawn_file_actions_destroy(&mut actions);
-        libc::posix_spawnattr_destroy(&mut attr);
-        rc
-    };
-    if rc != 0 {
-        return Err(std::io::Error::from_raw_os_error(rc));
+        checked(libc::posix_spawnattr_setflags(&mut attr.0, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | signals))?;
+        checked(libc::posix_spawnp(&mut pid, program.as_ptr(), &actions.0, &attr.0, argv.as_ptr(), envp.as_ptr()))?;
     }
     Ok(pid)
 }
@@ -161,6 +190,26 @@ mod tests {
         // SAFETY: waits on our own child.
         unsafe { libc::waitpid(pid, &mut status, 0) };
         libc::WEXITSTATUS(status)
+    }
+
+    #[test]
+    fn an_invalid_dup_stops_before_the_child_can_run() {
+        let dir = std::env::temp_dir().join(format!("baaz-invalid-dup-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let marker = dir.join("child-ran");
+        let result = spawn_in_new_session(
+            OsStr::new("/usr/bin/touch"),
+            &[marker.clone().into_os_string()],
+            &[],
+            &[FileAction::Dup2 { from: -1, to: 1 }],
+        );
+        if let Ok(pid) = result.as_ref() {
+            reap(*pid);
+        }
+        let ran = marker.exists();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(!ran, "the child ran despite an invalid duplicate descriptor");
+        assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::EBADF));
     }
 
     /// The child leads its own session and group, gets the env it was given,

@@ -113,15 +113,29 @@ impl RightPane {
     }
 }
 
+/// Both panes use the session's existing Locate action. The banner may
+/// appear only on the next send, after the pane has refreshed.
+pub(crate) fn folder_gone_state(id: &'static str) -> AnyElement {
+    state_block(id, IconName::Folder, "This folder is gone")
+        .line("It was moved or deleted. Choose Locate… when prompted to reconnect this session.")
+        .into_any_element()
+}
+
+/// A plain folder can be tracked unless it disappeared, including
+/// between the refresh and drawing the offer or its confirmation sheet.
+pub(crate) fn untracked_screen(cache: &crate::right::RightCache, root: &Path, cx: &mut Context<RightPane>) -> (Option<AnyElement>, AnyElement) {
+    if cache.folder_gone(root) || !root.is_dir() {
+        return (None, folder_gone_state("right-changes-gone"));
+    }
+    if let Some(sheet) = cache.changes.track.as_ref().filter(|_| cache.changes.root.as_deref() == Some(root)) {
+        return track_screen(sheet, root, cx);
+    }
+    (None, not_git_state(root, cx))
+}
+
 /// The "Not a git repository" state with its offer (git runs the
 /// same for every provider, so the control works on all of them).
-pub(crate) fn not_git_state(root: &Path, cx: &mut Context<RightPane>) -> AnyElement {
-    // A folder that went away is not one to track.
-    if !root.exists() {
-        return state_block("right-changes-gone", IconName::Folder, "This folder is gone")
-            .line("It was moved or deleted. Locate… above the composer points the session at where it is now.")
-            .into_any_element();
-    }
+fn not_git_state(root: &Path, cx: &mut Context<RightPane>) -> AnyElement {
     // Nothing here works without git, and a bare Mac has none.
     if provider::env_path::git_missing() {
         return state_block("right-changes-nogit", IconName::Git, "Git isn't installed")
@@ -151,7 +165,7 @@ fn install_git() {
 /// files), what is left out and why, the `.gitignore`'s rules; Cancel and
 /// "Make the repository". Drawn as the Changes screen with a back row, like
 /// the PR form.
-pub(crate) fn track_screen(sheet: &TrackSheet, root: &Path, cx: &mut Context<RightPane>) -> (Option<AnyElement>, AnyElement) {
+fn track_screen(sheet: &TrackSheet, root: &Path, cx: &mut Context<RightPane>) -> (Option<AnyElement>, AnyElement) {
     let p = cx.aui().colors;
     let back = root.to_path_buf();
     let row = pushed_row("right-track-row", "Track changes")

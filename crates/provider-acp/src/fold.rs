@@ -151,12 +151,15 @@ impl Tool {
 
     /// The command an `execute` call runs, as its raw input spells it.
     fn command(&self) -> Option<String> {
-        let command = self.raw_input.as_ref()?.get("command")?;
-        match command {
-            Value::String(line) => Some(line.clone()),
-            Value::Array(words) => Some(words.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")),
-            _ => None,
+        if self.kind != "execute" {
+            return None;
         }
+        let line = match self.raw_input.as_ref()?.get("command")? {
+            Value::String(line) => line.clone(),
+            Value::Array(words) => words.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?.join(" "),
+            _ => return None,
+        };
+        (!line.trim().is_empty()).then_some(line)
     }
 
     /// The first file it touches, relative to `cwd` when under it.
@@ -173,14 +176,15 @@ impl Tool {
     }
 
     /// The card's noun for the approval's definition list.
-    fn noun(&self) -> &'static str {
+    fn noun(&self) -> &str {
         match self.kind.as_str() {
             "read" => "Read",
             "edit" => "Edit",
             "delete" => "Delete",
             "move" => "Move",
             "search" => "Search",
-            "execute" => "Shell",
+            "execute" if self.command().is_some() => "Shell",
+            "execute" if !self.title.trim().is_empty() => &self.title,
             "fetch" => "Fetch",
             "think" => "Think",
             _ => "Tool",
@@ -192,13 +196,15 @@ impl Tool {
         let status = self.status();
         let title = if self.title.trim().is_empty() { self.noun().to_owned() } else { self.title.clone() };
         let target = |fallback: &str| self.path(cwd).unwrap_or_else(|| fallback.to_owned());
-        let event = match self.kind.as_str() {
-            "read" => {
+        // Agents also report tool invocations such as opening a pane as
+        // execute. Only an actual command identifies a shell operation.
+        let event = match (self.kind.as_str(), self.command()) {
+            ("read", _) => {
                 let output_lines = self.output_lines();
                 ToolEvent::new(id, ToolKind::Read, target(&title), status)
                     .body(ToolBody::Read { lines: output_lines.len(), output_lines })
             }
-            "edit" | "delete" | "move" => match self.diff() {
+            ("edit" | "delete" | "move", _) => match self.diff() {
                 Some((path, old, new)) => {
                     let path = relative(&path, cwd);
                     let rows = match &old {
@@ -218,9 +224,9 @@ impl Tool {
                 }
                 None => ToolEvent::new(id, ToolKind::Edit, target(&title), status),
             },
-            "search" => ToolEvent::new(id, ToolKind::Search, title, status),
-            "fetch" => ToolEvent::new(id, ToolKind::Web, title, status),
-            "execute" => ToolEvent::new(id, ToolKind::Shell, self.command().unwrap_or(title), status).body(ToolBody::Shell {
+            ("search", _) => ToolEvent::new(id, ToolKind::Search, title, status),
+            ("fetch", _) => ToolEvent::new(id, ToolKind::Web, title, status),
+            (_, Some(line)) => ToolEvent::new(id, ToolKind::Shell, line, status).body(ToolBody::Shell {
                 output_lines: self.output_lines(),
                 exit_code: self.exit_code(),
                 live: status == ToolStatus::Running,
@@ -656,7 +662,10 @@ impl AcpFold {
         self.builder.upsert(&turn, &tool_key(&tool_id), tool.event(&tool_id, &self.cwd).block());
         let title = if tool.title.trim().is_empty() { tool.noun().to_owned() } else { tool.title.clone() };
         let (command, body_kind) = match tool.kind.as_str() {
-            "execute" => (tool.command().unwrap_or_else(|| title.clone()), ApprovalBodyKind::Command),
+            "execute" => match tool.command() {
+                Some(line) => (line, ApprovalBodyKind::Command),
+                None => (title.clone(), ApprovalBodyKind::Other),
+            },
             "edit" | "delete" | "move" => (tool.path(&self.cwd).unwrap_or_else(|| title.clone()), ApprovalBodyKind::FileWrite),
             _ => (tool.path(&self.cwd).unwrap_or_else(|| title.clone()), ApprovalBodyKind::Other),
         };
@@ -877,6 +886,44 @@ mod tests {
         assert!(matches!(&blocks[3], Block::Todo { items } if items.len() == 2 && items[1].state == TodoState::Running));
         assert!(matches!(&blocks[4], Block::Text { text, .. } if text == "Done."));
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn execute_permission_requires_a_real_command_for_a_shell_card() {
+        for (input, expected) in [
+            (json!({"pane": "changes"}), None),
+            (json!(null), None),
+            (json!({"command": "  "}), None),
+            (json!({"command": []}), None),
+            (json!({"command": [" ", ""]}), None),
+            (json!({"command": ["incomplete", 1]}), None),
+            (json!({"command": ["cargo", "test"]}), Some("cargo test")),
+            (json!({"command": "cargo check"}), Some("cargo check")),
+        ] {
+            let mut fold = AcpFold::new("s", "/w");
+            fold.submitted("t1", "show the pane", None);
+            let title = "MCP Tool pane_show";
+            let params = json!({
+                "toolCall": {"toolCallId": "show", "title": title, "kind": "execute", "rawInput": input},
+                "options": [{"optionId": "no", "name": "Reject", "kind": "reject_once"}]
+            });
+            fold.permission("ask", &params).unwrap();
+            let session = replayed(&mut fold);
+            let blocks = session.turns[1].blocks();
+            let Block::Approval { command, body_kind, tool, choices, .. } = &blocks[1] else { panic!("missing approval") };
+            assert_eq!(choices[0].id, "no");
+            if let Some(line) = expected {
+                assert_eq!(*body_kind, ApprovalBodyKind::Command);
+                assert_eq!(command, line);
+                assert_eq!(tool, "Shell");
+                assert!(matches!(blocks[0], Block::ToolCall { kind: ToolKind::Shell, .. }));
+            } else {
+                assert_eq!(*body_kind, ApprovalBodyKind::Other, "{input}");
+                assert_eq!(command, title);
+                assert_eq!(tool, title);
+                assert!(matches!(blocks[0], Block::ToolCall { kind: ToolKind::Mcp { .. }, .. }));
+            }
+        }
     }
 
     #[test]

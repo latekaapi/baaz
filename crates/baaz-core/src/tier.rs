@@ -336,7 +336,7 @@ impl Tier {
     /// A measured percentage reads as "N% used" and the still-drawing dash
     /// as "— used", but the card's own word `unavailable` stands alone —
     /// "unavailable used" is what a screenshot showed, and the same rule
-    /// [`print_tier_field`] already applies to `--print-tier`.
+    /// `print_tier_field` already applies to `--print-tier`.
     pub fn status_lines(&self) -> String {
         match self {
             Tier::Subscription { plan, current_pct, weekly_pct, resets, usage_unavailable, .. } => {
@@ -567,14 +567,14 @@ const CACHE_TTL: Duration = Duration::from_secs(3600);
 /// How long a remembered pay-as-you-go is trusted before the next boot or
 /// menu refresh re-verifies it instead. A false pay-as-you-go tells the
 /// owner every turn is billed, so it gets the short bound; a remembered
-/// subscription keeps [`CACHE_TTL`].
+/// subscription keeps `CACHE_TTL`.
 pub const PAYG_REVERIFY_AFTER: Duration = Duration::from_secs(600);
 
 /// How long a remembered `usage_unavailable` card is trusted before the
 /// next boot or menu refresh re-reads it instead. The card said the
 /// server is not reporting numbers right now — a transient state, often
 /// already gone after the next turn — so it gets the short bound; a
-/// remembered subscription with numbers keeps [`CACHE_TTL`].
+/// remembered subscription with numbers keeps `CACHE_TTL`.
 pub const UNAVAILABLE_REVERIFY_AFTER: Duration = Duration::from_secs(300);
 
 /// How long a remembered Muse usage answer is trusted before the account
@@ -627,7 +627,7 @@ pub fn muse_menu_refresh_due(tier: Option<&Tier>) -> bool {
 }
 
 /// The cached tier, when it was probed against the `auth.json` that is on disk
-/// now and inside [`CACHE_TTL`]. A stale entry — a login or a logout since,
+/// now and inside `CACHE_TTL`. A stale entry — a login or a logout since,
 /// or an answer older than the hour — reads as `None`, which is what makes
 /// the caller re-probe. A remembered pay-as-you-go older than ten minutes
 /// reads as `None` sooner ([`payg_answer_stale`]), and a remembered
@@ -1152,9 +1152,9 @@ fn complete(tier: &Tier) -> bool {
 /// plan in words, else the generic label (muse 1.4.0 sends an opaque numeric
 /// id there); `current_pct` the window's `used_percent`, `weekly_pct` the
 /// weekly block's, and `resets` the two reset clauses rendered from their
-/// epoch-millisecond stamps in the card's own register (see [`format_reset`]),
+/// epoch-millisecond stamps in the card's own register (see `format_reset`),
 /// each carrying its stamp for the duration rows. Callers that know the
-/// login restore the last human name through [`restore_known_plan`].
+/// login restore the last human name through `restore_known_plan`.
 ///
 /// The percentages are verbatim, including over-quota values above 100 — the
 /// schema says those are valid. [`Tier::weekly_fraction`] clamps for the
@@ -1448,9 +1448,9 @@ pub fn probe_primary_confirmed(
 }
 
 /// Drive the TUI and read the `/upgrade` card. Blocking for up to
-/// [`PROBE_CEILING`]; call it on a background thread.
+/// `PROBE_CEILING`; call it on a background thread.
 ///
-/// One probe runs at a time across Baaz processes ([`acquire_probe_lock`]): a
+/// One probe runs at a time across Baaz processes (`acquire_probe_lock`): a
 /// second window waits for the first's answer, then reuses its cache when it
 /// landed rather than driving a second TUI at the same workspace.
 ///
@@ -1642,7 +1642,7 @@ pub fn reconcile_with_auth(tier: Tier, subs_active: Option<bool>) -> Tier {
     }
 }
 
-/// The literal sentences [`parse_card`] keys on.
+/// The literal sentences `parse_card` keys on.
 ///
 /// Named constants rather than string literals inside the matcher so the
 /// wording is pinned in one place and a test can assert it (finding

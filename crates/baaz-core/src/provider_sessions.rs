@@ -309,7 +309,7 @@ pub fn remove(store: &mut ProviderSessionStore, session_id: &str) -> bool {
 /// A handoff activated between two provider-lane sessions: the source
 /// points at the destination, and the destination points back at the
 /// source with its wire provider id (what the sidebar row's "from
-/// <Provider>" byline reads). Sessions with no record are skipped: a muse
+/// `<Provider>`" byline reads). Sessions with no record are skipped: a muse
 /// session on either side is linked by the caller's own path.
 pub fn note_handoff(
     store: &ProviderSessionStore,

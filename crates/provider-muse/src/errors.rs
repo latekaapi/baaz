@@ -1,6 +1,6 @@
 //! How an MSP transport failure shows up on screen.
 //!
-//! These classify [`MuseError`](crate::client::MuseError): branch on
+//! These classify [`MuseError`]: branch on
 //! `error.data.kind`, never on the message — the wire contract refuses to
 //! make the message a branch point. They live here (not in `baaz`) because
 //! every branch is an MSP spelling; `baaz`'s `conn` re-exports them while

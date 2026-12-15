@@ -168,11 +168,15 @@ impl SessionRuntime {
         ))
     }
 
-    /// The composer chip's model label. Providers whose catalog marks the
+    /// The chip shows connection progress while switching to an agent.
+    /// Otherwise, providers whose catalog marks the
     /// session model use that label or a humanised model id. The others use
     /// the effective model's catalog label, the configured default label or
     /// the provider label when the model is unknown.
     pub fn model(&self) -> SharedString {
+        if let Some(message) = self.connecting_agent() {
+            return message.clone();
+        }
         if self.provider_kind().has(provider::ProviderTrait::CatalogFlagsSessionModel) {
             return SharedString::from(self.muse_model_label());
         }
@@ -377,6 +381,22 @@ impl SessionRuntime {
         self.store.side().context.as_ref()
     }
 
+    /// Lock and relabel the draft together, or restore it if the open failed.
+    pub(crate) fn set_switching_to(&mut self, provider: Option<ProviderId>, agent: Option<&str>, cx: &mut Context<Self>) {
+        self.handoff.input_locked = provider.is_some();
+        self.picks.switching_to = provider.map(|provider| picks::DraftSwitch {
+            provider,
+            connecting: (provider == ProviderId::Acp).then(|| {
+                format!("Connecting to {}…", agent.unwrap_or_else(|| provider.label())).into()
+            }),
+        });
+        cx.emit(RuntimeEvent::Changed);
+    }
+
+    pub(super) fn connecting_agent(&self) -> Option<&SharedString> {
+        self.picks.switching_to.as_ref()?.connecting.as_ref()
+    }
+
     pub(crate) fn configured_agent(&self) -> Option<baaz_core::acp_agents::Agent> {
         let id = crate::providers::configured_acp_agent_id(&self.session_id)?;
         crate::runtime::acp_agents()?.select(Some(id))
@@ -388,6 +408,9 @@ impl SessionRuntime {
     /// source, so the hero and the composer never name two different
     /// things ("Ask ACP agent" over "Ask Antigravity…").
     pub(crate) fn ask_placeholder(&self) -> String {
+        if let Some(message) = self.connecting_agent() {
+            return message.to_string();
+        }
         self.configured_agent()
             .map_or_else(|| self.provider_kind().composer_placeholder(), |agent| format!("Ask {}…", agent.name))
     }
@@ -420,6 +443,15 @@ impl SessionRuntime {
         self.lane_provider()?.session_modes()
     }
 
+    pub(super) fn composer_mode_label(&self) -> String {
+        if self.connecting_agent().is_some() {
+            return "Mode".into();
+        }
+        self.agent_modes().and_then(|modes| {
+            modes.available.into_iter().find(|mode| Some(&mode.id) == modes.current.as_ref()).map(|mode| mode.name)
+        }).unwrap_or_else(|| self.mode_label().into())
+    }
+
     pub(crate) fn mode_menu_selection(&self) -> usize {
         if let Some(modes) = self.agent_modes() {
             return modes.available.iter().position(|mode| Some(&mode.id) == modes.current.as_ref())
@@ -428,7 +460,7 @@ impl SessionRuntime {
         self.modes().iter().position(|mode| *mode == self.mode()).unwrap_or(0)
     }
 
-    /// The approval mode chip's label: the provider's own word for the
+    /// The provider's own word for the
     /// mode in force, or the protocol's when the provider declares none.
     pub fn mode_label(&self) -> &'static str {
         let mode = self.mode();
@@ -595,8 +627,8 @@ impl SessionRuntime {
         self.reply_complete_in_fold()
     }
 
-    /// [`Self::reply_complete_for_running_turn`] off the fold itself, which
-    /// a lane event has just moved and the render cache has not seen yet.
+    /// Read reply completion directly from the fold after a lane event,
+    /// before the render cache has seen the change.
     fn reply_complete_in_fold(&self) -> bool {
         let Some(running) = self.turn.running.as_ref() else { return false };
         self.store
@@ -667,7 +699,7 @@ impl super::runtime_parts::TurnFlow {
 
     /// Remember the bubble text for a provider submit carrying
     /// `display_text`: it waits for the provider's echo of the submit, which
-    /// names the user turn it is then kept under (D-3, [`Self::display_override_for`]).
+    /// names the user turn it is then kept under ([`SessionRuntime::display_override_for`]).
     /// The adapter folds already substitute live; the kept text is what a
     /// replayed history folds against after a restart.
     pub(crate) fn remember_display_text(&mut self, full_text: String, display: String) {
@@ -696,7 +728,7 @@ impl super::runtime_parts::TurnFlow {
     /// headline stands in when the fold holds nothing — without this a
     /// Codex approval mid-turn read `Working` on the row.
     /// Whether `turn_id` names a turn that already ended: finished on the
-    /// lane, or re-delivered after finishing. What [`Self::row_pending`]
+    /// lane, or re-delivered after finishing. What [`SessionRuntime::row_pending`]
     /// reads so a turn that is over settles its cards for row purposes.
     pub(super) fn turn_over(&self, turn_id: &str) -> bool {
         self.completed_turns.contains(turn_id)

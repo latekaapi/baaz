@@ -466,7 +466,7 @@ impl SessionRuntime {
     }
 
     /// docs/90 10.5: the branch's first row — "Branched from <source> at
-    /// <turn>", linking back — drawn above its history as the view-side
+    /// `<turn>`", linking back — drawn above its history as the view-side
     /// divider a hand-off uses (the `ForkedFrom` marker; the transcript
     /// joins in the source's title). A hand-off's divider is left alone.
     ///

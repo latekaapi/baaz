@@ -448,32 +448,9 @@ impl SettingsPage {
         self.settings_group("Chromium", vec![row.into_any_element()], cx)
     }
 
-    /// Browser (B2a-H6): tabs, search, downloads, the Chromium row — and
-    /// the Default-browser row below, which B2a-H7 owns. The
-    /// Default-browser row renders the cached `https` handler only — the
-    /// Browse view owns the LaunchServices lookup — and Make default
-    /// claims `http` and `https` for Baaz (macOS shows its own
-    /// confirmation and applies it asynchronously, so the row waits until
-    /// the next re-read). The button is the only place that ever changes
-    /// the system default. Under `BAAZ_DETERMINISTIC=1` the row wears its
-    /// fixed capture text instead, so captures never depend on the
-    /// machine's handler.
+    /// Browser settings. When enabled, the default-browser row uses the
+    /// cached handler until macOS confirms a change. Captures use fixed text.
     pub(super) fn settings_browser_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let handler = self.facts.default_browser.clone();
-        let status = crate::default_browser::row_status_text(
-            handler.as_deref(),
-            self.facts.default_browser_pending,
-        );
-        // B2a-H7
-        let mut row = settings_row("Default browser").description(status);
-        if crate::default_browser::offers_make_default(handler.as_deref()) {
-            let make = cx.listener(|_: &mut Self, _: &(), _, cx| cx.emit(SettingsEvent::MakeDefaultBrowser));
-            row = row.control(
-                button("settings-browser-make-default", "Make default")
-                    .accessibility_label("Make Baaz your default browser")
-                    .on_click(move |_, window, cx| make(&(), window, cx)),
-            );
-        }
         // Chromium owns its settings UI, so the row shows only where the
         // engine can load `chrome://` pages (the `cef` backend) — anywhere
         // else it would be a dead row.
@@ -487,6 +464,23 @@ impl SettingsPage {
             .child(self.settings_browser_downloads_group(cx));
         if cfg!(feature = "cef") {
             page = page.child(self.settings_browser_chromium_group(cx));
+        }
+        if !crate::default_browser::INVITATIONS_ENABLED {
+            return page.into_any_element();
+        }
+        let handler = self.facts.default_browser.clone();
+        let status = crate::default_browser::row_status_text(
+            handler.as_deref(),
+            self.facts.default_browser_pending,
+        );
+        let mut row = settings_row("Default browser").description(status);
+        if crate::default_browser::offers_make_default(handler.as_deref()) {
+            let make = cx.listener(|_: &mut Self, _: &(), _, cx| cx.emit(SettingsEvent::MakeDefaultBrowser));
+            row = row.control(
+                button("settings-browser-make-default", "Make default")
+                    .accessibility_label("Make Baaz your default browser")
+                    .on_click(move |_, window, cx| make(&(), window, cx)),
+            );
         }
         page.child(
             section("Default browser")

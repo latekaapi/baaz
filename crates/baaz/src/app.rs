@@ -1353,7 +1353,7 @@ impl Harness {
         self.store_right_state_cheap(&session_id, state, cx);
     }
 
-    /// Restore the live pane state from `session_id`'s stored [`RightState`]
+    /// Restore the live pane state from `session_id`'s stored [`baaz_core::sessions::RightState`]
     /// (Z2): what a session view's activation calls, so every switch — click,
     /// resume, reopen, provider reopen, handoff landing, launch restore —
     /// shows the pane exactly as that session left it. A session with no
@@ -2165,7 +2165,7 @@ impl Harness {
                 let index = nth.index;
                 this.with_session(cx, |view, cx| view.choose_nth(index, window, cx));
             }))
-            .children(banner)
+            .children(banner).children(self.update_banner(cx))
             .child(body)
             .child(dock)
             .into_any_element()

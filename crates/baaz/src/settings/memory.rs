@@ -1,5 +1,8 @@
 //! Settings › Memory: the page and the memory groups it lists.
 use super::*;
+use crate::sidebar::SessionEntry;
+use std::path::PathBuf;
+use std::rc::{Rc, Weak};
 
 impl SettingsPage {
     pub(super) fn settings_memory_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -36,6 +39,8 @@ impl SettingsPage {
                 .collect();
             let note = if group.notes.is_empty() {
                 if group.name == "Personal" { "No personal notes yet. Agents save notes about you here." } else { "No notes yet. Agents save notes here as they learn." }.to_owned()
+            } else if let Some(root) = &group.unfiled_folder {
+                tilde_path(root)
             } else if group.name == "Personal" {
                 "Notes about you, in every project.".to_owned()
             } else {
@@ -47,35 +52,43 @@ impl SettingsPage {
     }
 }
 
-/// The Memory page's groups, read at most every two seconds: the page's
-/// facts are asked for on every frame, and the notes are files.
-/// [`forget_memory_groups`] drops the copy after a delete.
-pub(super) fn memory_groups_cached(projects: impl Iterator<Item = (String, std::path::PathBuf)>) -> Vec<MemoryGroup> {
-    use std::sync::Mutex;
-    type Kept = (std::time::Instant, Vec<(String, std::path::PathBuf)>, Vec<MemoryGroup>);
-    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
-    let projects: Vec<(String, std::path::PathBuf)> = projects.collect();
-    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((at, for_projects, groups)) = kept.as_ref() {
-        if *for_projects == projects && at.elapsed() < std::time::Duration::from_secs(2) && !MEMORY_STALE.load(std::sync::atomic::Ordering::Relaxed) {
-            return groups.clone();
+struct Kept {
+    at: std::time::Instant,
+    projects: Vec<(String, PathBuf)>,
+    visible: Weak<Vec<SessionEntry>>,
+    groups: Vec<MemoryGroup>,
+}
+
+thread_local! {
+    static KEPT: std::cell::RefCell<Option<Kept>> = const { std::cell::RefCell::new(None) };
+}
+
+/// For unchanged folders, read files at most every two seconds. The
+/// sidebar shares its visible rows until invalidation. A weak reference
+/// lets us reuse the result without sorting or retaining all those rows.
+pub(super) fn memory_groups_cached(projects: impl Iterator<Item = (String, PathBuf)>, visible: &Rc<Vec<SessionEntry>>) -> Vec<MemoryGroup> {
+    let projects: Vec<_> = projects.collect();
+    let rows = Rc::downgrade(visible);
+    KEPT.with_borrow_mut(|slot| {
+        if let Some(kept) = slot.as_ref() {
+            if kept.visible.ptr_eq(&rows) && kept.projects == projects && kept.at.elapsed() < std::time::Duration::from_secs(2) {
+                return kept.groups.clone();
+            }
         }
-    }
-    MEMORY_STALE.store(false, std::sync::atomic::Ordering::Relaxed);
-    let groups = memory_groups(projects.clone().into_iter());
-    *kept = Some((std::time::Instant::now(), projects, groups.clone()));
-    groups
+        let groups = memory_groups(projects.iter().cloned(), visible);
+        *slot = Some(Kept { at: std::time::Instant::now(), projects, visible: rows, groups: groups.clone() });
+        groups
+    })
 }
 
-/// A note was deleted: the next frame reads the notes again.
+/// A note was deleted. Read the files again on the next frame.
 pub(super) fn forget_memory_groups() {
-    MEMORY_STALE.store(true, std::sync::atomic::Ordering::Relaxed);
+    KEPT.set(None);
 }
 
-/// The Memory page's groups: each adopted project's notes (shared with its
-/// worktrees), then the personal notes. Each note's type is read from its
-/// file and its day from the file's time.
-pub(super) fn memory_groups(projects: impl Iterator<Item = (String, std::path::PathBuf)>) -> Vec<MemoryGroup> {
+/// List adopted projects, then visible unfiled folders with notes, then
+/// personal notes. A shared memory directory belongs to its first group.
+pub(super) fn memory_groups(projects: impl Iterator<Item = (String, PathBuf)>, visible: &[SessionEntry]) -> Vec<MemoryGroup> {
     let read = |name: String, dir: std::path::PathBuf| {
         let notes = baaz_core::memory::list(&dir)
             .into_iter()
@@ -90,7 +103,7 @@ pub(super) fn memory_groups(projects: impl Iterator<Item = (String, std::path::P
                 MemoryNoteRow { title, file, kind, date }
             })
             .collect();
-        MemoryGroup { name, dir, notes }
+        MemoryGroup { name, dir, notes, unfiled_folder: None }
     };
     let mut seen = std::collections::HashSet::new();
     // By name: the page is a reference list, and recency would reorder it
@@ -104,6 +117,20 @@ pub(super) fn memory_groups(projects: impl Iterator<Item = (String, std::path::P
             seen.insert(dir.clone()).then(|| read(name, dir))
         })
         .collect();
+    for (root, _) in crate::sidebar::shown_workspaces(visible) {
+        let folder = PathBuf::from(&root);
+        if !folder.is_absolute() {
+            continue;
+        }
+        let dir = baaz_core::memory::project_dir(&folder);
+        if seen.insert(dir.clone()) {
+            let mut group = read(format!("{} · Unfiled", crate::sidebar::workspace_folder(&root)), dir);
+            if !group.notes.is_empty() {
+                group.unfiled_folder = Some(folder);
+                groups.push(group);
+            }
+        }
+    }
     groups.push(read("Personal".to_owned(), baaz_core::memory::personal_dir()));
     groups
 }

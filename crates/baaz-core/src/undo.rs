@@ -287,6 +287,64 @@ pub fn turn_files(dir: &Path, pre: &str, post: &str) -> Result<Vec<String>, Refu
     changed(&top(dir)?, pre, post)
 }
 
+/// What a turn undo would change locally after a commit.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommitImpact {
+    /// Turn paths changed in Git since the pre-turn checkpoint.
+    pub committed: Vec<String>,
+    /// Additions the reverse patch would remove, sorted and including uncommitted files.
+    pub deletions: Vec<String>,
+}
+
+/// Read the effects for the confirmation only. A checkpoint's parent was
+/// HEAD when it was taken. Compare both that base and the pre-turn files
+/// with the current commit, so neither earlier edits nor unrelated commits
+/// look like a committed change from this turn.
+pub fn commit_impact(dir: &Path, pre: &str, files: &[String]) -> Result<CommitImpact, Refusal> {
+    if files.is_empty() {
+        return Ok(CommitImpact::default());
+    }
+    let top = top(dir)?;
+    let Some(head) = checkpoints::head(&top) else { return Ok(CommitImpact::default()) };
+    let parents = git(&top, &["rev-list", "--no-walk", "--parents", pre])?;
+    let base = parents.split_whitespace().nth(1);
+    if base == Some(head.as_str()) {
+        return Ok(CommitImpact::default());
+    }
+    let changed_paths = |from: &str| -> Result<HashSet<String>, Refusal> {
+        let raw = git_paths(&top, &["diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", from, &head], files)?;
+        let mut fields = raw.split_terminator('\0');
+        let mut paths = HashSet::new();
+        while let Some(status) = fields.next() {
+            let path = fields.next().ok_or_else(|| failed("incomplete committed path".into()))?;
+            // On an unborn branch only files present in the first commits count.
+            if base.is_some() || status != "D" {
+                paths.insert(path.to_owned());
+            }
+        }
+        Ok(paths)
+    };
+    let since = base.map(changed_paths).transpose()?;
+    let now = changed_paths(pre)?;
+    let committed: Vec<_> = files.iter()
+        .filter(|path| now.contains(*path) && since.as_ref().is_none_or(|paths| paths.contains(*path)))
+        .cloned().collect();
+    if committed.is_empty() {
+        return Ok(CommitImpact::default());
+    }
+    // Retain the metadata up to the first tab. Trimming the command's
+    // output then cannot eat whitespace from the first filename.
+    let raw = git_paths(&top, &["ls-tree", "-r", "-z", pre], files)?;
+    let mut before = HashSet::new();
+    for row in raw.split_terminator('\0') {
+        let (_, path) = row.split_once('\t').ok_or_else(|| failed("incomplete checkpoint path".into()))?;
+        before.insert(path);
+    }
+    let mut deletions: Vec<_> = files.iter().filter(|path| !before.contains(path.as_str())).cloned().collect();
+    deletions.sort();
+    Ok(CommitImpact { committed, deletions })
+}
+
 /// Undo one finished turn: reverse-apply `pre..post` to the folder of
 /// `dir`, its files only. Refused, changing nothing, when it does not
 /// apply cleanly.

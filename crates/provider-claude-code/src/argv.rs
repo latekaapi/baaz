@@ -435,7 +435,7 @@ pub fn merge_settings(layer: &mut serde_json::Map<String, serde_json::Value>, ex
 
 /// docs/90 6.2 (research Gap 11): Claude Code's own cross-session
 /// inbox refuses, so a Claude session in Baaz is reached only through Baaz's
-/// `session_send` — drawn as the "Message from <session>" row — never by a
+/// `session_send` — drawn as the "Message from `<session>`" row — never by a
 /// peer's `SendMessage`, which arrives as an `isSynthetic` line that starts a
 /// turn and draws nothing. Probed on claude 2.1.276:
 /// the key is honoured from the `--settings` layer (`flagSettings`), and a

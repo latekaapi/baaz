@@ -96,7 +96,7 @@
 //! | `bench:<n>` | drive N back-to-back frames for `BAAZ_FRAME_STATS` |
 //! | `fork` | `session/fork` at the newest completed turn |
 //! | `reply-has:<words>` | fails unless the open session's newest answer quotes `<words>`: after a branch, ask it to repeat the fork-point turn, and a fork whose history is drawn but was never loaded fails, free |
-//! | `retry` | retry the newest failed turn |
+//! | `retry` | retry the newest failed turn unless the provider is already retrying |
 //! | `search:<query>` | open the search palette, optionally on a query |
 //! | `open:<session_id>` | open a session as an outside activation does (palette, boot; scripting only) — arms the one-shot reveal |
 //! | `click:<session_id>` | open a session as a sidebar click does (scripting only) — never arms the reveal, never moves the list |
@@ -171,7 +171,7 @@
 //! | `pane-show:view=<v>[,path=<p>][,line=<n>][,scope=<s>]` | the open session's `pane_show` through the bridge call's own handler: `files`, `file`, `changes`, `diff`, `browser`, `terminal`, `tasks`, `pr`; a capture loads the fixture checkpoint index for a scoped view; a refusal (no session, no such file, a scope with no checkpoints) fails the step, free |
 //! | `pane-comment:path=<p>,line=<n>,text=<words>` | the open session's `changes_comment` through the tool's own handler: the comment kept for Changes and, the session being on screen, Changes open on that file; no session, no line or no text fails the step, free |
 //! | `pane-push-ask:<branch>` | the approval an agent's `changes_commit {push: true}` raises, with no ask behind it: its Push pushes nothing; no session or no branch fails the step, free |
-//! | `workers-fixture:<running\|settled>` | the open session as the lead of three fixture workers: their rows nested under it in the sidebar (local rows, nothing runs), its Workers block open, and settled the per-criterion summary; no task row is written; no open session fails the step, free |
+//! | `workers-fixture:<running\|settled\|unchecked\|needs-you\|cost>` | Show worker rows under the open session and the Workers block. Settled shows mixed evidence, unchecked shows four unverified criteria. Free, local only. Requires an open session. |
 //! | `workers-pane` | a stand-in worker (the window's scripted lane, Read-only) opened beside the open session as the block's ↗ opens one — captures only (fails the step otherwise), free |
 //! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches": no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
 //! | `skills-folders-fixture` | the shared skill folders read three fixture skills for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
@@ -252,14 +252,14 @@
 //! | `page-focus` | give the active browser page the keyboard, free |
 //! | `agent-card` | Browse: open or close the agent card as ⌘J and ⌘E do (R3); outside Browse fails the step, free |
 //! | `agent-column` | Browse: dock the card as a column, or undock it (⌘⇧E, R3); outside Browse fails the step, free |
-//! | `browser-chat-fixture:<answer\|steps\|draft>` | Browse: a read-only browser chat with a canned transcript made the card's chat, and the card opened on it — `answer` a one-step answer, `steps` a multi-step chat, `draft` a landed "Draft a reply" (R3), free: no turn |
+//! | `browser-chat-fixture:<answer\|steps\|snapshot\|draft>` | Browse: a read-only browser chat with a canned transcript made the card's chat, and the card opened on it — `answer` a one-step answer, `steps` a multi-step chat, `snapshot` a page read after tool lookup, `draft` a landed "Draft a reply" (R3), free: no turn |
 //! | `handoff-picker` | open the agent card's handoff picker (R3 board 3a), free |
 //! | `setup:<provider>:<install\|signin\|update\|account>` | open the D5 setup sheet as its button would (`claude-code`, `codex`; `account`: Claude Code's sign-in for an added account, a fixed fixture folder); deterministic runs show a scripted terminal with the typed command, never a shell; a kind the provider has no command for fails the step, free |
 //! | `connect-menu` | open the "New sessions start in" menu: the connect screen's footer, else Settings › Providers' (fails when neither is up), free |
 //! | `connect-continue` | the connect screen's Continue as its button does: on a first run, on to "Where will you work?"; the screen down, already on that step, or no provider Connected fails the step, free |
 //! | `first-run-folder:<path>` | drop the folder `path` on the first run's folder step: it becomes the current project and a new session opens in it on the default provider (no turn); the step not showing or a path that is no folder fails the step, free |
 //! | `first-run-skip` | the folder step's "Not now": a new session opens where an unfoldered one starts (the current project, else `~/baaz-sessions`); the step not showing fails the step, free |
-//! | `default-browser-offer` | raise the one-time "Make Baaz your default browser?" row above the Browse page, as the person's first page in Browse does (a capture never raises it by itself); it never changes the system default. Browse showing no page, or the offer already raised or answered, fails the step, free |
+//! | `default-browser-offer` | mark the default-browser offer due, still hidden in the pilot. This never changes the system default. Browse showing no page, or the offer already raised or answered, fails the step, free |
 //! | `codex-login:<waiting\|device\|failed>` | put Codex's sign-in in that state with sample values (example.invalid link, a sample code) — no app-server, no browser; captures only, free |
 //! | `muse-sheet` | raise Muse's sign-in sheet over the screen, free |
 //! | `launch-failed:<provider>[:<crashed\|not-installed\|signed-out\|too-old>[:<session>]]` | land the typed "Couldn't start" view (docs/71 §3) for that provider ("Couldn't reopen" with a session) with sample words and a sample stderr well, as a failed open would; no child, no turn; unknown parts fail the step, free |
@@ -274,6 +274,7 @@
 //! | `terminal-dock:<title>` | capture aid: show the terminal where it sits (the dock, or the pane per `terminal-place:`) over a FakePty-backed tab titled `<title>` (empty is "terminal") and drain its script at once, so two runs render the same bytes, free |
 //! | `space-new:<name>` | add a browser space named `<name>` and make it current, free |
 //! | `wait:<ms>` | let the wire catch up before the next step |
+//! | `wait-session:<provider>:<path>` | wait up to 10 seconds for a ready provider lane in this exact workspace, fail before the next step if absent, free |
 //! | `wait-idle:<ms>` | wait until a new agent answer has landed in the open session and nothing is sending, at most `<ms>` (the bench); no finished answer by the bound fails the step, free |
 
 use gpui::{Context, Window};
@@ -603,6 +604,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "remove-project", run: |this, rest, _, cx| this.step_remove_project(rest, cx) },
     WindowVerb { verb: "remove-confirm", run: |this, _, _, cx| this.step_remove_confirm(cx) },
     WindowVerb { verb: "new", run: |this, rest, window, cx| this.step_new(rest, window, cx) },
+    WindowVerb { verb: "wait-session", run: |this, rest, _, cx| this.step_session_ready(rest, cx) },
     WindowVerb { verb: "new-in", run: |this, rest, window, cx| this.step_new_in(rest, window, cx) },
     WindowVerb { verb: "worktree", run: |this, rest, _, cx| this.step_worktree(rest, cx) },
     WindowVerb { verb: "worktree-default", run: |this, rest, _, cx| this.step_worktree_default(rest, cx) },
@@ -628,7 +630,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "page-focus", run: |this, _, window, cx| this.step_page_focus(window, cx) },
     // R3, free (no turn, no wire): the agent window over a Browse page.
     // `agent-card` / `agent-column` toggle as ⌘J or ⌘E / ⌘⇧E do;
-    // `browser-chat-fixture:<answer|steps|draft>` makes a read-only browser
+    // `browser-chat-fixture:<answer|steps|snapshot|draft>` makes a read-only browser
     // chat with a canned transcript and opens the card on it;
     // `handoff-picker` opens the card's picker.
     WindowVerb {
@@ -1370,7 +1372,7 @@ pub(crate) fn session_step(view: &mut SessionView, step: &str, window: &mut Wind
 /// open session. `wait:` counts as window-only: it touches nothing.
 ///
 /// This is what lets an offline capture script the window with no session
-/// open. See [`crate::app::sessions::steps_ready_for`].
+/// open. See `steps_ready_for` in the session startup code.
 pub(crate) fn all_window_steps(steps: &[String]) -> bool {
     !steps.is_empty()
         && steps.iter().all(|step| {
@@ -1401,7 +1403,7 @@ fn is_session_step(step: &str) -> bool {
 /// `new` (bare or `new:<project>`). The boot session must not start one
 /// eagerly ahead of it — boot plus the head's own `new` opened two sessions
 /// (two `provider lane open` lines, two sidebar rows) for one action.
-/// See [`crate::app::sessions::boot_decision`].
+/// See `boot_decision` in the session startup code.
 pub(crate) fn steps_begin_with_new(steps: &[String]) -> bool {
     match steps.first() {
         None => false,
@@ -1530,6 +1532,16 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                     return;
                 }
                 continue;
+            }
+            // A view can be on screen before its lane attaches. Recheck
+            // in the verb itself so expiry fails the script before a send.
+            if let Some(target) = step.strip_prefix("wait-session:") {
+                for _ in 0..SWITCH_WAIT_POLLS {
+                    if this.read_with(cx, |this, cx| this.step_session_ready(target, cx).is_ok()).unwrap_or(false) {
+                        break;
+                    }
+                    cx.background_executor().timer(SWITCH_POLL).await;
+                }
             }
             // `run-wait-preview[:<s>]`: the step checks the
             // Page opened; the wait for the port to answer is the runner's,

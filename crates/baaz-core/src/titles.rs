@@ -1,16 +1,15 @@
 //! Generated session titles (auto-titles).
 //!
-//! Muse never generates titles: the index holds either the literal `New
-//! session` or an echo of the first prompt. So Baaz asks
-//! once, with ONE call to the cheapest model, on the first send, in a
-//! throwaway side session — and the real transcript stays clean because the
-//! billed turn runs under a different session id entirely.
+//! Baaz asks the session's own provider for a title on the first send.
+//! A failed call may be retried once. See [`crate::utility`] for the model
+//! each provider uses. On Muse, each attempt uses a separate side session
+//! to keep the title exchange out of the real transcript.
 //!
 //! The mechanism, end to end:
 //!
 //! * [`should_title`] decides, on the first `turn/started`, whether this
 //!   session earns a generation. Exactly one per session, ever.
-//! * the app starts a side session (`session/start` in the side workspace
+//! * on Muse the app starts a side session (`session/start` in the side workspace
 //!   under Baaz's own state dir — never a project — `modelId` pinned, a
 //!   bare-UUIDv7 client id recorded before the start), sends ONE short
 //!   prompt ([`title_prompt`]) for a 3–6 word title, and lands the reply
@@ -30,9 +29,8 @@
 //!   only when the session is gone or has since been named, and never
 //!   retried into a second generation ([`should_retry_title`]).
 //!
-//! Spend: one short turn per unnamed session, against the login's tier —
-//! never on resume, reconnect, replay, restart, or a second turn. The
-//! billed evidence for that claim is one fresh-session send plus this call.
+//! Up to two short calls per eligible session. Resume, reconnect, replay,
+//! restart and subsequent turns do not start another generation.
 
 use crate::sessions::SessionMeta;
 

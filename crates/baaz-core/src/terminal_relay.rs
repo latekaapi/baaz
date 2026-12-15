@@ -27,11 +27,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// Where a session's Claude Code MCP config file lives:
-/// `<support_dir>/mcp/<session>.json`, written by
-/// [`write_claude_mcp_config`]. Beside the socket's `run/` directory, never
-/// inside it — the relay never scans that directory for anything but the
-/// one socket it serves.
+/// Directory for legacy Claude Code MCP configurations.
+/// Cleanup looks for `<support_dir>/mcp/<session>.json` here,
+/// beside the socket's `run/` directory.
 pub fn claude_config_dir(support_dir: &Path) -> PathBuf {
     support_dir.join("mcp")
 }

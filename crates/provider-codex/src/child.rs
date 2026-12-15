@@ -1650,7 +1650,7 @@ impl RunningChild {
 
     /// [`Self::send_request`] with a caller-chosen wait: the status probe's
     /// short-lived app-server cannot afford the session lane's two minutes.
-    /// Expiry reports `{method} timed out`, exactly like [`Self::deliver`].
+    /// Expiry reports `{method} timed out`, exactly like `Self::deliver`.
     pub fn send_request_with_timeout(
         &self,
         method: &str,

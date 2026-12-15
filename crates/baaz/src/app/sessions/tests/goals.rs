@@ -981,7 +981,7 @@ fn a_muse_goal_from_the_message_is_sent_once_and_pause_sends_only_the_pause(cx: 
     assert_eq!(goal_lines(&sent).last().map(String::as_str), Some(format!("goal:{condition}").as_str()));
     assert_eq!(pill(vc), paused, "Resume keeps the turns, tokens and time");
     let goal = goal_of(&rt, vc);
-    assert_eq!(goal.over_limit(goal.started_at), None, "the ceilings count the new run only");
+    assert_eq!(goal.over_limit(goal.started_at, 0), None, "the ceilings count the new run only");
     // Stop on the pill: the clear alone.
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.stop_goal(cx)));
     vc.run_until_parked();

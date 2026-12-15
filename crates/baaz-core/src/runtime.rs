@@ -29,7 +29,7 @@
 //! `Global`. Unit tests never install one: each reader then derives the
 //! fact from the environment on the spot, so a test that sets
 //! `BAAZ_DETERMINISTIC` or `BAAZ_STATE_DIR` under
-//! [`crate::store::test_env_lock`] still sees it. The clock and the
+//! `crate::store::test_env_lock` still sees it. The clock and the
 //! presentation hooks are read once per process in that fallback, exactly
 //! as the old clock flag was, so a test flipping the variable never
 //! freezes a clock under a test running beside it.
@@ -471,7 +471,7 @@ impl CaptureToken {
     }
 
     /// Called by the application when it first becomes able to execute a
-    /// `--steps` list (see [`CaptureFlags::steps_ready`]).
+    /// `--steps` list (see `CaptureFlags::steps_ready`).
     pub fn set_steps_ready(&self, ready: bool) {
         self.0.steps_ready.store(ready, std::sync::atomic::Ordering::Relaxed);
     }
@@ -482,7 +482,7 @@ impl CaptureToken {
     }
 
     /// Called by the application when its `--steps` task
-    /// ends, on every exit path (see [`CaptureFlags::steps_done`]).
+    /// ends, on every exit path (see `CaptureFlags::steps_done`).
     pub fn set_steps_done(&self, done: bool) {
         self.0.steps_done.store(done, std::sync::atomic::Ordering::Relaxed);
     }

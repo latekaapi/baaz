@@ -107,7 +107,7 @@ fn centred(content: impl IntoElement) -> AnyElement {
 /// Whether one assistant turn's reply has fully arrived: at least one text
 /// block, none of them still streaming, and no tool call still running.
 ///
-/// What [`SessionRuntime::reply_complete_for_running_turn`] reads for the
+/// What [`SessionRuntime::reply_complete_in_fold`] reads for the
 /// running turn: a complete reply with the turn still open — once a token
 /// reading says the model call that wrote it ended — means Muse is on the
 /// `reminderChild` tail, and the turn reads finished.
@@ -1067,7 +1067,7 @@ pub struct SessionView {
     /// ([`SessionRuntime`]). The registry holds it too, so it outlives a
     /// dropped view.
     runtime: Entity<SessionRuntime>,
-    /// The session's project display name for the empty state ("<provider>
+    /// The session's project display name for the empty state ("`<provider>`
     /// runs in …"): a rename changes it without touching the folder, so the
     /// folder name alone is not it. The window syncs it on every activation.
     project_name: Option<String>,
@@ -2256,18 +2256,6 @@ impl SessionRuntime {
         self.set_banner(Some(Banner::plain(format!("This session did not start: {message}"))), cx);
     }
 
-    /// Lock the composer while a provider switch replaces this view (Y2b).
-    pub(crate) fn set_input_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
-        self.handoff.input_locked = locked;
-        cx.emit(RuntimeEvent::Changed);
-    }
-
-    /// Show the switch's pick on the chip while this view is still drawn.
-    pub(crate) fn set_switching_to(&mut self, provider: Option<ProviderId>, cx: &mut Context<Self>) {
-        self.picks.switching_to = provider;
-        cx.emit(RuntimeEvent::Changed);
-    }
-
     /// The new-session row's facts, or `None` to hide it.
     /// The window sets them on every activation.
     pub(crate) fn set_new_row(&mut self, row: Option<pickers::NewRow>, cx: &mut Context<Self>) {
@@ -2291,7 +2279,7 @@ impl SessionRuntime {
 
     /// The provider mark the composer chip draws (Y2b display override).
     pub(crate) fn display_provider(&self) -> ProviderId {
-        self.picks.switching_to.unwrap_or_else(|| self.provider_kind())
+        self.picks.switching_to.as_ref().map_or_else(|| self.provider_kind(), |target| target.provider)
     }
 }
 

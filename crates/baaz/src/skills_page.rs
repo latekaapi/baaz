@@ -10,7 +10,7 @@
 //! person's and the project's skill folders, plus Codex's built-ins, with
 //! a cell for every provider ([`crate::skill_folders`]). Below it, the
 //! managed provider's own list reads one
-//! [`SkillsCatalog`](crate::skills::SkillsCatalog): that
+//! [`SkillsCatalog`]: that
 //! list is the only truth (D55), every mutation runs `muse skills …` on a
 //! background thread and then re-lists, and nothing moves before the re-list
 //! lands. A failed CLI call sets the banner with the CLI's message and a

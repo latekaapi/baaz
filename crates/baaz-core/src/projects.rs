@@ -299,7 +299,7 @@ fn resolved(root: &str) -> String {
 
 /// [`canonical_str`] through the run's memo (see `resolved`): the spelling
 /// every UI-thread pass over many rows should use. One `realpath` per
-/// distinct root per run (per [`UNRESOLVED_TTL`] for a root that did not
+/// distinct root per run (per `UNRESOLVED_TTL` for a root that did not
 /// resolve), instead of one per row per call: the side-session test and
 /// the provider rows used to ask the disk ~3 times per row on every
 /// rejoin (2026-10-31, 51 ms of `getattrlist` on the UI thread in one

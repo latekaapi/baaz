@@ -44,10 +44,10 @@
 //! * While the page stands open, pane/terminal toggles and pane-kind
 //!   commands are IGNORED with no state change (never "close Settings,
 //!   then act"): [`Harness::toggle_right`](crate::app::Harness::toggle_right),
-//!   [`show_right`](crate::app::Harness::show_right),
+//!   `show_right`,
 //!   [`toggle_terminal`](crate::app::Harness::toggle_terminal),
 //!   [`new_terminal`](crate::app::Harness::new_terminal),
-//!   [`open_terminal_tab`](crate::app::Harness::open_terminal_tab), the
+//!   `open_terminal_tab`, the
 //!   matching palette actions and the `right:*` / `terminal-dock` /
 //!   `files-select` step verbs all return early. The page hides the pane
 //!   and dock without writing their state, so an ignored toggle keeps the
@@ -117,7 +117,7 @@ use crate::layout::LayoutGlobal as _;
 use crate::layout::TextSizeToken as _;
 use crate::providers::ProviderMark as _;
 
-/// Flip one Sidebar switch in `layout` by row id. `false` is an unknown id,
+/// Flip one Settings switch in `layout` by row id. `false` is an unknown id,
 /// ignored by every caller. Pure, so tests drive it without a window;
 /// [`Harness::flip_setting`] and the `auto-*` step verbs run it inside
 /// [`crate::layout::Layout::update`], which persists and redraws.
@@ -125,6 +125,12 @@ pub(crate) fn apply_setting(layout: &mut Layout, id: &str, on: bool) -> bool {
     match id {
         "summary_line" => layout.summary_line = on,
         "group_branch" => layout.group_branch = on,
+        "check_updates" => {
+            layout.check_updates = on;
+            if !on {
+                layout.available_update = None;
+            }
+        }
         "auto_title" => layout.auto_title = on,
         "auto_summary" => layout.auto_summary = on,
         "handoff_model_summary" => layout.handoff_model_summary = on,
@@ -352,10 +358,10 @@ pub(crate) fn settings_crumb_target(section: &str, index: usize) -> Option<&'sta
 /// Every former setting's exactly-one home page: the row id → page id.
 /// Table-driven so the coverage test enumerates it. Both spellings count:
 /// the `shortcut:<action>` deep-link id and the rendered row id the page
-/// actually carries ([`shortcut_row_id`]); both live on Shortcuts.
+/// actually carries ([`shortcuts::shortcut_row_id`]); both live on Shortcuts.
 pub(crate) fn setting_home(id: &str) -> Option<&'static str> {
     match id {
-        "auto_title" | "auto_summary" | "handoff_model_summary" | "fold_finished_turns" | "open_in" => Some("general"),
+        "check_updates" | "auto_title" | "auto_summary" | "handoff_model_summary" | "fold_finished_turns" | "open_in" => Some("general"),
         "archive_on_merge" | "branch_prefix" => Some("git"),
         "theme" | "summary_line" => Some("appearance"),
         "group_branch" => Some("sidebar"),
@@ -379,11 +385,15 @@ pub(crate) fn setting_home(id: &str) -> Option<&'static str> {
 pub(crate) fn general_settings_rows(layout: &Layout) -> Vec<SettingsRow> {
     vec![
         SettingsRow::Switch {
+            id: SharedString::from("check_updates"),
+            label: SharedString::from(general::UPDATE_LABEL),
+            detail: Some(general::UPDATE_DETAIL.into()),
+            on: layout.check_updates,
+        },
+        SettingsRow::Switch {
             id: SharedString::from("auto_title"),
             label: SharedString::from("Name sessions automatically"),
-            detail: Some(SharedString::from(
-                "Spend one cheap call naming a new session after its first message",
-            )),
+            detail: Some(general::naming_detail().into()),
             on: layout.auto_title,
         },
         SettingsRow::Switch {
@@ -641,11 +651,13 @@ pub(crate) struct SettingsFacts {
     pub usage: Option<aui::screens::UsagePageModel>,
 }
 
-/// One project's memory notes (or the personal ones) on the Memory page.
+/// Notes for a project, an unfiled folder or the person on the Memory page.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MemoryGroup {
-    /// The section heading: the project's name, or "Personal".
+    /// The section heading, including the folder name for unfiled notes.
     pub name: String,
+    /// Where an unfiled session ran. Two folders may have the same name.
+    pub unfiled_folder: Option<std::path::PathBuf>,
     /// The folder the notes live in.
     pub dir: std::path::PathBuf,
     /// The notes, in the index's order.
@@ -1485,7 +1497,7 @@ impl SettingsPage {
     }
 
     /// One switch row: the library's settings row, its switch named by the
-    /// row's title.
+    /// row's title and any usage or network disclosure.
     fn settings_switch_row(
         &self,
         row_id: &str,
@@ -1499,11 +1511,12 @@ impl SettingsPage {
         let flip = cx.listener(move |_: &mut Self, _: &SwitchIntent, _, cx| {
             cx.emit(SettingsEvent::Flip { id: id.clone(), on: !on });
         });
+        let name = if matches!(row_id, "auto_title" | "check_updates") { format!("{label}. {detail}") } else { label.to_string() };
         settings_row(label.to_string())
             .description(detail.to_string())
             .control(
                 switch(SharedString::from(format!("settings-switch-{row_id}")), on, false)
-                    .accessibility_label(label.to_string())
+                    .accessibility_label(name)
                     .on_intent(move |intent, window, cx| flip(&intent, window, cx)),
             )
             .into_any_element()
@@ -1529,8 +1542,6 @@ pub(crate) fn data_folder_label() -> String {
         tilde_path(&crate::store::support_dir())
     }
 }
-
-static MEMORY_STALE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A page's sections, [`SETTINGS_SECTION_GAP`] apart.
 fn settings_sections_stack() -> gpui::Div {

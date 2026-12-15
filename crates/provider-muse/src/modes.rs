@@ -15,7 +15,7 @@ use provider::{ProviderError, Refusal, RefusalHint, Severity};
 /// The wire's closed approval mode for a chip mode. Read-only is Ask's
 /// approval mode under the `:read-only` profile: the profile refuses every
 /// edit and runs a command with no writes and no network, and what asks is
-/// answered by Baaz ([`crate::baaz_tools::host_decision`]). Muse's own
+/// answered by Baaz (`crate::baaz_tools::host_decision`). Muse's own
 /// `denyUnmatched` refused Baaz's tools whole, reads too, so a reviewer
 /// could neither open the app it reviewed nor report.
 pub fn wire_mode(mode: PermissionMode) -> ApprovalMode {

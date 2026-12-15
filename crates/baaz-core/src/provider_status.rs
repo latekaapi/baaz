@@ -640,7 +640,7 @@ fn default_resolve(id: ProviderId) -> Option<PathBuf> {
     crate::providers::installed_cli(id).map(|resolved| resolved.path)
 }
 
-/// [`default_resolve`] for "Copy diagnostics": where Baaz finds `id` now.
+/// `default_resolve` for "Copy diagnostics": where Baaz finds `id` now.
 pub fn resolve_for_diagnostics(id: ProviderId) -> Option<PathBuf> {
     default_resolve(id)
 }

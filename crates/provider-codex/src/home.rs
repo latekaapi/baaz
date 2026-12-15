@@ -212,7 +212,7 @@ pub fn ensure_home(owner_home: &Path, state_dir: &Path) -> std::io::Result<PathB
 /// Re-check the `auth.json` link before a spawn: when the owner's
 /// `auth.json` exists and the Baaz home's copy is absent, link it; when
 /// the Baaz copy exists but is no longer a symlink, see
-/// [`relink_auth_at`]. An existing symlink — even one pointing elsewhere
+/// `relink_auth_at`. An existing symlink — even one pointing elsewhere
 /// — is left alone. No owner `auth.json`, no work.
 pub fn relink_auth(owner_home: &Path, state_dir: &Path) -> std::io::Result<()> {
     relink_auth_at(&owner_home_dir(owner_home).join(AUTH_FILE_NAME), &home_dir(state_dir))

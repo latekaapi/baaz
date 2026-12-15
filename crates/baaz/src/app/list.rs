@@ -200,7 +200,7 @@ impl Harness {
     /// here and queued on `baaz.db`'s writer, which writes only the rows
     /// that changed, so a later snapshot always wins and the store can grow
     /// (a record per opened Muse session, docs/70) without costing a frame.
-    /// The quit flush waits for it ([`Self::flush_stores`]).
+    /// The quit flush waits for it ([`crate::app::flush_stores`]).
     pub(crate) fn persist_provider_sessions(&mut self, cx: &mut Context<Self>) {
         crate::provider_sessions::save(&self.session_list.read(cx).provider_sessions);
         crate::sessions::save(&self.session_list.read(cx).overrides);

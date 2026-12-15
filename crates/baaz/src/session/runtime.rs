@@ -7,7 +7,7 @@
 //! approvals and questions waiting on the person, the model / effort / mode
 //! picks, plan mode, the outgoing attachments, the banners and the clocks.
 //! Most of that sits in owners grouped by lifetime and reader
-//! ([`runtime_parts`](super::runtime_parts)): the runtime holds them, and
+//! ([`runtime_parts`]): the runtime holds them, and
 //! behaviour that reads one owner alone is a method on that owner.
 //! It draws nothing — there is no `Render` here — and it lives in the
 //! [`SessionRegistry`](crate::app) whether or not a [`SessionView`] shows it,

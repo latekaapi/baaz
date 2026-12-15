@@ -74,7 +74,7 @@ const RECENT_WORKSPACES: usize = 12;
 pub(crate) enum PaletteRows {
     /// ⌘K: every command the open session's provider offers (every command
     /// with no session open), then the sessions (id `s:<id>`, title, detail)
-    /// whose title holds the query, then "Search sessions for '<query>'"
+    /// whose title holds the query, then "Search sessions for '`<query>`'"
     /// (docs/90 8.5) — all narrowed by the query field.
     Commands(Vec<Command>, Vec<(SharedString, SharedString, SharedString)>),
     /// `/resume` and `/fork`: id, label, detail — no query.
@@ -507,7 +507,7 @@ impl Harness {
                     .take(crate::app::PALETTE_ROWS)
                     .map(|entry| {
                         let meta: SharedString =
-                            if entry.turns > 0 { format!("{} turns", entry.turns).into() } else { "no turns".into() };
+                            if entry.turns > 0 { crate::dialogs::plural(entry.turns, "turn").into() } else { "no turns".into() };
                         (entry.id.clone().into(), entry.label.clone().into(), meta)
                     })
                     .collect(),

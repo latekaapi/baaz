@@ -3,7 +3,7 @@
 use rusqlite::{params, Connection};
 
 /// The schema written by this build.
-pub const VERSION: i32 = 17;
+pub const VERSION: i32 = 18;
 
 /// 14 → 15: the configured ACP agents, and which one a session uses.
 macro_rules! acp_agents {
@@ -41,13 +41,35 @@ macro_rules! claude_accounts {
     };
 }
 
+/// Clear only the derived cache. The first refresh rebuilds all dates
+/// from the ledger, including compactions and missing prices.
+macro_rules! usage_prices {
+    () => {
+        "ALTER TABLE usage_daily ADD COLUMN unpriced_turns INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE usage_daily ADD COLUMN missing_costs INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE usage_daily ADD COLUMN legacy_unpriced INTEGER NOT NULL DEFAULT 0;
+        DELETE FROM usage_daily;"
+    };
+}
+
+/// Recreate the earlier shape in upgrade fixtures built from today's schema.
+#[cfg(test)]
+pub(crate) fn before_usage_prices(conn: &Connection) {
+    conn.execute_batch(
+        "ALTER TABLE usage_daily DROP COLUMN unpriced_turns;
+         ALTER TABLE usage_daily DROP COLUMN missing_costs;
+         ALTER TABLE usage_daily DROP COLUMN legacy_unpriced;",
+    ).unwrap();
+}
+
 /// The whole update from `version` to [`VERSION`], one transaction: every
 /// step after `version`, in order.
 fn update_from(version: i32) -> Option<&'static str> {
     match version {
-        14 => Some(concat!(acp_agents!(), branch_fork!(), claude_accounts!())),
-        15 => Some(concat!(branch_fork!(), claude_accounts!())),
-        16 => Some(claude_accounts!()),
+        14 => Some(concat!(acp_agents!(), branch_fork!(), claude_accounts!(), usage_prices!())),
+        15 => Some(concat!(branch_fork!(), claude_accounts!(), usage_prices!())),
+        16 => Some(concat!(claude_accounts!(), usage_prices!())),
+        17 => Some(usage_prices!()),
         _ => None,
     }
 }
@@ -59,7 +81,8 @@ pub(crate) fn supports(version: i32) -> bool {
 /// Open the session schema, preserving rows on supported upgrades.
 pub fn migrate(conn: &mut Connection) -> rusqlite::Result<()> {
     super::check_writer("initialize schema");
-    initialize(conn, VERSION, include_str!("baaz.sql"), update_from)
+    initialize(conn, VERSION, include_str!("baaz.sql"), update_from)?;
+    super::sessions::repair_agent_bindings(conn)
 }
 
 /// Create the complete schema, or run a supported update after taking a backup.

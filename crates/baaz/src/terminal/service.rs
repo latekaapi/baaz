@@ -317,8 +317,8 @@ struct Job {
     reply: mpsc::Sender<String>,
     /// What was asked about it and allowed ([`TerminalService::ask_first`]):
     /// it is not asked about twice, unless the line it would run has changed
-    /// since.
-    allowed: Option<(AskKind, String)>,
+    /// since, or the keys would now reach a different program or the shell.
+    allowed: Option<((AskKind, String), Runs)>,
     /// docs/90 12.2: what the git words in it that may be aliases stand for
     /// (`None`: nothing), as [`TerminalService::look_up`] found them.
     aliases: HashMap<String, Option<String>>,
@@ -326,6 +326,7 @@ struct Job {
 
 /// What a call would type, as the lines the terminal may run.
 struct Typed {
+    runs: Runs,
     /// What the agent typed first, then the lines the shell had drawn.
     lines: Vec<String>,
     /// Whether it hands a line over (Enter, Ctrl-D).
@@ -384,9 +385,12 @@ pub struct TerminalAsk {
     pub reply: AskReply,
 }
 
-/// What would run the command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What would receive the input. A change of recipient needs a new answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Runs {
+    /// A send at the prompt or inside a program. Match the row by what
+    /// the tool was given, even if the approval also shows earlier input.
+    Keys { program: Option<String>, preview: String, target: String },
     /// The terminal, as typed there.
     Terminal,
     /// Baaz itself, to check an agent's work (docs/90 12.9).
@@ -396,7 +400,7 @@ pub enum Runs {
 /// The answer to a [`TerminalAsk`]: type it, or tell the agent why not.
 pub type AskReply = Box<dyn FnOnce(Result<(), String>) + Send>;
 
-/// What the harness does for a [`TerminalAsk`] (deferred, like [`BrowserOpenHook`]).
+/// What the harness does for a [`TerminalAsk`] (deferred, like `BrowserOpenHook`).
 type AskHook = Box<dyn Fn(&mut App, TerminalAsk) + Send + Sync>;
 
 /// A `terminal_run` with `wait: exit` still in flight: the command is
@@ -432,7 +436,7 @@ impl PaneCall {
     }
 }
 
-/// What the harness runs for a pane tool (deferred, like [`BrowserOpenHook`]).
+/// What the harness runs for a pane tool (deferred, like `BrowserOpenHook`).
 type PaneHook = Box<dyn Fn(&mut App, PaneCall) + Send + Sync>;
 
 /// Where a live session's turns go: `None` when no runtime holds it.
@@ -763,7 +767,8 @@ impl TerminalService {
                 self.look_up(unknown, root, job, cx);
                 return;
             }
-            if let Some(asked) = typed.and_then(|typed| typed.asks(&job.aliases)).filter(|asked| job.allowed.as_ref() != Some(asked)) {
+            let request = typed.and_then(|typed| Some((typed.asks(&job.aliases)?, typed.runs)));
+            if let Some(asked) = request.filter(|asked| job.allowed.as_ref() != Some(asked)) {
                 self.ask_first(session, asked, job, cx);
                 return;
             }
@@ -1581,7 +1586,7 @@ impl TerminalService {
             self.run_lines(root, params, text("command"), cx)
         } else {
             match self.tab_in_project(root, text("tab"), cx) {
-                Ok(tab) => self.lines_after(&tab, text("text"), cx),
+                Ok(tab) => self.guard_lines(&tab, text("text"), cx),
                 Err(_) => return false,
             }
         };
@@ -1595,16 +1600,33 @@ impl TerminalService {
         std::iter::once(command.to_owned()).chain(before.into_iter().map(|before| format!("{before}{command}"))).collect()
     }
 
-    /// docs/90 11.8: the command lines `text` may complete on
+    /// Keep checking a split command even when a program owns the tab.
+    /// Its input may be a shell line, even though the person already
+    /// approved the prefix. Recheck the whole line on the way back too.
+    fn guard_lines(&self, tab: &str, text: &str, cx: &App) -> Vec<String> {
+        let mut lines = self.lines_after(tab, text, cx);
+        if self.host().read(cx).busy(cx, tab) {
+            if let Some(prefix) = self.typed.borrow().get(tab) {
+                lines.insert(0, format!("{prefix}{text}"));
+            }
+        }
+        lines
+    }
+
+    /// Only new input goes to a running program. At the shell, preview
+    /// the command lines `text` may complete on
     /// `tab`: with what agents typed there since the last Enter, and — at a
     /// shell prompt — with what the shell has drawn after its prompt
     /// (history, completion, the person's own typing). Where the prompt ends
     /// on the drawn line is not known, so every word may start the command.
     fn lines_after(&self, tab: &str, text: &str, cx: &App) -> Vec<String> {
+        let host = self.host().read(cx);
+        if host.busy(cx, tab) {
+            return vec![text.to_owned()];
+        }
         let typed = self.typed.borrow().get(tab).cloned().unwrap_or_default();
         let mut lines = vec![format!("{typed}{text}")];
-        let host = self.host().read(cx);
-        let Some(state) = host.get(tab).filter(|_| !host.busy(cx, tab)) else { return lines };
+        let Some(state) = host.get(tab) else { return lines };
         let session = state.session.read(cx);
         session.pump();
         let drawn = match session.marks().last() {
@@ -1633,7 +1655,7 @@ impl TerminalService {
             "auto" => self.host().read(cx).tabs_for(root).into_iter().map(|tab| tab.id.clone()).collect(),
             named => vec![named.to_owned()],
         };
-        tabs.iter().flat_map(|tab| self.lines_after(tab, "", cx)).filter(|line| !line.trim().is_empty()).collect()
+        tabs.iter().flat_map(|tab| self.guard_lines(tab, "", cx)).filter(|line| !line.trim().is_empty()).collect()
     }
 
     /// Keep what `text` and `keys` left on `tab`'s line.
@@ -1665,7 +1687,7 @@ impl TerminalService {
         if job.tool == names::TERMINAL_RUN {
             let command = text("command");
             let lines = (!command.trim().is_empty()).then(|| self.run_lines(root, &job.params, command, cx))?;
-            return Some(Typed { lines, enters: true, keys: String::new(), types: true });
+            return Some(Typed { runs: Runs::Terminal, lines, enters: true, keys: String::new(), types: true });
         }
         let keys: Vec<&str> = match job.params.get("keys") {
             Some(Value::Array(keys)) => keys.iter().filter_map(Value::as_str).collect(),
@@ -1674,8 +1696,21 @@ impl TerminalService {
         };
         let text = text("text");
         let tab = job.params.get("tab").and_then(Value::as_str).and_then(|tab| self.tab_in_project(root, tab, cx).ok()).filter(|tab| self.takes_typing(tab, cx))?;
+        let program = self.host().read(cx).running_command(cx, &tab).map(|command| {
+            let name = command.split_whitespace().next().unwrap_or("the program");
+            let name = name.rsplit('/').next().unwrap_or(name);
+            if name.is_empty() || name.contains('=') { "the running program".to_owned() } else { title_from_command(name) }
+        });
+        let lines = self.guard_lines(&tab, text, cx);
+        let target = if text.trim().is_empty() { keys.join(" ") } else { text.trim().to_owned() };
+        let mut preview = if !text.is_empty() && text.trim().is_empty() { format!("{text:?}") } else { text.to_owned() };
+        if !keys.is_empty() {
+            if !preview.is_empty() { preview.push('\n'); }
+            preview.push_str(&format!("press {}", keys.join(", then ")));
+        }
         Some(Typed {
-            lines: self.lines_after(&tab, text, cx),
+            runs: Runs::Keys { program, preview, target },
+            lines,
             // Ctrl-D hands a half-typed line to what reads it.
             enters: keys.iter().any(|key| matches!(*key, "enter" | "ctrl-d")) || text.contains(['\n', '\r']),
             keys: format!("press {}", keys.join(", then ")),
@@ -1702,14 +1737,14 @@ impl TerminalService {
 
     /// Hold `job` until the harness replies: queued again when allowed,
     /// refused otherwise.
-    fn ask_first(&self, session: String, asked: (AskKind, String), mut job: Job, cx: &mut App) {
+    fn ask_first(&self, session: String, asked: ((AskKind, String), Runs), mut job: Job, cx: &mut App) {
         let hook = self.shared.ask.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(hook) = hook.as_ref() else {
             send(&job.reply, &job.id, false, json!({"error": "nobody can be asked about this command here: nothing was typed"}));
             return;
         };
         let shared = self.shared.clone();
-        let (kind, command) = asked.clone();
+        let ((kind, command), runs) = asked.clone();
         let reply: AskReply = Box::new(move |answer| {
             if let Err(why) = answer {
                 return send(&job.reply, &job.id, false, json!({"error": why}));
@@ -1718,7 +1753,7 @@ impl TerminalService {
             shared.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push_back(job);
             let _ = shared.wake.unbounded_send(());
         });
-        hook(cx, TerminalAsk { session, kind, command, runs: Runs::Terminal, reply });
+        hook(cx, TerminalAsk { session, kind, command, runs, reply });
     }
 
     fn close(&self, root: &Path, params: &Value, cx: &mut App) -> Result<Value, String> {

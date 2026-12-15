@@ -218,7 +218,7 @@ pub(crate) struct SessionList {
     /// every turn and at every reopen, so it lives in memory only.
     pub(crate) folder_marks: HashMap<String, FolderMark>,
     /// docs/90 6.2: the receiving row's mark — session id → "Message
-    /// from <session> · <first line>" — set when another session's message
+    /// from `<session>` · `<first line>`" — set when another session's message
     /// lands while the person is not reading it, cleared when they read the
     /// session to its end and when it leaves the list (archive, delete,
     /// hide). In memory only; [`Self::visible`] stamps it onto the rows.
@@ -1079,7 +1079,7 @@ impl SessionList {
 
     /// Storage keeps every chain member row; the one-row-per-chain view
     /// is derived in [`Self::visible_sessions`](crate::app::Harness::visible_sessions)
-    /// (see [`sidebar::collapse_handoff_chains`]). Kept as a named step so
+    /// (see [`baaz_core::sidebar::collapse_with_index`]). Kept as a named step so
     /// call sites read the same — it only invalidates when a link is in
     /// play, never removes rows. Returns whether the list changed.
     pub(crate) fn collapse_handoff_chains(&mut self, cx: &mut Context<Self>) -> bool {

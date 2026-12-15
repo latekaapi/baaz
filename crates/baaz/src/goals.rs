@@ -92,7 +92,7 @@ impl Harness {
         if runtime.read(cx).delegation.goal.as_ref().is_some_and(|g| g.state == GoalState::WaitingForYou) {
             runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::Running, None, None, None, cx));
         }
-        if let Some(over) = goal.over_limit(now()) {
+        if let Some(over) = goal.over_limit(now(), runtime.read(cx).store_totals()) {
             let reason = format!("Reached {over}. Resume to keep going.");
             runtime.update(cx, |rt, cx| rt.settle_goal(GoalState::BudgetReached, None, Some(reason), None, cx));
             self.note_goal_progress(&runtime, &reply, &workspace, cx);
@@ -276,7 +276,7 @@ impl Harness {
     }
 
     /// 15.7: every ten goal turns, and when it pauses, one project note
-    /// "Goal progress · <goal>", replaced each time (its file is the
+    /// "Goal progress · `<goal>`", replaced each time (its file is the
     /// title's slug); the count starts over.
     fn note_goal_progress(&mut self, runtime: &Entity<SessionRuntime>, reply: &str, workspace: &str, cx: &mut Context<Self>) {
         let Some(goal) = runtime.read(cx).delegation.goal.clone().filter(Goal::note_due) else { return };

@@ -6,7 +6,7 @@
 //! **This is a speed bump, not a wall.** It reads the line the way a shell
 //! would — quotes, escapes, chains, heredocs, substitutions, variables the
 //! line sets — and takes any program that is not known to only read its
-//! words ([`READERS`]) for one that may run the command among them, so a
+//! words (`READERS`) for one that may run the command among them, so a
 //! wrapper needs no entry here, whatever options it takes. A script handed
 //! to a shell (`-c`, `eval`, a pipe from `echo`) is read in turn. It runs
 //! nothing, so it cannot see:

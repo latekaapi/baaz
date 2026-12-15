@@ -1285,7 +1285,12 @@ impl Harness {
         // `set` without `notify`: a parked view reuses its retained subtree
         // unless it is dirty.
         view.update(cx, |_, cx| cx.notify());
-        self.overlays.update(cx, |o, cx| { o.close(crate::overlay_stack::LayerKind::PageMenu, cx); });
+        // Both overlays refer to the session we just left. Picking the same
+        // session goes through reselect_active and keeps its meter pinned.
+        self.overlays.update(cx, |o, cx| {
+            use crate::overlay_stack::LayerKind;
+            o.close_all(&[LayerKind::PageMenu, LayerKind::Meter], cx);
+        });
         self.active = Some(view.clone());
         // The session a relaunch comes back to.
         self.remember_last_session(&session_id, cx);
@@ -1429,7 +1434,7 @@ impl Harness {
     #[cfg(feature = "probe")]
     /// Whether any session this window has open — the active one, or one
     /// parked in the MRU (with its view or without) — has a turn in flight
-    /// ([`TurnFlow::busy`](crate::session::runtime_parts::TurnFlow::busy): submitted and no `turn/started` yet, or
+    /// (`TurnFlow::busy`: submitted and no `turn/started` yet, or
     /// the server says it runs).
     ///
     /// What a `--screenshot` run checks, bounded, before it quits

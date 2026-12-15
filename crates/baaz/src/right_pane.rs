@@ -1,5 +1,5 @@
 //! The right pane as its own entity (task 4.3): the first
-//! [`Region`](crate::region::Region).
+//! [`Region`].
 //!
 //! [`RightPane`] owns everything only the pane reads: the read cache
 //! ([`RightCache`]), the divider's width and drag, the git/filesystem refresh
@@ -246,7 +246,7 @@ pub(crate) fn lower_drag_share(start: f32, grab: f32, at: f32, height: f32) -> f
 /// stands open.
 pub(crate) struct RightPane {
     /// The last git/diff/filesystem reads, with the roots and instants they
-    /// were read for. [`right::render`] draws from this and never touches a
+    /// were read for. [`crate::right::render_screen`] draws from this and never touches a
     /// subprocess or the filesystem itself.
     pub(crate) cache: RightCache,
     /// The divider's width and whatever drag is in flight over it. Never
