@@ -1,0 +1,11 @@
+name = "baaz-relay"
+main = "src/index.ts"
+compatibility_date = "2026-08-01"
+
+[[durable_objects.bindings]]
+name = "MAC_ROOM"
+class_name = "MacRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MacRoom"]

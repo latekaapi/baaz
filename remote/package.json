@@ -5,7 +5,7 @@
   "description": "Baaz's phone companion: the relay (Cloudflare Worker + Durable Object) and the installable web app.",
   "type": "module",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p relay/tsconfig.json",
     "test": "vitest run"
   },
   "dependencies": {
