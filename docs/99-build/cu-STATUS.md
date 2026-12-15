@@ -4,7 +4,7 @@
 - Phase / stage / row: Phase A CHECKPOINT reached; progress.py --phase pre says PHASE DONE; no row IN-PROGRESS
 - Order (owner-approved 15 Dec): CU0.1, CU0.5, CU0.2, CU1.1, CU1.2, CU1.3, CU1.6, CU1.4, CU1.5, then the spike
   rows CU0.3/0.4/0.7 once CU-O1 and CU-O2a are done (BLOCKED-OWNER until then); CU0.6 DEFERRED
-- Next three actions (all wait on the owner): 1) after CU-O1: build the spike (scripts/desktop-spike.sh) and run spike_starts_untrusted 2) after CU-O2a: spike_reads_fixture, spike_background_input x20 → CU0.3/0.4 3) CU0.7 verdict in cu-10-spike.md; Phase B only if GO
+- Next actions (wait on the owner): 1) DONE 16 Dec: spike built signed, spike_starts_untrusted passed 2) after CU-O2a: spike_reads_fixture, spike_background_input x20 → CU0.3/0.4 3) CU0.7 verdict in cu-10-spike.md; Phase B only if GO
 - Half-done: none
 - Kit commit: 8d9d411a · HEAD: see git log · based on main: 173bfcd9
 - Real turns used: Codex 0 · Claude Code 0 · Muse 0
@@ -26,6 +26,9 @@
 - 2026-12-15 CU0.3/CU0.4/CU0.7 BLOCKED-OWNER (CU-O1 then CU-O2a); CU0.6 DEFERRED (owner-approved) f4292047
 - 2026-12-15 stage review (CU0+CU1, rationale-blind subagent): 12 findings; fixed 2ad393db (typing target, secure subrole, chord spelling, launch, refs per window, wait snapshot, screenshot bytes/refs, pixels, release, http browsers, descendants, menu items); security-prompt refusal → CU2.4, crop + launch-outside-root logged in cu-findings.md
 - 2026-12-15 provider-codex pump test flaked once in the first gate under load (passes 3/3 alone; pre-existing, cu-findings.md)
+
+- 2026-12-16 CU-O1 Apple Development part done (owner); Developer ID Application still pending (release only, row stays BLOCKED-OWNER)
+- 2026-12-16 spike built + signed (target/cu0/BaazDesktopSpike.app); spike_starts_untrusted PASSED before any grant; CU0.3/0.4/0.7 now wait only on CU-O2a
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.

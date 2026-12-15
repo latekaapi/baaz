@@ -40,7 +40,7 @@
    "status": "BLOCKED-OWNER",
    "commit": "",
    "evidence": "",
-   "notes": "needs CU-O1 then CU-O2a. Sign the spike with the Apple Development identity (BAAZ_SIGN_IDENTITY, from `security find-identity`), hardened runtime off for the spike; build it once: the spike is the baaz-desktop NDJSON server in an .app driven over files, so a test change needs no rebuild;  | Phase A: waits on CU-O1 (no signing identity: security find-identity shows 0) then CU-O2a. Prepared at 3420247b: scripts/desktop-spike.sh (exits 3 without BAAZ_SIGN_IDENTITY), crates/desktop-driver/tests/spike_live.rs spike_starts_untrusted + spike_reads_fixture (ignored), serve --timings for the 300 ms median; plan in cu-10-spike.md",
+   "notes": "needs CU-O1 then CU-O2a. Sign the spike with the Apple Development identity (BAAZ_SIGN_IDENTITY, from `security find-identity`), hardened runtime off for the spike; build it once: the spike is the baaz-desktop NDJSON server in an .app driven over files, so a test change needs no rebuild;  | Phase A: waits on CU-O1 (no signing identity: security find-identity shows 0) then CU-O2a. Prepared at 3420247b: scripts/desktop-spike.sh (exits 3 without BAAZ_SIGN_IDENTITY), crates/desktop-driver/tests/spike_live.rs spike_starts_untrusted + spike_reads_fixture (ignored), serve --timings for the 300 ms median; plan in cu-10-spike.md | 2026-12-16: signed spike built (scripts/desktop-spike.sh, Apple Development identity, codesign --verify --strict ok); spike_starts_untrusted PASSED before any grant (accessibility=false, screen_recording=false), evidence/CU0.3/untrusted-start.txt. Now waits only on CU-O2a.",
    "owner_gate": "CU-O2a"
   },
   {
@@ -54,7 +54,7 @@
    "status": "BLOCKED-OWNER",
    "commit": "",
    "evidence": "",
-   "notes": "HIDIdleTime>120 s first;  | Phase A: waits on CU-O1 then CU-O2a. spike_background_input (ignored) is written: 20 clicks + type abc, compares lsappinfo front and the CGEvent pointer before/after; run it 20 times after wait-idle",
+   "notes": "HIDIdleTime>120 s first;  | Phase A: waits on CU-O1 then CU-O2a. spike_background_input (ignored) is written: 20 clicks + type abc, compares lsappinfo front and the CGEvent pointer before/after; run it 20 times after wait-idle | 2026-12-16: CU-O1 Apple Development part done, spike built and starts untrusted; waits on CU-O2a.",
    "owner_gate": "CU-O2a"
   },
   {
@@ -96,7 +96,7 @@
    "status": "BLOCKED-OWNER",
    "commit": "",
    "evidence": "",
-   "notes": "owner reads before CU1;  | Phase A: cu-10-spike.md written with the CU0.2/CU0.5 numbers and verdict UNPROVEN; GO needs CU0.3 + CU0.4 VERIFIED, which wait on CU-O1 then CU-O2a",
+   "notes": "owner reads before CU1;  | Phase A: cu-10-spike.md written with the CU0.2/CU0.5 numbers and verdict UNPROVEN; GO needs CU0.3 + CU0.4 VERIFIED, which wait on CU-O1 then CU-O2a | 2026-12-16: CU-O1 Apple Development part done, spike built and starts untrusted; waits on CU-O2a.",
    "owner_gate": "CU-O2a"
   },
   {
@@ -572,7 +572,7 @@
    "status": "BLOCKED-OWNER",
    "commit": "",
    "evidence": "",
-   "notes": "Self-signed fallback only if the owner says so: Keychain Access › Certificate Assistant › Create a Certificate… 'Baaz Local Signing', Self-Signed Root, Code Signing",
+   "notes": "Self-signed fallback only if the owner says so: Keychain Access › Certificate Assistant › Create a Certificate… 'Baaz Local Signing', Self-Signed Root, Code Signing | 2026-12-16: Apple Development part DONE (security find-identity lists 1 valid identity; the spike signs and verifies with it). Developer ID Application NOT made yet (Apple: only the Account Holder can create it); it is for release signing only and does not gate the spike rows. Row stays BLOCKED-OWNER until both exist.",
    "owner_gate": ""
   },
   {
