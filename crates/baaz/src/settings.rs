@@ -639,11 +639,13 @@ pub(crate) struct SettingsFacts {
     pub usage: Option<aui::screens::UsagePageModel>,
 }
 
-/// One project's memory notes (or the personal ones) on the Memory page.
+/// Notes for a project, an unfiled folder or the person on the Memory page.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MemoryGroup {
-    /// The section heading: the project's name, or "Personal".
+    /// The section heading, including the folder name for unfiled notes.
     pub name: String,
+    /// Where an unfiled session ran. Two folders may have the same name.
+    pub unfiled_folder: Option<std::path::PathBuf>,
     /// The folder the notes live in.
     pub dir: std::path::PathBuf,
     /// The notes, in the index's order.
@@ -1528,8 +1530,6 @@ pub(crate) fn data_folder_label() -> String {
         tilde_path(&crate::store::support_dir())
     }
 }
-
-static MEMORY_STALE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A page's sections, [`SETTINGS_SECTION_GAP`] apart.
 fn settings_sections_stack() -> gpui::Div {

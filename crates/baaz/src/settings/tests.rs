@@ -129,7 +129,7 @@ fn memory_section_is_registered_and_lists_each_projects_notes() {
     let dir = baaz_core::memory::project_dir(&repo);
     let note = baaz_core::memory::Note { title: "Release day".into(), description: "When".into(), kind: "project".into(), body: "Thursdays.".into() };
     baaz_core::memory::save(&dir, &note).unwrap();
-    let groups = memory_groups([("shop".to_owned(), repo.clone()), ("shop again".to_owned(), repo.clone())].into_iter());
+    let groups = memory_groups([("shop".to_owned(), repo.clone()), ("shop again".to_owned(), repo.clone())].into_iter(), &[]);
     assert_eq!(groups.len(), 2, "one group per memory folder, then Personal: {groups:?}");
     assert_eq!(groups[0].name, "shop");
     assert_eq!(groups[0].notes.len(), 1);
