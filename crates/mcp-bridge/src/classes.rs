@@ -112,7 +112,7 @@ macro_rules! tool_catalog {
         }
 
         /// Every socket tool in permission-table order.
-        pub const TOOL_TABLE: [ToolEntry; 53] = [
+        pub const TOOL_TABLE: [ToolEntry; 61] = [
             $($($class(names::$id $(, $destructive)?),)+)+
         ];
     };
@@ -190,6 +190,18 @@ tool_catalog! {
         // Archive has Undo. Continuing in another provider has its own confirmation.
         SESSION_ARCHIVE = act("session_archive"),
         SESSION_CONTINUE_IN = consent("session_continue_in", false),
+    }
+    // Other apps' windows. Launching and acting may not be undone; reading,
+    // screenshots, waiting and letting go only look (or give back).
+    Desktop, DESKTOP_TOOL_NAMES [8] {
+        DESKTOP_APPS = read("desktop_apps"),
+        DESKTOP_WINDOWS = read("desktop_windows"),
+        DESKTOP_LAUNCH = destructive_act("desktop_launch"),
+        DESKTOP_READ = read("desktop_read"),
+        DESKTOP_ACT = destructive_act("desktop_act"),
+        DESKTOP_SCREENSHOT = read("desktop_screenshot"),
+        DESKTOP_WAIT = read("desktop_wait"),
+        DESKTOP_RELEASE = read("desktop_release"),
     }
 }
 

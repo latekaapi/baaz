@@ -96,6 +96,14 @@ fn tools_list_advertises_the_tables_annotations() {
         ("session_compact", &act),
         ("session_archive", &act),
         ("session_continue_in", &act),
+        ("desktop_apps", &read),
+        ("desktop_windows", &read),
+        ("desktop_launch", &destroys),
+        ("desktop_read", &read),
+        ("desktop_act", &destroys),
+        ("desktop_screenshot", &read),
+        ("desktop_wait", &read),
+        ("desktop_release", &read),
     ];
     let listed: Vec<(&str, &Value)> = listed.iter().map(|(name, annotations)| (name.as_str(), annotations)).collect();
     assert_eq!(listed, expected);

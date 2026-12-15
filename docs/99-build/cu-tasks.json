@@ -149,10 +149,10 @@
    "behaviour": "Every provider lists the desktop tools with the right class",
    "test_first": "mcp-bridge tests: tools/list has 8 desktop_* with annotations from TOOL_TABLE; tool_search finds them; ratchet: a desktop tool without a row fails",
    "check": "none",
-   "status": "TODO",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "TOOL_TABLE size 53->61 (classes.rs:115)",
+   "evidence": "cargo test -p mcp-bridge: tests/desktop_tools.rs (the_bridge_lists_the_drivers_eight_tools, reads_say_read_only_and_acts_say_destructive, tool_search_finds_the_desktop_tools_and_none_is_always_on, the_instructions_route_and_fence) + tests/tool_classes.rs tools_list_advertises_the_tables_annotations (extended with the 8 rows) and every_registered_tool_has_a_class_and_every_class_a_tool (the ratchet: a desktop tool without a row, or a row without a tool, fails); whole mcp-bridge green; TOOL_TABLE readers green: cargo test -p transcript-core -p provider-claude-code -p provider-codex -p provider-muse -p provider-acp (40 result lines ok, 0 failed); clippy -D warnings clean; check: none",
+   "notes": "red: tool_classes tools_list_advertises_the_tables_annotations 'panicked at crates/mcp-bridge/tests/tool_classes.rs:109:5' (8 desktop rows missing); desktop_tools did not compile ('cannot find value DESKTOP_TOOL_NAMES in module names'). TOOL_TABLE 53 -> 61; a new Desktop family in the tool catalog (reads: apps, windows, read, screenshot, wait, release; destructive acts: launch, act). desktop_tools pins the bridge's names to desktop_core::tools::TOOL_NAMES (mcp-bridge dev-dependency on desktop-core; the root lock's only change). The schema's  is a string (the bridge's validator takes one type per property): digits are a pid, and baaz-desktop now accepts that (ndjson_server checks both forms). tool_search's own description names the new family so a Muse session finds it. Expected and owner-approved: crates/baaz tool_words.rs every_tool_baaz_gives_an_agent_has_words is red from here until CU1.7 (not built or run in Phase A; cu-findings.md). Until CU1.7 the socket does not route desktop_* (a call gets the service's generic answer); this is never bundled.",
    "owner_gate": ""
   },
   {
@@ -178,7 +178,7 @@
    "test_first": "provider-codex test: BUNDLED_SERVERS keeps computer-use and cua_repl (terminal.rs:188)",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "",
+   "commit": "51874cb6",
    "evidence": "crates/provider-codex/tests/computer_use_off.rs: every_codex_child_spawns_with_codexs_computer_use_disabled (1 passed; provider-codex all green, clippy clean). Planted: removed \"computer-use\" from BUNDLED_SERVERS -> 'relay: computer-use is disabled: [...]' FAILED; file restored from a copy (git diff empty)",
    "notes": "red: the behaviour already held (as the plan said: 'likely exists; extend'), so the test could not fail on the tree; it was shown failing on planted code instead. Stronger than the existing the_bundled_set_names_what_the_probe_saw: it checks the spawn argv itself carries the exact full-table '-c mcp_servers.<name>={enabled=false,command=\"/bin/true\"}' for computer-use and cua_repl, with and without a relay, in its own test binary with CODEX_HOME at an empty folder (so this Mac's own config, which also names computer-use, cannot mask a removal). Gap logged in cu-findings.md for an owner decision: with 'use my own MCP servers' on, no disables ride at all, so Codex's computer use would run beside desktop_*; fixing it is provider code (Phase B).",
    "owner_gate": ""

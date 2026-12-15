@@ -16,6 +16,8 @@ serde_json = { workspace = true }
 [dev-dependencies]
 provider = { workspace = true }
 provider-acp = { workspace = true }
+# The desktop tools' own names and params, to hold the bridge's list to them.
+desktop-core = { path = "../desktop-core" }
 
 [[bin]]
 name = "mcp-bridge"

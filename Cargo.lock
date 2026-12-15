@@ -5518,6 +5518,7 @@ name = "mcp-bridge"
 version = "0.1.0"
 dependencies = [
  "aui-protocol",
+ "desktop-core",
  "provider",
  "provider-acp",
  "serde",

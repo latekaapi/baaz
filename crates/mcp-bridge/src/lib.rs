@@ -31,6 +31,8 @@ pub mod open;
 pub mod classes;
 /// The session's own commands: rename, compact, archive, Continue in….
 pub mod own_session;
+/// The desktop relay: other Mac apps' windows, read and driven by Baaz.
+pub mod desktop;
 
 /// Protocol version the probe server answered with, and this bridge keeps.
 pub const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -295,8 +297,8 @@ fn tool_search_def() -> Value {
             own: call it directly. This finds the rest: reading or acting on changes (what changed, revert, comment, \
             commit, the pull request's checks), the terminal (open a tab, read the screen, send keys, list or close tabs), \
             the browser (read, click, type, screenshot), past sessions (read one), memory notes (edit), code search (where \
-            something is defined or used), other agents (delegate a task, open a new session with a prompt), and a \
-            worker's report. Pass query to list matching tools with their arguments and which tool runs each; pass call \
+            something is defined or used), other agents (delegate a task, open a new session with a prompt), other Mac \
+            apps (launch a built app, read its window, click and type in it, screenshot it), and a worker's report. Pass query to list matching tools with their arguments and which tool runs each; pass call \
             (a tool's name) and arguments to run a tool that only reads. Run any other tool with tool_run.",
         "inputSchema": {"type": "object", "properties": {
             "query": {"type": "string", "description": "What you want to do, in a few words."},
@@ -326,13 +328,14 @@ fn tool_run_def() -> Value {
 /// steering as the bridge's `instructions` (`mcp-bridge --terminal`).
 pub fn register_baaz_tools(registry: &mut ToolRegistry, target: &terminal::TerminalTarget) {
     registry.set_instructions(format!(
-        "{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
         terminal::INSTRUCTIONS,
         browser::INSTRUCTIONS,
         memory::INSTRUCTIONS,
         pane::INSTRUCTIONS,
         orchestra::INSTRUCTIONS,
-        own_session::INSTRUCTIONS
+        own_session::INSTRUCTIONS,
+        desktop::INSTRUCTIONS
     ));
     terminal::register_terminal_tools(registry, target);
     browser::register_browser_tools(registry, target);
@@ -340,6 +343,7 @@ pub fn register_baaz_tools(registry: &mut ToolRegistry, target: &terminal::Termi
     pane::register_pane_tools(registry, target);
     orchestra::register_orchestra_tools(registry, target);
     own_session::register_own_session_tools(registry, target);
+    desktop::register_desktop_tools(registry, target);
 }
 
 /// The standalone bridge diagnostic.

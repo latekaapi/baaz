@@ -135,6 +135,12 @@ impl<B: Backend> Server<B> {
 
     /// The app a call names, or the hard refusal that keeps it out.
     fn resolve(&mut self, app: &AppRef) -> Result<Resolved, String> {
+        // The bridge sends `app` as a string: digits are a pid.
+        let pid_text = match app {
+            AppRef::Bundle(b) => b.parse::<i32>().ok().map(AppRef::Pid),
+            AppRef::Pid(_) => None,
+        };
+        let app = pid_text.as_ref().unwrap_or(app);
         let apps = self.backend.apps(true)?;
         let found = apps.into_iter().find(|a| match app {
             AppRef::Pid(pid) => a.pid == *pid,

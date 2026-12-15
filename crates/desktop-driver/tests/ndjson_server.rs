@@ -77,6 +77,10 @@ fn every_desktop_tool_answers() {
 
     let windows = d.call("desktop_windows", json!({"app": FIXTURE})).unwrap();
     assert_eq!(windows[0]["title"], "Baaz Fixture");
+    // The bridge's schema sends a pid as digits.
+    let pid = fixture["pid"].as_i64().unwrap();
+    assert_eq!(d.call("desktop_windows", json!({"app": pid.to_string()})).unwrap(), windows);
+    assert_eq!(d.call("desktop_windows", json!({"app": pid})).unwrap(), windows);
 
     let launched = d.call("desktop_launch", json!({"path": "/tmp/BaazFixture.app"})).unwrap();
     assert_eq!(launched["bundle_id"], FIXTURE);
