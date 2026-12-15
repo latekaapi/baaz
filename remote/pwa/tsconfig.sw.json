@@ -14,7 +14,8 @@
     "src/store.ts",
     "src/proto/seal.ts",
     "src/proto/crypto.ts",
-    "src/proto/b64.ts"
+    "src/proto/b64.ts",
+    "src/proto/replay.ts"
   ],
   "exclude": []
 }

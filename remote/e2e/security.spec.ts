@@ -6,9 +6,11 @@ import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
+import { open as openFrame } from "../pwa/src/proto/seal";
 import { decide, epochAt, filesUnder, found, KeyHolder, keySpellings, shownAsk, simFile, storedPairing } from "./support/attacker";
 import { pairPhone } from "./support/phone";
-import { READ_PAIRINGS, RELAY, Sim } from "./support/sim";
+import { deliver, notifications, registrationId, tapInWorker, workerActive } from "./support/push";
+import { APP, READ_PAIRINGS, RELAY, Sim } from "./support/sim";
 
 const CANARY = "CANARY-";
 
@@ -36,7 +38,8 @@ async function tapRelay(page: Page): Promise<string[]> {
   return wire;
 }
 
-test("relay_cannot_read_content", async ({ page }) => {
+test("relay_cannot_read_content", async ({ context, page }) => {
+  await context.grantPermissions(["notifications"], { origin: APP });
   const fixtures = canaryFixtures();
   const tap = join(mkdtempSync(join(tmpdir(), "baaz-e2e-tap-")), "sim-wire.txt");
   const wire = await tapRelay(page);
@@ -58,7 +61,30 @@ test("relay_cannot_read_content", async ({ page }) => {
     await page.getByRole("button", { name: "Send" }).click();
     await page.goto("/");
     await expect(page.getByRole("main")).toContainText(`${CANARY}title`);
+    // A notification's Approve: the worker's /cmd request and the Mac's answer, as the relay handles them.
+    let cmdBytes = 0;
+    await context.route("**/cmd", async (route) => {
+      const sent = route.request().postData() ?? "";
+      const response = await route.fetch();
+      const answer = await response.text();
+      wire.push(sent, answer);
+      cmdBytes += sent.length + answer.length;
+      await route.fulfill({ response });
+    });
+    await expect.poll(() => workerActive(page)).toBe("activated");
+    const registration = await registrationId(context, page);
+    await page.goto(`/s/${pairId}/sim-approval`);
+    const ask = await shownAsk(page);
+    const mac_id = (await storedPairing(page, pairId)).mac_id;
+    await deliver(page, registration, {
+      mac_id, pair_id: pairId, sid: "sim-approval", tag: "sim-approval", title: `${CANARY}push title`, body: `${CANARY}push body`,
+      ask: { id: ask.id, kind: "approval", approve_choice: ask.once, deny_choice: ask.deny, detail: `${CANARY}command` },
+    });
+    await expect.poll(() => notifications(page, "sim-approval"), { timeout: 15_000 }).toHaveLength(1);
+    await tapInWorker(context, "sim-approval", "approve");
+    await expect.poll(() => notifications(page, "sim-approval").then((n) => n[0]?.body), { timeout: 15_000 }).toBe("Approved");
     await sim.stop();
+    expect(cmdBytes, "the tap saw the worker's /cmd request and answer").toBeGreaterThan(100);
 
     const mac = simFile(sim);
     const secrets = [...keySpellings(mac.pairs[0]!.k_pair), ...keySpellings(mac.identity)];
@@ -229,6 +255,48 @@ test("stale_and_absent_commands", async ({ page }) => {
     }
   } finally {
     await again?.dispose();
+    await sim.dispose();
+  }
+});
+
+test("replayed_mac_frames_dropped_after_reload", async ({ page }) => {
+  // The relay keeps what the Mac sent, and after a reload hands an old list back instead of the Mac.
+  let mode: "pass" | "replay" = "pass";
+  const fromMac: string[] = [];
+  let old = "";
+  await page.routeWebSocket(/\/phone\//, (ws: WebSocketRoute) => {
+    if (mode === "replay") {
+      ws.send(old);
+      return;
+    }
+    const server = ws.connectToServer();
+    server.onMessage((m) => (fromMac.push(String(m)), ws.send(m)));
+  });
+  const sim = new Sim({ name: "Studio Mac", pair: "match" });
+  try {
+    const pairId = await pairPhone(page, sim);
+    const phone = await KeyHolder.of(sim, page, pairId);
+    await page.goto("/new");
+    await page.getByRole("radio", { name: "demo" }).check();
+    await page.getByRole("radio", { name: "Codex" }).check();
+    await page.getByRole("textbox", { name: "What should it do?" }).fill("A fresh row");
+    await page.getByRole("button", { name: "Start" }).click();
+    await page.goto("/");
+    await expect(page.getByRole("main")).toContainText("A fresh row");
+    // The first list snapshot: from before the new session.
+    for (const frame of fromMac) {
+      const opened = await openFrame(phone.keys, "m2p", frame);
+      if (opened.ok && (JSON.parse(new TextDecoder().decode(opened.plain)) as { t: string }).t === "list_snapshot") {
+        old = frame;
+        break;
+      }
+    }
+    expect(old, "a list snapshot went by").not.toBe("");
+    mode = "replay";
+    await page.reload();
+    await new Promise((r) => setTimeout(r, 1500));
+    await expect(page.getByRole("main"), "the old list was refused").toContainText("A fresh row");
+  } finally {
     await sim.dispose();
   }
 });

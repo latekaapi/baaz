@@ -32,6 +32,7 @@ function fakeSelf(deps: Partial<PushDeps> = {}) {
   const sent: { url: string; init: RequestInit }[] = [];
   installPush(scope, {
     pairing: async () => pairing(),
+    skew: async () => 0,
     fetch: (async () => new Response(null, { status: 409 })) as typeof fetch,
     now: () => Date.now(),
     ...deps,
@@ -123,6 +124,23 @@ describe("sw_handlers", () => {
     for (const action of ["always", "session", "allow_always", "allow_session", "approve_always", ""]) await sw.click(payload("cargo test"), action);
     expect(sent).toHaveLength(2);
     expect(sw.opened).toHaveLength(6);
+  });
+
+  it("only the answer to this command counts", async () => {
+    // A relay hands back an older sealed ack (another cmd_id), or the Mac says ok: false.
+    const old = fakeSelf({ fetch: relayAnswering(() => ({ t: "ack", cmd_id: "an-earlier-command", ok: true, result: null }), []) });
+    await old.click(payload("cargo test"), "approve");
+    expect(old.shown.at(-1)!.options!.body).toBe(RESULT.unreachable);
+    const failed = fakeSelf({ fetch: relayAnswering((cmd) => ({ t: "ack", cmd_id: cmd.cmd_id, ok: false, result: null }), []) });
+    await failed.click(payload("cargo test"), "approve");
+    expect(failed.shown.at(-1)!.options!.body).toBe(RESULT.unreachable);
+  });
+
+  it("commands carry the Mac's clock", async () => {
+    let got: Record<string, unknown> = {};
+    const sw = fakeSelf({ skew: async () => 11 * 60_000, now: () => 1_800_000_000_000, fetch: relayAnswering((cmd) => ((got = cmd), { t: "ack", cmd_id: cmd.cmd_id, ok: true, result: null }), []) });
+    await sw.click(payload("cargo test"), "approve");
+    expect(got.issued_at).toBe(1_800_000_000_000 + 11 * 60_000);
   });
 
   it("a settled notification does not send again", async () => {

@@ -42,13 +42,18 @@ export function Diff({ pairId, sid }: { pairId: string; sid: string }) {
   const open = useSignal<{ path: string; hunks: DiffHunk[] | null } | null>(null);
   const said = useSignal("");
 
+  // Asked once the socket is open: opened directly, the screen renders before it is.
+  const live = link?.connected.value ?? false;
   useEffect(() => {
-    if (!link) return;
+    if (!link || !live) return;
     void link.command({ op: "diff_files", sid, turn_id: null }).then((o) => {
       if (!o.ok) said.value = refusal(o);
-      else files.value = byPath((o.result as Extract<MacMsg, { t: "diff_files" }>).files);
+      else {
+        said.value = "";
+        files.value = byPath((o.result as Extract<MacMsg, { t: "diff_files" }>).files);
+      }
     });
-  }, [link, sid]);
+  }, [link, sid, live]);
 
   const show = async (path: string) => {
     if (!link) return;

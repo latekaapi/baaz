@@ -2,6 +2,7 @@
 // composer. A sleeping Mac's session is read-only.
 import { useSignal } from "@preact/signals";
 import { useEffect, useMemo } from "preact/hooks";
+import { markOpened } from "../cache";
 import type { MacLink, Outcome } from "../conn";
 import { links, navigate } from "../model";
 import type { Ask, AskOption } from "../proto/wire";
@@ -150,7 +151,11 @@ function Composer({ link, sid, busy, readOnly }: { link: MacLink; sid: string; b
 
 export function Session({ pairId, sid }: { pairId: string; sid: string }) {
   const link = links.value.get(pairId);
-  const watched = useMemo(() => link?.watch(sid), [link, sid]);
+  const watched = useMemo(() => {
+    // Opened by the person: kept for reading while the Mac sleeps (inline approvals are not).
+    if (link) void markOpened(link.pairing.pair_id, sid);
+    return link?.watch(sid);
+  }, [link, sid]);
   useEffect(() => () => watched?.stop(), [watched]);
   if (!link || !watched) {
     return (

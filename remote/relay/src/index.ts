@@ -34,13 +34,14 @@ function withCors(response: Response): Response {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const cors = url.pathname === "/v1/vapid" || CMD_ROUTE.test(url.pathname);
-    if (cors && request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
-    if (url.pathname === "/v1/vapid" && request.method === "GET") {
+    const cmd = CMD_ROUTE.test(url.pathname);
+    if ((cmd || url.pathname === "/v1/vapid") && request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+    if (url.pathname === "/v1/vapid") {
+      if (request.method !== "GET") return withCors(new Response("method not allowed", { status: 405, headers: { Allow: "GET" } }));
       if (!vapidReady(env)) return withCors(new Response("no push key", { status: 503 }));
       return withCors(Response.json({ key: env.VAPID_PUBLIC }));
     }
-    if (cors) {
+    if (cmd) {
       const parts = url.pathname.split("/");
       const room = env.MAC_ROOM.get(env.MAC_ROOM.idFromName(parts[3]!));
       return withCors(await room.fetch(request));

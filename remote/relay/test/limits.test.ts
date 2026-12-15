@@ -2,7 +2,7 @@
 // closes it; every socket is bounded in frame size and rate; frames for an
 // absent side wait a bounded time; a newer socket replaces an older one.
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { allow, connectMac, newMac, open, randomToken, sealedFrame, signAllow, upgrade, type Socket } from "./helpers";
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -174,8 +174,14 @@ describe("limits", () => {
     const big = "z".repeat(120 * 1024);
     for (let i = 0; i < 12; i++) phone.send(sealedFrame("a", `${i}${big}`));
     for (let i = 0; i < 70; i++) phone.send(sealedFrame("a", `small${i}`));
-    await new Promise((r) => setTimeout(r, 200));
-    const held = await runInDurableObject(await room(mac.id), async (_, state) => [...(await state.storage.list<{ frame: string }>({ prefix: "h:a:" })).values()]);
+    // Until the room has taken the last frame (82 frames, 1.4 MiB, may take a while under load).
+    const read = async () => runInDurableObject(await room(mac.id), async (_, state) => [...(await state.storage.list<{ frame: string }>({ prefix: "h:a:" })).values()]);
+    const last = sealedFrame("a", "small69");
+    const held = await vi.waitFor(async () => {
+      const now = await read();
+      if (now.at(-1)?.frame !== last) throw new Error("still arriving");
+      return now;
+    }, { timeout: 5000, interval: 50 });
     expect(held.length).toBeLessThanOrEqual(64);
     expect(held.reduce((n, h) => n + h.frame.length, 0)).toBeLessThanOrEqual(1024 * 1024);
     expect(held.at(-1)!.frame).toBe(sealedFrame("a", "small69"));

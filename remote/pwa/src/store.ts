@@ -49,3 +49,6 @@ export const removePairing = (pairId: string) => run(PAIRS, "readwrite", (s) => 
 export const readCache = <T>(key: string) => run<T | undefined>(CACHE, "readonly", (s) => s.get(key) as IDBRequest<T | undefined>);
 export const writeCache = (key: string, value: unknown) => run(CACHE, "readwrite", (s) => s.put(value, key)).then(() => undefined);
 export const dropCache = (key: string) => run(CACHE, "readwrite", (s) => s.delete(key)).then(() => undefined);
+/** The Mac's clock minus the phone's, ms: the page and the worker offset by it. */
+export const readSkew = (pairId: string) => readCache<number>(`skew:${pairId}`);
+export const writeSkew = (pairId: string, skew: number) => writeCache(`skew:${pairId}`, skew);

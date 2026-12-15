@@ -1,6 +1,6 @@
 // Pairing the phone with a sim Mac through the local relay.
 import { expect, test, type Page } from "@playwright/test";
-import { openLink } from "./support/phone";
+import { openLink, pairPhone } from "./support/phone";
 import { READ_PAIRINGS, Sim } from "./support/sim";
 
 const emojiOnPhone = (page: Page) => page.getByRole("list", { name: "Pairing emoji" }).locator(".sas-emoji").allTextContents();
@@ -51,5 +51,42 @@ test("pair_mismatch_aborts", async ({ page }) => {
     expect(await page.evaluate(READ_PAIRINGS)).toEqual([]);
   } finally {
     await refusing.dispose();
+  }
+});
+
+test("pasted_link_pairs", async ({ page }) => {
+  const sim = new Sim({ name: "Studio Mac", pair: "match" });
+  try {
+    await sim.line("online");
+    const link = await sim.line("pair ");
+    await page.goto("/macs");
+    await page.getByRole("textbox", { name: "Pairing link" }).fill(link);
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page).toHaveURL(/\/pair$/);
+    await page.getByRole("button", { name: "Pair", exact: true }).click();
+    await page.getByRole("button", { name: "They match" }).click();
+    await expect(page.getByRole("status")).toHaveText("Paired with Studio Mac.");
+    // The slot token never entered the history.
+    expect(await page.evaluate(() => history.length)).toBeGreaterThan(0);
+    await page.goBack();
+    expect(page.url()).not.toContain("#");
+  } finally {
+    await sim.dispose();
+  }
+});
+
+test("removed_phone_forgets_the_mac", async ({ page }) => {
+  const sim = new Sim({ name: "Studio Mac", pair: "match" });
+  try {
+    await pairPhone(page, sim);
+    // The relay closes a removed phone's socket with 4401 (spec §2.5).
+    await page.routeWebSocket(/\/phone\//, (ws) => ws.close({ code: 4401, reason: "removed" }));
+    await page.goto("/macs");
+    await expect(page.getByRole("alert")).toHaveText("This phone was removed from Studio Mac.");
+    expect(await page.evaluate(READ_PAIRINGS), "the key is deleted").toEqual([]);
+    await expect(page.getByRole("list", { name: "Paired Macs" })).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath("removed.png") });
+  } finally {
+    await sim.dispose();
   }
 });

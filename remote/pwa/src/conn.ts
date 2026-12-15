@@ -3,9 +3,14 @@
 import { signal, type Signal } from "@preact/signals";
 import { frameKeysFromBase, open, seal, type FrameKeys } from "./proto/seal";
 import { decodeMac, MAX_VERSION, MIN_VERSION, PROTO, type ErrorCode, type MacMsg, type Op, type PhoneMsg } from "./proto/wire";
-import { cachedList, cachedSession, keepList, keepSession } from "./cache";
+import { cachedList, cachedSession, keepList, keepSession, readSkew, readWindow, writeSkew, writeWindow } from "./cache";
+import { browserPush, pushSubscription, type PushEnv } from "./pushsub";
+import { ReplayWindow, senderEpoch } from "./proto/replay";
 import { applyList, reduceSess, type ListState, type SessState } from "./streams";
-import type { Pairing } from "./store";
+import { readCache, writeCache, type Pairing } from "./store";
+
+const readCacheText = (key: string) => readCache<string>(key).catch(() => undefined);
+const writeCacheText = (key: string, value: string) => writeCache(key, value).catch(() => undefined);
 
 export interface Presence {
   /** null until the relay has said. */
@@ -16,14 +21,11 @@ export interface Presence {
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-/** This page's sender epoch: unix ms ‖ 16 random bits, as a decimal string. */
-function senderEpoch(): string {
-  const r = crypto.getRandomValues(new Uint16Array(1))[0]!;
-  return ((BigInt(Date.now()) << 16n) | BigInt(r)).toString();
-}
-
 /** How a command ended: the Mac's ack, its refusal, or no answer. */
-export type Outcome = { ok: true; result: unknown } | { ok: false; code: ErrorCode | "offline" | "timeout"; message: string };
+export type Outcome = { ok: true; result: unknown } | { ok: false; code: ErrorCode | "offline" | "timeout" | "failed"; message: string };
+
+/** The relay closes a removed phone's socket with this code (spec §2.5). */
+export const CLOSE_REMOVED = 4401;
 
 const COMMAND_TIMEOUT_MS = 15_000;
 
@@ -38,15 +40,24 @@ export class MacLink {
   readonly connected = signal(false);
   private ws: WebSocket | null = null;
   private keys: Promise<FrameKeys>;
-  private epoch = senderEpoch();
+  private epoch = senderEpoch(Date.now());
   private ctr = 0;
-  /** Highest counter seen per Mac sender epoch. */
-  private seen = new Map<string, number>();
+  /** The Mac's frames taken so far, kept so a reload cannot be replayed into. */
+  private window = new ReplayWindow();
+  /** The Mac's clock minus this phone's (ms), from its hello. */
+  private skew = 0;
+  /** Frames from the relay, handled one at a time, in order. */
+  private inbox: Promise<void> = Promise.resolve();
+  /** Set when the Mac removed this phone: the link stops for good. */
+  readonly removed = signal(false);
   private retry = 500;
   private stopped = false;
   private listeners = new Set<(msg: MacMsg) => void>();
 
-  constructor(readonly pairing: Pairing) {
+  constructor(
+    readonly pairing: Pairing,
+    private push: PushEnv = browserPush,
+  ) {
     this.keys = frameKeysFromBase(pairing.base, pairing.pair_id);
   }
 
@@ -56,9 +67,20 @@ export class MacLink {
 
   /** Loads what the phone kept from last time, then connects. */
   async begin(): Promise<void> {
-    const kept = await cachedList(this.pairing.pair_id).catch(() => undefined);
-    if (kept && !this.list.value) this.list.value = kept;
+    const id = this.pairing.pair_id;
+    const [kept, window, skew] = await Promise.all([cachedList(id), readWindow(id), readSkew(id)].map((p) => p.catch(() => undefined)));
+    if (kept && !this.list.value) this.list.value = kept as ListState;
+    if (window) this.window = new ReplayWindow(window as ConstructorParameters<typeof ReplayWindow>[0]);
+    if (typeof skew === "number") {
+      this.skew = skew;
+      this.epoch = senderEpoch(this.now());
+    }
     this.start();
+  }
+
+  /** Now on the Mac's clock (ms). */
+  now(): number {
+    return Date.now() + this.skew;
   }
 
   start(): void {
@@ -71,10 +93,18 @@ export class MacLink {
       this.retry = 500;
       void this.catchUp();
     };
-    ws.onmessage = (e) => void this.receive(String(e.data));
-    ws.onclose = () => {
+    ws.onmessage = (e) => {
+      const text = String(e.data);
+      this.inbox = this.inbox.then(() => this.receive(text)).catch(() => undefined);
+    };
+    ws.onclose = (e) => {
       this.connected.value = false;
       if (this.ws === ws) this.ws = null;
+      if (e.code === CLOSE_REMOVED) {
+        this.stopped = true;
+        this.removed.value = true;
+        return;
+      }
       if (!this.stopped) setTimeout(() => this.start(), (this.retry = Math.min(this.retry * 2, 15_000)));
     };
   }
@@ -130,7 +160,7 @@ export class MacLink {
         resolve(o);
       });
     });
-    if (this.presence.value.online === false || !(await this.send({ t: "cmd", cmd_id, issued_at: Date.now(), ...op }))) {
+    if (this.presence.value.online === false || !(await this.send({ t: "cmd", cmd_id, issued_at: this.now(), ...op }))) {
       this.pendingCmds.get(cmd_id)?.({ ok: false, code: "offline", message: "Your Mac is offline." });
     }
     return done;
@@ -148,6 +178,15 @@ export class MacLink {
     const frame = await seal(await this.keys, "p2m", this.epoch, ++this.ctr, enc.encode(JSON.stringify(msg)));
     ws.send(frame);
     return true;
+  }
+
+  /** Gives the Mac this phone's push subscription, once per subscription. */
+  async offerPush(): Promise<void> {
+    const sub = await pushSubscription(this.pairing.relay, this.push).catch(() => null);
+    if (!sub) return;
+    const key = `pushsub:${this.pairing.pair_id}`;
+    if ((await readCacheText(key)) === sub.endpoint) return;
+    if (await this.send({ t: "push_sub", ...sub })) await writeCacheText(key, sub.endpoint);
   }
 
   /** Hello, then every followed session, each with what the phone holds. */
@@ -189,11 +228,11 @@ export class MacLink {
     }
     if (typeof v.s !== "string") return;
     const opened = await open(await this.keys, "m2p", text);
-    // A forged, misdirected or replayed frame is dropped unread.
+    // A forged, misdirected or replayed frame is dropped unread; the window
+    // is written before the frame is used.
     if (!opened.ok) return;
-    const { e, c } = opened.header;
-    if (c <= (this.seen.get(e) ?? 0)) return;
-    this.seen.set(e, c);
+    if (!this.window.accept(opened.header.e, opened.header.c, Date.now())) return;
+    await writeWindow(this.pairing.pair_id, this.window.state()).catch(() => undefined);
     let msg: MacMsg;
     try {
       msg = decodeMac(JSON.parse(dec.decode(opened.plain)));
@@ -219,7 +258,13 @@ export class MacLink {
       return;
     }
     if (msg.t === "ack") {
-      this.pendingCmds.get(msg.cmd_id)?.({ ok: true, result: msg.result });
+      this.pendingCmds.get(msg.cmd_id)?.(msg.ok ? { ok: true, result: msg.result } : { ok: false, code: "failed", message: "Your Mac couldn't do that." });
+      return;
+    }
+    if (msg.t === "hello") {
+      this.skew = msg.now > 0 ? msg.now - Date.now() : 0;
+      void writeSkew(this.pairing.pair_id, this.skew).catch(() => undefined);
+      void this.offerPush();
       return;
     }
     if (msg.t === "error") {

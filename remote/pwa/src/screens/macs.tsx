@@ -1,7 +1,6 @@
 // The Macs this phone is paired with, and how to pair another.
 import { useSignal } from "@preact/signals";
-import { parseLink } from "../proto/link";
-import { evicted, links, navigate, pairings } from "../model";
+import { evicted, links, openPairLink, pairings, removedFrom } from "../model";
 import { presenceText } from "../time";
 
 function AddMac() {
@@ -9,12 +8,7 @@ function AddMac() {
   const bad = useSignal(false);
   const go = (e: Event) => {
     e.preventDefault();
-    const link = parseLink(text.value.trim());
-    if (!link) {
-      bad.value = true;
-      return;
-    }
-    navigate(`/pair${text.value.trim().slice(text.value.trim().indexOf("#"))}`);
+    if (!openPairLink(text.value)) bad.value = true;
   };
   return (
     <form class="card" onSubmit={go} aria-labelledby="add-title">
@@ -41,6 +35,22 @@ function AddMac() {
   );
 }
 
+/** Asks to show notifications (a tap is needed), then gives each Mac the subscription. */
+function Notifications() {
+  const state = useSignal(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
+  if (state.value !== "default") return null;
+  const ask = async () => {
+    state.value = await Notification.requestPermission();
+    if (state.value === "granted") for (const link of links.value.values()) void link.offerPush();
+  };
+  return (
+    <div class="card">
+      <p>Get a notification when a session needs you.</p>
+      <button class="btn" type="button" onClick={() => void ask()}>Turn on notifications</button>
+    </div>
+  );
+}
+
 export function Macs() {
   const list = pairings.value;
   return (
@@ -49,6 +59,10 @@ export function Macs() {
       {evicted.value && (
         <p class="banner" role="alert">This phone forgot its pairings — pair again.</p>
       )}
+      {removedFrom.value.map((name) => (
+        <p class="banner" role="alert" key={name}>This phone was removed from {name}.</p>
+      ))}
+      {list && list.length > 0 && <Notifications />}
       {list === null ? null : list.length === 0 ? (
         <div class="empty">
           <p class="empty-lead">No Macs yet</p>

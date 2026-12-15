@@ -46,6 +46,9 @@ describe("POST /cmd", () => {
     expect(refused.status).toBe(401);
     expect(refused.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect((await SELF.fetch("https://relay.test/v1/vapid")).headers.get("Access-Control-Allow-Origin")).toBe("*");
+    // /v1/vapid answers GET only, and never wakes a room.
+    const posted = await SELF.fetch("https://relay.test/v1/vapid", { method: "POST" });
+    expect(posted.status).toBe(405);
     // The sockets' routes are not opened to other origins.
     const other = await SELF.fetch(`https://relay.test/v1/m/${mac.id}/mac`, { method: "OPTIONS" });
     expect(other.headers.get("Access-Control-Allow-Origin")).toBeNull();

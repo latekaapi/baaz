@@ -54,3 +54,22 @@ New problems and decisions found while building (contract §5.7). One or two sen
 - **MB28a, hide details.** §7.2.7's "with hide details the plaintext carries no title" needs the Mac's payload
   builder and setting (MB39, post-merge); Phase A covers the relay holding no decrypt key and only the subscription's
   key opening the body. MB41a carries the rest.
+- **M2 review (12 findings, all fixed).**
+  - A pasted link now pairs (it never left the Macs screen).
+  - The worker counts only the answer to its own `cmd_id` with `ok: true`.
+  - The page keeps the Mac's m2p window per pairing, written before a frame is used, as §2.4 asks.
+  - The phone subscribes to push and sends `push_sub` once notifications are allowed. A "Turn on notifications"
+    button supplies the required tap; this is unit-tested only, since e2e cannot subscribe.
+  - Commands and epochs use the Mac's clock from `hello.now`; the worker uses the offset the page stored.
+  - A 4401 close deletes the key and says "This phone was removed from <Mac>".
+  - Changes waits for the socket before asking.
+  - Cache writes run one at a time, and only sessions the person opened are kept.
+  - `ack{ok:false}` is not success.
+  - The Once check opens the worker's real `/cmd` frame.
+  - The content test also taps `/cmd`.
+  - `/v1/vapid` answers GET only.
+  - No row had named `push_sub`, the 4401 screen or clock skew: they were spec text between rows (§2.3.6, §2.5, §1.1).
+- **M2 review, the sim's demo ask.** Folded from a Claude Code fixture, it offers only Once and Deny, so the e2e
+  can show the worker sent the Once choice but not that it avoided a wider one; the worker unit test covers that.
+- **M2, stale cargo binary after a plant run.** Restoring a planted file with `mv` gave it its old mtime, so cargo kept
+  the planted build and a later full e2e ran a planted sim. The plant runner now touches restored files.

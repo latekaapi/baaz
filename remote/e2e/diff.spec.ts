@@ -26,3 +26,37 @@ test("diff_shows_hunks", async ({ page }) => {
     await sim.dispose();
   }
 });
+
+test("changes_opened_directly_wait_for_the_socket", async ({ page }) => {
+  const sim = new Sim({ name: "Studio Mac", pair: "match" });
+  try {
+    const pairId = await pairPhone(page, sim);
+    // A slow relay: the phone's socket reports open 1.5 s after the screen first renders.
+    await page.addInitScript(() => {
+      const Native = WebSocket;
+      const state = Object.getOwnPropertyDescriptor(Native.prototype, "readyState")!.get!;
+      class Slow extends Native {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          super(url, protocols);
+          if (!String(url).includes("/phone/")) return;
+          let opened = false;
+          let handler: ((e: Event) => void) | null = null;
+          Object.defineProperty(this, "onopen", { get: () => handler, set: (h: (e: Event) => void) => (handler = h) });
+          Object.defineProperty(this, "readyState", { get: () => (opened ? state.call(this) : Native.CONNECTING) });
+          super.addEventListener("open", (e) =>
+            setTimeout(() => {
+              opened = true;
+              handler?.call(this, e);
+            }, 1500),
+          );
+        }
+      }
+      window.WebSocket = Slow;
+    });
+    await page.goto(`/s/${pairId}/sim-edit/diff`);
+    await expect(page.getByRole("list", { name: "Changed files" }).getByRole("button", { name: /greet\.txt/ })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Your Mac is offline.")).toHaveCount(0);
+  } finally {
+    await sim.dispose();
+  }
+});

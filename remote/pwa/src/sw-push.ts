@@ -2,6 +2,7 @@
 // notification; its Approve / Deny action seals one decide command and
 // posts it to the relay's /cmd, then the notification says what happened.
 // Installed on whatever `self` it is given, so tests can hand it a fake.
+import { senderEpoch } from "./proto/replay";
 import { frameKeysFromBase, open, seal } from "./proto/seal";
 import type { Pairing } from "./store";
 
@@ -78,6 +79,8 @@ export const RESULT = {
 
 export interface PushDeps {
   pairing(pairId: string): Promise<Pairing | undefined>;
+  /** The Mac's clock minus the phone's (ms), as the page last measured it. */
+  skew(pairId: string): Promise<number>;
   fetch: typeof fetch;
   now(): number;
 }
@@ -91,12 +94,13 @@ export async function act(p: PushPayload, action: "approve" | "deny", deps: Push
   const pairing = await deps.pairing(p.pair_id);
   if (!ask || !pairing) return RESULT.unreachable;
   const keys = await frameKeysFromBase(pairing.base, pairing.pair_id);
+  const now = deps.now() + (await deps.skew(p.pair_id).catch(() => 0));
   // The worker is its own sender: a fresh epoch for each wake.
-  const epoch = ((BigInt(deps.now()) << 16n) | BigInt(crypto.getRandomValues(new Uint16Array(1))[0]!)).toString();
+  const epoch = senderEpoch(now);
   const cmd = {
     t: "cmd",
     cmd_id: crypto.randomUUID(),
-    issued_at: deps.now(),
+    issued_at: now,
     op: "decide",
     sid: p.sid,
     ask_id: ask.id,
@@ -116,8 +120,10 @@ export async function act(p: PushPayload, action: "approve" | "deny", deps: Push
   if (!reply.ok) return RESULT.unreachable;
   const opened = await open(keys, "m2p", await reply.text());
   if (!opened.ok) return RESULT.unreachable;
-  const msg = JSON.parse(new TextDecoder().decode(opened.plain)) as { t?: string; code?: string };
-  if (msg.t === "ack") return action === "approve" ? RESULT.approved : RESULT.denied;
+  const msg = JSON.parse(new TextDecoder().decode(opened.plain)) as { t?: string; cmd_id?: string; ok?: boolean; code?: string };
+  // Only the answer to this command counts: a relay could hand back an older one.
+  if (msg.cmd_id !== cmd.cmd_id) return RESULT.unreachable;
+  if (msg.t === "ack" && msg.ok === true) return action === "approve" ? RESULT.approved : RESULT.denied;
   if (msg.t === "error" && msg.code === "ask_settled") return RESULT.settled;
   return RESULT.unreachable;
 }

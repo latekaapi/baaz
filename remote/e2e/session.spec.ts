@@ -65,3 +65,19 @@ test("each_block_kind", async ({ page }) => {
     await sim.dispose();
   }
 });
+
+test("phone_clock_skew_tolerated", async ({ page }) => {
+  // This phone's clock is 20 minutes slow; commands carry the Mac's time.
+  await page.clock.install({ time: new Date(Date.now() - 20 * 60_000) });
+  const sim = new Sim({ name: "Studio Mac", pair: "match" });
+  try {
+    const pairId = await pairPhone(page, sim);
+    await page.goto(`/s/${pairId}/sim-approval`);
+    const card = page.locator("section.ask[data-kind=approval]");
+    await card.locator("[data-answer=once]").click();
+    await expect(card).toHaveCount(0);
+    await expect(page.getByText("This command is too old")).toHaveCount(0);
+  } finally {
+    await sim.dispose();
+  }
+});

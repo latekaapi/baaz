@@ -3,8 +3,8 @@ import { computed, signal } from "@preact/signals";
 import { MacLink } from "./conn";
 import type { Row } from "./proto/wire";
 import { parseLink, type PairLink } from "./proto/link";
-import { wasPaired } from "./cache";
-import { listPairings, type Pairing } from "./store";
+import { forgetPair, forgetPaired, wasPaired } from "./cache";
+import { listPairings, removePairing, type Pairing } from "./store";
 
 /** The path the app shows. */
 export const route = signal(location.pathname);
@@ -26,6 +26,15 @@ function takeLink(): void {
 
 takeLink();
 addEventListener("hashchange", takeLink);
+
+/** Opens a pasted pairing link; false when it is not one. The token never enters history. */
+export function openPairLink(text: string): boolean {
+  const link = parseLink(text.trim());
+  if (!link) return false;
+  pairLink.value = { link, at: performance.now() };
+  navigate("/pair");
+  return true;
+}
 addEventListener("popstate", () => (route.value = location.pathname));
 
 export function navigate(path: string, replace = false): void {
@@ -43,6 +52,19 @@ export const links = signal<Map<string, MacLink>>(new Map());
 /** True when this phone had pairings and the browser has since cleared them. */
 export const evicted = signal(false);
 
+/** Macs that removed this phone since the app opened, by name. */
+export const removedFrom = signal<string[]>([]);
+
+/** The Mac removed this phone: its key and everything kept for it are deleted. */
+async function forget(p: Pairing): Promise<void> {
+  await removePairing(p.pair_id).catch(() => undefined);
+  await forgetPair(p.pair_id).catch(() => undefined);
+  removedFrom.value = [...removedFrom.value, p.mac_name];
+  // Removed on purpose, not evicted by the browser.
+  if ((await listPairings()).length === 0) forgetPaired();
+  await loadPairings();
+}
+
 export async function loadPairings(): Promise<void> {
   const list = (await listPairings()).sort((a, b) => a.paired_at - b.paired_at);
   evicted.value = list.length === 0 && wasPaired();
@@ -53,6 +75,9 @@ export async function loadPairings(): Promise<void> {
     if (live) next.set(p.pair_id, live);
     else {
       const link = new MacLink(p);
+      link.removed.subscribe((gone) => {
+        if (gone) void forget(p);
+      });
       void link.begin();
       next.set(p.pair_id, link);
     }
