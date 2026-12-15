@@ -8,4 +8,5 @@
 
 pub mod fold;
 pub mod project;
+pub mod rows;
 pub mod wire;

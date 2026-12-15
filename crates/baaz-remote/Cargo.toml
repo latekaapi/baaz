@@ -15,5 +15,6 @@ provider.workspace = true
 session-store.workspace = true
 baaz-core.workspace = true
 serde.workspace = true
+chrono.workspace = true
 serde_json.workspace = true
 
