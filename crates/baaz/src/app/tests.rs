@@ -1251,6 +1251,45 @@ fn a_palette_pick_of_a_kept_session_types_into_its_composer(cx: &mut gpui::TestA
     restore_state(state);
 }
 
+#[gpui::test]
+fn switching_sessions_closes_the_pinned_context_meter(cx: &mut gpui::TestAppContext) {
+    use crate::overlay_stack::LayerKind::Meter;
+    use crate::session::{SessionHost, SessionView};
+    let state = hermetic_state("meter-switch");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let baaz = boot_signed_in(vc, &state.2);
+    open_test_session(vc, &baaz, &state.2);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        let first = h.active.clone().expect("first session");
+        let host = SessionHost {
+            provider_id: "echo".into(),
+            workspace: state.2.to_string_lossy().into_owned(),
+            overlays: h.overlays.clone(),
+            capture: crate::runtime::CaptureToken::default(),
+            terminal_host: None,
+        };
+        let second = cx.new(|cx| SessionView::new("s-2".into(), host, window, cx));
+        for (view, reading) in [(&first, "50/100"), (&second, "25/100")] {
+            let rt = view.read(cx).runtime().clone();
+            rt.update(cx, |rt, cx| rt.step_context(reading, cx)).expect("reading");
+        }
+        // Use the control's actual pin action without moving the pointer.
+        assert!(first.update(cx, |view, cx| view.toggle_meter(cx)));
+        assert_eq!(h.overlays.read(cx).stack.entry(Meter).unwrap().owner, Some(first.entity_id()));
+        h.reselect_active("s-1", true, cx);
+        assert!(h.overlays.read(cx).stack.is_open(Meter), "picking the same session keeps its pin");
+        h.activate(second.clone(), true, window, cx);
+        assert_eq!(h.active.as_ref(), Some(&second));
+        assert!(!h.overlays.read(cx).stack.is_open(Meter), "the second session inherited a pinned meter");
+        assert!(second.update(cx, |view, cx| view.toggle_meter(cx)), "the first click in the second session opens it");
+        assert_eq!(h.overlays.read(cx).stack.entry(Meter).unwrap().owner, Some(second.entity_id()));
+        h.activate(first, false, window, cx);
+        assert!(!h.overlays.read(cx).stack.is_open(Meter), "switching back leaves the meter closed");
+    }));
+    restore_state(state);
+}
+
 /// A session switch exits Settings with no restore — and ⌘,
 /// spelled as the empty target, reopens the last-visited section.
 #[gpui::test]
