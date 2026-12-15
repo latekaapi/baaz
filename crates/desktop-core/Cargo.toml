@@ -1,0 +1,14 @@
+[package]
+name = "desktop-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Baaz's desktop tools with no driver: tool params and results, app tiers, hard refusals, the accessibility tree's text, diffs and refs. Pure; the baaz-desktop child and the app both read it."
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

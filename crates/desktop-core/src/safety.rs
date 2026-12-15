@@ -1,0 +1,429 @@
+//! Which apps an agent may touch, and how far.
+//!
+//! Two layers. A **tier** says what a granted app allows: `read` (browsers:
+//! read and screenshot only), `click` (terminals and IDEs: left click and
+//! scroll only), `full` (everything else). A **hard refusal** is an `Err`
+//! that no card can lift: Baaz itself, the system's security and settings
+//! surfaces, password managers, secure text fields, quit/switch/lock key
+//! chords and menu items. Callers check the app first ([`check_app`]), then
+//! each step ([`check_step`]).
+
+use crate::tools::{Step, StepAction};
+
+/// What a granted app allows an agent to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tier {
+    /// Read and screenshot only (browsers: Baaz has its own).
+    Read,
+    /// Left click and scroll only (terminals and IDEs: Baaz has terminal tools).
+    Click,
+    /// Every step.
+    Full,
+    /// Never: a hard refusal.
+    Refused,
+}
+
+/// Why a call was refused. `Hard` refusals no card can lift; `Tier` ones are
+/// what the app's tier does not allow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Hard(String),
+    Tier(String),
+}
+
+impl Refusal {
+    /// The sentence the agent reads.
+    pub fn message(&self) -> &str {
+        match self {
+            Refusal::Hard(m) | Refusal::Tier(m) => m,
+        }
+    }
+}
+
+/// What the caller knows about the app a call targets.
+#[derive(Clone, Debug, Default)]
+pub struct AppFacts<'a> {
+    pub bundle_id: &'a str,
+    pub pid: i32,
+    /// The app's `CFBundleURLTypes` claim `http` (it is a browser).
+    pub claims_http: bool,
+    /// The pid owns a system security prompt right now.
+    pub security_prompt: bool,
+}
+
+/// Browsers: read and screenshot only. Entries ending in `*` are prefixes.
+const READ_TIER: &[&str] = &[
+    "com.apple.safari",
+    "com.apple.safaritechnologypreview",
+    "com.google.chrome*",
+    "org.mozilla.firefox*",
+    "company.thebrowser.*",
+    "com.microsoft.edgemac*",
+    "com.brave.browser*",
+];
+
+/// Terminals and IDEs: left click and scroll only.
+const CLICK_TIER: &[&str] = &[
+    "com.apple.terminal",
+    "com.googlecode.iterm2",
+    "com.mitchellh.ghostty",
+    "dev.warp.*",
+    "com.microsoft.vscode*",
+    "com.todesktop.*",
+    "dev.zed.zed*",
+    "com.apple.dt.xcode",
+    "com.jetbrains.*",
+];
+
+/// Never driven or read: the login and security agents, notifications,
+/// System Settings, the keychain, password managers.
+const REFUSED_APPS: &[&str] = &[
+    "com.apple.loginwindow",
+    "com.apple.securityagent",
+    "com.apple.coreautha",
+    "com.apple.usernotificationcenter",
+    "com.apple.systempreferences*",
+    "com.apple.settings*",
+    "com.apple.keychainaccess",
+    "com.apple.passwords*",
+    "com.1password.*",
+    "com.agilebits.*",
+    "com.bitwarden.*",
+];
+
+/// Every Baaz build is refused (owner default for v1) except the fixture,
+/// which is the app the desktop tools are tested against.
+const BAAZ_PREFIX: &str = "sh.baaz.";
+const FIXTURE: &str = "sh.baaz.fixture";
+
+fn listed(table: &[&str], bundle: &str) -> bool {
+    table.iter().any(|entry| match entry.strip_suffix('*') {
+        Some(prefix) => bundle.starts_with(prefix),
+        None => bundle == *entry,
+    })
+}
+
+/// The tier of an app by its bundle id alone (compared without case, as
+/// Launch Services does).
+pub fn tier_of(bundle_id: &str) -> Tier {
+    let bundle = bundle_id.to_ascii_lowercase();
+    if listed(REFUSED_APPS, &bundle) || (bundle.starts_with(BAAZ_PREFIX) && bundle != FIXTURE) {
+        Tier::Refused
+    } else if listed(READ_TIER, &bundle) {
+        Tier::Read
+    } else if listed(CLICK_TIER, &bundle) {
+        Tier::Click
+    } else {
+        Tier::Full
+    }
+}
+
+/// The app's tier, or the hard refusal that keeps it out. `baaz_pids` are
+/// Baaz's own pid and its descendants.
+pub fn check_app(app: &AppFacts, baaz_pids: &[i32]) -> Result<Tier, Refusal> {
+    let bundle = app.bundle_id.to_ascii_lowercase();
+    if baaz_pids.contains(&app.pid) || (bundle.starts_with(BAAZ_PREFIX) && bundle != FIXTURE) {
+        return Err(Refusal::Hard("Baaz cannot drive or read its own windows.".into()));
+    }
+    if app.security_prompt {
+        return Err(Refusal::Hard("This app is showing a system security prompt; only the person can answer it.".into()));
+    }
+    match tier_of(app.bundle_id) {
+        Tier::Refused => Err(Refusal::Hard(format!(
+            "{} is a system security, settings or password app; desktop tools never touch it.",
+            app.bundle_id
+        ))),
+        Tier::Full if app.claims_http => Ok(Tier::Read),
+        tier => Ok(tier),
+    }
+}
+
+/// What the caller knows when one step is about to run.
+#[derive(Clone, Copy, Debug)]
+pub struct StepContext<'a> {
+    pub tier: Tier,
+    /// The person allowed this app to be brought to the front.
+    pub foreground_granted: bool,
+    /// The accessibility role (or subrole) of the step's target, when known.
+    pub target_role: Option<&'a str>,
+}
+
+/// `Ok` when the step may run on this app.
+pub fn check_step(ctx: &StepContext, step: &Step) -> Result<(), Refusal> {
+    match ctx.tier {
+        Tier::Refused => return Err(Refusal::Hard("Desktop tools never touch this app.".into())),
+        Tier::Read => {
+            return Err(Refusal::Tier("This is a browser: read it or take a screenshot, and use Baaz's browser to act on pages.".into()))
+        }
+        Tier::Click => {
+            let plain = matches!(step.action, StepAction::Click | StepAction::DoubleClick) && step.keys.is_none();
+            if !(plain || matches!(step.action, StepAction::Scroll | StepAction::Wait)) {
+                return Err(Refusal::Tier(
+                    "This is a terminal or an editor: only clicks and scrolling here; use the terminal tools to type or run commands.".into(),
+                ));
+            }
+        }
+        Tier::Full => {}
+    }
+    let typing = matches!(step.action, StepAction::Type | StepAction::SetValue);
+    if typing && ctx.target_role.is_some_and(|role| role.eq_ignore_ascii_case("AXSecureTextField")) {
+        return Err(Refusal::Hard("That is a password field; desktop tools never type into one.".into()));
+    }
+    if step.action == StepAction::Key {
+        if let Some(chord) = step.keys.as_deref() {
+            check_chord(chord, ctx.foreground_granted)?;
+        }
+    }
+    if step.action == StepAction::Menu {
+        if let Some(title) = step.menu.as_ref().and_then(|path| path.last()) {
+            if refused_menu_title(title) {
+                return Err(Refusal::Hard(format!("The menu item \"{title}\" quits, logs out, locks or powers off; desktop tools never choose it.")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A chord as its sorted modifiers and its key, both lowercase with aliases
+/// folded (`command` is `cmd`, `alt` and `option` are `opt`, `escape` is `esc`).
+fn chord_parts(chord: &str) -> (Vec<&'static str>, String) {
+    let mut mods = Vec::new();
+    let mut key = String::new();
+    for part in chord.split('+').map(|p| p.trim().to_ascii_lowercase()) {
+        match part.as_str() {
+            "cmd" | "command" | "meta" | "super" | "⌘" => mods.push("cmd"),
+            "opt" | "option" | "alt" | "⌥" => mods.push("opt"),
+            "ctrl" | "control" | "ctl" | "⌃" => mods.push("ctrl"),
+            "shift" | "⇧" => mods.push("shift"),
+            "fn" => mods.push("fn"),
+            "escape" => key = "esc".into(),
+            other => key = other.to_owned(),
+        }
+    }
+    mods.sort_unstable();
+    mods.dedup();
+    (mods, key)
+}
+
+/// Chords that quit, switch apps, open Spotlight or force-quit, as sorted
+/// modifiers and key. Any chord on the power or eject key is refused too.
+const REFUSED_CHORDS: &[(&[&str], &str)] = &[
+    (&["cmd"], "q"),
+    (&["cmd", "opt"], "q"),
+    (&["cmd", "shift"], "q"),
+    (&["cmd", "ctrl"], "q"),
+    (&["cmd", "opt", "shift"], "q"),
+    (&["cmd", "opt"], "esc"),
+    (&["cmd"], "tab"),
+    (&["cmd", "shift"], "tab"),
+    (&["cmd"], "space"),
+    (&["cmd", "opt"], "space"),
+    (&["ctrl"], "space"),
+];
+
+fn check_chord(chord: &str, foreground_granted: bool) -> Result<(), Refusal> {
+    let (mods, key) = chord_parts(chord);
+    if matches!(key.as_str(), "power" | "eject") {
+        return Err(Refusal::Hard("Desktop tools never press the power or eject key.".into()));
+    }
+    if REFUSED_CHORDS.iter().any(|(m, k)| *m == mods.as_slice() && *k == key) {
+        return Err(Refusal::Hard(format!("{chord} quits or switches apps; desktop tools never press it.")));
+    }
+    if mods == ["cmd", "ctrl"] && key == "f" && !foreground_granted {
+        return Err(Refusal::Hard("Full screen takes over the person's screen; it needs the bring-to-front permission first.".into()));
+    }
+    Ok(())
+}
+
+/// Menu titles refused by their first words (English titles in v1):
+/// `Quit Baaz Fixture`, `Log Out Someone…`, `Restart…`.
+const REFUSED_MENU_TITLES: &[&str] = &["quit", "force quit", "log out", "lock screen", "restart", "shut down", "sleep"];
+
+fn refused_menu_title(title: &str) -> bool {
+    let title = title.trim().trim_end_matches(['…', '.']).trim().to_lowercase();
+    REFUSED_MENU_TITLES.iter().any(|refused| {
+        title == *refused || title.strip_prefix(refused).is_some_and(|rest| rest.starts_with(' '))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(action: StepAction) -> Step {
+        Step { action, ..Step::default() }
+    }
+
+    fn keys(chord: &str) -> Step {
+        Step { action: StepAction::Key, keys: Some(chord.into()), ..Step::default() }
+    }
+
+    fn menu(path: &[&str]) -> Step {
+        Step { action: StepAction::Menu, menu: Some(path.iter().map(|s| s.to_string()).collect()), ..Step::default() }
+    }
+
+    fn full() -> StepContext<'static> {
+        StepContext { tier: Tier::Full, foreground_granted: false, target_role: None }
+    }
+
+    fn app(bundle_id: &str) -> AppFacts<'_> {
+        AppFacts { bundle_id, pid: 4242, ..AppFacts::default() }
+    }
+
+    #[test]
+    fn tier_of_names_browsers_terminals_and_the_rest() {
+        let table = [
+            ("com.apple.Safari", Tier::Read),
+            ("com.google.Chrome", Tier::Read),
+            ("com.google.Chrome.canary", Tier::Read),
+            ("org.mozilla.firefox", Tier::Read),
+            ("company.thebrowser.Browser", Tier::Read),
+            ("com.microsoft.edgemac", Tier::Read),
+            ("com.brave.Browser", Tier::Read),
+            ("com.apple.Terminal", Tier::Click),
+            ("com.googlecode.iterm2", Tier::Click),
+            ("com.mitchellh.ghostty", Tier::Click),
+            ("dev.warp.Warp-Stable", Tier::Click),
+            ("com.microsoft.VSCode", Tier::Click),
+            ("com.todesktop.230313mzl4w4u92", Tier::Click),
+            ("dev.zed.Zed", Tier::Click),
+            ("dev.zed.Zed-Preview", Tier::Click),
+            ("com.apple.dt.Xcode", Tier::Click),
+            ("com.jetbrains.intellij", Tier::Click),
+            ("sh.baaz.fixture", Tier::Full),
+            ("com.apple.TextEdit", Tier::Full),
+            ("com.example.MyApp", Tier::Full),
+            // Bundle ids compare without case, as Launch Services does.
+            ("COM.APPLE.SAFARI", Tier::Read),
+        ];
+        for (bundle, want) in table {
+            assert_eq!(tier_of(bundle), want, "{bundle}");
+        }
+    }
+
+    #[test]
+    fn an_app_that_claims_http_is_a_browser() {
+        let facts = AppFacts { bundle_id: "com.example.NewBrowser", claims_http: true, ..AppFacts::default() };
+        assert_eq!(check_app(&facts, &[]), Ok(Tier::Read));
+    }
+
+    #[test]
+    fn system_security_surfaces_are_refused() {
+        for bundle in [
+            "com.apple.loginwindow",
+            "com.apple.SecurityAgent",
+            "com.apple.coreautha",
+            "com.apple.UserNotificationCenter",
+            "com.apple.systempreferences",
+            "com.apple.keychainaccess",
+            "com.apple.Passwords",
+            "com.1password.1password",
+            "com.agilebits.onepassword7",
+            "com.bitwarden.desktop",
+        ] {
+            assert!(matches!(check_app(&app(bundle), &[]), Err(Refusal::Hard(_))), "{bundle}");
+            assert_eq!(tier_of(bundle), Tier::Refused, "{bundle}");
+        }
+    }
+
+    #[test]
+    fn baaz_itself_is_refused_by_bundle_and_by_pid() {
+        for bundle in ["sh.baaz.app", "sh.baaz.check", "sh.baaz.anything"] {
+            assert!(matches!(check_app(&app(bundle), &[]), Err(Refusal::Hard(_))), "{bundle}");
+        }
+        // The test fixture is the one sh.baaz.* app that may be driven.
+        assert_eq!(check_app(&app("sh.baaz.fixture"), &[]), Ok(Tier::Full));
+        // Baaz's own pid and its CEF helpers, whatever their bundle id says.
+        let helper = AppFacts { bundle_id: "org.chromium.helper", pid: 77, ..AppFacts::default() };
+        assert!(matches!(check_app(&helper, &[10, 77]), Err(Refusal::Hard(_))));
+    }
+
+    #[test]
+    fn a_pid_showing_a_security_prompt_is_refused() {
+        let facts = AppFacts { bundle_id: "com.example.MyApp", security_prompt: true, ..AppFacts::default() };
+        assert!(matches!(check_app(&facts, &[]), Err(Refusal::Hard(_))));
+    }
+
+    #[test]
+    fn a_secure_field_takes_no_typing() {
+        let ctx = StepContext { target_role: Some("AXSecureTextField"), ..full() };
+        assert!(matches!(check_step(&ctx, &step(StepAction::Type)), Err(Refusal::Hard(_))));
+        assert!(matches!(check_step(&ctx, &step(StepAction::SetValue)), Err(Refusal::Hard(_))));
+        // Clicking into it is not typing.
+        assert_eq!(check_step(&ctx, &step(StepAction::Click)), Ok(()));
+    }
+
+    #[test]
+    fn quit_switch_and_power_chords_are_refused() {
+        for chord in [
+            "cmd+q", "Cmd+Q", "command+q", "cmd+opt+q", "cmd+alt+q", "shift+cmd+q", "ctrl+cmd+q", "cmd+opt+esc",
+            "cmd+option+escape", "cmd+tab", "cmd+shift+tab", "cmd+space", "ctrl+eject", "ctrl+cmd+power", "power",
+        ] {
+            assert!(matches!(check_step(&full(), &keys(chord)), Err(Refusal::Hard(_))), "{chord}");
+        }
+        for chord in ["cmd+s", "cmd+a", "q", "shift+q", "ctrl+q", "tab", "space"] {
+            assert_eq!(check_step(&full(), &keys(chord)), Ok(()), "{chord}");
+        }
+    }
+
+    #[test]
+    fn full_screen_needs_the_foreground_grant() {
+        assert!(check_step(&full(), &keys("ctrl+cmd+f")).is_err());
+        let granted = StepContext { foreground_granted: true, ..full() };
+        assert_eq!(check_step(&granted, &keys("ctrl+cmd+f")), Ok(()));
+        // The grant lifts nothing else.
+        assert!(check_step(&granted, &keys("cmd+q")).is_err());
+    }
+
+    #[test]
+    fn quit_logout_and_power_menu_items_are_refused_by_title() {
+        for path in [
+            &["Baaz Fixture", "Quit Baaz Fixture"][..],
+            &["File", "Quit"],
+            &["Apple", "Log Out Someone…"],
+            &["Apple", "Lock Screen"],
+            &["Apple", "Restart…"],
+            &["Apple", "Shut Down..."],
+            &["Apple", "Sleep"],
+            &["Apple", "Force Quit…"],
+        ] {
+            assert!(matches!(check_step(&full(), &menu(path)), Err(Refusal::Hard(_))), "{path:?}");
+        }
+        for path in [&["Colour", "Blue"][..], &["File", "Save"], &["Edit", "Quite Long Item"], &["View", "Sleepy"]] {
+            assert_eq!(check_step(&full(), &menu(path)), Ok(()), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn the_read_tier_acts_on_nothing() {
+        let ctx = StepContext { tier: Tier::Read, ..full() };
+        for action in [StepAction::Click, StepAction::Scroll, StepAction::Type, StepAction::Wait] {
+            let refusal = check_step(&ctx, &step(action)).expect_err("read tier");
+            assert!(matches!(refusal, Refusal::Tier(_)));
+            assert!(refusal.message().contains("browser"), "{}", refusal.message());
+        }
+    }
+
+    #[test]
+    fn the_click_tier_clicks_and_scrolls_only() {
+        let ctx = StepContext { tier: Tier::Click, ..full() };
+        for action in [StepAction::Click, StepAction::DoubleClick, StepAction::Scroll, StepAction::Wait] {
+            assert_eq!(check_step(&ctx, &step(action)), Ok(()), "{action:?}");
+        }
+        for action in [StepAction::Type, StepAction::Key, StepAction::SetValue, StepAction::RightClick, StepAction::Menu] {
+            let refusal = check_step(&ctx, &step(action)).expect_err("click tier");
+            assert!(matches!(refusal, Refusal::Tier(_)), "{action:?}");
+            assert!(refusal.message().contains("terminal"), "{}", refusal.message());
+        }
+        // A click with modifier keys held is not a plain left click.
+        let modified = Step { action: StepAction::Click, keys: Some("cmd".into()), ..Step::default() };
+        assert!(matches!(check_step(&ctx, &modified), Err(Refusal::Tier(_))));
+    }
+
+    #[test]
+    fn a_refused_app_runs_no_step() {
+        let ctx = StepContext { tier: Tier::Refused, ..full() };
+        assert!(matches!(check_step(&ctx, &step(StepAction::Wait)), Err(Refusal::Hard(_))));
+    }
+}

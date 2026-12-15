@@ -107,10 +107,10 @@
    "behaviour": "Tool params/results, tiers and refusals are one pure table",
    "test_first": "desktop-core unit tests: tier_of(bundle) table; refusals for loginwindow/SecurityAgent/sh.baaz.app/secure field/cmd+q/menu 'Quit'; each fails first",
    "check": "none",
-   "status": "TODO",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "cargo test -p desktop-core: safety::tests (12: tier_of_names_browsers_terminals_and_the_rest, an_app_that_claims_http_is_a_browser, system_security_surfaces_are_refused, baaz_itself_is_refused_by_bundle_and_by_pid, a_pid_showing_a_security_prompt_is_refused, a_secure_field_takes_no_typing, quit_switch_and_power_chords_are_refused, full_screen_needs_the_foreground_grant, quit_logout_and_power_menu_items_are_refused_by_title, the_read_tier_acts_on_nothing, the_click_tier_clicks_and_scrolls_only, a_refused_app_runs_no_step) + tools::tests (4); 16 passed; clippy -D warnings and doc -D warnings clean; check: none",
+   "notes": "red: all 12 safety tests failed against permissive stubs (tier_of -> Full, check_* -> Ok), e.g. 'panicked at crates/desktop-core/src/safety.rs:132:13' (tier_of table); the 4 tools tests were written with the types and passed first time (serde shape, not behaviour). Choices: every sh.baaz.* is refused (contract §8 default) EXCEPT sh.baaz.fixture, the test target; ctrl+cmd+f is the one chord the foreground grant lifts (spec §7 lists it 'unless foreground was granted'), every other listed chord and any power/eject chord is refused outright; menu titles match by first words (Quit…, Force Quit, Log Out…, Lock Screen, Restart…, Shut Down…, Sleep), English only; bundle ids compare without case; com.agilebits.* and com.apple.settings* added beside the spec's list. Built while CU0.2's first clean cua build ran (one row committed out of the approved order).",
    "owner_gate": ""
   },
   {
