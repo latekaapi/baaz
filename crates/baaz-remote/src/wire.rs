@@ -70,6 +70,7 @@ pub struct MacHello {
     pub min: u32,
     pub max: u32,
     pub mac: MacInfo,
+    /// At most [`crate::stream::EPOCH_MAX`], so a JavaScript phone holds it exactly.
     pub stream_epoch: u64,
     pub list_seq: u64,
     /// The Mac's clock in ms: the phone offsets its `issued_at` by the

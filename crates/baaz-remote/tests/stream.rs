@@ -61,3 +61,15 @@ fn follower_drops_the_stream_on_a_gap_or_new_epoch() {
     assert_eq!(f.accept(43, 7), Follow::Resubscribe, "new epoch");
     assert_eq!(f.have(), None, "a dropped stream holds nothing");
 }
+
+#[test]
+fn epochs_fit_in_a_javascript_number() {
+    use baaz_remote::stream::{fresh_epoch, EPOCH_MAX};
+    for _ in 0..1000 {
+        let e = fresh_epoch();
+        assert!((1..=EPOCH_MAX).contains(&e));
+    }
+    assert_eq!(EPOCH_MAX, 9_007_199_254_740_991);
+    let _ = Stream::<u32>::new(EPOCH_MAX);
+    assert!(std::panic::catch_unwind(|| Stream::<u32>::new(EPOCH_MAX + 1)).is_err());
+}

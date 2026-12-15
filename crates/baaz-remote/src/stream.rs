@@ -25,6 +25,17 @@ pub enum CatchUp<T> {
     Snapshot,
 }
 
+/// The largest stream epoch: the phone reads epochs as JavaScript numbers,
+/// which hold integers exactly only up to 2^53 − 1.
+pub const EPOCH_MAX: u64 = (1 << 53) - 1;
+
+/// A fresh random stream epoch within [`EPOCH_MAX`], never 0.
+pub fn fresh_epoch() -> u64 {
+    let mut bytes = [0u8; 8];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).expect("system randomness");
+    (u64::from_le_bytes(bytes) & EPOCH_MAX).max(1)
+}
+
 /// One stream's epoch, seq and ring of recent changes.
 pub struct Stream<T> {
     epoch: u64,
@@ -34,8 +45,10 @@ pub struct Stream<T> {
 }
 
 impl<T: Clone + serde::Serialize> Stream<T> {
-    /// A new stream under `epoch`, at seq 0.
+    /// A new stream under `epoch`, at seq 0. Panics when `epoch` is past
+    /// [`EPOCH_MAX`]: the phone could not echo it back exactly.
     pub fn new(epoch: u64) -> Self {
+        assert!(epoch <= EPOCH_MAX, "a stream epoch must fit in 53 bits");
         Self { epoch, seq: 0, ring: VecDeque::new(), bytes: 0 }
     }
 

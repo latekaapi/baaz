@@ -114,6 +114,12 @@ const obj = (v: unknown): Json => (typeof v === "object" && v !== null && !Array
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const optStr = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+/**
+ * A stream epoch or seq: an integer JavaScript holds exactly (the Mac keeps
+ * epochs within 53 bits). Anything else reads as 0, which no stream uses, so
+ * the phone re-subscribes for a snapshot instead of echoing a rounded value.
+ */
+const exact = (v: unknown): number => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0);
 const bool = (v: unknown): boolean => v === true;
 const arr = <T>(v: unknown, f: (x: unknown) => T): T[] => (Array.isArray(v) ? v.map(f) : []);
 function oneOf<T extends string>(v: unknown, values: readonly T[], fallback: T): T {
@@ -219,25 +225,25 @@ export function decodeMac(v: unknown): MacMsg {
       return {
         t: "hello", proto: str(o.proto), min: num(o.min), max: num(o.max),
         mac: { name: str(mac.name), baaz_version: str(mac.baaz_version) },
-        stream_epoch: num(o.stream_epoch), list_seq: num(o.list_seq), now: num(o.now),
+        stream_epoch: exact(o.stream_epoch), list_seq: exact(o.list_seq), now: num(o.now),
       };
     }
     case "list_snapshot":
       return {
-        t: "list_snapshot", stream_epoch: num(o.stream_epoch), seq: num(o.seq), rows: arr(o.rows, row),
+        t: "list_snapshot", stream_epoch: exact(o.stream_epoch), seq: exact(o.seq), rows: arr(o.rows, row),
         projects: arr(o.projects, (p) => ({ id: str(obj(p).id), name: str(obj(p).name) })),
         providers: arr(o.providers, (p) => {
           const x = obj(p);
           return { id: str(x.id), label: str(x.label), enabled: bool(x.enabled), caps: arr(x.caps, str) };
         }),
       };
-    case "list_delta": return { t: "list_delta", stream_epoch: num(o.stream_epoch), seq: num(o.seq), ops: arr(o.ops, listOp) };
+    case "list_delta": return { t: "list_delta", stream_epoch: exact(o.stream_epoch), seq: exact(o.seq), ops: arr(o.ops, listOp) };
     case "sess_snapshot":
       return {
-        t: "sess_snapshot", sid: str(o.sid), stream_epoch: num(o.stream_epoch), sseq: num(o.sseq), header: header(o.header),
+        t: "sess_snapshot", sid: str(o.sid), stream_epoch: exact(o.stream_epoch), sseq: exact(o.sseq), header: header(o.header),
         part: num(o.part), parts: num(o.parts) || 1, turns: arr(o.turns, turn), asks: arr(o.asks, ask),
       };
-    case "sess_delta": return { t: "sess_delta", sid: str(o.sid), stream_epoch: num(o.stream_epoch), sseq: num(o.sseq), ops: arr(o.ops, sessOp) };
+    case "sess_delta": return { t: "sess_delta", sid: str(o.sid), stream_epoch: exact(o.stream_epoch), sseq: exact(o.sseq), ops: arr(o.ops, sessOp) };
     case "diff_files": return { t: "diff_files", req: str(o.req), files: arr(o.files, fileChange) };
     case "diff_file":
       return {

@@ -76,3 +76,13 @@ describe("golden messages", () => {
     expect(negotiate(2, 3)).toBeNull();
   });
 });
+
+describe("stream epochs", () => {
+  it("the largest epoch the Mac uses survives exactly; a larger one reads as 0", () => {
+    const at = (epoch: string) =>
+      decodeMac(JSON.parse(`{"t":"list_delta","stream_epoch":${epoch},"seq":3,"ops":[]}`));
+    expect(at("9007199254740991")).toMatchObject({ stream_epoch: 9007199254740991, seq: 3 });
+    expect(at("11474232411434757221")).toMatchObject({ stream_epoch: 0 });
+    expect(at("9007199254740993")).toMatchObject({ stream_epoch: 0 });
+  });
+});
