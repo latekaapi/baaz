@@ -142,7 +142,46 @@ pub fn register_desktop_tools(registry: &mut ToolRegistry, target: &TerminalTarg
     }
 }
 
-/// Forward one call over the terminal socket.
+/// Forward one call over the terminal socket and render the reply.
+///
+/// The one shaping here is the window image: a `desktop_screenshot` result
+/// (`{image_base64, mime, path}`), or a `desktop_read` result carrying the
+/// same under `image`, becomes an MCP image block followed by the line that
+/// names the kept file ([`SCREENSHOT_SAVED`][crate::browser::SCREENSHOT_SAVED],
+/// which the transcript reads, as for browser shots). A read keeps the rest
+/// of its answer as text before the image. Everything else stays text.
 pub fn forward_desktop_call(target: &TerminalTarget, tool: &str, args: &Value) -> Result<ToolOutcome, String> {
-    super::terminal::forward_call_with(&target.socket, &target.session, target.token.as_deref(), tool, args)
+    let outcome = super::terminal::forward_call_with(&target.socket, &target.session, target.token.as_deref(), tool, args)?;
+    if tool != names::DESKTOP_SCREENSHOT && tool != names::DESKTOP_READ {
+        return Ok(outcome);
+    }
+    for block in &outcome.content {
+        let Some(mut result) = block.text.as_deref().and_then(|text| serde_json::from_str::<Value>(text).ok()) else {
+            continue;
+        };
+        let image = if tool == names::DESKTOP_SCREENSHOT {
+            result.clone()
+        } else {
+            match result.as_object_mut().and_then(|read| read.remove("image")) {
+                Some(image) => image,
+                None => continue,
+            }
+        };
+        let Some(data) = image.get("image_base64").and_then(Value::as_str) else { continue };
+        let mime = image.get("mime").and_then(Value::as_str).unwrap_or("image/jpeg");
+        let mut content = Vec::new();
+        if tool == names::DESKTOP_READ {
+            content.push(crate::ContentBlock::text(result.to_string()));
+        }
+        content.push(crate::ContentBlock::image(data, mime));
+        if let Some(path) = image.get("path").and_then(Value::as_str) {
+            content.push(crate::ContentBlock::text(format!(
+                "{}{path}. {}",
+                crate::browser::SCREENSHOT_SAVED,
+                crate::browser::SCREENSHOT_SHOWN
+            )));
+        }
+        return Ok(ToolOutcome { content, is_error: outcome.is_error });
+    }
+    Ok(outcome)
 }

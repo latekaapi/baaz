@@ -150,9 +150,9 @@
    "test_first": "mcp-bridge tests: tools/list has 8 desktop_* with annotations from TOOL_TABLE; tool_search finds them; ratchet: a desktop tool without a row fails",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "",
+   "commit": "2b99d9b9",
    "evidence": "cargo test -p mcp-bridge: tests/desktop_tools.rs (the_bridge_lists_the_drivers_eight_tools, reads_say_read_only_and_acts_say_destructive, tool_search_finds_the_desktop_tools_and_none_is_always_on, the_instructions_route_and_fence) + tests/tool_classes.rs tools_list_advertises_the_tables_annotations (extended with the 8 rows) and every_registered_tool_has_a_class_and_every_class_a_tool (the ratchet: a desktop tool without a row, or a row without a tool, fails); whole mcp-bridge green; TOOL_TABLE readers green: cargo test -p transcript-core -p provider-claude-code -p provider-codex -p provider-muse -p provider-acp (40 result lines ok, 0 failed); clippy -D warnings clean; check: none",
-   "notes": "red: tool_classes tools_list_advertises_the_tables_annotations 'panicked at crates/mcp-bridge/tests/tool_classes.rs:109:5' (8 desktop rows missing); desktop_tools did not compile ('cannot find value DESKTOP_TOOL_NAMES in module names'). TOOL_TABLE 53 -> 61; a new Desktop family in the tool catalog (reads: apps, windows, read, screenshot, wait, release; destructive acts: launch, act). desktop_tools pins the bridge's names to desktop_core::tools::TOOL_NAMES (mcp-bridge dev-dependency on desktop-core; the root lock's only change). The schema's  is a string (the bridge's validator takes one type per property): digits are a pid, and baaz-desktop now accepts that (ndjson_server checks both forms). tool_search's own description names the new family so a Muse session finds it. Expected and owner-approved: crates/baaz tool_words.rs every_tool_baaz_gives_an_agent_has_words is red from here until CU1.7 (not built or run in Phase A; cu-findings.md). Until CU1.7 the socket does not route desktop_* (a call gets the service's generic answer); this is never bundled.",
+   "notes": "red: tool_classes tools_list_advertises_the_tables_annotations 'panicked at crates/mcp-bridge/tests/tool_classes.rs:109:5' (8 desktop rows missing); desktop_tools did not compile ('cannot find value DESKTOP_TOOL_NAMES in module names'). TOOL_TABLE 53 -> 61; a new Desktop family in the tool catalog (reads: apps, windows, read, screenshot, wait, release; destructive acts: launch, act). desktop_tools pins the bridge's names to desktop_core::tools::TOOL_NAMES (mcp-bridge dev-dependency on desktop-core; the root lock's only change). The schema's 'app' is a string (the bridge's validator takes one type per property): digits are a pid, and baaz-desktop now accepts that (ndjson_server checks both forms). tool_search's own description names the new family so a Muse session finds it. Expected and owner-approved: crates/baaz tool_words.rs every_tool_baaz_gives_an_agent_has_words is red from here until CU1.7 (not built or run in Phase A; cu-findings.md). Until CU1.7 the socket does not route desktop_* (a call gets the service's generic answer); this is never bundled.",
    "owner_gate": ""
   },
   {
@@ -163,10 +163,10 @@
    "behaviour": "A desktop screenshot reaches the model as an image block plus kept path",
    "test_first": "mcp-bridge test against a fake socket (pattern: crates/mcp-bridge/tests/terminal_relay.rs)",
    "check": "none",
-   "status": "TODO",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "crates/mcp-bridge/tests/desktop_relay.rs (fake Baaz socket, real serve_loop): a_desktop_screenshot_reaches_the_model_as_an_image_and_its_kept_path, a_read_with_a_screenshot_keeps_its_tree_as_text_beside_the_image, other_desktop_calls_forward_as_text (3 passed); cargo test -p mcp-bridge all green; clippy clean; check: none",
+   "notes": "red: desktop_relay: 2 of 3 failed before the shaping, e.g. 'panicked at crates/mcp-bridge/tests/desktop_relay.rs:135:9' (content[0] was text, not an image). The wire the socket will answer (Phase B DesktopTools): desktop_screenshot result {image_base64, mime, path, width, height}; desktop_read with screenshot:true nests the same under 'image'. The bridge turns it into an MCP image block (mime from the result, JPEG by default) followed by the browser's own 'Saved as <path>. ...' line, so mcp_bridge::browser::screenshot_path reads the kept file for the transcript card (CU4.4); a read keeps its tree JSON as a text block before the image, with no base64 left in text. The fake socket reuses browser_tools.rs's server verbatim.",
    "owner_gate": ""
   },
   {
