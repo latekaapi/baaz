@@ -56,14 +56,15 @@ impl Scripted {
         }
     }
 
+    /// Labels carry no token: as with cua, only actionable rows can be acted on.
     fn fixture_tree(&self) -> Vec<Element> {
         let s = &self.state;
         let mut out = vec![
             Self::element(0, "AXWindow", "Baaz Fixture", None, "window"),
             Self::element(1, "AXButton", "Increment", None, "increment"),
-            Self::element(1, "AXStaticText", "Count", Some(format!("Count: {}", s.count)), "count"),
+            Self::element(1, "AXStaticText", "Count", Some(format!("Count: {}", s.count)), ""),
             Self::element(1, "AXTextField", "Name", Some(s.name.clone()), "name"),
-            Self::element(1, "AXStaticText", "Hello", Some(format!("Hello, {}", s.name)), "hello"),
+            Self::element(1, "AXStaticText", "Hello", Some(format!("Hello, {}", s.name)), ""),
             Self::element(1, "AXCheckBox", "Enabled", Some(if s.enabled { "1" } else { "0" }.into()), "enabled"),
             Self::element(1, "AXPopUpButton", "Colour", Some(s.colour.clone()), "colour"),
             Self::element(1, "AXButton", "Delete all", None, "delete"),
@@ -73,7 +74,7 @@ impl Scripted {
         for row in 1..=200 {
             // As AppKit's table: a row, and the cell text under it.
             out.push(Self::element(2, "AXRow", "", None, "row"));
-            out.push(Self::element(3, "AXStaticText", "", Some(format!("Row {row}")), "row-text"));
+            out.push(Self::element(3, "AXStaticText", "", Some(format!("Row {row}")), ""));
         }
         if s.alert_open {
             out.push(Self::element(1, "AXSheet", "Delete everything?", None, "sheet"));

@@ -109,6 +109,45 @@ fn bundle_claims_http(app_path: &str) -> bool {
         })
 }
 
+/// cua's actionable `elements` (each with a token) and its text-only
+/// `observations` (no token), as one list in reading order: a text row
+/// follows the element it sits under.
+fn elements_of(structured: &Value) -> Vec<Element> {
+    let observations: Vec<&Value> = structured["observations"].as_array().into_iter().flatten().collect();
+    let under = |parent: Option<u64>| observations.iter().filter(move |o| o["parent_index"].as_u64() == parent).map(|o| element(o, ""));
+    let mut out: Vec<Element> = under(None).collect();
+    for e in structured["elements"].as_array().into_iter().flatten() {
+        out.push(element(e, e["element_token"].as_str().unwrap_or_default()));
+        if let Some(index) = e["element_index"].as_u64() {
+            out.extend(under(Some(index)));
+        }
+    }
+    out
+}
+
+fn element(e: &Value, token: &str) -> Element {
+    // cua reports a password field as role AXTextField with subrole
+    // AXSecureTextField; its label may fall back to the value.
+    let password = e["is_password"].as_bool() == Some(true) || [&e["role"], &e["subrole"]].iter().any(|v| v.as_str() == Some("AXSecureTextField"));
+    let f = &e["frame"];
+    Element {
+        node: Node {
+            index: 0,
+            depth: e["depth"].as_u64().unwrap_or(0) as u16,
+            role: if password { "AXSecureTextField".into() } else { e["role"].as_str().unwrap_or_default().to_owned() },
+            title: if password {
+                e["title"].as_str().or(e["description"].as_str()).or(e["placeholder"].as_str()).unwrap_or_default().to_owned()
+            } else {
+                e["label"].as_str().unwrap_or_default().to_owned()
+            },
+            value: if password { None } else { e["value"].as_str().map(str::to_owned) },
+            enabled: e["enabled"].as_bool().unwrap_or(true),
+            frame: Some([f["x"].as_f64(), f["y"].as_f64(), f["w"].as_f64(), f["h"].as_f64()]).and_then(|[x, y, w, h]| Some([x?, y?, w?, h?])),
+        },
+        token: token.to_owned(),
+    }
+}
+
 impl Backend for Native {
     fn apps(&mut self, running: bool) -> Result<Vec<RawApp>, String> {
         let r = self.call("list_apps", json!({}))?;
@@ -183,39 +222,12 @@ impl Backend for Native {
     }
 
     fn tree(&mut self, session: &str, pid: i32, window: u32) -> Result<Vec<Element>, String> {
+        // cua's default tree_format (markdown) leaves `elements` out.
         let r = self.call(
             "get_window_state",
-            json!({"pid": pid, "window_id": window, "session": session, "include_screenshot": false, "max_elements": 4000}),
+            json!({"pid": pid, "window_id": window, "session": session, "include_screenshot": false, "max_elements": 4000, "tree_format": "elements"}),
         )?;
-        Ok(r.structured["elements"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|e| {
-                // cua reports a password field as role AXTextField with
-                // subrole AXSecureTextField; its label may fall back to the value.
-                let password = e["is_password"].as_bool() == Some(true)
-                    || [&e["role"], &e["subrole"]].iter().any(|v| v.as_str() == Some("AXSecureTextField"));
-                let f = &e["frame"];
-                Element {
-                    node: Node {
-                        index: 0,
-                        depth: e["depth"].as_u64().unwrap_or(0) as u16,
-                        role: if password { "AXSecureTextField".into() } else { e["role"].as_str().unwrap_or_default().to_owned() },
-                        title: if password {
-                            e["title"].as_str().or(e["description"].as_str()).or(e["placeholder"].as_str()).unwrap_or_default().to_owned()
-                        } else {
-                            e["label"].as_str().unwrap_or_default().to_owned()
-                        },
-                        value: if password { None } else { e["value"].as_str().map(str::to_owned) },
-                        enabled: e["enabled"].as_bool().unwrap_or(true),
-                        frame: Some([f["x"].as_f64(), f["y"].as_f64(), f["w"].as_f64(), f["h"].as_f64()])
-                            .and_then(|[x, y, w, h]| Some([x?, y?, w?, h?])),
-                    },
-                    token: e["element_token"].as_str().unwrap_or_default().to_owned(),
-                }
-            })
-            .collect())
+        Ok(elements_of(&r.structured))
     }
 
     fn act(&mut self, session: &str, pid: i32, window: u32, step: &Step, target: Target) -> Result<Delivery, String> {
@@ -319,6 +331,32 @@ mod tests {
         assert!(!options.cursor.enabled, "Baaz's Desktop pane draws the cursor");
         assert!(options.host_owns_permission_ux, "cua must never raise its own permission prompts");
         assert!(options.authorization_host.is_none() && options.register_host_tools.is_none());
+    }
+
+    #[test]
+    fn the_tree_keeps_text_only_rows_under_their_parent() {
+        // The shape of cua's get_window_state with tree_format "elements".
+        let structured = json!({
+            "elements": [
+                {"element_index": 0, "element_token": "7:0", "role": "AXWindow", "depth": 0, "label": "Baaz Fixture"},
+                {"element_index": 1, "element_token": "7:1", "role": "AXButton", "depth": 1, "label": "Increment",
+                 "frame": {"x": 10.0, "y": 20.0, "w": 80.0, "h": 24.0}},
+                {"element_index": 2, "element_token": "7:2", "role": "AXTextField", "subrole": "AXSecureTextField",
+                 "depth": 1, "label": "hunter2", "description": "Password", "value": "hunter2"}
+            ],
+            "observations": [
+                {"role": "AXStaticText", "depth": 1, "label": "Count", "value": "Count: 0", "parent_index": 0}
+            ]
+        });
+        let tree = elements_of(&structured);
+        let rows: Vec<_> = tree.iter().map(|e| (e.node.role.as_str(), e.node.title.as_str(), e.token.as_str())).collect();
+        assert_eq!(
+            rows,
+            [("AXWindow", "Baaz Fixture", "7:0"), ("AXStaticText", "Count", ""), ("AXButton", "Increment", "7:1"), ("AXSecureTextField", "Password", "7:2")]
+        );
+        assert_eq!(tree[1].node.value.as_deref(), Some("Count: 0"));
+        assert_eq!(tree[2].node.frame, Some([10.0, 20.0, 80.0, 24.0]));
+        assert_eq!(tree[3].node.value, None, "a password's value never reaches the tree");
     }
 
     #[test]
