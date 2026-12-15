@@ -57,6 +57,11 @@ Until authenticated, any other frame closes the socket with 4401.
 - sealed frames from the Mac, verbatim, including those queued while the
   phone was away.
 
+## Keep-alive
+
+A bare text `ping` on any socket is answered `pong` by the runtime without
+waking the room; send one every 30 s or so to keep NATs open.
+
 ## Limits and close codes
 
 | | |

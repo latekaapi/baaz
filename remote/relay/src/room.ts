@@ -99,6 +99,12 @@ export class MacRoom extends DurableObject<Env> {
   private buckets = new WeakMap<WebSocket, Bucket>();
   private counter = 0;
 
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Keep-alives are answered by the runtime without waking the room.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
   async fetch(request: Request): Promise<Response> {
     const parts = new URL(request.url).pathname.split("/");
     const [, , , macId, kind, id, extra] = parts;
