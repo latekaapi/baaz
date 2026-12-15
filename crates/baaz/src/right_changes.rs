@@ -1590,12 +1590,7 @@ pub(crate) fn changes_screen(
         return (None, loading_body(cx).into_any_element());
     };
     let Some(tree) = tree else {
-        // A plain folder: the offer to track changes, and its sheet once
-        // pressed.
-        if let Some(sheet) = cache.changes.track.as_ref().filter(|_| cache.changes.root.as_deref() == Some(root)) {
-            return crate::right_track::track_screen(sheet, root, cx);
-        }
-        return (None, crate::right_track::not_git_state(root, cx));
+        return crate::right_track::untracked_screen(cache, root, cx);
     };
     let root_buf = root.to_path_buf();
     let ui = &cache.changes;

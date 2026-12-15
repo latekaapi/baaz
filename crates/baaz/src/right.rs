@@ -267,8 +267,8 @@ pub(crate) struct RightCache {
     /// Forgotten when the shown session changes, so a switch never plays
     /// the reverse ([`Self::show_pushed_for`]).
     pub popped: std::cell::RefCell<HashMap<usize, (bool, Option<Instant>)>>,
-    /// The last file-tree listing and whether the cap cut it, by root.
-    pub files: Option<Stamped<(Vec<FileNode>, bool)>>,
+    /// A stamped listing distinguishes a missing root from an empty one.
+    files: Option<Stamped<FolderListing>>,
     /// Directory ids standing open, per project root: the session's
     /// expansion state. Refresh re-reads around it — [`apply_snapshot`]
     /// leaves it alone — so a re-read never collapses the tree.
@@ -326,13 +326,17 @@ impl RightCache {
     }
 
 
-    /// The cached file listing and cap flag for `root`, or `None` when never
-    /// fetched for it.
+    /// Read the root's availability from the same refresh as its contents.
+    pub(crate) fn folder_gone(&self, root: &Path) -> bool {
+        self.files.as_ref().is_some_and(|slot| slot.root == root && matches!(slot.value, FolderListing::Gone))
+    }
+
+    /// The cached file listing and cap flag, when the folder was found.
     pub(crate) fn files_for(&self, root: &Path) -> Option<(Vec<FileNode>, bool)> {
-        self.files
-            .as_ref()
-            .filter(|slot| slot.root == root)
-            .map(|slot| slot.value.clone())
+        match &self.files.as_ref().filter(|slot| slot.root == root)?.value {
+            FolderListing::Present(nodes, capped) => Some((nodes.clone(), *capped)),
+            FolderListing::Gone => None,
+        }
     }
 
     /// The directory ids standing open for `root`: empty when nothing was
@@ -448,7 +452,7 @@ impl RightCache {
         self.files = Some(Stamped {
             root,
             at,
-            value: (snapshot.files, snapshot.files_truncated),
+            value: snapshot.files,
         });
     }
 
@@ -473,6 +477,12 @@ impl RightCache {
     }
 }
 
+#[derive(Clone, Debug)]
+enum FolderListing {
+    Present(Vec<FileNode>, bool),
+    Gone,
+}
+
 /// One blocking re-read of everything the pane shows, run on a background
 /// thread and applied to [`RightCache`] with an update + notify. Never called
 /// from [`render`].
@@ -482,10 +492,8 @@ pub(crate) struct RightSnapshot {
     pub root: PathBuf,
     /// The working tree, or `None` when the root is not a git checkout.
     pub git: Option<crate::git_ops::GitTree>,
-    /// The file-tree listing.
-    pub files: Vec<FileNode>,
-    /// Whether [`FILE_WALK_CAP`] cut the listing short.
-    pub files_truncated: bool,
+    /// Folder availability or the file tree and whether it hit the cap.
+    files: FolderListing,
 }
 
 /// Re-read everything for `root`: up to six read-only git subprocesses plus a
@@ -521,25 +529,13 @@ pub(crate) fn read_snapshot_for_cached(
     dir_cache: &mut DirListCache,
 ) -> RightSnapshot {
     dir_cache.for_root(root);
-    if crate::runtime::captures() {
-        let (files, files_truncated) =
-            walk_root_expanded_cached(root, FILE_WALK_CAP, expanded, dir_cache);
-        return RightSnapshot {
-            root: root.to_path_buf(),
-            git: Some(fixture_git_status()),
-            files,
-            files_truncated,
-        };
+    if !root.is_dir() {
+        *dir_cache = DirListCache::default();
+        return RightSnapshot { root: root.to_path_buf(), git: None, files: FolderListing::Gone };
     }
-    let git = crate::git_ops::read_tree(root);
-    let (files, files_truncated) =
-        walk_root_expanded_cached(root, FILE_WALK_CAP, expanded, dir_cache);
-    RightSnapshot {
-        root: root.to_path_buf(),
-        git,
-        files,
-        files_truncated,
-    }
+    let git = if crate::runtime::captures() { Some(fixture_git_status()) } else { crate::git_ops::read_tree(root) };
+    let (files, capped) = walk_root_expanded_cached(root, FILE_WALK_CAP, expanded, dir_cache);
+    RightSnapshot { root: root.to_path_buf(), git, files: FolderListing::Present(files, capped) }
 }
 
 /// What [`render`] needs for the Browser kind: the live page when one
@@ -675,7 +671,7 @@ pub(crate) fn render_screen(
             }
             (RightKind::Files, project) => {
                 let (row, body) = crate::right_files::files_screen(cache, project.clone(), width, files_focus, browser.window, cx);
-                let pushed = project.as_ref().is_some_and(|(root, _)| cache.preview_for(root).is_some());
+                let pushed = row.is_some() && project.as_ref().is_some_and(|(root, _)| cache.preview_for(root).is_some());
                 (row, body, pushed)
             }
             // the terminal's own header is the screen's

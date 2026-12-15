@@ -263,7 +263,7 @@ impl RightPane {
 /// The Files screen: its sub-header and body. A preview is a pushed view.
 /// The sub-header names the project's folder (`t-caption`,
 /// `fg-muted`, as the preview names its path) and holds the filter; while
-/// filtering it is the field. No project: no sub-header.
+/// filtering it is the field. Without a project folder there is no sub-header.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn files_screen(
     cache: &RightCache,
@@ -279,6 +279,9 @@ pub(crate) fn files_screen(
             state_block("right-files-empty", IconName::Folder, "No project").line("Open or add a project to see its files.").into_any_element(),
         );
     };
+    if cache.folder_gone(&root) {
+        return (None, crate::right_track::folder_gone_state("right-files-gone"));
+    }
     if let Some(preview) = cache.preview_for(&root) {
         return preview_screen(cache, &root, &preview, width, focus, window, cx);
     }
