@@ -188,3 +188,4 @@ p { margin: 0; }
 .dl { display: block; padding: 0 var(--sp-3); min-width: max-content; }
 .dl-add { background: var(--diff-add); }
 .dl-del { background: var(--diff-del); }
+.head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }

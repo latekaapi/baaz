@@ -86,7 +86,10 @@ export function Inbox() {
   const none = links.value.size === 0;
   return (
     <section class="screen" aria-labelledby="inbox-title">
-      <h1 id="inbox-title" class="title">Inbox</h1>
+      <div class="head-row">
+        <h1 id="inbox-title" class="title">Inbox</h1>
+        {!none && <button class="btn" type="button" onClick={() => navigate("/new")}>New session</button>}
+      </div>
       {none ? (
         <div class="empty">
           <p class="empty-lead">No Macs yet</p>

@@ -4,6 +4,7 @@ import { loadPairings, navigate, route } from "./model";
 import { Diff } from "./screens/diff";
 import { Inbox } from "./screens/inbox";
 import { Macs } from "./screens/macs";
+import { NewSession } from "./screens/new";
 import { Pair } from "./screens/pair";
 import { Session } from "./screens/session";
 
@@ -13,6 +14,7 @@ function Screen() {
   const path = route.value;
   if (path === "/pair") return <Pair />;
   if (path === "/macs") return <Macs />;
+  if (path === "/new") return <NewSession />;
   const diff = /^\/s\/([^/]+)\/([^/]+)\/diff$/.exec(path);
   if (diff) return <Diff key={path} pairId={diff[1]!} sid={decodeURIComponent(diff[2]!)} />;
   const session = /^\/s\/([^/]+)\/([^/]+)$/.exec(path);
