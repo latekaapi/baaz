@@ -3,6 +3,7 @@
 # Report only relative filenames and counts so the build log stays shareable.
 set -euo pipefail
 export LC_ALL=C
+scripts=$(cd "$(dirname "$0")" && pwd)
 cd "$1"
 list=$(mktemp)
 trap 'rm -f "$list"' EXIT
@@ -12,7 +13,12 @@ bad=0
 while IFS= read -r -d '' binary; do
     kind=$(file -b "$binary")
     [[ $kind == *Mach-O* ]] || continue
-    hits=$(strings -a "$binary" | awk 'index($0, "/Users/") {n++} END {print n+0}')
+    counts=$(strings -a "$binary" | awk '
+        index($0, "/Users/") {n++}
+        $0 == "/Users/" {bare++}
+        END {print n+0, bare+0}')
+    hits=$(python3 "$scripts/count-release-paths.py" "$binary" "$counts")
+    [[ $hits =~ ^[0-9]+$ ]] || exit 1
     echo "$binary: $hits home path strings"
     seen=$((seen+1))
     bad=$((bad+hits))

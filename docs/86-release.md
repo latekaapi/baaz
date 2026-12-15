@@ -45,7 +45,10 @@ Settings › General › Updates turns the check off. Offline attempts stay quie
 3. Set `CEF_VERSION`, `CEF_ARCHIVE` and `CEF_SHA1` in `scripts/bundle.sh` from the same build. Check the app and helper
    lockfiles against the library tag.
 4. Set `CEF_PATH` to a fresh directory for this version. Run `scripts/baaz-check.sh build` to fetch and verify the archive.
-   Keep the old cache intact.
+   Keep the old cache intact. Run `python3 scripts/test-release-paths.py` with that `CEF_PATH`.
+   On a version change, inspect any root literal in the original archive before signing.
+   Remove the old exception if the new framework has no match. A different binary with
+   a match requires separate review, including its digest and the negative tests.
 5. Run the standard gates and `scripts/clone-leak-check.sh`. In the check build, confirm the versions in About Baaz,
    open five sites, annotate a page, close the tabs and quit. Rehearse the upgrade with an isolated profile.
 
@@ -68,8 +71,12 @@ updating dependencies. Cargo can supply standard terms when a package lacks its 
    The resulting `*-dry-run.dmg` uses the check identifier and an ad hoc signature. Keep it local.
    Ad hoc signatures have no Team ID, so only the local browser host and helpers get a library
    validation exception to load CEF. Distribution checks every signature for its absence.
-   Both modes remap source paths and scan every signed Mach-O for `/Users/`. A failed scan
-   stops the release. A rejected rehearsal in `target/check/rejected.*` is for diagnosis only.
+   Both modes remap source paths and check every signed Mach-O with `strings -a` and a
+   full byte scan. CEF 158.0.7 contains one NUL-delimited `/Users/` literal. Only the exact
+   framework location, bundle ID, version and SHA-256 fingerprint can qualify. The fingerprint
+   excludes the signature and three validated size fields that change on signing. The byte
+   scan still covers those bytes. Any other match stops the release.
+   A rejected rehearsal in `target/check/rejected.*` is for diagnosis only.
 3. For distribution, install one valid Developer ID Application identity with its private key and
    set up `xcrun notarytool store-credentials baaz-notary` privately in the release account.
 4. Run `scripts/release.sh --distribute`. It signs each library, framework, helper and executable,
