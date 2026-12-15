@@ -686,14 +686,14 @@ impl Harness {
                     .collect()
             })
             .unwrap_or_default();
-        // How this provider's login pays: a subscription's
-        // reported cost is an estimate at API prices, never "billed".
-        let billing = self
-            .provider_statuses(cx)
-            .iter()
-            .find(|status| status.provider == provider_kind)
-            .map(|status| status.auth.billing_mode())
-            .unwrap_or_default();
+        // Record the same mode as the send guard. A provider's tier
+        // takes precedence over the plan named by its sign-in.
+        let billing = if provider_kind.has(provider::ProviderTrait::BillingTier) {
+            baaz_core::billing::mode(provider_kind)
+        } else {
+            self.provider_statuses(cx).iter().find(|s| s.provider == provider_kind)
+                .map(|s| s.auth.billing_mode()).unwrap_or_default()
+        };
         let rows: Vec<_> = turns
             .iter()
             .map(|(turn_id, meta)| {
