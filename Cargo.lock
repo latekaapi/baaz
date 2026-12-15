@@ -963,8 +963,10 @@ version = "0.1.0"
 dependencies = [
  "aui-protocol",
  "baaz-core",
+ "base64 0.22.1",
  "chrono",
  "provider",
+ "ring",
  "serde",
  "serde_json",
  "session-store",

@@ -12,5 +12,6 @@ pub mod command;
 pub mod fold;
 pub mod project;
 pub mod rows;
+pub mod seal;
 pub mod stream;
 pub mod wire;

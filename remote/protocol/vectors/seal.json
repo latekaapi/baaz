@@ -1,0 +1,26 @@
+{
+  "k_pair": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "pair_id": "pair-1",
+  "info_m2p": "baaz-remote/1 m2p",
+  "info_p2m": "baaz-remote/1 p2m",
+  "k_m2p": "k47dilXSYC4Gx6NaeaIuvYuZ5l1QNHqYG3zIXmbSQzI",
+  "k_p2m": "f6miZ7RULnAlQdhb_e_ASs8vw311-Ja58YwkZ0aCSSI",
+  "frames": [
+    {
+      "dir": "m2p",
+      "epoch": "115723468800048879",
+      "ctr": 1,
+      "nonce": "AQEBAQEBAQEBAQEB",
+      "plaintext": "{\"t\":\"hello\"}",
+      "frame": "{\"s\":\"eyJ2IjoxLCJwIjoicGFpci0xIiwiZCI6Im0ycCIsImUiOiIxMTU3MjM0Njg4MDAwNDg4NzkiLCJjIjoxfQ.AQEBAQEBAQEBAQEB.YMBRAYllX4Ymy9c0-h3RjxBGaWdT-gWjwj5aeXs\"}"
+    },
+    {
+      "dir": "p2m",
+      "epoch": "115723468800048879",
+      "ctr": 2,
+      "nonce": "AgICAgICAgICAgIC",
+      "plaintext": "{\"t\":\"bye\"}",
+      "frame": "{\"s\":\"eyJ2IjoxLCJwIjoicGFpci0xIiwiZCI6InAybSIsImUiOiIxMTU3MjM0Njg4MDAwNDg4NzkiLCJjIjoyfQ.AgICAgICAgICAgIC.picF5sKb9Xf7GDwsw-CSgPnkd2mp6EjcCa-O\"}"
+    }
+  ]
+}

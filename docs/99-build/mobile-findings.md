@@ -9,3 +9,6 @@ New problems and decisions found while building (contract §5.7). One or two sen
   `need` is never `plan` from the row alone; the bridge sets it from the session's asks.
 - **MB02, file changes.** aui v0.7.42 has no file-changes block; `file_changes` is derived from a turn's Edit tool
   diffs and approval `changes`.
+- **MB10, numbers wider than JavaScript holds.** The frame epoch (unix ms ‖ 16 random bits, §2.4) is ~2^57, above
+  2^53, so it travels in the clear header as a decimal string. The same trap applies to `stream_epoch` (§1.3 "random
+  u64"): the Mac draws it below 2^53 so the phone can echo it back exactly in `have`.
