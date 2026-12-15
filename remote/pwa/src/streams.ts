@@ -2,7 +2,7 @@
 // order. A delta from another epoch, or one that skips a seq, is a gap: the
 // phone drops what it holds and asks for a fresh snapshot. Pure, so the
 // reducers are tested without a socket.
-import type { Ask, ListOp, ProviderInfo, Project, Row, SessHeader, SessOp, WireTurn } from "./proto/wire";
+import type { Ask, ListOp, MacMsg, ProviderInfo, Project, Row, SessHeader, SessOp, WireTurn } from "./proto/wire";
 
 export type Step = "apply" | "stale" | "gap";
 
@@ -71,4 +71,35 @@ export function applySess(sess: SessState | null, epoch: number, sseq: number, o
     }
   }
   return { ...sess, sseq, header, turns, asks };
+}
+
+
+/** What the phone does after a session message: keep its state, and maybe re-subscribe from scratch. */
+export interface SessStep {
+  state: SessState | null;
+  resubscribe: boolean;
+}
+
+/**
+ * One session's stream: snapshot parts gather into a state (part 0 brings
+ * the header and asks), deltas apply in order, and a gap drops the state
+ * and asks for a fresh snapshot.
+ */
+export function reduceSess(state: SessState | null, msg: MacMsg): SessStep {
+  if (msg.t === "sess_snapshot") {
+    if (msg.part === 0 || !state || state.epoch !== msg.stream_epoch || state.sseq !== msg.sseq) {
+      const fresh: SessState = { epoch: msg.stream_epoch, sseq: msg.sseq, header: msg.header, turns: msg.turns, asks: msg.asks, missing: msg.parts - 1 };
+      // A later part without its first: wait for a whole snapshot.
+      if (msg.part !== 0) return { state: null, resubscribe: true };
+      return { state: fresh, resubscribe: false };
+    }
+    return { state: { ...state, turns: [...state.turns, ...msg.turns], missing: Math.max(0, state.missing - 1) }, resubscribe: false };
+  }
+  if (msg.t === "sess_delta") {
+    if (state && state.missing > 0) return { state: null, resubscribe: true };
+    const next = applySess(state, msg.stream_epoch, msg.sseq, msg.ops);
+    if (next === "gap") return { state: null, resubscribe: true };
+    return { state: next, resubscribe: false };
+  }
+  return { state, resubscribe: false };
 }

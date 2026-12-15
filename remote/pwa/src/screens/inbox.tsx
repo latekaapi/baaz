@@ -1,7 +1,46 @@
 // The home screen: every Mac's sessions that want attention, in three
 // sections, each row naming its Mac.
+import { useSignal } from "@preact/signals";
+import { useEffect, useMemo } from "preact/hooks";
 import { inbox, links, navigate, type InboxRow } from "../model";
 import { presenceText, shortTime } from "../time";
+import { refusal } from "./session";
+
+/** Approve (once) or Deny, inline, for a session waiting on an approval. */
+function InlineApproval({ row, link }: InboxRow) {
+  const watched = useMemo(() => link.watch(row.id), [link, row.id]);
+  useEffect(() => () => watched.stop(), [watched]);
+  const busy = useSignal(false);
+  const said = useSignal("");
+  const ask = watched.state.value?.asks.find((a) => a.kind === "approval");
+  if (!ask) return null;
+  const once = ask.options.find((o) => o.answer === "once");
+  const deny = ask.options.find((o) => o.answer === "deny");
+  const asleep = link.presence.value.online === false;
+  const decide = async (choice: string) => {
+    busy.value = true;
+    said.value = refusal(await link.command({ op: "decide", sid: row.id, ask_id: ask.id, choice }));
+    busy.value = false;
+  };
+  return (
+    <div class="inline-ask">
+      {ask.detail && <pre class="mono out">{ask.detail}</pre>}
+      <div class="actions">
+        {deny && (
+          <button class="btn" type="button" disabled={busy.value || asleep} aria-label={`Deny: ${row.title}`} onClick={() => decide(deny.choice)}>
+            Deny
+          </button>
+        )}
+        {once && (
+          <button class="btn btn-primary" type="button" disabled={busy.value || asleep} aria-label={`Approve once: ${row.title}`} onClick={() => decide(once.choice)}>
+            Approve
+          </button>
+        )}
+      </div>
+      {said.value && <p class="error" role="alert">{said.value}</p>}
+    </div>
+  );
+}
 
 const NEED: Record<string, string> = { approval: "Approval", question: "Question", plan: "Plan", other: "Needs you" };
 
@@ -22,6 +61,7 @@ function Item({ row, link }: InboxRow) {
           {asleep ? ` · ${presenceText(link.presence.value)}` : ""} · {shortTime(row.updated)}
         </span>
       </button>
+      {row.state === "needs_you" && row.need === "approval" && <InlineApproval row={row} link={link} />}
     </li>
   );
 }

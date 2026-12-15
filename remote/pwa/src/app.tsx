@@ -4,6 +4,7 @@ import { loadPairings, navigate, route } from "./model";
 import { Inbox } from "./screens/inbox";
 import { Macs } from "./screens/macs";
 import { Pair } from "./screens/pair";
+import { Session } from "./screens/session";
 
 export { navigate, route } from "./model";
 
@@ -11,6 +12,8 @@ function Screen() {
   const path = route.value;
   if (path === "/pair") return <Pair />;
   if (path === "/macs") return <Macs />;
+  const session = /^\/s\/([^/]+)\/([^/]+)$/.exec(path);
+  if (session) return <Session key={path} pairId={session[1]!} sid={decodeURIComponent(session[2]!)} />;
   return <Inbox />;
 }
 
