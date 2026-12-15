@@ -422,9 +422,8 @@ ENTRIES = {
     # which the predicate counts like a real one), then `toast:` raises
     # the production toast through the production path. Offline, fake
     # backend.
-    # the one-time default-browser offer above the Browse page
-    # (a capture never raises it by itself; the verb does, and nothing ever
-    # changes the system default).
+    # Mark the offer due as on a first visit. In the pilot the page
+    # must still fill the space where the invitation would have been.
     "browse-default-offer": {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "mode:browse;tab-new:https://example.com;default-browser-offer"]},
     "toast-header":         {"shot": ["--no-connect", "--login", "signed-in",
@@ -583,8 +582,8 @@ ENTRIES = {
     "settings-notifications-off": {"shot": ["--no-connect", "--login", "signed-in",
                                             "--steps", "notify-auth:off;settings:notifications"]},
     # B2a-H6b: the Settings page's Browser section (tabs layout, search
-    # engine, downloads, the Default-browser row with its fixed capture
-    # text; the Chromium row only where the engine loads chrome:// pages).
+    # engine, downloads, and Chromium only where chrome:// pages load).
+    # The default-browser invitation stays hidden for the pilot.
     # Offline, idempotent. No baseline yet — generate on main after merge,
     # never to silence a finding.
     "settings-browser":     {"shot": ["--no-connect", "--login", "signed-in",

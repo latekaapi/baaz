@@ -1,8 +1,7 @@
 //! The first run after Connect: one calm
 //! step asks where the person will work, and the composer opens there with
-//! the window's four regions named once; the first page the person opens
-//! in Browse is followed by a one-time offer to make Baaz the default
-//! browser.
+//! the window's four regions named once. The pilot hides the one-time
+//! default-browser offer, including one due from a previous run.
 //!
 //! - **The folder step** is the connect screen's second step
 //!   ([`crate::connect::ConnectStep::Folder`]), shown only after the first
@@ -18,7 +17,7 @@
 //!   set by the folder step, so only a first run ever sees it — and names
 //!   the sidebar, the conversation and its composer, the workspace pane and
 //!   Browse. "Got it" or Escape ends it for good.
-//! - **The default-browser offer** ([`default_browser_strip`]) is a row in
+//! - When enabled, **the default-browser offer** ([`default_browser_strip`]) is a row in
 //!   the chrome above the Browse page, like the permission strip, while
 //!   [`crate::layout::Onboarding::default_browser`] is `Due`: set after the
 //!   first page a person tab loads in front in Browse
@@ -380,9 +379,9 @@ impl Harness {
     }
 
     /// The default-browser offer for this frame: above the Browse page
-    /// while it is due.
+    /// when invitations are enabled and the offer is due.
     pub(crate) fn render_default_browser_offer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if crate::layout::Layout::get(cx).onboarding.default_browser != Once::Due {
+        if !crate::default_browser::INVITATIONS_ENABLED || crate::layout::Layout::get(cx).onboarding.default_browser != Once::Due {
             return None;
         }
         let answer = cx.listener(|this: &mut Self, make: &bool, _, cx| this.answer_default_browser_offer(*make, cx));
@@ -416,8 +415,8 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
-    /// `default-browser-offer`: the offer as the first use of Browse raises
-    /// it (a capture never raises it by itself). An `Err` when Browse shows
+    /// `default-browser-offer`: mark the offer due without overriding the
+    /// presentation policy. An `Err` when Browse shows
     /// no page, or the offer was already raised or answered.
     pub(crate) fn step_default_browser_offer(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
         if self.browse_centre_state(cx).is_none() {

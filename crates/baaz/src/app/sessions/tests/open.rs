@@ -445,6 +445,38 @@ fn the_first_runs_folder_step_opens_the_composer_where_it_says(cx: &mut gpui::Te
     }
 }
 
+#[gpui::test]
+fn a_fresh_profile_never_invites_a_default_browser_change(cx: &mut gpui::TestAppContext) {
+    use crate::layout::{Layout, Once};
+    let state = hermetic_state("browser-invitation");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let (baaz, vc) = cx.add_window_view(|window, cx| {
+        Harness::new(crate::Args::test(&state.2), crate::runtime::CaptureToken::default(), window, cx)
+    });
+    sign_in(vc, &baaz);
+    aui::data::arm_ax_probe(true);
+    aui::data::take_ax_labels();
+    let browse = vc.update(|_, cx| {
+        baaz.update(cx, |harness, cx| {
+            assert_eq!(Layout::get(cx).onboarding.default_browser, Once::NotYet);
+            harness.browser.update(cx, |browser, _| browser.default_browser.default_browser_cache = Some(Some("com.apple.safari".into())));
+            harness.note_browse_used(cx);
+            // Also covers a previous build that saved a due offer.
+            assert_eq!(Layout::get(cx).onboarding.default_browser, Once::Due);
+            let shown = harness.render_default_browser_offer(cx).is_some();
+            harness.open_settings_page("browser", cx);
+            shown
+        })
+    });
+    vc.run_until_parked();
+    let labels = aui::data::take_ax_labels();
+    aui::data::arm_ax_probe(false);
+    restore_state(state);
+    assert!(labels.iter().any(|l| l == "Change downloads folder"), "Browser settings must render");
+    let settings = labels.iter().any(|l| l == "Make Baaz your default browser");
+    assert_eq!((browse, settings), (false, false), "no invitation in Browse or Settings");
+}
+
 /// the default-browser offer waits for the handler, rises
 /// once after Browse is used, ends for good on an answer, and never rises
 /// when Baaz already is the default. "Not now" only: a test never changes

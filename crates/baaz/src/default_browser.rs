@@ -10,8 +10,11 @@
 //! `LSSetDefaultHandlerForURLScheme` — both through framework links, no
 //! new crates. The pure pieces (which name a handler id wears, the
 //! status line) are tested without touching the system default; nothing
-//! here ever changes the default except the row's own Make-default
-//! click, which the owner alone presses.
+//! here changes the default without a direct request from the person.
+
+/// Leave system-wide browsing out of the pilot. This covers both the
+/// first page in Browse and the manual invitation in Browser settings.
+pub(crate) const INVITATIONS_ENABLED: bool = false;
 
 /// Baaz's bundle id, matching `scripts/bundle.sh`'s `Info.plist`.
 pub(crate) const BUNDLE_ID: &str = "sh.baaz.app";
