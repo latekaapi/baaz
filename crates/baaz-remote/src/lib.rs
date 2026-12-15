@@ -10,6 +10,7 @@ pub mod asks;
 pub mod changes;
 pub mod command;
 pub mod fold;
+pub mod pairing;
 pub mod project;
 pub mod replay;
 pub mod rows;

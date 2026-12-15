@@ -176,3 +176,13 @@ impl FrameKeys {
         Ok((header, plain.to_vec()))
     }
 }
+
+/// The pairing a frame says it belongs to, read from its clear header before
+/// any key is chosen (p5 tells the phone its new pair id this way). Not
+/// authenticated: opening the frame under that pairing's keys is.
+pub fn peek_pair(frame: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(frame).ok()?;
+    let hdr = value.get("s")?.as_str()?.split('.').next()?;
+    let header: Header = serde_json::from_slice(&B64.decode(hdr).ok()?).ok()?;
+    Some(header.p)
+}
