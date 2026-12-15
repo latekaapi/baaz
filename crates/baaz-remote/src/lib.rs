@@ -7,6 +7,7 @@
 //! `baaz-remote-sim` runs the same code.
 
 pub mod asks;
+pub mod changes;
 pub mod command;
 pub mod fold;
 pub mod project;
