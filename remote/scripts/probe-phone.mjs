@@ -16,9 +16,9 @@ ws.addEventListener("message", (e) => {
   const msg = JSON.parse(String(e.data));
   if (msg.t !== "presence") return;
   clearTimeout(timer);
-  console.log(`${macId}: ${msg.online ? "online" : "offline"}`);
+  console.log(`${macId}: ${msg.mac_online ? "online" : "offline"}`);
   ws.close(1000);
-  process.exit(msg.online ? 0 : 1);
+  process.exit(msg.mac_online ? 0 : 1);
 });
 ws.addEventListener("close", (e) => {
   console.error(`${macId}: closed ${e.code}`);

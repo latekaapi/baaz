@@ -9,7 +9,9 @@ use std::net::TcpStream;
 use std::path::Path;
 use std::time::Duration;
 
-use baaz_remote::relay::{allow_frame, auth_frame, parse, ping_frame, token_hash, AllowEntry, RelayMsg};
+use baaz_remote::relay::{allow_frame, auth_frame, parse, ping_frame, token_hash, AllowEntry, RelayMsg, ENROLL_HEADER};
+use tungstenite::client::IntoClientRequest;
+use tungstenite::http::HeaderValue;
 use tungstenite::{Message, WebSocket};
 
 use crate::state::SimState;
@@ -76,11 +78,16 @@ pub fn connect(state: &mut SimState, dir: &Path, opts: &RelayOptions) -> Result<
     let stream = TcpStream::connect(&addr).map_err(|e| format!("cannot reach the relay at {addr}: {e}"))?;
     stream.set_read_timeout(Some(KEEPALIVE)).map_err(|e| e.to_string())?;
     let url = format!("{}/v1/m/{mac_id}/mac", opts.url.trim_end_matches('/'));
-    let (mut socket, _) = tungstenite::client(url.as_str(), stream).map_err(|e| format!("relay handshake: {e}"))?;
+    let mut request = url.as_str().into_client_request().map_err(|e| format!("relay url: {e}"))?;
+    if let Some(enroll) = &opts.enroll {
+        let value = HeaderValue::from_str(enroll).map_err(|_| "the enrollment secret is not a header value".to_string())?;
+        request.headers_mut().insert(ENROLL_HEADER, value);
+    }
+    let (mut socket, _) = tungstenite::client(request, stream).map_err(|e| format!("relay handshake: {e}"))?;
     let RelayMsg::Challenge { c } = read(&mut socket)? else {
         return Err("relay did not send a challenge".into());
     };
-    let auth = auth_frame(&identity, &c, opts.enroll.as_deref()).ok_or("relay sent a malformed challenge")?;
+    let auth = auth_frame(&identity, &c).ok_or("relay sent a malformed challenge")?;
     send(&mut socket, auth)?;
     if read(&mut socket)? != RelayMsg::Authed {
         return Err("relay did not accept this Mac".into());

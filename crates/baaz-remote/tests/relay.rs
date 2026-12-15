@@ -4,7 +4,7 @@
 //! so the relay's tests check them with its own code.
 
 use baaz_remote::pairing::Identity;
-use baaz_remote::relay::{allow_frame, allow_message, auth_frame, open_slot_frame, parse, token_hash, AllowEntry, RelayMsg};
+use baaz_remote::relay::{allow_frame, allow_message, auth_frame, cmd_http_reply_frame, open_slot_frame, parse, token_hash, AllowEntry, RelayMsg};
 
 fn entries() -> Vec<AllowEntry> {
     vec![
@@ -39,6 +39,11 @@ fn parses_what_the_relay_says() {
         RelayMsg::PushResult { id: Some("n".into()), status: 410, error: None }
     );
     assert_eq!(parse(r#"{"s":"a.b.c"}"#), RelayMsg::Sealed(r#"{"s":"a.b.c"}"#.into()));
+    assert_eq!(
+        parse(r#"{"t":"cmd_http","req":"r1","pair_id":"a","frame":"{}"}"#),
+        RelayMsg::CmdHttp { req: "r1".into(), pair_id: "a".into(), frame: "{}".into() }
+    );
+    assert_eq!(cmd_http_reply_frame("r1", "{}"), r#"{"t":"cmd_http_reply","req":"r1","frame":"{}"}"#);
     assert_eq!(parse(r#"{"t":"from_the_future"}"#), RelayMsg::Unknown);
     assert_eq!(parse("not json"), RelayMsg::Unknown);
 }
@@ -48,8 +53,8 @@ fn relay_vectors_hold() {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../remote/protocol/vectors/relay.json");
     let identity = Identity::from_seed([5; 32]);
     let challenge = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA";
-    let auth = auth_frame(&identity, challenge, Some("enroll-secret")).expect("a base64url challenge");
-    assert!(auth_frame(&identity, "not base64!", None).is_none());
+    let auth = auth_frame(&identity, challenge).expect("a base64url challenge");
+    assert!(auth_frame(&identity, "not base64!").is_none());
     let allow = allow_frame(&identity, 7, &entries());
     let slot = open_slot_frame("slot-1", "slot-token", 1_765_800_300_000);
     let vectors = serde_json::json!({

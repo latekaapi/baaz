@@ -22,20 +22,21 @@ pub fn token_hash(token: &str) -> String {
     digest(&SHA256, token.as_bytes()).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The answer to `{"t":"challenge","c":…}`; `enroll` only on the first
-/// claim of this Mac's id. `None` when the challenge is not base64url.
-pub fn auth_frame(identity: &Identity, challenge: &str, enroll: Option<&str>) -> Option<String> {
+/// The upgrade header that carries the owner's enrollment secret. A Mac id
+/// nobody has claimed yet is refused (403) without it.
+pub const ENROLL_HEADER: &str = "X-Baaz-Enroll";
+
+/// The answer to `{"t":"challenge","c":…}`. `None` when the challenge is
+/// not base64url.
+pub fn auth_frame(identity: &Identity, challenge: &str) -> Option<String> {
     let challenge = B64.decode(challenge).ok()?;
     let mut signed = format!("{AUTH_LABEL}{}", identity.mac_id()).into_bytes();
     signed.extend_from_slice(&challenge);
-    let mut frame = json!({
+    let frame = json!({
         "t": "auth",
         "mac_pub": B64.encode(identity.public()),
         "sig": B64.encode(identity.sign(&signed)),
     });
-    if let Some(enroll) = enroll {
-        frame["enroll"] = json!(enroll);
-    }
     Some(frame.to_string())
 }
 
@@ -83,6 +84,11 @@ pub fn pair_frame(slot: &str, message: &str) -> String {
 }
 
 /// `ping`: answered `pong` once the relay has applied every earlier frame.
+/// The Mac's sealed reply to a [`RelayMsg::CmdHttp`].
+pub fn cmd_http_reply_frame(req: &str, frame: &str) -> String {
+    json!({ "t": "cmd_http_reply", "req": req, "frame": frame }).to_string()
+}
+
 pub fn ping_frame() -> String {
     json!({ "t": "ping" }).to_string()
 }
@@ -125,6 +131,16 @@ pub enum RelayMsg {
         /// Why it did not post.
         error: Option<String>,
     },
+    /// A sealed frame a phone posted over HTTP (its notification action);
+    /// answer with [`cmd_http_reply_frame`] within 10 s.
+    CmdHttp {
+        /// The request to answer.
+        req: String,
+        /// The pairing it came from.
+        pair_id: String,
+        /// The sealed frame.
+        frame: String,
+    },
     /// A sealed frame from a phone, verbatim.
     Sealed(String),
     /// Anything else (a newer relay).
@@ -139,6 +155,7 @@ enum Tagged {
     Pong,
     Pair { slot: String, m: String },
     PairClosed { slot: String },
+    CmdHttp { req: String, pair_id: String, frame: String },
     RelayError { code: String },
     PushResult {
         #[serde(default)]
@@ -164,6 +181,7 @@ pub fn parse(text: &str) -> RelayMsg {
         Ok(Tagged::Pong) => RelayMsg::Pong,
         Ok(Tagged::Pair { slot, m }) => RelayMsg::Pair { slot, m },
         Ok(Tagged::PairClosed { slot }) => RelayMsg::PairClosed { slot },
+        Ok(Tagged::CmdHttp { req, pair_id, frame }) => RelayMsg::CmdHttp { req, pair_id, frame },
         Ok(Tagged::RelayError { code }) => RelayMsg::RelayError { code },
         Ok(Tagged::PushResult { id, status, error }) => RelayMsg::PushResult { id, status, error },
         Err(_) => RelayMsg::Unknown,

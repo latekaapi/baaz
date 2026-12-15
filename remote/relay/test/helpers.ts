@@ -58,18 +58,21 @@ export async function newMac(): Promise<TestMac> {
   return { id: await macIdOf(pub), pub, keys };
 }
 
-export async function authFrame(mac: TestMac, challenge: string, enroll?: string): Promise<Record<string, unknown>> {
+export async function authFrame(mac: TestMac, challenge: string): Promise<Record<string, unknown>> {
   const c = fromB64url(challenge)!;
   const msg = new Uint8Array([...new TextEncoder().encode(`baaz-relay/1${mac.id}`), ...c]);
   const sig = new Uint8Array(await crypto.subtle.sign("Ed25519", mac.keys.privateKey, msg));
-  return { t: "auth", mac_pub: b64url(mac.pub), sig: b64url(sig), ...(enroll ? { enroll } : {}) };
+  return { t: "auth", mac_pub: b64url(mac.pub), sig: b64url(sig) };
 }
+
+/** The upgrade headers that carry the enrollment secret. */
+export const enrollHeaders = (secret = ENROLL) => ({ "X-Baaz-Enroll": secret });
 
 /** A Mac socket, authenticated (enrolling on first use). */
 export async function connectMac(mac: TestMac, enroll: string | undefined = ENROLL): Promise<Socket> {
-  const s = await open(`/v1/m/${mac.id}/mac`);
+  const s = await open(`/v1/m/${mac.id}/mac`, enroll ? enrollHeaders(enroll) : {});
   const challenge = await s.next();
-  s.send(await authFrame(mac, challenge.c as string, enroll));
+  s.send(await authFrame(mac, challenge.c as string));
   const reply = await s.next();
   if (reply.t !== "authed") throw new Error(`auth: ${reply.raw}`);
   return s;

@@ -57,7 +57,7 @@ export interface PushRequest {
   body: string;
 }
 
-export type PushOutcome = { status: number } | { status: 0; error: "endpoint_not_allowed" | "bad_push" | "unreachable" };
+export type PushOutcome = { status: number } | { status: 0; error: "endpoint_not_allowed" | "bad_push" | "unreachable" | "no_vapid" };
 
 /** Validates a Mac's push frame. */
 export function readPush(msg: Record<string, unknown>): PushRequest | null {
@@ -72,13 +72,25 @@ export function readPush(msg: Record<string, unknown>): PushRequest | null {
   };
 }
 
+/** Whether the relay has a usable VAPID identity (keys and a mailto:/https: subject). */
+export function vapidReady(env: VapidEnv): boolean {
+  return !!env.VAPID_PUBLIC && !!env.VAPID_PRIVATE && /^(mailto:|https:)/.test(env.VAPID_SUBJECT ?? "");
+}
+
 export async function send(env: VapidEnv, push: PushRequest): Promise<PushOutcome> {
   const url = allowedEndpoint(push.endpoint);
   if (!url) return { status: 0, error: "endpoint_not_allowed" };
   const body = fromB64url(push.body);
   if (!body || body.length === 0 || body.length > MAX_BODY) return { status: 0, error: "bad_push" };
+  if (!vapidReady(env)) return { status: 0, error: "no_vapid" };
+  let jwt: string;
+  try {
+    jwt = await vapidJwt(env, url.origin);
+  } catch {
+    return { status: 0, error: "no_vapid" };
+  }
   const headers: Record<string, string> = {
-    Authorization: `vapid t=${await vapidJwt(env, url.origin)}, k=${env.VAPID_PUBLIC}`,
+    Authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC}`,
     "Content-Encoding": "aes128gcm",
     "Content-Type": "application/octet-stream",
     TTL: String(push.ttl),

@@ -22,6 +22,7 @@ export default defineConfig({
             miniflare: {
               bindings: {
                 RELAY_ENROLL_SECRET: "test-enroll-secret",
+                RELAY_CMD_TIMEOUT_MS: "500",
                 VAPID_PUBLIC: b64url(raw),
                 VAPID_PRIVATE: jwk.d!,
                 VAPID_SUBJECT: "mailto:relay-test@example.invalid",

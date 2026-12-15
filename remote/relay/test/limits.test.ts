@@ -3,7 +3,7 @@
 // absent side wait a bounded time; a newer socket replaces an older one.
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { allow, connectMac, newMac, open, randomToken, sealedFrame, signAllow, type Socket } from "./helpers";
+import { allow, connectMac, newMac, open, randomToken, sealedFrame, signAllow, upgrade, type Socket } from "./helpers";
 
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
@@ -53,6 +53,24 @@ describe("allow-list", () => {
     // B stays: it still hears the Mac.
     m.send(sealedFrame("b", "after"));
     expect((await nextSealed(phoneB)).raw).toBe(sealedFrame("b", "after"));
+    // A's bearer is refused from now on, and nothing is queued for it.
+    expect((await upgrade(`/v1/m/${mac.id}/phone/a`, bearer(a))).status).toBe(401);
+    m.send(sealedFrame("a", "for the removed phone"));
+    await barrier(m);
+    const queued = await runInDurableObject(await room(mac.id), async (_, state) => (await state.storage.list({ prefix: "q:a:" })).size);
+    expect(queued).toBe(0);
+  });
+
+  it("revocation drops what was already queued for the phone", async () => {
+    const mac = await newMac();
+    const m = await connectMac(mac);
+    const [a, b] = [randomToken(), randomToken()];
+    await allow(m, mac, 1, [{ pair_id: "a", token: a }, { pair_id: "b", token: b }]);
+    m.send(sealedFrame("a", "waiting"));
+    await barrier(m);
+    await allow(m, mac, 2, [{ pair_id: "b", token: b }]);
+    const queued = await runInDurableObject(await room(mac.id), async (_, state) => (await state.storage.list({ prefix: "q:a:" })).size);
+    expect(queued).toBe(0);
   });
 });
 
@@ -126,22 +144,54 @@ describe("limits", () => {
     m.ws.close(1000);
     await m.closed;
     const phone = await open(`/v1/m/${mac.id}/phone/a`, bearer(token));
-    expect(await phone.next()).toMatchObject({ t: "presence", online: false });
+    expect(await phone.next()).toMatchObject({ t: "presence", mac_online: false });
     phone.send(sealedFrame("a", "held"));
     phone.send(sealedFrame("b", "not mine"));
     // The Mac comes back within the minute: it gets the frame.
     const back = await connectMac(mac);
     expect((await nextSealed(back)).raw).toBe(sealedFrame("a", "held"));
-    expect(await phone.next()).toMatchObject({ t: "presence", online: true });
+    expect(await phone.next()).toMatchObject({ t: "presence", mac_online: true });
     back.ws.close(1000);
     await back.closed;
-    expect(await phone.next()).toMatchObject({ t: "presence", online: false });
+    expect(await phone.next()).toMatchObject({ t: "presence", mac_online: false });
     // It does not: after 60 s the phone hears mac_offline.
     phone.send(sealedFrame("a", "late"));
     await new Promise((r) => setTimeout(r, 20));
-    await age(mac.id, "h:", 60_001);
+    await age(mac.id, "h:a:", 60_001);
     expect(await runDurableObjectAlarm(await room(mac.id))).toBe(true);
     expect(await phone.next()).toMatchObject({ t: "mac_offline" });
+  });
+
+  it("held_frames_are_capped_per_pair", async () => {
+    const mac = await newMac();
+    const m = await connectMac(mac);
+    const token = randomToken();
+    await allow(m, mac, 1, [{ pair_id: "a", token }]);
+    m.ws.close(1000);
+    await m.closed;
+    const phone = await open(`/v1/m/${mac.id}/phone/a`, bearer(token));
+    await phone.next();
+    const big = "z".repeat(120 * 1024);
+    for (let i = 0; i < 12; i++) phone.send(sealedFrame("a", `${i}${big}`));
+    for (let i = 0; i < 70; i++) phone.send(sealedFrame("a", `small${i}`));
+    await new Promise((r) => setTimeout(r, 200));
+    const held = await runInDurableObject(await room(mac.id), async (_, state) => [...(await state.storage.list<{ frame: string }>({ prefix: "h:a:" })).values()]);
+    expect(held.length).toBeLessThanOrEqual(64);
+    expect(held.reduce((n, h) => n + h.frame.length, 0)).toBeLessThanOrEqual(1024 * 1024);
+    expect(held.at(-1)!.frame).toBe(sealedFrame("a", "small69"));
+  });
+
+  it("the alarm sweeps expired queued frames", async () => {
+    const mac = await newMac();
+    const m = await connectMac(mac);
+    const token = randomToken();
+    await allow(m, mac, 1, [{ pair_id: "a", token }]);
+    m.send(sealedFrame("a", "stale"));
+    await barrier(m);
+    await age(mac.id, "q:a:", 10 * 60_000 + 1);
+    expect(await runDurableObjectAlarm(await room(mac.id))).toBe(true);
+    const left = await runInDurableObject(await room(mac.id), async (_, state) => (await state.storage.list({ prefix: "q:" })).size);
+    expect(left).toBe(0);
   });
 
   it("newer_socket_replaces_older_4409", async () => {

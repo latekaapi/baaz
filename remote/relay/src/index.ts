@@ -1,20 +1,22 @@
 // The relay's Worker: routes every /v1/m/<mac_id>/… request to that Mac's
 // Durable Object, so one Mac's traffic and storage never touch another's.
 import { MAC_ID } from "./ids";
-import type { VapidEnv } from "./push";
+import { vapidReady, type VapidEnv } from "./push";
 
 export { MacRoom } from "./room";
 
 export interface Env extends VapidEnv {
   MAC_ROOM: DurableObjectNamespace;
   RELAY_ENROLL_SECRET: string;
+  /** Overrides the 10 s wait for a POST /cmd reply (tests only). */
+  RELAY_CMD_TIMEOUT_MS?: string;
 }
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/v1/vapid" && request.method === "GET") {
-      if (!env.VAPID_PUBLIC) return new Response("no push key", { status: 503 });
+      if (!vapidReady(env)) return new Response("no push key", { status: 503 });
       return Response.json({ key: env.VAPID_PUBLIC });
     }
     const parts = url.pathname.split("/");

@@ -17,13 +17,13 @@ async function vectorMac(): Promise<TestMac> {
 
 describe("rust relay frames", () => {
   it("auth signs label ‖ mac id ‖ challenge with the key whose id is the mac id", async () => {
-    const auth = JSON.parse(vectors.auth) as { t: string; mac_pub: string; sig: string; enroll: string };
+    const auth = JSON.parse(vectors.auth) as { t: string; mac_pub: string; sig: string };
     const pub = fromB64url(auth.mac_pub)!;
     expect(await macIdOf(pub)).toBe(vectors.mac_id);
     const key = await crypto.subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"]);
     const signed = new Uint8Array([...new TextEncoder().encode(`baaz-relay/1${vectors.mac_id}`), ...fromB64url(vectors.challenge)!]);
     expect(await crypto.subtle.verify("Ed25519", key, fromB64url(auth.sig)!, signed)).toBe(true);
-    expect(auth).toMatchObject({ t: "auth", enroll: "enroll-secret" });
+    expect(Object.keys(auth).sort()).toEqual(["mac_pub", "sig", "t"]);
   });
 
   it("allow-list text and frame match", async () => {

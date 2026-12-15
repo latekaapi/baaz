@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import vectors from "../../protocol/vectors/push.json";
 import { SELF } from "cloudflare:test";
 import { fromB64url } from "../src/ids";
-import { allowedEndpoint } from "../src/push";
+import { allowedEndpoint, send, vapidReady } from "../src/push";
+import { env } from "cloudflare:test";
 import { connectMac, newMac, type Socket } from "./helpers";
 import { decrypt, receive, type TestSubscription } from "./mock-push";
 
@@ -69,6 +70,16 @@ describe("push", () => {
     expect(allowedEndpoint("https://updates.push.services.mozilla.com/wpush/v2/x")).not.toBeNull();
     expect(allowedEndpoint("https://wns2-par02p.notify.windows.com/w/?token=x")).not.toBeNull();
     expect(allowedEndpoint("https://web.push.apple.com/x")).not.toBeNull();
+  });
+
+  it("refuses to post without a usable VAPID identity, and still answers", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 201 }));
+    const push = { endpoint: ENDPOINT, ttl: 60, body: vectors.body };
+    expect(vapidReady({ ...env, VAPID_SUBJECT: undefined })).toBe(false);
+    expect(await send({ ...env, VAPID_SUBJECT: undefined }, push)).toEqual({ status: 0, error: "no_vapid" });
+    expect(await send({ ...env, VAPID_SUBJECT: "someone" }, push)).toEqual({ status: 0, error: "no_vapid" });
+    expect(await send({ ...env, VAPID_PRIVATE: "AAAA" }, push)).toEqual({ status: 0, error: "no_vapid" });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("serves the VAPID public key", async () => {
