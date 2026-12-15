@@ -31,6 +31,10 @@ pub struct Shot {
     pub jpeg: Vec<u8>,
     pub width: u32,
     pub height: u32,
+    /// The capture's own size: pixel `x,y` in steps are in the JPEG's
+    /// pixels and are scaled to these before the backend sees them.
+    pub source_width: u32,
+    pub source_height: u32,
 }
 
 /// Where a step lands: an element of the current snapshot, or a point.
@@ -45,6 +49,12 @@ pub trait Backend {
     fn apps(&mut self, running: bool) -> Result<Vec<RawApp>, String>;
     fn windows(&mut self, pid: i32) -> Result<Vec<WindowRow>, String>;
     fn launch(&mut self, params: &LaunchParams) -> Result<LaunchResult, String>;
+    /// The bundle id in a `.app`'s Info.plist, read without launching it.
+    fn bundle_of(&mut self, app_path: &str) -> Result<String, String>;
+    /// The pid's parent, when it can be found.
+    fn parent_of(&mut self, _pid: i32) -> Option<i32> {
+        None
+    }
     /// The window's tree in document order; `node.index` is the position.
     fn tree(&mut self, session: &str, pid: i32, window: u32) -> Result<Vec<Element>, String>;
     /// Runs one step that the server has already checked.
@@ -57,6 +67,7 @@ pub trait Backend {
 /// Encodes RGB pixels as a JPEG, scaled so the longest edge is at most 1280.
 pub fn jpeg(image: image::DynamicImage) -> Result<Shot, String> {
     const LONGEST: u32 = 1280;
+    let (source_width, source_height) = (image.width(), image.height());
     let image = if image.width().max(image.height()) > LONGEST {
         image.resize(LONGEST, LONGEST, image::imageops::FilterType::Triangle)
     } else {
@@ -67,5 +78,5 @@ pub fn jpeg(image: image::DynamicImage) -> Result<Shot, String> {
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
         .encode_image(&rgb)
         .map_err(|e| format!("encode screenshot: {e}"))?;
-    Ok(Shot { jpeg, width: rgb.width(), height: rgb.height() })
+    Ok(Shot { jpeg, width: rgb.width(), height: rgb.height(), source_width, source_height })
 }

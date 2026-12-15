@@ -21,3 +21,48 @@
   default path (both disabled, relay or not). Changing the opt-in path is provider code, outside Phase A.
   Proposal for Phase B: keep `computer-use` and `cua_repl` disabled even with the switch on, once desktop
   tools ship (the switch is about the person's own servers; these are Codex's).
+
+## provider-codex pump test flakes under load (pre-existing, not lane code)
+
+`child::tests::the_pump_answers_baaz_tools_by_class_per_mode` failed once in the first `gate.sh cu pre` run
+(2026-12-15): `OnRequest session_search` gave `(Null, Null)` after its 5 s answer deadline. A review agent
+was building in the same worktree at the time. Run alone it passed 3 of 3. `crates/provider-codex/src` is
+unchanged on this branch, so it stays as it is here. The 5 s wall-clock deadline is the suspect; that
+belongs to its owner, not this lane.
+
+## Stage review of CU0 + CU1 (2026-12-15): fixed, and what moves on
+
+A rationale-blind review of `git diff 173bfcd9..HEAD` found these. Fixed in the driver and desktop-core:
+
+- **Password fields.** A `type` with no ref, or at a point, reached a password field. A typed step now needs a
+  known target: its own ref, or the ref an earlier step of the same act aimed at.
+- **cua's real shape for password fields.** cua reports them as `AXTextField` with subrole `AXSecureTextField`.
+  The native backend reads the subrole and never shows the field's value as its label.
+- **Re-spelled chords.** Refused chords could be re-spelled the way cua reads them (`win` as cmd, `_ - space`
+  dropped, last key wins). Chords are now normalised the same way, a chord with two keys is refused, and the
+  native backend presses exactly the normalised chord.
+- **Launch.** `desktop_launch` now takes only an absolute `.app` path. It reads the bundle id from the plist
+  and refuses refused apps.
+- **Snapshot names.** Names are unique across a session's windows, and a ref from another window is refused
+  by name.
+- **Refs after a wait.** A wait's last poll becomes the current snapshot, and the result names it (cua keeps
+  one snapshot per window per session).
+- **Screenshot.** The screenshot no longer re-reads the tree (it used `include_accessibility_tree:false`), so
+  a read with `screenshot:true` keeps its refs.
+- **Release.** Release takes a pid as digits and a bundle id in any case.
+- **Screenshot bytes.** Screenshots carry `image_base64` (the bridge turns it into an image block).
+- **Pixel `x,y`.** These need the window's latest screenshot and are scaled from the JPEG to the capture.
+- **Scroll.** Scroll by ref uses cua's `element_token`.
+- **Browsers.** An app whose bundle claims `http` is read tier.
+- **Baaz's descendants.** Baaz's descendant processes are refused like Baaz.
+- **Quit menu items.** A click by ref on a Quit/Log Out… menu item is refused.
+- **`desktop_wait`.** `enabled` without a ref is an error.
+
+Not done in Phase A, for the rows that own them:
+
+- **Security prompts (CU2.4).** The "pid owning a system security prompt" refusal is not wired:
+  `AppFacts.security_prompt` is never set. cua's `security_prompt` module has to be reached from the driver.
+- **Screenshot crop.** `desktop_screenshot.ref` (crop to one element) answers an error ("cannot crop to a ref
+  yet") instead of being dropped silently. Cropping needs cua's element frames in capture pixels.
+- **Launch outside the project root (CU2.1).** The spec's "asks" for a launch outside the session's project
+  root is a Baaz card (Phase B, CU2.1 path); the driver does not know the project root.

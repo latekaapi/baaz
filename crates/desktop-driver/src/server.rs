@@ -24,6 +24,9 @@ struct View {
     elements: Vec<Element>,
     /// What the last read showed, for `since: "last"`.
     last_read: Option<Vec<Node>>,
+    /// The latest screenshot's JPEG size and its capture's own size: pixel
+    /// `x,y` are taken against it and nothing else.
+    last_shot: Option<(u32, u32, u32, u32)>,
 }
 
 /// One Baaz session's state in the driver.
@@ -35,6 +38,11 @@ struct Session {
     /// pid of each held bundle id.
     pids: HashMap<String, i32>,
     shots: u32,
+    /// The last snapshot number handed out, across every window, so a name
+    /// such as `s7` means one window only.
+    snapshot_count: u32,
+    /// The window each snapshot number read.
+    snapshot_views: HashMap<u32, (i32, u32)>,
 }
 
 /// An app a call resolved to, with its tier.
@@ -115,10 +123,24 @@ impl<B: Backend> Server<B> {
                 let app = self.resolve(&p.app)?;
                 to_value(self.backend.windows(app.pid)?)
             }
-            Call::Launch(p) => to_value(self.backend.launch(&p)?),
+            Call::Launch(p) => {
+                // Launch by an explicit `.app` path only, never a display name,
+                // and never an app the tools refuse.
+                let path = p.path.trim_end_matches('/');
+                if !path.starts_with('/') || !path.ends_with(".app") {
+                    return Err("desktop_launch takes the absolute path of a built .app bundle".into());
+                }
+                let bundle_id = self.backend.bundle_of(path)?;
+                let facts = AppFacts { bundle_id: &bundle_id, pid: -1, ..AppFacts::default() };
+                check_app(&facts, &self.own_pids).map_err(|r| r.message().to_owned())?;
+                to_value(self.backend.launch(&p)?)
+            }
             Call::Read(p) => self.read(session, &p),
             Call::Act(p) => self.act(session, &p),
             Call::Screenshot(p) => {
+                if p.target.is_some() {
+                    return Err("desktop_screenshot cannot crop to a ref yet; leave ref out for the whole window".into());
+                }
                 let app = self.resolve(&p.app)?;
                 let window = self.window_of(app.pid, p.window)?;
                 self.hold(session, &app);
@@ -130,9 +152,15 @@ impl<B: Backend> Server<B> {
                 let released: Vec<String> = match &p.app {
                     None => std::mem::take(&mut state.held).into_iter().collect(),
                     Some(app) => {
-                        let bundle = match app {
-                            AppRef::Bundle(b) => Some(b.clone()),
-                            AppRef::Pid(pid) => state.pids.iter().find(|(_, p)| *p == pid).map(|(b, _)| b.clone()),
+                        // The bridge sends a pid as digits; bundle ids match without case.
+                        let pid = match app {
+                            AppRef::Pid(pid) => Some(*pid),
+                            AppRef::Bundle(b) => b.parse::<i32>().ok(),
+                        };
+                        let bundle = match (pid, app) {
+                            (Some(pid), _) => state.pids.iter().find(|(_, p)| **p == pid).map(|(b, _)| b.clone()),
+                            (None, AppRef::Bundle(b)) => state.held.iter().find(|h| h.eq_ignore_ascii_case(b)).cloned(),
+                            (None, AppRef::Pid(_)) => None,
                         };
                         bundle.filter(|b| state.held.remove(b)).into_iter().collect()
                     }
@@ -166,9 +194,24 @@ impl<B: Backend> Server<B> {
                 AppRef::Bundle(b) => format!("{b} is not running (desktop_launch starts a built app)"),
             });
         };
-        let facts = AppFacts { bundle_id: &found.bundle_id, pid: found.pid, claims_http: found.claims_http, ..AppFacts::default() };
+        // Baaz's descendants (its browser helpers) count as Baaz.
+        let pid = if self.descends_from_own(found.pid) { self.own_pids.first().copied().unwrap_or(found.pid) } else { found.pid };
+        let facts = AppFacts { bundle_id: &found.bundle_id, pid, claims_http: found.claims_http, ..AppFacts::default() };
         let tier = check_app(&facts, &self.own_pids).map_err(|r| r.message().to_owned())?;
         Ok(Resolved { pid: found.pid, bundle_id: found.bundle_id, tier })
+    }
+
+    /// Whether `pid`'s parent chain reaches Baaz or the driver.
+    fn descends_from_own(&mut self, pid: i32) -> bool {
+        let mut current = pid;
+        for _ in 0..32 {
+            match self.backend.parent_of(current) {
+                Some(parent) if self.own_pids.contains(&parent) => return true,
+                Some(parent) if parent > 1 && parent != current => current = parent,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// The window a call names, or the app's first window on screen.
@@ -199,8 +242,12 @@ impl<B: Backend> Server<B> {
             e.node.index = i as u32;
         }
         let nodes: Vec<Node> = elements.iter().map(|e| e.node.clone()).collect();
-        let view = self.sessions.entry(session.to_owned()).or_default().views.entry((pid, window)).or_default();
-        let name = view.snapshots.begin(elements.len() as u32);
+        let state = self.sessions.entry(session.to_owned()).or_default();
+        state.snapshot_count += 1;
+        let number = state.snapshot_count;
+        state.snapshot_views.insert(number, (pid, window));
+        let view = state.views.entry((pid, window)).or_default();
+        let name = view.snapshots.begin_as(number, elements.len() as u32);
         view.elements = elements;
         Ok((name, nodes))
     }
@@ -240,17 +287,35 @@ impl<B: Backend> Server<B> {
 
         // Every step is checked before any runs: a refusal does nothing.
         let mut targets: Vec<Result<Option<usize>, String>> = Vec::with_capacity(of);
+        // The element an earlier step of this act aimed at: a `type` with no
+        // ref of its own types into it.
+        let mut aimed: Option<(String, String)> = None;
         for step in &p.steps {
             let target = self.target_index(session, app.pid, window, step);
-            let role = target.as_ref().ok().copied().flatten().map(|i| {
-                let view = self.view(session, app.pid, window);
-                view.elements[i].node.role.clone()
+            let named = target.as_ref().ok().copied().flatten().map(|i| {
+                let node = &self.view(session, app.pid, window).elements[i].node;
+                (node.role.clone(), node.title.clone())
             });
-            let ctx = StepContext { tier: app.tier, foreground_granted: false, target_role: role.as_deref() };
+            let at_point = step.target.is_none() && (step.x.is_some() || step.y.is_some());
+            let typing = matches!(step.action, StepAction::Type | StepAction::SetValue);
+            let (role, title) = match (&named, typing && step.target.is_none() && !at_point) {
+                (Some((role, title)), _) => (Some(role.as_str()), Some(title.as_str())),
+                (None, true) => (aimed.as_ref().map(|(r, _)| r.as_str()), None),
+                (None, false) => (None, None),
+            };
+            let ctx = StepContext { tier: app.tier, foreground_granted: false, target_role: role, target_title: title };
             if let Err(refusal) = check_step(&ctx, step) {
                 return Err(match refusal {
                     Refusal::Hard(m) | Refusal::Tier(m) => m,
                 });
+            }
+            if at_point && self.view(session, app.pid, window).last_shot.is_none() {
+                return Err("pixel x,y are taken against the latest desktop_screenshot of this window; take one first, or use a ref".into());
+            }
+            if named.is_some() {
+                aimed = named;
+            } else if at_point {
+                aimed = None;
             }
             targets.push(target);
         }
@@ -301,8 +366,19 @@ impl<B: Backend> Server<B> {
     /// The element index a step's ref names in the current snapshot.
     fn target_index(&mut self, session: &str, pid: i32, window: u32, step: &Step) -> Result<Option<usize>, String> {
         let Some(reference) = step.target.as_deref() else { return Ok(None) };
-        let view = self.view(session, pid, window);
-        view.snapshots.resolve(reference).map(|i| Some(i as usize))
+        self.resolve_ref(session, pid, window, reference).map(|i| Some(i as usize))
+    }
+
+    /// The element index of `reference` in this window's current snapshot;
+    /// a ref read from another window or app is refused by name.
+    fn resolve_ref(&mut self, session: &str, pid: i32, window: u32, reference: &str) -> Result<u32, String> {
+        let state = self.sessions.entry(session.to_owned()).or_default();
+        if let Some(owner) = Snapshots::number_of(reference).and_then(|n| state.snapshot_views.get(&n)) {
+            if *owner != (pid, window) {
+                return Err(format!("`{reference}` was read from another window or app; read this one first (desktop_read)"));
+            }
+        }
+        self.view(session, pid, window).snapshots.resolve(reference)
     }
 
     fn run_step(&mut self, session: &str, pid: i32, window: u32, step: &Step, index: Option<usize>) -> Result<Delivery, String> {
@@ -310,24 +386,29 @@ impl<B: Backend> Server<B> {
             std::thread::sleep(Duration::from_millis(step.ms.unwrap_or(250).min(5000)));
             return Ok(Delivery::Background);
         }
-        let element = index.map(|i| self.view(session, pid, window).elements[i].clone());
-        let target = match (&element, step.x, step.y) {
-            (Some(e), _, _) => Target::Element(e),
-            (None, Some(x), Some(y)) => Target::Point(x, y),
+        let view = self.view(session, pid, window);
+        let element = index.map(|i| view.elements[i].clone());
+        let scale = view.last_shot.map(|(w, h, sw, sh)| (sw as f64 / w.max(1) as f64, sh as f64 / h.max(1) as f64));
+        let target = match (&element, step.x, step.y, scale) {
+            (Some(e), _, _, _) => Target::Element(e),
+            (None, Some(x), Some(y), Some((sx, sy))) => Target::Point(x * sx, y * sy),
             _ => Target::None,
         };
         self.backend.act(session, pid, window, step, target)
     }
 
     fn screenshot(&mut self, session: &str, pid: i32, window: u32) -> Result<Value, String> {
+        use base64::Engine;
         let shot = self.backend.screenshot(session, pid, window)?;
+        self.view(session, pid, window).last_shot = Some((shot.width, shot.height, shot.source_width, shot.source_height));
         let state = self.sessions.entry(session.to_owned()).or_default();
         state.shots += 1;
         let dir = self.runs.join(safe_name(session));
         std::fs::create_dir_all(&dir).map_err(|e| format!("keep screenshot: {e}"))?;
         let path = dir.join(format!("shot-{:03}.jpg", state.shots));
         std::fs::write(&path, &shot.jpeg).map_err(|e| format!("keep screenshot: {e}"))?;
-        Ok(json!({"path": path, "mime": "image/jpeg", "width": shot.width, "height": shot.height}))
+        let data = base64::engine::general_purpose::STANDARD.encode(&shot.jpeg);
+        Ok(json!({"path": path, "mime": "image/jpeg", "width": shot.width, "height": shot.height, "image_base64": data}))
     }
 
     fn wait(&mut self, session: &str, p: &WaitParams) -> Result<Value, String> {
@@ -335,28 +416,36 @@ impl<B: Backend> Server<B> {
         let window = self.window_of(app.pid, p.window)?;
         self.hold(session, &app);
         // The element a ref names, by role and title, so it survives re-reads.
+        if p.enabled.is_some() && p.target.is_none() {
+            return Err("desktop_wait: `enabled` needs the ref of the element to watch".into());
+        }
         let wanted = match p.target.as_deref() {
             Some(r) => {
-                let view = self.view(session, app.pid, window);
-                let i = view.snapshots.resolve(r)? as usize;
-                let n = &view.elements[i].node;
+                let i = self.resolve_ref(session, app.pid, window, r)? as usize;
+                let n = &self.view(session, app.pid, window).elements[i].node;
                 Some((n.role.clone(), n.title.clone()))
             }
             None => None,
         };
         let start = Instant::now();
         let timeout = Duration::from_millis(p.timeout_ms);
-        let first = self.backend.tree(session, app.pid, window)?.into_iter().map(|e| e.node).collect::<Vec<_>>();
+        // Each poll is a fresh read, which replaces the snapshot the agent's
+        // refs came from; the last poll becomes the current snapshot.
+        let (_, first) = self.snapshot(session, app.pid, window)?;
         let mut last = first.clone();
+        let mut name = self.view(session, app.pid, window).snapshots.current();
         let met = loop {
             let met = condition_met(&last, p, wanted.as_ref());
             if met || start.elapsed() >= timeout {
                 break met;
             }
             std::thread::sleep(Duration::from_millis(100));
-            last = self.backend.tree(session, app.pid, window)?.into_iter().map(|e| e.node).collect();
+            let (n, nodes) = self.snapshot(session, app.pid, window)?;
+            name = Some(n);
+            last = nodes;
         };
-        to_value(WaitResult { met, after_ms: start.elapsed().as_millis() as u64, diff: tree::diff(&first, &last, DIFF_CHARS) })
+        let after_ms = start.elapsed().as_millis() as u64;
+        to_value(WaitResult { met, after_ms, diff: tree::diff(&first, &last, DIFF_CHARS), snapshot: name })
     }
 }
 
@@ -384,4 +473,38 @@ fn to_value(v: impl serde::Serialize) -> Result<Value, String> {
 fn safe_name(session: &str) -> String {
     let name: String = session.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     if name.is_empty() { "session".into() } else { name }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scripted::{Scripted, FIXTURE_PID};
+
+    fn server(own: Vec<i32>) -> Server<Scripted> {
+        Server::new(Scripted::default(), std::env::temp_dir().join(format!("baaz-desktop-unit-{}", std::process::id())), own)
+    }
+
+    fn call(s: &mut Server<Scripted>, tool: &str, params: Value) -> Result<Value, String> {
+        s.handle(&Request { id: 1, session: "s".into(), tool: tool.into(), params })
+    }
+
+    #[test]
+    fn a_descendant_of_baaz_is_refused_like_baaz() {
+        // The scripted helper (pid 4305) is a child of pid 4306.
+        let mut s = server(vec![4306]);
+        let err = call(&mut s, "desktop_windows", json!({"app": "com.example.helper"})).unwrap_err();
+        assert!(err.contains("Baaz"), "{err}");
+        let mut s = server(vec![9999]);
+        assert!(call(&mut s, "desktop_windows", json!({"app": "com.example.helper"})).is_ok());
+    }
+
+    #[test]
+    fn pixels_are_scaled_from_the_jpeg_to_the_capture() {
+        let mut s = server(vec![]);
+        let shot = call(&mut s, "desktop_screenshot", json!({"app": "sh.baaz.fixture"})).unwrap();
+        // The scripted capture is 1680x2240; the JPEG is scaled to 1280 high.
+        assert_eq!((shot["width"].as_u64(), shot["height"].as_u64()), (Some(960), Some(1280)));
+        call(&mut s, "desktop_act", json!({"app": FIXTURE_PID, "steps": [{"action": "click", "x": 480, "y": 640}]})).unwrap();
+        assert_eq!(s.backend.state.last_point, Some((840.0, 1120.0)));
+    }
 }

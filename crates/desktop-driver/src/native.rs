@@ -11,6 +11,8 @@ use cua_driver_sdk::{CuaDriver, DriverHostOptions};
 use desktop_core::tools::{Delivery, LaunchParams, LaunchResult, Step, StepAction, WindowRow};
 use desktop_core::tree::Node;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::process::Command;
 use std::sync::Arc;
 
 /// The host options Baaz starts cua with.
@@ -30,6 +32,8 @@ pub fn host_options() -> DriverHostOptions {
 pub struct Native {
     runtime: tokio::runtime::Runtime,
     driver: Arc<CuaDriver>,
+    /// Whether the app bundle at a path claims `http` URLs, read once.
+    claims_http: HashMap<String, bool>,
 }
 
 impl Native {
@@ -43,7 +47,7 @@ impl Native {
             let _guard = runtime.enter();
             CuaDriver::try_create_for_host(host_options()).map_err(|e| format!("start cua-driver: {e}"))?
         };
-        Ok(Native { runtime, driver })
+        Ok(Native { runtime, driver, claims_http: HashMap::new() })
     }
 
     /// One cua tool call; its structured result, or its text as the error.
@@ -75,18 +79,34 @@ fn window_target(pid: i32, window: u32) -> Value {
     json!({"kind": "window", "pid": pid, "window_id": window})
 }
 
-/// cua's key names for a chord: modifiers first, then the key.
-fn chord_keys(chord: &str) -> Vec<String> {
-    chord
-        .split('+')
-        .map(|p| match p.trim().to_ascii_lowercase().as_str() {
-            "command" | "meta" | "super" => "cmd".to_owned(),
-            "opt" | "alt" => "option".to_owned(),
-            "control" | "ctl" => "ctrl".to_owned(),
-            "esc" => "escape".to_owned(),
-            other => other.to_owned(),
+/// cua's key names for a chord, from the spelling the safety check read
+/// (so what is checked is what is pressed): modifiers first, then the key.
+fn chord_keys(chord: &str) -> Result<Vec<String>, String> {
+    let (mods, key) = desktop_core::safety::chord_parts(chord).map_err(|r| r.message().to_owned())?;
+    let mut keys: Vec<String> = mods.iter().map(|m| if *m == "opt" { "option" } else { m }.to_owned()).collect();
+    if !key.is_empty() {
+        keys.push(if key == "esc" { "escape".to_owned() } else { key });
+    }
+    Ok(keys)
+}
+
+/// One string from an Info.plist, read with `plutil` (it reads binary and
+/// XML plists alike).
+fn plist_value(app_path: &str, key_path: &str, format: &str) -> Option<String> {
+    let plist = format!("{app_path}/Contents/Info.plist");
+    let out = Command::new("/usr/bin/plutil").args(["-extract", key_path, format, "-o", "-", &plist]).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// The app at `app_path` lists `http` among its `CFBundleURLTypes` schemes.
+fn bundle_claims_http(app_path: &str) -> bool {
+    plist_value(app_path, "CFBundleURLTypes", "json")
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .is_some_and(|types| {
+            types.as_array().into_iter().flatten().any(|t| {
+                t["CFBundleURLSchemes"].as_array().into_iter().flatten().any(|s| s.as_str().is_some_and(|s| s.eq_ignore_ascii_case("http")))
+            })
         })
-        .collect()
 }
 
 impl Backend for Native {
@@ -98,12 +118,24 @@ impl Backend for Native {
             .flatten()
             .filter(|a| !running || a["running"].as_bool().unwrap_or(false))
             .filter_map(|a| {
-                Some(RawApp {
-                    name: a["name"].as_str().unwrap_or_default().to_owned(),
-                    bundle_id: a["bundle_id"].as_str()?.to_owned(),
-                    pid: a["pid"].as_i64()? as i32,
-                    claims_http: false,
-                })
+                let path = a["launch_path"].as_str().unwrap_or_default().to_owned();
+                Some((
+                    RawApp {
+                        name: a["name"].as_str().unwrap_or_default().to_owned(),
+                        bundle_id: a["bundle_id"].as_str()?.to_owned(),
+                        pid: a["pid"].as_i64()? as i32,
+                        claims_http: false,
+                    },
+                    path,
+                ))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(mut app, path)| {
+                if path.ends_with(".app") || path.ends_with(".app/") {
+                    app.claims_http = *self.claims_http.entry(path.clone()).or_insert_with(|| bundle_claims_http(&path));
+                }
+                app
             })
             .collect())
     }
@@ -141,6 +173,15 @@ impl Backend for Native {
         })
     }
 
+    fn bundle_of(&mut self, app_path: &str) -> Result<String, String> {
+        plist_value(app_path, "CFBundleIdentifier", "raw").filter(|b| !b.is_empty()).ok_or_else(|| format!("no app bundle at {app_path}"))
+    }
+
+    fn parent_of(&mut self, pid: i32) -> Option<i32> {
+        let out = Command::new("/bin/ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().ok()?;
+        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    }
+
     fn tree(&mut self, session: &str, pid: i32, window: u32) -> Result<Vec<Element>, String> {
         let r = self.call(
             "get_window_state",
@@ -151,14 +192,21 @@ impl Backend for Native {
             .into_iter()
             .flatten()
             .map(|e| {
-                let password = e["is_password"].as_bool() == Some(true);
+                // cua reports a password field as role AXTextField with
+                // subrole AXSecureTextField; its label may fall back to the value.
+                let password = e["is_password"].as_bool() == Some(true)
+                    || [&e["role"], &e["subrole"]].iter().any(|v| v.as_str() == Some("AXSecureTextField"));
                 let f = &e["frame"];
                 Element {
                     node: Node {
                         index: 0,
                         depth: e["depth"].as_u64().unwrap_or(0) as u16,
                         role: if password { "AXSecureTextField".into() } else { e["role"].as_str().unwrap_or_default().to_owned() },
-                        title: e["label"].as_str().unwrap_or_default().to_owned(),
+                        title: if password {
+                            e["title"].as_str().or(e["description"].as_str()).or(e["placeholder"].as_str()).unwrap_or_default().to_owned()
+                        } else {
+                            e["label"].as_str().unwrap_or_default().to_owned()
+                        },
                         value: if password { None } else { e["value"].as_str().map(str::to_owned) },
                         enabled: e["enabled"].as_bool().unwrap_or(true),
                         frame: Some([f["x"].as_f64(), f["y"].as_f64(), f["w"].as_f64(), f["h"].as_f64()])
@@ -204,7 +252,7 @@ impl Backend for Native {
                 self.call("type_text", args)?
             }
             StepAction::Key => {
-                let keys = chord_keys(step.keys.as_deref().unwrap_or_default());
+                let keys = chord_keys(step.keys.as_deref().unwrap_or_default())?;
                 if keys.len() > 1 {
                     self.call("hotkey", json!({"keys": keys, "target": window_target(pid, window), "session": session}))?
                 } else {
@@ -213,11 +261,6 @@ impl Backend for Native {
                 }
             }
             StepAction::Scroll => {
-                let (x, y) = match target {
-                    Target::Element(e) => e.node.frame.map(|[x, y, w, h]| (x + w / 2.0, y + h / 2.0)).ok_or("the element has no frame")?,
-                    Target::Point(x, y) => (x, y),
-                    Target::None => return Err("scroll needs a ref or x and y".into()),
-                };
                 let (dx, dy) = (step.dx.unwrap_or(0.0), step.dy.unwrap_or(0.0));
                 let direction = if dy.abs() >= dx.abs() {
                     if dy > 0.0 { "down" } else { "up" }
@@ -227,10 +270,16 @@ impl Backend for Native {
                     "left"
                 };
                 let amount = dx.abs().max(dy.abs()).max(1.0).round() as u64;
-                self.call(
-                    "scroll",
-                    json!({"x": x, "y": y, "direction": direction, "amount": amount, "target": window_target(pid, window), "session": session, "delivery_mode": "background"}),
-                )?
+                let mut args = json!({"pid": pid, "window_id": window, "direction": direction, "amount": amount, "session": session, "delivery_mode": "background"});
+                match target {
+                    Target::Element(e) => args["element_token"] = json!(e.token),
+                    Target::Point(x, y) => {
+                        args["x"] = json!(x);
+                        args["y"] = json!(y);
+                    }
+                    Target::None => return Err("scroll needs a ref or x and y".into()),
+                }
+                self.call("scroll", args)?
             }
             StepAction::Menu => self.call(
                 "invoke_menu",
@@ -245,7 +294,9 @@ impl Backend for Native {
         use base64::Engine;
         let r = self.call(
             "get_window_state",
-            json!({"pid": pid, "window_id": window, "session": session, "include_screenshot": true, "max_elements": 1}),
+            // Screenshot only: a tree read here would replace the snapshot the
+            // agent's refs came from.
+            json!({"pid": pid, "window_id": window, "session": session, "include_screenshot": true, "include_accessibility_tree": false}),
         )?;
         let data = r.image.ok_or("the window gave no image (Screen Recording may be off)")?;
         let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| format!("screenshot: {e}"))?;
@@ -272,7 +323,9 @@ mod tests {
 
     #[test]
     fn chords_use_cuas_key_names() {
-        assert_eq!(chord_keys("cmd+opt+esc"), ["cmd", "option", "escape"]);
-        assert_eq!(chord_keys("Command+S"), ["cmd", "s"]);
+        assert_eq!(chord_keys("cmd+opt+esc"), Ok(vec!["cmd".to_owned(), "option".into(), "escape".into()]));
+        assert_eq!(chord_keys("Command+S"), Ok(vec!["cmd".to_owned(), "s".into()]));
+        assert_eq!(chord_keys("Page_Down"), Ok(vec!["pagedown".to_owned()]));
+        assert!(chord_keys("cmd+a+q").is_err(), "one key per chord");
     }
 }

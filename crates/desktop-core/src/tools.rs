@@ -316,6 +316,10 @@ pub struct WaitResult {
     pub met: bool,
     pub after_ms: u64,
     pub diff: String,
+    /// Waiting re-reads the window, which replaces older snapshots: refs
+    /// after a wait come from this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

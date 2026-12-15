@@ -146,7 +146,11 @@ pub struct StepContext<'a> {
     /// The person allowed this app to be brought to the front.
     pub foreground_granted: bool,
     /// The accessibility role (or subrole) of the step's target, when known.
+    /// For `type` with no ref of its own, the caller passes the role of the
+    /// element an earlier step in the same act targeted.
     pub target_role: Option<&'a str>,
+    /// The target's title, when known (a menu item clicked by ref).
+    pub target_title: Option<&'a str>,
 }
 
 /// `Ok` when the step may run on this app.
@@ -167,8 +171,25 @@ pub fn check_step(ctx: &StepContext, step: &Step) -> Result<(), Refusal> {
         Tier::Full => {}
     }
     let typing = matches!(step.action, StepAction::Type | StepAction::SetValue);
-    if typing && ctx.target_role.is_some_and(|role| role.eq_ignore_ascii_case("AXSecureTextField")) {
-        return Err(Refusal::Hard("That is a password field; desktop tools never type into one.".into()));
+    if typing {
+        // Typing must land in a field whose role is known, or a password
+        // field could be reached by a point or by focus alone.
+        match ctx.target_role {
+            None => {
+                return Err(Refusal::Hard(
+                    "Type into a field named by a ref (from desktop_read), or click it by ref in an earlier step of the same act.".into(),
+                ))
+            }
+            Some(role) if role.eq_ignore_ascii_case("AXSecureTextField") => {
+                return Err(Refusal::Hard("That is a password field; desktop tools never type into one.".into()))
+            }
+            Some(_) => {}
+        }
+    }
+    let menu_item = ctx.target_role.is_some_and(|role| role.eq_ignore_ascii_case("AXMenuItem") || role.eq_ignore_ascii_case("AXMenuBarItem"));
+    if menu_item && ctx.target_title.is_some_and(refused_menu_title) {
+        let title = ctx.target_title.unwrap_or_default();
+        return Err(Refusal::Hard(format!("The menu item \"{title}\" quits, logs out, locks or powers off; desktop tools never choose it.")));
     }
     if step.action == StepAction::Key {
         if let Some(chord) = step.keys.as_deref() {
@@ -185,25 +206,40 @@ pub fn check_step(ctx: &StepContext, step: &Step) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// A chord as its sorted modifiers and its key, both lowercase with aliases
-/// folded (`command` is `cmd`, `alt` and `option` are `opt`, `escape` is `esc`).
-fn chord_parts(chord: &str) -> (Vec<&'static str>, String) {
+/// A chord as its sorted modifiers and its one key, spelled the way the
+/// driver reads key names: lower case, and in names of two or more
+/// characters spaces, `_` and `-` dropped (`Page_Down` is `pagedown`, `s_pace`
+/// is `space`). Aliases fold (`command`/`meta`/`super`/`win` are `cmd`,
+/// `alt`/`option` are `opt`, `escape` is `esc`). A chord with two keys is
+/// refused: the driver would press only the last one.
+pub fn chord_parts(chord: &str) -> Result<(Vec<&'static str>, String), Refusal> {
     let mut mods = Vec::new();
-    let mut key = String::new();
-    for part in chord.split('+').map(|p| p.trim().to_ascii_lowercase()) {
+    let mut keys: Vec<String> = Vec::new();
+    for raw in chord.split('+') {
+        let lower = raw.trim().to_lowercase();
+        let part = if lower.chars().count() < 2 {
+            lower
+        } else {
+            lower.chars().filter(|c| !matches!(c, ' ' | '_' | '-')).collect()
+        };
         match part.as_str() {
-            "cmd" | "command" | "meta" | "super" | "⌘" => mods.push("cmd"),
-            "opt" | "option" | "alt" | "⌥" => mods.push("opt"),
-            "ctrl" | "control" | "ctl" | "⌃" => mods.push("ctrl"),
-            "shift" | "⇧" => mods.push("shift"),
+            "" => {}
+            "cmd" | "command" | "meta" | "super" | "win" | "windows" | "\u{2318}" => mods.push("cmd"),
+            "opt" | "option" | "alt" | "\u{2325}" => mods.push("opt"),
+            "ctrl" | "control" | "ctl" | "\u{2303}" => mods.push("ctrl"),
+            "shift" | "\u{21e7}" => mods.push("shift"),
             "fn" => mods.push("fn"),
-            "escape" => key = "esc".into(),
-            other => key = other.to_owned(),
+            "escape" => keys.push("esc".into()),
+            "spacebar" => keys.push("space".into()),
+            other => keys.push(other.to_owned()),
         }
+    }
+    if keys.len() > 1 {
+        return Err(Refusal::Hard(format!("`{chord}` names more than one key; press one chord per step.")));
     }
     mods.sort_unstable();
     mods.dedup();
-    (mods, key)
+    Ok((mods, keys.pop().unwrap_or_default()))
 }
 
 /// Chords that quit, switch apps, open Spotlight or force-quit, as sorted
@@ -223,7 +259,7 @@ const REFUSED_CHORDS: &[(&[&str], &str)] = &[
 ];
 
 fn check_chord(chord: &str, foreground_granted: bool) -> Result<(), Refusal> {
-    let (mods, key) = chord_parts(chord);
+    let (mods, key) = chord_parts(chord)?;
     if matches!(key.as_str(), "power" | "eject") {
         return Err(Refusal::Hard("Desktop tools never press the power or eject key.".into()));
     }
@@ -264,7 +300,7 @@ mod tests {
     }
 
     fn full() -> StepContext<'static> {
-        StepContext { tier: Tier::Full, foreground_granted: false, target_role: None }
+        StepContext { tier: Tier::Full, foreground_granted: false, target_role: None, target_title: None }
     }
 
     fn app(bundle_id: &str) -> AppFacts<'_> {
@@ -365,6 +401,43 @@ mod tests {
         for chord in ["cmd+s", "cmd+a", "q", "shift+q", "ctrl+q", "tab", "space"] {
             assert_eq!(check_step(&full(), &keys(chord)), Ok(()), "{chord}");
         }
+    }
+
+    #[test]
+    fn typing_needs_a_field_whose_role_is_known() {
+        // No ref and no earlier target: focus alone could be a password field.
+        assert!(matches!(check_step(&full(), &step(StepAction::Type)), Err(Refusal::Hard(_))));
+        let at_point = Step { action: StepAction::Type, x: Some(10.0), y: Some(10.0), ..Step::default() };
+        assert!(matches!(check_step(&full(), &at_point), Err(Refusal::Hard(_))));
+        let field = StepContext { target_role: Some("AXTextField"), ..full() };
+        assert_eq!(check_step(&field, &step(StepAction::Type)), Ok(()));
+        assert_eq!(check_step(&field, &step(StepAction::SetValue)), Ok(()));
+    }
+
+    #[test]
+    fn refused_chords_cannot_be_respelled() {
+        // The driver drops spaces, `_` and `-` from key names, reads `win` as
+        // cmd and presses only the last key of a chord.
+        for chord in [
+            "cmd+q+win", "win+q", "cmd+s_pace", "cmd+t-a-b", "cmd+opt+e-s-c", "CMD + Q", "cmd+SPACE BAR", "super+q",
+            "cmd+spacebar", "c_m_d+q", "cmd+a+q", "\u{2318}+q",
+        ] {
+            assert!(matches!(check_step(&full(), &keys(chord)), Err(Refusal::Hard(_))), "{chord}");
+        }
+        assert_eq!(chord_parts("Page_Down").map(|(m, k)| (m.len(), k)), Ok((0, "pagedown".to_owned())));
+        assert_eq!(chord_parts("cmd+-"), Ok((vec!["cmd"], "-".to_owned())));
+    }
+
+    #[test]
+    fn a_quit_menu_item_is_refused_when_clicked_by_ref() {
+        for role in ["AXMenuItem", "AXMenuBarItem"] {
+            let ctx = StepContext { target_role: Some(role), target_title: Some("Quit Baaz Fixture"), ..full() };
+            assert!(matches!(check_step(&ctx, &step(StepAction::Click)), Err(Refusal::Hard(_))), "{role}");
+        }
+        let save = StepContext { target_role: Some("AXMenuItem"), target_title: Some("Save"), ..full() };
+        assert_eq!(check_step(&save, &step(StepAction::Click)), Ok(()));
+        let button = StepContext { target_role: Some("AXButton"), target_title: Some("Quit"), ..full() };
+        assert_eq!(check_step(&button, &step(StepAction::Click)), Ok(()));
     }
 
     #[test]

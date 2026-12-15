@@ -212,6 +212,19 @@ impl Snapshots {
         format!("s{}", self.next)
     }
 
+    /// Starts snapshot number `number` (numbers come from a counter the
+    /// caller shares across windows, so a name never means two windows).
+    pub fn begin_as(&mut self, number: u32, len: u32) -> String {
+        self.next = number;
+        self.current = Some((number, len));
+        format!("s{number}")
+    }
+
+    /// The snapshot number a ref names, if it parses.
+    pub fn number_of(reference: &str) -> Option<u32> {
+        reference.strip_prefix('s')?.split_once(':')?.0.parse().ok()
+    }
+
     /// The current snapshot's name, if anything was read.
     pub fn current(&self) -> Option<String> {
         self.current.map(|(n, _)| format!("s{n}"))

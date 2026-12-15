@@ -215,3 +215,113 @@ fn timings_go_to_stderr_one_line_per_call() {
     assert!(lines[0].starts_with("timing 1 desktop_read "), "{err}");
     assert!(lines[2].rsplit(' ').next().unwrap().parse::<u64>().is_ok(), "{err}");
 }
+
+#[test]
+fn typing_reaches_only_a_named_field_and_never_a_password() {
+    let mut d = Driver::start();
+    let read = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let password = ref_of(&read, "Password");
+    // A click on the password field, then a type with no ref: refused, nothing run.
+    let err = d
+        .call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": password}, {"action": "type", "text": "hunter2"}]}))
+        .unwrap_err();
+    assert!(err.contains("password"), "{err}");
+    // A type with no ref and nothing aimed at before it: refused.
+    let err = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "type", "text": "x"}]})).unwrap_err();
+    assert!(err.contains("ref"), "{err}");
+    // A type at a point: refused even after a screenshot.
+    d.call("desktop_screenshot", json!({"app": FIXTURE})).unwrap();
+    let err = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "type", "x": 10, "y": 10, "text": "x"}]})).unwrap_err();
+    assert!(err.contains("ref"), "{err}");
+    let read = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    assert!(read["tree"].as_str().unwrap().contains(r#"AXSecureTextField "Password" = """#), "{read}");
+    // Click a plain field by ref, then type: lands there.
+    let name = ref_of(&read, r#"AXTextField "Name""#);
+    let act = d
+        .call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": name}, {"action": "type", "text": "ab"}]}))
+        .unwrap();
+    assert_eq!(act["done"], 2, "{act}");
+    assert!(act["diff"].as_str().unwrap().contains(r#""Hello, ab""#), "{act}");
+}
+
+#[test]
+fn refused_chords_stay_refused_however_they_are_spelled() {
+    let mut d = Driver::start();
+    for chord in ["cmd+q+win", "cmd+s_pace", "cmd+t-a-b", "cmd+opt+e-s-c", "win+q"] {
+        let err = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "key", "keys": chord}]})).unwrap_err();
+        assert!(err.contains(chord), "{chord}: {err}");
+    }
+}
+
+#[test]
+fn launch_takes_a_built_app_path_and_never_a_refused_app() {
+    let mut d = Driver::start();
+    for path in ["Baaz", "System Settings", "/Applications/System Settings.app", "/Applications/Keychain Access.app", "/tmp/x/Baaz.app"] {
+        assert!(d.call("desktop_launch", json!({"path": path})).is_err(), "{path}");
+    }
+    let launched = d.call("desktop_launch", json!({"path": "/tmp/build/BaazFixture.app/"})).unwrap();
+    assert_eq!(launched["bundle_id"], FIXTURE);
+}
+
+#[test]
+fn a_ref_from_another_window_is_refused_by_name() {
+    let mut d = Driver::start();
+    let fixture = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let safari = d.call("desktop_read", json!({"app": "com.apple.Safari"})).unwrap();
+    assert_ne!(fixture["snapshot"], safari["snapshot"], "one name, one window");
+    let foreign = format!("{}:0", safari["snapshot"].as_str().unwrap());
+    let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": foreign}]})).unwrap();
+    assert_eq!(act["done"], 0, "{act}");
+    assert!(act["stopped"]["reason"].as_str().unwrap().contains("another window"), "{act}");
+}
+
+#[test]
+fn refs_after_a_wait_come_from_its_snapshot() {
+    let mut d = Driver::start();
+    let read = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let old = ref_of(&read, "Increment");
+    let waited = d.call("desktop_wait", json!({"app": FIXTURE, "text": "never there", "timeout_ms": 300})).unwrap();
+    assert_eq!(waited["met"], false);
+    let snapshot = waited["snapshot"].as_str().expect("a wait names its snapshot").to_owned();
+    assert_ne!(Some(snapshot.as_str()), read["snapshot"].as_str());
+    let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": old}]})).unwrap();
+    assert_eq!(act["done"], 0, "the read's refs are stale after the wait, by name: {act}");
+    let index = old.split(':').nth(1).unwrap();
+    let fresh = format!("{snapshot}:{index}");
+    let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": fresh}]})).unwrap();
+    assert_eq!(act["done"], 1, "{act}");
+    let err = d.call("desktop_wait", json!({"app": FIXTURE, "enabled": true, "timeout_ms": 100})).unwrap_err();
+    assert!(err.contains("enabled"), "{err}");
+}
+
+#[test]
+fn release_takes_a_pid_as_digits_and_a_bundle_id_in_any_case() {
+    let mut d = Driver::start();
+    d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    assert_eq!(d.call("desktop_release", json!({"app": "4242"})).unwrap()["released"], json!([FIXTURE]));
+    d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    assert_eq!(d.call("desktop_release", json!({"app": "SH.BAAZ.FIXTURE"})).unwrap()["released"], json!([FIXTURE]));
+}
+
+#[test]
+fn a_screenshot_carries_its_jpeg_and_pixels_need_one() {
+    use base64::Engine;
+    let mut d = Driver::start();
+    let err = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "x": 5, "y": 5}]})).unwrap_err();
+    assert!(err.contains("screenshot"), "{err}");
+    let shot = d.call("desktop_screenshot", json!({"app": FIXTURE})).unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(shot["image_base64"].as_str().unwrap()).unwrap();
+    assert_eq!(bytes, std::fs::read(shot["path"].as_str().unwrap()).unwrap(), "the kept file is the image sent");
+    let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "x": 5, "y": 5}]})).unwrap();
+    assert_eq!(act["done"], 1, "{act}");
+    let err = d.call("desktop_screenshot", json!({"app": FIXTURE, "ref": "s1:1"})).unwrap_err();
+    assert!(err.contains("crop"), "{err}");
+}
+
+#[test]
+fn an_app_that_claims_http_is_read_only() {
+    let mut d = Driver::start();
+    let apps = d.call("desktop_apps", json!({})).unwrap();
+    let vivaldi = apps.as_array().unwrap().iter().find(|a| a["bundle_id"] == "com.vivaldi.Vivaldi").unwrap();
+    assert_eq!(vivaldi["tier"], "read");
+}

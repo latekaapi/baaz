@@ -23,6 +23,8 @@ pub struct FixtureState {
     pub alert_open: bool,
     /// The control typing goes to.
     pub focus: Option<String>,
+    /// Where the last step at a point landed, in the capture's own pixels.
+    pub last_point: Option<(f64, f64)>,
 }
 
 pub struct Scripted {
@@ -112,6 +114,10 @@ impl Backend for Scripted {
         let app = |name: &str, bundle_id: &str, pid| RawApp { name: name.into(), bundle_id: bundle_id.into(), pid, claims_http: false };
         Ok(vec![
             app("Baaz Fixture", "sh.baaz.fixture", FIXTURE_PID),
+            // A browser no table names: it claims http.
+            RawApp { claims_http: true, ..app("Vivaldi", "com.vivaldi.Vivaldi", 4304) },
+            // A helper process whose parent is pid 4306.
+            app("Helper", "com.example.helper", 4305),
             app("Safari", "com.apple.Safari", 4300),
             app("Terminal", "com.apple.Terminal", 4301),
             app("Baaz", "sh.baaz.check", 4302),
@@ -137,6 +143,21 @@ impl Backend for Scripted {
         }
     }
 
+    fn bundle_of(&mut self, app_path: &str) -> Result<String, String> {
+        let name = app_path.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+        match name {
+            "BaazFixture.app" => Ok("sh.baaz.fixture".into()),
+            "Baaz.app" => Ok("sh.baaz.app".into()),
+            "System Settings.app" => Ok("com.apple.systempreferences".into()),
+            "Keychain Access.app" => Ok("com.apple.keychainaccess".into()),
+            _ => Err(format!("no app at {app_path}")),
+        }
+    }
+
+    fn parent_of(&mut self, pid: i32) -> Option<i32> {
+        (pid == 4305).then_some(4306)
+    }
+
     fn tree(&mut self, _session: &str, pid: i32, _window: u32) -> Result<Vec<Element>, String> {
         match pid {
             FIXTURE_PID => Ok(self.fixture_tree()),
@@ -150,7 +171,11 @@ impl Backend for Scripted {
         }
         let token = match target {
             Target::Element(e) => Some(e.token.clone()),
-            _ => None,
+            Target::Point(x, y) => {
+                self.state.last_point = Some((x, y));
+                None
+            }
+            Target::None => None,
         };
         match step.action {
             StepAction::Click | StepAction::DoubleClick | StepAction::RightClick => {
@@ -187,8 +212,10 @@ impl Backend for Scripted {
     }
 
     fn screenshot(&mut self, _session: &str, _pid: i32, _window: u32) -> Result<Shot, String> {
-        // A plain window-sized image: captures need a picture, not its pixels.
-        let image = image::RgbImage::from_pixel(420, 560, image::Rgb([236, 236, 236]));
+        // A plain image of the window at 4 px per point, as a large Retina
+        // capture: captures need a picture, not its pixels, and the size
+        // makes the JPEG smaller than the capture, as on the real Mac.
+        let image = image::RgbImage::from_pixel(1680, 2240, image::Rgb([236, 236, 236]));
         jpeg(image::DynamicImage::ImageRgb8(image))
     }
 
