@@ -12,6 +12,7 @@
 //! answers one phone message with every message the Mac sends because of
 //! it, to that connection and to others subscribed to what changed.
 
+pub mod phone;
 pub mod state;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
