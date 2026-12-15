@@ -24,7 +24,7 @@
    "test_first": "cargo build -p desktop-driver; licence ratchet (CU0.5) green",
    "check": "record clean build time, binary size, cargo tree -d delta; root Cargo.lock unchanged except the desktop-core entry (desktop-driver is its own workspace, cu-spec §5.2)",
    "status": "VERIFIED",
-   "commit": "",
+   "commit": "e8ff3daa",
    "evidence": "cd crates/desktop-driver && cargo build (ok) + cargo test --test licence_ratchet (3 passed over 505 locked packages: no perception/ort/onnx, no GPL/AGPL/unlicensed). Numbers: clean debug build incl. git fetch 4m40s (296 s user); release 1m59s; baaz-desktop debug 1.9 MB, release 1.15 MB, stripped 0.79 MB (only the permissions probe linked so far; re-measured in cu-10-spike.md once the native backend links the runtime); otool minos 11.0, sdk 27.2; cargo tree -d -e normal in the driver workspace: 37 duplicate lines (objc2 0.5/0.6, thiserror 1/2, rand 0.8/0.10, syn 2/3…); root Cargo.lock: unchanged by the driver (its only change on the branch is the desktop-core entry from CU1.1), root cargo tree -d unchanged at 73 lines",
    "notes": "red: n/a for a link step; the failing state was 'no crate, no cua dependency' and the guard is CU0.5's ratchet, written and seen failing first. Pinned git deps cua-driver-sdk + cua-driver-contract at c41cbc0c. As cu-spec §5.2 predicted, platform-macos turns on cua-driver-core's default features, so regorus (rego), rquickjs (QuickJS), tokio-tungstenite + native-tls, uniffi 0.31 and screencapturekit 8.0.1 are in the driver's lock; zune-core is pinned at =0.5.1 there (Baaz has 0.5.3: the separate workspace is what keeps them apart). Git-pin vs fork: git pin kept for now; the evidence for a fork (those features cannot be turned off from outside) goes to cu-10-spike.md for CU0.7. baaz-desktop permissions only asks macOS (AXIsProcessTrusted, CGPreflightScreenCaptureAccess) and never prompts; not run from the shell (it would report the Claude app's grants).",
    "owner_gate": ""
@@ -66,7 +66,7 @@
    "test_first": "crates/desktop-driver/tests/licence_ratchet.rs parses Cargo.lock: no cua-perception / ort / onnx; plants a fake entry with --self-test to see it fail",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "",
+   "commit": "418b9920",
    "evidence": "crates/desktop-driver/tests/licence_ratchet.rs: the_lock_has_no_perception_code, no_package_declares_a_copyleft_or_missing_licence, the_ratchet_catches_planted_entries (3 passed); planted 'cua-perception' appended to Cargo.lock and the built test binary run directly: 'forbidden in crates/desktop-driver/Cargo.lock: [\"cua-perception\"]' FAILED, lock restored, 3 passed",
    "notes": "red: licence_ratchet: the_ratchet_catches_planted_entries panicked 'left: []' against a stub checker. cua's cua-perception crate declares MIT (license.workspace), so the guard is by name (cua-perception, ort, ort-sys, omniparser, onnx*, ort-*, tract-onnx); a second test reads every package's licence from cargo metadata (--locked, host platform) and fails on GPL/AGPL or a missing licence. The 'self-test' is a planted-entry test that always runs (libtest takes no --self-test flag). Planting into Cargo.lock under cargo test does not work: cargo normalises the lock and drops an orphan entry first, so the demo ran the built test binary directly. cargo metadata needs the network once (no --offline).",
    "owner_gate": ""
@@ -108,7 +108,7 @@
    "test_first": "desktop-core unit tests: tier_of(bundle) table; refusals for loginwindow/SecurityAgent/sh.baaz.app/secure field/cmd+q/menu 'Quit'; each fails first",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "",
+   "commit": "0190331e",
    "evidence": "cargo test -p desktop-core: safety::tests (12: tier_of_names_browsers_terminals_and_the_rest, an_app_that_claims_http_is_a_browser, system_security_surfaces_are_refused, baaz_itself_is_refused_by_bundle_and_by_pid, a_pid_showing_a_security_prompt_is_refused, a_secure_field_takes_no_typing, quit_switch_and_power_chords_are_refused, full_screen_needs_the_foreground_grant, quit_logout_and_power_menu_items_are_refused_by_title, the_read_tier_acts_on_nothing, the_click_tier_clicks_and_scrolls_only, a_refused_app_runs_no_step) + tools::tests (4); 16 passed; clippy -D warnings and doc -D warnings clean; check: none",
    "notes": "red: all 12 safety tests failed against permissive stubs (tier_of -> Full, check_* -> Ok), e.g. 'panicked at crates/desktop-core/src/safety.rs:132:13' (tier_of table); the 4 tools tests were written with the types and passed first time (serde shape, not behaviour). Choices: every sh.baaz.* is refused (contract §8 default) EXCEPT sh.baaz.fixture, the test target; ctrl+cmd+f is the one chord the foreground grant lifts (spec §7 lists it 'unless foreground was granted'), every other listed chord and any power/eject chord is refused outright; menu titles match by first words (Quit…, Force Quit, Log Out…, Lock Screen, Restart…, Shut Down…, Sleep), English only; bundle ids compare without case; com.agilebits.* and com.apple.settings* added beside the spec's list. Built while CU0.2's first clean cua build ran (one row committed out of the approved order).",
    "owner_gate": ""
@@ -122,7 +122,7 @@
    "test_first": "desktop-core tests: 400-node tree diff after one change <=2000 chars; read page <=6000 chars with next_cursor; refs invalidated on new snapshot",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "",
+   "commit": "857c8471",
    "evidence": "cargo test -p desktop-core tree: one_change_in_a_400_node_tree_is_a_short_diff, a_huge_diff_is_capped_and_says_so, added_and_removed_elements_are_marked, a_read_page_fits_and_the_cursor_walks_the_whole_tree, one_overlong_line_still_makes_progress, refs_resolve_only_into_the_current_snapshot, a_line_is_index_role_title_and_value, render_indents_by_depth_and_a_query_keeps_ancestors (24 passed in the crate); clippy/doc -D warnings clean; check: none",
    "notes": "red: all 8 tree tests failed against stubs (empty line/render/page/diff, resolve -> Ok(0)), e.g. 'panicked at crates/desktop-core/src/tree.rs:147:9' (400-node diff). One fix after green-attempt was test data (the builder made 401 nodes). Diff identity = role+title chain of the element and its ancestors plus sibling occurrence, not the index (indices shift); '~' when value, enabled or frame changed. App text is flattened to one line with quotes escaped so a window title cannot forge tree lines. A query keeps matches plus ancestors and shows frames. The 6,000 page and 2,000 diff budgets are asserted on 400-node trees; an over-budget diff ends with '… and N more changes'.",
    "owner_gate": ""
@@ -136,7 +136,7 @@
    "test_first": "desktop-driver tests drive the NDJSON loop with the Scripted backend (no TCC): every tool answers; unknown tool Err; child exit mid-call answers 'the desktop driver stopped'",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "",
+   "commit": "b3727329",
    "evidence": "crates/desktop-driver/tests/ndjson_server.rs (spawns baaz-desktop serve --scripted, talks desktop_core::wire): every_desktop_tool_answers, refs_go_stale_after_a_new_read, a_multi_step_act_reaches_the_fixture_state, refusals_and_unknown_tools_are_errors, a_child_that_exits_mid_call_answers_stopped, end_session_drops_the_sessions_snapshots (6 passed); src/native.rs: cuas_cursor_overlay_is_off_and_baaz_owns_permission_prompts, chords_use_cuas_key_names; desktop-core wire::tests (3); cd crates/desktop-driver && cargo test all green, clippy -D warnings clean; check-architecture green; check: none",
    "notes": "red: ndjson_server: 5 of 6 failed against the CU0.2 binary (no serve command), e.g. 'panicked at tests/ndjson_server.rs:72:50' (desktop_apps); the mid-call test passed trivially then (the stub exited at once) and is meaningful only since serve exists. Finding while going green: with the runtime linked the binary aborted at load, 'Library not loaded: @rpath/libswift_Concurrency.dylib' (screencapturekit's Swift bridge; transitive rpath args are dropped by Cargo) — build.rs adds -rpath /usr/lib/swift as cua's own binary does. Design: the server does every check and all shaping for both backends; refusals (hard and tier) are checked for every step before any runs and answer Err with nothing done (CU2.4's 'Err, no card'); a stale ref or a backend failure answers Ok with stopped{step, reason}; an act with observe diff/tree starts a new snapshot and returns its name in an extra 'snapshot' field so refs in the diff are usable. Scripted backend = BaazFixture in memory (+ Safari, Terminal, sh.baaz.check, loginwindow for tier/refusal paths). Native backend maps the tools onto cua's call_tool (list_apps, list_windows, get_window_state, click, set_value, type_text, hotkey/press_key, scroll, invoke_menu, launch_app, end_session); it is compiled and unit-tested only — the spike (CU0.3/0.4) exercises it. Known native gaps, logged in cu-findings.md: claims_http is never true (no Info.plist read yet), desktop_launch env is refused.",
    "owner_gate": ""
@@ -177,7 +177,7 @@
    "behaviour": "Codex's own computer use stays off",
    "test_first": "provider-codex test: BUNDLED_SERVERS keeps computer-use and cua_repl (terminal.rs:188)",
    "check": "none",
-   "status": "TODO",
+   "status": "IN-PROGRESS",
    "commit": "",
    "evidence": "",
    "notes": "likely exists; extend",
