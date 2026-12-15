@@ -1,0 +1,36 @@
+{
+  "t": "list_snapshot",
+  "stream_epoch": 7,
+  "seq": 3,
+  "rows": [
+    {
+      "id": "s-1",
+      "title": "Fix the flaky upload test",
+      "project_id": "p-1",
+      "provider": "codex",
+      "state": "needs_you",
+      "need": "approval",
+      "last_ask": "Run the upload tests",
+      "updated": 1765800000000,
+      "pinned": false,
+      "archived": false
+    }
+  ],
+  "projects": [
+    {
+      "id": "p-1",
+      "name": "app"
+    }
+  ],
+  "providers": [
+    {
+      "id": "codex",
+      "label": "Codex",
+      "enabled": true,
+      "caps": [
+        "plan",
+        "stop"
+      ]
+    }
+  ]
+}

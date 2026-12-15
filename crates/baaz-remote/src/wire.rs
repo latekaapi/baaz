@@ -1,0 +1,615 @@
+//! The `baaz-remote/1` wire: every message a Mac and a phone exchange inside a
+//! sealed frame (spec §1.1). JSON, tagged by `"t"`, snake_case.
+//!
+//! Within `/1` changes are additive only: every struct reads missing fields
+//! as their default, an unknown `t` decodes as `Unknown` (counted and
+//! ignored), an unknown op as `Unsupported`, and an unknown block kind as
+//! `Generic`. A breaking change is `/2`.
+
+use serde::{Deserialize, Serialize};
+
+/// The protocol name both hellos carry.
+pub const PROTO: &str = "baaz-remote/1";
+/// The lowest and highest protocol versions this build speaks.
+pub const MIN_VERSION: u32 = 1;
+/// See [`MIN_VERSION`].
+pub const MAX_VERSION: u32 = 1;
+
+/// The highest version both ends speak, or `None` (an `error{code:"version"}`).
+pub fn negotiate(their_min: u32, their_max: u32) -> Option<u32> {
+    let top = their_max.min(MAX_VERSION);
+    (top >= their_min.max(MIN_VERSION)).then_some(top)
+}
+
+/// A message from a Mac to a phone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum MacMsg {
+    Hello(MacHello),
+    ListSnapshot(ListSnapshot),
+    ListDelta(ListDelta),
+    SessSnapshot(SessSnapshot),
+    SessDelta(SessDelta),
+    DiffFiles(DiffFiles),
+    DiffFile(DiffFile),
+    Ack(Ack),
+    Error(WireError),
+    /// A `t` this build does not know: ignored and counted.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A message from a phone to a Mac.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum PhoneMsg {
+    Hello(PhoneHello),
+    Subscribe(Subscribe),
+    Unsubscribe(Unsubscribe),
+    Cmd(Cmd),
+    PushSub(PushSub),
+    Bye(Bye),
+    /// A `t` this build does not know: ignored and counted.
+    #[serde(other)]
+    Unknown,
+}
+
+/// The Mac this is, in its hello.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MacInfo {
+    pub name: String,
+    pub baaz_version: String,
+}
+
+/// The Mac's hello: versions, who it is, where its streams stand, its clock.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MacHello {
+    pub proto: String,
+    pub min: u32,
+    pub max: u32,
+    pub mac: MacInfo,
+    pub stream_epoch: u64,
+    pub list_seq: u64,
+    /// The Mac's clock in ms: the phone offsets its `issued_at` by the
+    /// difference, so a skewed phone clock still works.
+    pub now: u64,
+}
+
+/// What the phone holds of a stream: its epoch and last seq.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Have {
+    pub epoch: u64,
+    pub seq: u64,
+}
+
+/// What the phone holds, sent in its hello.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HaveList {
+    pub list: Option<Have>,
+}
+
+/// The phone, in its hello.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceInfo {
+    pub name: String,
+}
+
+/// The phone's hello.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PhoneHello {
+    pub proto: String,
+    pub min: u32,
+    pub max: u32,
+    pub device: DeviceInfo,
+    pub have: HaveList,
+}
+
+/// What a session row says it is doing, from the person's side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RowState {
+    Working,
+    NeedsYou,
+    DoneUnread,
+    Failed,
+    #[default]
+    #[serde(other)]
+    Idle,
+}
+
+/// What a `needs_you` row waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Need {
+    Approval,
+    Question,
+    Plan,
+}
+
+/// One session row of the list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Row {
+    pub id: String,
+    pub title: String,
+    pub project_id: Option<String>,
+    pub provider: String,
+    pub state: RowState,
+    pub need: Option<Need>,
+    pub last_ask: Option<String>,
+    /// Last activity, ms since the epoch.
+    pub updated: u64,
+    pub pinned: bool,
+    pub archived: bool,
+}
+
+/// A project the phone can start a session in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+}
+
+/// A provider the phone can start a session on, and what it can do.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderInfo {
+    pub id: String,
+    pub label: String,
+    pub enabled: bool,
+    /// Capability-gated ops this provider supports (`plan`, `stop`, `models`):
+    /// an op absent here is never offered.
+    pub caps: Vec<String>,
+}
+
+/// The whole list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ListSnapshot {
+    pub stream_epoch: u64,
+    pub seq: u64,
+    pub rows: Vec<Row>,
+    pub projects: Vec<Project>,
+    pub providers: Vec<ProviderInfo>,
+}
+
+/// One change to the list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ListOp {
+    RowUpsert { row: Row },
+    RowRemoved { id: String },
+    #[serde(other)]
+    Unknown,
+}
+
+/// Changes to the list, one seq.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ListDelta {
+    pub stream_epoch: u64,
+    pub seq: u64,
+    pub ops: Vec<ListOp>,
+}
+
+/// A session's header line.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessHeader {
+    pub title: String,
+    pub provider: String,
+    pub model: String,
+    pub mode: String,
+    pub plan: bool,
+    pub cwd_name: String,
+    pub branch: Option<String>,
+    pub busy: bool,
+}
+
+/// Who spoke a turn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    User,
+    #[default]
+    Assistant,
+}
+
+/// One whole turn, projected: upserted by id.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WireTurn {
+    pub id: String,
+    pub role: Role,
+    /// When the turn started, ms since the epoch, when known.
+    pub at: Option<u64>,
+    pub finished: bool,
+    pub failed: bool,
+    /// Some tool output was cut to fit the frame ("Full output on the Mac").
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub truncated: bool,
+    pub blocks: Vec<WireBlock>,
+}
+
+/// A tool call's state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolState {
+    Pending,
+    #[default]
+    Running,
+    Success,
+    Error,
+    Cancelled,
+}
+
+/// One tool call, as the phone draws it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WireTool {
+    pub verb: String,
+    pub title: String,
+    pub status: ToolState,
+    /// The last ≤ 4 KB of its output.
+    pub output_tail: String,
+}
+
+/// What became of an approval card.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardState {
+    #[default]
+    Pending,
+    Allowed,
+    Denied,
+    Cancelled,
+}
+
+/// A todo item.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WireTodo {
+    pub label: String,
+    /// `pending`, `running` or `done`.
+    pub state: String,
+}
+
+/// A file a turn changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WireFileChange {
+    pub path: String,
+    /// `modified`, `added` or `deleted`.
+    pub kind: String,
+    pub plus: u32,
+    pub minus: u32,
+}
+
+/// One block of a turn. An unknown kind (or a known kind this build cannot
+/// read) decodes as [`WireBlock::Generic`], titled from its `title` field.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", remote = "Self")]
+pub enum WireBlock {
+    /// Markdown.
+    Text { text: String },
+    /// The first 400 characters of the model's thinking.
+    Thinking { text: String },
+    Tool(WireTool),
+    ToolGroup { summary: String, tools: Vec<WireTool> },
+    Approval { id: String, headline: String, detail: String, state: CardState },
+    Question { id: String, prompt: String, choices: Vec<String>, multi: bool, answered: bool },
+    Plan { id: String, items: Vec<String>, state: String },
+    Todo { items: Vec<WireTodo> },
+    Error { title: String, detail: String },
+    Marker { text: String },
+    FileChanges { files: Vec<WireFileChange> },
+    Goal { objective: String, status: String },
+    /// Anything else: drawn as a titled card.
+    Generic {
+        #[serde(default)]
+        title: String,
+    },
+}
+
+impl Serialize for WireBlock {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        WireBlock::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for WireBlock {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        Ok(WireBlock::deserialize(&value).unwrap_or_else(|_: serde_json::Error| WireBlock::Generic {
+            title: value.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_owned(),
+        }))
+    }
+}
+
+/// What a pending ask is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AskKind {
+    #[default]
+    Approval,
+    Question,
+    Plan,
+}
+
+/// The one vocabulary of approval answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Once,
+    ThisSession,
+    AlwaysHere,
+    Deny,
+}
+
+impl From<provider::ApprovalAnswer> for Answer {
+    fn from(answer: provider::ApprovalAnswer) -> Self {
+        match answer {
+            provider::ApprovalAnswer::Once => Answer::Once,
+            provider::ApprovalAnswer::ThisSession => Answer::ThisSession,
+            provider::ApprovalAnswer::AlwaysHere => Answer::AlwaysHere,
+            provider::ApprovalAnswer::Deny => Answer::Deny,
+        }
+    }
+}
+
+/// One answer an approval offers, and the adapter's choice id for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskOption {
+    pub answer: Answer,
+    pub choice: String,
+}
+
+/// A question's choice.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AskChoice {
+    pub label: String,
+}
+
+/// Something a session waits on the person for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ask {
+    pub id: String,
+    pub kind: AskKind,
+    pub headline: String,
+    /// The command, diff summary or question text, ≤ 2 KB.
+    pub detail: String,
+    /// For approvals: the answers offered, in card order.
+    pub options: Vec<AskOption>,
+    /// For questions: the choices.
+    pub choices: Vec<AskChoice>,
+    pub multi: bool,
+}
+
+/// A whole session, paged by `part`/`parts`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessSnapshot {
+    pub sid: String,
+    pub stream_epoch: u64,
+    pub sseq: u64,
+    pub header: SessHeader,
+    pub turns: Vec<WireTurn>,
+    pub part: u32,
+    pub parts: u32,
+    pub asks: Vec<Ask>,
+}
+
+/// One change to a session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum SessOp {
+    TurnUpsert { turn: WireTurn },
+    TurnRemoved { id: String },
+    Header(SessHeader),
+    Asks { asks: Vec<Ask> },
+    #[serde(other)]
+    Unknown,
+}
+
+/// Changes to a session, one sseq.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessDelta {
+    pub sid: String,
+    pub stream_epoch: u64,
+    pub sseq: u64,
+    pub ops: Vec<SessOp>,
+}
+
+/// A changed file, in a diff listing.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiffEntry {
+    pub path: String,
+    pub kind: String,
+    pub plus: u32,
+    pub minus: u32,
+}
+
+/// The files a turn (or the session) changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiffFiles {
+    pub req: String,
+    pub files: Vec<DiffEntry>,
+}
+
+/// A diff line: `+`, `-` or ` `.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiffLine {
+    pub k: String,
+    pub text: String,
+}
+
+/// A hunk of one file's diff.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiffHunk {
+    pub header: String,
+    pub lines: Vec<DiffLine>,
+}
+
+/// The most diff lines one `diff_file` carries.
+pub const DIFF_LINE_CAP: usize = 2000;
+
+/// One file's hunks, capped at [`DIFF_LINE_CAP`] lines.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiffFile {
+    pub req: String,
+    pub path: String,
+    pub hunks: Vec<DiffHunk>,
+}
+
+/// A command was applied.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ack {
+    pub cmd_id: String,
+    pub ok: bool,
+    pub result: Option<serde_json::Value>,
+}
+
+/// Why a command or a hello was refused.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    Version,
+    UnknownSession,
+    AskSettled,
+    StaleCommand,
+    Duplicate,
+    Unsupported,
+    FolderGone,
+    MacBusy,
+    #[default]
+    #[serde(other)]
+    BadRequest,
+}
+
+/// A refusal.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WireError {
+    pub cmd_id: Option<String>,
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+/// Start (or resume) a session's stream.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Subscribe {
+    pub sid: String,
+    pub have: Option<Have>,
+}
+
+/// Stop a session's stream.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Unsubscribe {
+    pub sid: String,
+}
+
+/// The phone's push subscription, sent sealed so the relay never sees the keys.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PushSub {
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+}
+
+/// The phone forgets this Mac.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Bye {}
+
+/// How a plan card is answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanAction {
+    Accept,
+    Reject,
+}
+
+/// What a command asks the Mac to do.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Op {
+    Send { sid: String, text: String },
+    Decide { sid: String, ask_id: String, choice: String },
+    Answer { sid: String, ask_id: String, selected: Vec<usize> },
+    Plan { sid: String, ask_id: String, action: PlanAction },
+    Stop { sid: String },
+    NewSession {
+        project_id: String,
+        provider: String,
+        #[serde(default)]
+        model: Option<String>,
+        prompt: String,
+    },
+    DiffFiles {
+        sid: String,
+        #[serde(default)]
+        turn_id: Option<String>,
+    },
+    DiffFile {
+        sid: String,
+        #[serde(default)]
+        turn_id: Option<String>,
+        path: String,
+    },
+    /// An op this build does not know: answered `unsupported`.
+    #[serde(other)]
+    Unsupported,
+}
+
+impl Op {
+    /// The session a command acts on, when it acts on one.
+    pub fn sid(&self) -> Option<&str> {
+        match self {
+            Op::Send { sid, .. }
+            | Op::Decide { sid, .. }
+            | Op::Answer { sid, .. }
+            | Op::Plan { sid, .. }
+            | Op::Stop { sid }
+            | Op::DiffFiles { sid, .. }
+            | Op::DiffFile { sid, .. } => Some(sid),
+            Op::NewSession { .. } | Op::Unsupported => None,
+        }
+    }
+
+    /// The capability an op needs from the session's provider, when it needs one.
+    pub fn capability(&self) -> Option<&'static str> {
+        match self {
+            Op::Plan { .. } => Some("plan"),
+            Op::Stop { .. } => Some("stop"),
+            _ => None,
+        }
+    }
+}
+
+/// A command from the phone.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Cmd {
+    pub cmd_id: String,
+    /// When the phone issued it, ms on the Mac's clock (offset by the hello's `now`).
+    pub issued_at: u64,
+    #[serde(flatten)]
+    pub op: Op,
+}

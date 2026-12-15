@@ -1,0 +1,9 @@
+{
+  "t": "cmd",
+  "cmd_id": "c-1",
+  "issued_at": 1765800000000,
+  "op": "diff_file",
+  "sid": "s-1",
+  "turn_id": null,
+  "path": "src/a.rs"
+}

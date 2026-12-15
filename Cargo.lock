@@ -958,6 +958,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "baaz-remote"
+version = "0.1.0"
+dependencies = [
+ "provider",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "backtrace"
 version = "0.3.76"
 source = "registry+https://github.com/rust-lang/crates.io-index"

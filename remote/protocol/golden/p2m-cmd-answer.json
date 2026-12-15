@@ -1,0 +1,11 @@
+{
+  "t": "cmd",
+  "cmd_id": "c-1",
+  "issued_at": 1765800000000,
+  "op": "answer",
+  "sid": "s-1",
+  "ask_id": "q-1",
+  "selected": [
+    1
+  ]
+}
