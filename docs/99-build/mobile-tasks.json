@@ -177,10 +177,10 @@
    "behaviour": "SAS emoji table (256; fresh) shared file; Rust and TS derive identical emoji",
    "test_first": "vectors test both sides",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "3c7fe462",
+   "evidence": "cargo test -p baaz-remote --test sas (3 pass); npm test 11 pass; evidence/MB13/vitest.txt",
+   "notes": "red: pairing_vectors_hold: missing vectors (Rust); planted 'sas!' info in pairing.ts → vitest 'expected [161,45,26,236] to deeply equal [45,83,197,116]', removed. npm postinstall scripts left unapproved.",
    "owner_gate": ""
   },
   {
@@ -191,10 +191,10 @@
    "behaviour": "RFC 8291 aes128gcm push encryption in Rust",
    "test_first": "unit: RFC 8291 Appendix A vector",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "0745e23f",
+   "evidence": "cargo test -p baaz-remote --test push (4 pass: Appendix A key schedule + message byte-exact, round trip, refusals); evidence/MB14/cargo-test.txt",
+   "notes": "red: push tests: unresolved imports baaz_remote::push::{encrypt,…} (empty module). ring's ECDH is ephemeral-only, so Appendix A is checked from the RFC's ecdh_secret and the agreement by a round trip; the TS-side decrypt is MB18.",
    "owner_gate": ""
   },
   {
@@ -205,10 +205,10 @@
    "behaviour": "Relay: Worker+DO per Mac; Mac challenge auth + enroll secret; phone bearer by hash; pairing slot single-use+expiry",
    "test_first": "vitest-pool-workers: unauth_phone_rejected; slot_reused_rejected; slot_expired_rejected",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "c9791394",
+   "evidence": "vitest relay (workerd) 11 pass incl. unauth_phone_rejected, slot_reused_rejected, slot_expired_rejected; evidence/MB15/vitest-relay.txt",
+   "notes": "red: planted defects: no slot delete → slot_reused_rejected ×; no exp check → slot_expired_rejected ×; no token hash check → unauth_phone_rejected ×; restored (no diff). Browser WS can't set Authorization: token also accepted as subprotocol bearer.<token> (protocol/relay.md). npm ci needed to install workerd's platform binary. slot_expired timing: exp +150ms/wait 300ms (exp +1ms raced the relay's own exp check).",
    "owner_gate": ""
   },
   {
@@ -219,10 +219,10 @@
    "behaviour": "Relay: allow-list versioning; revocation closes 4401; limits (frame size, rate, queue, TTL); replace-older socket",
    "test_first": "vitest per limit",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "26a797c7",
+   "evidence": "vitest relay/test/limits.test.ts 9 pass (allow versioning+sig, revoked 4401, 1009, 4429, queue 64/1MiB/TTL, hold 60s→mac_offline, replace 4409); evidence/MB16/vitest-relay.txt",
+   "notes": "red: all 9 limits tests failed before the change (8 timed out, queue_holds_at_most_1_mib_per_pair: expected +0 to be 8). TTL/hold tests age stored entries via runInDurableObject instead of waiting.",
    "owner_gate": ""
   },
   {
@@ -233,10 +233,10 @@
    "behaviour": "Relay: hibernation round-trip (DO evicted between messages keeps auth + routing)",
    "test_first": "vitest: survives_hibernation",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "1cefa2b6",
+   "evidence": "vitest relay/test/hibernation.test.ts 4 pass incl. survives_hibernation; evidence/MB17/vitest-relay.txt",
+   "notes": "red: 'answers a bare ping without waking the room' timed out before setWebSocketAutoResponse; planted auth-in-memory (not attachment) → survives_hibernation × (+2 others), restored.",
    "owner_gate": ""
   },
   {
@@ -247,10 +247,10 @@
    "behaviour": "Relay: VAPID JWT + forward Mac-encrypted body; 410 → push_result; mock push service decrypts with test key; the relay posts only to allow-listed push hosts (fcm.googleapis.com, *.push.services.mozilla.com, web.push.apple.com, *.notify.windows.com)",
    "test_first": "vitest: mock_push_receives_decryptable_body",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "9569a05a",
+   "evidence": "vitest relay/test/push.test.ts 5 pass incl. mock_push_receives_decryptable_body (Rust-encrypted body decrypted by WebCrypto with the RFC ua key) + host allow-list; cargo test push_vectors_hold; evidence/MB18/vitest-relay.txt",
+   "notes": "red: push_vectors_hold 'missing vectors: …/push.json'; relay push tests timed out / /v1/vapid 404 before the change. Outbound fetch mocked by vi.spyOn(globalThis.fetch) in the workerd test isolate; nothing leaves the machine.",
    "owner_gate": ""
   },
   {
@@ -261,10 +261,10 @@
    "behaviour": "Sim speaks to relay over real WS (tungstenite); two --state dirs = two Macs on one wrangler dev",
    "test_first": "script: remote/scripts/two-macs.sh exits 0 with both online",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "ba0bc24b",
+   "evidence": "remote/scripts/two-macs.sh exit 0 'both online: x4mo… 4qwx…' (evidence/MB19/two-macs.txt); no-enroll sim closed 4401 (evidence/MB19/red-no-enroll.txt); cargo test baaz-remote relay 4 + sim relay 2; vitest relay vectors 4",
+   "notes": "red: tests/relay.rs unresolved imports baaz_remote::relay::{…} (empty module); a sim without BAAZ_RELAY_ENROLL → 'relay closed the socket: 4401 unauthorized'. Script written for macOS bash 3.2. Sim's stream epoch stays now() ms (< 2^53). Sealed frames/pairing over the relay not served by the sim yet (needed from MB22).",
    "owner_gate": ""
   },
   {
@@ -275,10 +275,10 @@
    "behaviour": "PWA scaffold: Vite+Preact+TS; tokens.css generated; pwa-lint; manifest; SW precache; JS ≤60KB gz",
    "test_first": "vitest + size gate fails on an over-budget planted import",
    "check": "Playwright: installable criteria",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "a56d5c24",
+   "evidence": "npm typecheck/test/lint/build/e2e PASS; e2e installable (Page.getInstallabilityErrors [] in a persistent profile, SW controls, offline shell); size gate 8.6 KB/60; evidence/MB20/{macs-offline.png (looked at), size-gate-planted.txt, e2e.txt}",
+   "notes": "red: installable failed first with errorId in-incognito (default context), then offline reload missed CORS asset requests on Vary → persistent profile + cache.match ignoreVary. Planted 60 KB import → 'initial JS 68.8 KB gzip of 60 KB: OVER BUDGET' exit 1 (a .length-only plant was constant-folded away, so the plant stores the string). Borders use 'thin' (no hairline token).",
    "owner_gate": ""
   },
   {
