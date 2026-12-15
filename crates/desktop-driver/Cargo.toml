@@ -1,0 +1,21 @@
+# `baaz-desktop`: the child process Baaz spawns to read and drive other apps'
+# windows. Its own workspace on purpose, like `baaz-cef-helper`: the driver it
+# wraps brings a dependency tree that must never enter Baaz's own lockfile,
+# and `tests/licence_ratchet.rs` reads this crate's `Cargo.lock`.
+[package]
+name = "desktop-driver"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "baaz-desktop"
+path = "src/main.rs"
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"

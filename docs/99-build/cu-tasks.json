@@ -9,10 +9,10 @@
    "behaviour": "A fixture app exists with known controls and writes its state to $FIXTURE_STATE; --self-test runs with activation policy .accessory, never activates, and exits (the windowed launch is only for CU0.3/0.4)",
    "test_first": "scripts/desktop-fixture.sh builds BaazFixture.app; a test runs it with --self-test --state <tmp> and asserts the JSON (no TCC: the fixture clicks its own controls in-process)",
    "check": "none",
-   "status": "TODO",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "§10",
+   "evidence": "crates/desktop-driver/tests/fixture_selftest.rs: self_test_writes_the_state_it_reached, the_bundle_names_the_fixture_and_is_a_normal_app (cd crates/desktop-driver && cargo test --test fixture_selftest: 2 passed); check: none",
+   "notes": "§10. red: fixture_selftest: panicked at tests/fixture_selftest.rs:19 'desktop-fixture.sh failed' (no script, no fixture); then red again on 'no Colour > Blue menu item' (untitled menu bar item) before the fix. --self-test builds the window but never runs the event loop or orders it front, policy .accessory, and fails if NSApp.isActive. Added a Colour menu (mirrors the pop-up) and a Quit item, which spec §9's selftest walk and the menu-Quit refusal need. Typed/AX-set values send no action, so a 0.2 s poll keeps the state file true in the windowed mode. Test lives in crates/desktop-driver (own workspace, created here as a skeleton; CU0.2 adds cua).",
    "owner_gate": ""
   },
   {
