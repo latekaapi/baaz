@@ -1,0 +1,188 @@
+//! `baaz-desktop serve --scripted` answers every desktop tool over its
+//! stdin/stdout with no macOS permission involved.
+
+use desktop_core::wire::{read_reply, write_request, Request, STOPPED};
+use serde_json::{json, Value};
+use std::io::BufReader;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+struct Driver {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    next: u64,
+    runs: std::path::PathBuf,
+}
+
+impl Driver {
+    fn start() -> Driver {
+        let runs = std::env::temp_dir().join(format!("baaz-desktop-runs-{}-{}", std::process::id(), rand_tag()));
+        let mut child = Command::new(env!("CARGO_BIN_EXE_baaz-desktop"))
+            .args(["serve", "--scripted", "--runs"])
+            .arg(&runs)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("spawn baaz-desktop");
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        Driver { child, stdin, stdout, next: 0, runs }
+    }
+
+    fn send(&mut self, tool: &str, params: Value) -> u64 {
+        self.next += 1;
+        let request = Request { id: self.next, session: "session-a".into(), tool: tool.into(), params };
+        write_request(&mut self.stdin, &request).expect("write");
+        self.next
+    }
+
+    fn call(&mut self, tool: &str, params: Value) -> Result<Value, String> {
+        let id = self.send(tool, params);
+        read_reply(&mut self.stdout, id)
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.runs);
+    }
+}
+
+fn rand_tag() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+}
+
+const FIXTURE: &str = "sh.baaz.fixture";
+
+/// The ref of the first tree line containing `needle`, e.g. `s1:1`.
+fn ref_of(read: &Value, needle: &str) -> String {
+    let snapshot = read["snapshot"].as_str().unwrap();
+    let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} in {read}"));
+    let index = line.trim_start().trim_start_matches('[').split(']').next().unwrap();
+    format!("{snapshot}:{index}")
+}
+
+#[test]
+fn every_desktop_tool_answers() {
+    let mut d = Driver::start();
+
+    let apps = d.call("desktop_apps", json!({})).unwrap();
+    let fixture = apps.as_array().unwrap().iter().find(|a| a["bundle_id"] == FIXTURE).expect("fixture listed");
+    assert_eq!(fixture["tier"], "full");
+    let safari = apps.as_array().unwrap().iter().find(|a| a["bundle_id"] == "com.apple.Safari").unwrap();
+    assert_eq!(safari["tier"], "read");
+
+    let windows = d.call("desktop_windows", json!({"app": FIXTURE})).unwrap();
+    assert_eq!(windows[0]["title"], "Baaz Fixture");
+
+    let launched = d.call("desktop_launch", json!({"path": "/tmp/BaazFixture.app"})).unwrap();
+    assert_eq!(launched["bundle_id"], FIXTURE);
+
+    let read = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    assert!(read["tree"].as_str().unwrap().contains(r#"AXButton "Increment""#), "{read}");
+    assert!(read["tree"].as_str().unwrap().len() <= 6000);
+    assert_eq!(read["truncated"], true, "200 rows need a second page");
+
+    let increment = ref_of(&read, "Increment");
+    let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": increment}]})).unwrap();
+    assert_eq!((act["done"].as_u64(), act["of"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(act["delivery"], "background");
+    assert!(act["diff"].as_str().unwrap().contains(r#"~ [2] AXStaticText "Count" = "Count: 1""#), "{act}");
+
+    let shot = d.call("desktop_screenshot", json!({"app": FIXTURE})).unwrap();
+    let path = shot["path"].as_str().unwrap();
+    let bytes = std::fs::read(path).expect("kept screenshot");
+    assert_eq!(&bytes[..3], &[0xFF, 0xD8, 0xFF], "a JPEG");
+    assert_eq!(shot["mime"], "image/jpeg");
+    assert!(shot["width"].as_u64().unwrap().max(shot["height"].as_u64().unwrap()) <= 1280);
+
+    let waited = d.call("desktop_wait", json!({"app": FIXTURE, "text": "Count: 1", "timeout_ms": 2000})).unwrap();
+    assert_eq!(waited["met"], true);
+
+    let released = d.call("desktop_release", json!({})).unwrap();
+    assert_eq!(released["released"], json!([FIXTURE]));
+}
+
+#[test]
+fn refs_go_stale_after_a_new_read() {
+    let mut d = Driver::start();
+    let first = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let old = ref_of(&first, "Increment");
+    d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": old}]})).unwrap();
+    assert_eq!(act["done"], 0);
+    assert!(act["stopped"]["reason"].as_str().unwrap().contains("later read"), "{act}");
+}
+
+#[test]
+fn a_multi_step_act_reaches_the_fixture_state() {
+    let mut d = Driver::start();
+    let read = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let (inc, name, enabled) = (ref_of(&read, "Increment"), ref_of(&read, r#"AXTextField "Name""#), ref_of(&read, "Enabled"));
+    let act = d
+        .call(
+            "desktop_act",
+            json!({"app": FIXTURE, "steps": [
+                {"action": "click", "ref": inc}, {"action": "click", "ref": inc}, {"action": "click", "ref": inc},
+                {"action": "type", "ref": name, "text": "Baaz"},
+                {"action": "click", "ref": enabled},
+                {"action": "menu", "menu": ["Colour", "Blue"]},
+            ]}),
+        )
+        .unwrap();
+    assert_eq!(act["done"], 6, "{act}");
+    let diff = act["diff"].as_str().unwrap();
+    for want in [r#""Count: 3""#, r#""Hello, Baaz""#, r#"AXPopUpButton "Colour" = "Blue""#] {
+        assert!(diff.contains(want), "{want} in {diff}");
+    }
+}
+
+#[test]
+fn refusals_and_unknown_tools_are_errors() {
+    let mut d = Driver::start();
+    let err = d.call("desktop_nope", json!({})).unwrap_err();
+    assert!(err.contains("unknown desktop tool"), "{err}");
+    let err = d.call("desktop_read", json!({"app": "sh.baaz.check"})).unwrap_err();
+    assert!(err.contains("Baaz"), "{err}");
+    // Refusals are call errors and nothing runs, not a stop part-way.
+    let read = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let inc = ref_of(&read, "Increment");
+    let quit = d
+        .call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": inc}, {"action": "key", "keys": "cmd+q"}]}))
+        .unwrap_err();
+    assert!(quit.contains("quits"), "{quit}");
+    let password = ref_of(&read, "Password");
+    let typed = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "type", "ref": password, "text": "x"}]})).unwrap_err();
+    assert!(typed.contains("password"), "{typed}");
+    let browser = d.call("desktop_act", json!({"app": "com.apple.Safari", "steps": [{"action": "click", "x": 1, "y": 1}]})).unwrap_err();
+    assert!(browser.contains("browser"), "{browser}");
+    let terminal = d.call("desktop_act", json!({"app": "com.apple.Terminal", "steps": [{"action": "type", "text": "ls"}]})).unwrap_err();
+    assert!(terminal.contains("terminal"), "{terminal}");
+    // The click before the refused chord did not run either.
+    let after = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    assert!(after["tree"].as_str().unwrap().contains("Count: 0"), "{after}");
+}
+
+#[test]
+fn a_child_that_exits_mid_call_answers_stopped() {
+    let mut d = Driver::start();
+    // A wait that cannot be met keeps the call open; then the child dies.
+    let id = d.send("desktop_wait", json!({"app": FIXTURE, "text": "never there", "timeout_ms": 20000}));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    d.child.kill().unwrap();
+    assert_eq!(read_reply(&mut d.stdout, id), Err(STOPPED.into()));
+}
+
+#[test]
+fn end_session_drops_the_sessions_snapshots() {
+    let mut d = Driver::start();
+    let read = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let inc = ref_of(&read, "Increment");
+    let ended = d.call("end_session", json!({})).unwrap();
+    assert_eq!(ended["released"], json!([FIXTURE]));
+    let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": inc}]})).unwrap();
+    assert_eq!(act["done"], 0, "the old ref is gone with the session: {act}");
+}

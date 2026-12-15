@@ -1,0 +1,196 @@
+//! The Scripted backend: BaazFixture's window held in memory, plus a few
+//! other apps for the tier and refusal paths. No macOS permission, no
+//! window, no other process. Tests and captures use it.
+
+use crate::backend::{jpeg, Backend, Element, RawApp, Shot, Target};
+use desktop_core::tools::{Delivery, LaunchParams, LaunchResult, Step, StepAction, WindowRow};
+use desktop_core::tree::Node;
+
+pub const FIXTURE_PID: i32 = 4242;
+const FIXTURE_WINDOW: u32 = 1;
+
+/// The fixture's state, as BaazFixture.app writes it to its state file.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FixtureState {
+    pub count: u32,
+    pub name: String,
+    pub enabled: bool,
+    pub colour: String,
+    pub deleted: bool,
+    pub alerts: u32,
+    pub password: String,
+    /// The "Delete everything?" sheet is open.
+    pub alert_open: bool,
+    /// The control typing goes to.
+    pub focus: Option<String>,
+}
+
+pub struct Scripted {
+    pub state: FixtureState,
+}
+
+impl Default for Scripted {
+    fn default() -> Self {
+        Scripted { state: FixtureState { colour: "Red".into(), ..FixtureState::default() } }
+    }
+}
+
+const COLOURS: [&str; 3] = ["Red", "Green", "Blue"];
+
+impl Scripted {
+    fn element(depth: u16, role: &str, title: &str, value: Option<String>, token: &str) -> Element {
+        let i = token.len() as f64;
+        Element {
+            node: Node {
+                index: 0,
+                depth,
+                role: role.into(),
+                title: title.into(),
+                value,
+                enabled: true,
+                frame: Some([216.0, 240.0 + 30.0 * i, 120.0, 24.0]),
+            },
+            token: token.into(),
+        }
+    }
+
+    fn fixture_tree(&self) -> Vec<Element> {
+        let s = &self.state;
+        let mut out = vec![
+            Self::element(0, "AXWindow", "Baaz Fixture", None, "window"),
+            Self::element(1, "AXButton", "Increment", None, "increment"),
+            Self::element(1, "AXStaticText", "Count", Some(format!("Count: {}", s.count)), "count"),
+            Self::element(1, "AXTextField", "Name", Some(s.name.clone()), "name"),
+            Self::element(1, "AXStaticText", "Hello", Some(format!("Hello, {}", s.name)), "hello"),
+            Self::element(1, "AXCheckBox", "Enabled", Some(if s.enabled { "1" } else { "0" }.into()), "enabled"),
+            Self::element(1, "AXPopUpButton", "Colour", Some(s.colour.clone()), "colour"),
+            Self::element(1, "AXButton", "Delete all", None, "delete"),
+            Self::element(1, "AXSecureTextField", "Password", Some("•".repeat(s.password.chars().count())), "password"),
+            Self::element(1, "AXTable", "Rows", None, "rows"),
+        ];
+        for row in 1..=200 {
+            // As AppKit's table: a row, and the cell text under it.
+            out.push(Self::element(2, "AXRow", "", None, "row"));
+            out.push(Self::element(3, "AXStaticText", "", Some(format!("Row {row}")), "row-text"));
+        }
+        if s.alert_open {
+            out.push(Self::element(1, "AXSheet", "Delete everything?", None, "sheet"));
+            out.push(Self::element(2, "AXButton", "Delete", None, "sheet-delete"));
+            out.push(Self::element(2, "AXButton", "Cancel", None, "sheet-cancel"));
+        }
+        out
+    }
+
+    fn click(&mut self, token: &str) -> Result<(), String> {
+        let s = &mut self.state;
+        match token {
+            "increment" => s.count += 1,
+            "enabled" => s.enabled = !s.enabled,
+            "delete" => {
+                s.alerts += 1;
+                s.alert_open = true;
+            }
+            "sheet-delete" => {
+                s.deleted = true;
+                s.alert_open = false;
+            }
+            "sheet-cancel" => s.alert_open = false,
+            "name" | "password" => {}
+            "colour" => {
+                let next = COLOURS.iter().position(|c| *c == s.colour).map_or(0, |i| (i + 1) % COLOURS.len());
+                s.colour = COLOURS[next].into();
+            }
+            _ => {}
+        }
+        s.focus = Some(token.to_owned());
+        Ok(())
+    }
+}
+
+impl Backend for Scripted {
+    fn apps(&mut self, _running: bool) -> Result<Vec<RawApp>, String> {
+        let app = |name: &str, bundle_id: &str, pid| RawApp { name: name.into(), bundle_id: bundle_id.into(), pid, claims_http: false };
+        Ok(vec![
+            app("Baaz Fixture", "sh.baaz.fixture", FIXTURE_PID),
+            app("Safari", "com.apple.Safari", 4300),
+            app("Terminal", "com.apple.Terminal", 4301),
+            app("Baaz", "sh.baaz.check", 4302),
+            app("loginwindow", "com.apple.loginwindow", 4303),
+        ])
+    }
+
+    fn windows(&mut self, pid: i32) -> Result<Vec<WindowRow>, String> {
+        let title = match pid {
+            FIXTURE_PID => "Baaz Fixture",
+            4300 => "Start Page",
+            4301 => "zsh",
+            _ => return Ok(Vec::new()),
+        };
+        Ok(vec![WindowRow { window: FIXTURE_WINDOW, title: title.into(), frame: [200.0, 200.0, 420.0, 560.0], on_screen: true, minimized: false }])
+    }
+
+    fn launch(&mut self, params: &LaunchParams) -> Result<LaunchResult, String> {
+        if params.path.trim_end_matches('/').ends_with("BaazFixture.app") {
+            Ok(LaunchResult { pid: FIXTURE_PID, bundle_id: "sh.baaz.fixture".into(), window: Some(FIXTURE_WINDOW) })
+        } else {
+            Err(format!("{} is not an app here", params.path))
+        }
+    }
+
+    fn tree(&mut self, _session: &str, pid: i32, _window: u32) -> Result<Vec<Element>, String> {
+        match pid {
+            FIXTURE_PID => Ok(self.fixture_tree()),
+            _ => Ok(vec![Self::element(0, "AXWindow", "Window", None, "window")]),
+        }
+    }
+
+    fn act(&mut self, _session: &str, pid: i32, _window: u32, step: &Step, target: Target) -> Result<Delivery, String> {
+        if pid != FIXTURE_PID {
+            return Ok(Delivery::Background);
+        }
+        let token = match target {
+            Target::Element(e) => Some(e.token.clone()),
+            _ => None,
+        };
+        match step.action {
+            StepAction::Click | StepAction::DoubleClick | StepAction::RightClick => {
+                if let Some(token) = token {
+                    self.click(&token)?;
+                }
+            }
+            StepAction::Type | StepAction::SetValue => {
+                if let Some(token) = &token {
+                    self.click(token)?;
+                }
+                let text = step.text.clone().unwrap_or_default();
+                let replace = step.action == StepAction::SetValue;
+                let s = &mut self.state;
+                match s.focus.as_deref() {
+                    Some("name") if replace => s.name = text,
+                    Some("name") => s.name.push_str(&text),
+                    Some("password") if replace => s.password = text,
+                    Some("password") => s.password.push_str(&text),
+                    Some("colour") if COLOURS.contains(&text.as_str()) => s.colour = text,
+                    _ => return Err("nothing that takes text has focus".into()),
+                }
+            }
+            StepAction::Menu => {
+                let path = step.menu.clone().unwrap_or_default();
+                match path.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                    ["Colour", c] if COLOURS.contains(c) => self.state.colour = (*c).into(),
+                    _ => return Err(format!("no menu item {}", path.join(" › "))),
+                }
+            }
+            StepAction::Key | StepAction::Scroll | StepAction::Wait => {}
+        }
+        Ok(Delivery::Background)
+    }
+
+    fn screenshot(&mut self, _session: &str, _pid: i32, _window: u32) -> Result<Shot, String> {
+        // A plain window-sized image: captures need a picture, not its pixels.
+        let image = image::RgbImage::from_pixel(420, 560, image::Rgb([236, 236, 236]));
+        jpeg(image::DynamicImage::ImageRgb8(image))
+    }
+
+    fn end_session(&mut self, _session: &str) {}
+}

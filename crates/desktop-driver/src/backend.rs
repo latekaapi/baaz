@@ -1,0 +1,71 @@
+//! What a driver backend does. Two backends answer it: `Native` (cua-driver
+//! on the real Mac; needs Accessibility and Screen Recording) and
+//! `Scripted` (an in-memory fixture app; needs nothing, for tests and
+//! captures). The server above them does every check and all the shaping.
+
+use desktop_core::tools::{Delivery, LaunchParams, LaunchResult, Step, WindowRow};
+use desktop_core::tree::Node;
+
+/// A running (or installed) app as the backend sees it.
+#[derive(Clone, Debug)]
+pub struct RawApp {
+    pub name: String,
+    pub bundle_id: String,
+    pub pid: i32,
+    /// The app claims `http` URLs (it is a browser).
+    pub claims_http: bool,
+}
+
+/// One element of a window's tree and the backend's own handle to it.
+#[derive(Clone, Debug)]
+pub struct Element {
+    pub node: Node,
+    /// What the backend needs to act on this element again (cua's
+    /// `element_token`; the scripted backend's control name).
+    pub token: String,
+}
+
+/// A window image, JPEG-encoded, longest edge at most 1280 px.
+#[derive(Clone, Debug)]
+pub struct Shot {
+    pub jpeg: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Where a step lands: an element of the current snapshot, or a point.
+#[derive(Clone, Copy, Debug)]
+pub enum Target<'a> {
+    Element(&'a Element),
+    Point(f64, f64),
+    None,
+}
+
+pub trait Backend {
+    fn apps(&mut self, running: bool) -> Result<Vec<RawApp>, String>;
+    fn windows(&mut self, pid: i32) -> Result<Vec<WindowRow>, String>;
+    fn launch(&mut self, params: &LaunchParams) -> Result<LaunchResult, String>;
+    /// The window's tree in document order; `node.index` is the position.
+    fn tree(&mut self, session: &str, pid: i32, window: u32) -> Result<Vec<Element>, String>;
+    /// Runs one step that the server has already checked.
+    fn act(&mut self, session: &str, pid: i32, window: u32, step: &Step, target: Target) -> Result<Delivery, String>;
+    fn screenshot(&mut self, session: &str, pid: i32, window: u32) -> Result<Shot, String>;
+    /// Cancels the session's work in the driver.
+    fn end_session(&mut self, _session: &str) {}
+}
+
+/// Encodes RGB pixels as a JPEG, scaled so the longest edge is at most 1280.
+pub fn jpeg(image: image::DynamicImage) -> Result<Shot, String> {
+    const LONGEST: u32 = 1280;
+    let image = if image.width().max(image.height()) > LONGEST {
+        image.resize(LONGEST, LONGEST, image::imageops::FilterType::Triangle)
+    } else {
+        image
+    };
+    let rgb = image.to_rgb8();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
+        .encode_image(&rgb)
+        .map_err(|e| format!("encode screenshot: {e}"))?;
+    Ok(Shot { jpeg, width: rgb.width(), height: rgb.height() })
+}

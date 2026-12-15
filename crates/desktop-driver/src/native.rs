@@ -1,0 +1,278 @@
+//! The Native backend: cua-driver's runtime in this process, driving the
+//! real Mac. It needs Accessibility and Screen Recording, which macOS
+//! attributes to Baaz (this process is Baaz's direct child), so nothing here
+//! runs in tests; the scripted backend answers them.
+//!
+//! cua's own cursor overlay stays off: Baaz's Desktop pane draws the agent's
+//! cursor. Baaz owns every permission prompt, so cua only reads status.
+
+use crate::backend::{jpeg, Backend, Element, RawApp, Shot, Target};
+use cua_driver_sdk::{CuaDriver, DriverHostOptions};
+use desktop_core::tools::{Delivery, LaunchParams, LaunchResult, Step, StepAction, WindowRow};
+use desktop_core::tree::Node;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+/// The host options Baaz starts cua with.
+pub fn host_options() -> DriverHostOptions {
+    DriverHostOptions {
+        cursor: cursor_overlay::CursorConfig { enabled: false, ..cursor_overlay::CursorConfig::default() },
+        host_owns_permission_ux: true,
+        host_bundle_id: None,
+        claude_code_compatibility: false,
+        prepare_desktop_environment: false,
+        register_host_tools: None,
+        authorization_host: None,
+        activity_observer: None,
+    }
+}
+
+pub struct Native {
+    runtime: tokio::runtime::Runtime,
+    driver: Arc<CuaDriver>,
+}
+
+impl Native {
+    pub fn start() -> Result<Native, String> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| format!("start the driver's runtime: {e}"))?;
+        let driver = {
+            let _guard = runtime.enter();
+            CuaDriver::try_create_for_host(host_options()).map_err(|e| format!("start cua-driver: {e}"))?
+        };
+        Ok(Native { runtime, driver })
+    }
+
+    /// One cua tool call; its structured result, or its text as the error.
+    fn call(&self, tool: &str, args: Value) -> Result<CallResult, String> {
+        let result = self
+            .runtime
+            .block_on(self.driver.call_tool(tool.to_owned(), args.to_string()))
+            .map_err(|e| format!("{tool}: {e}"))?;
+        if result.is_error {
+            return Err(if result.text.is_empty() { format!("{tool} failed") } else { result.text });
+        }
+        let structured = result.structured_json.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
+        let delivery = match result.action.as_ref().and_then(|a| a.delivery.as_ref()) {
+            Some(d) if format!("{:?}", d.mode) == "Foreground" => Delivery::Foreground,
+            _ => Delivery::Background,
+        };
+        let image = result.images.first().map(|i| i.data_base64.clone());
+        Ok(CallResult { structured, delivery, image })
+    }
+}
+
+struct CallResult {
+    structured: Value,
+    delivery: Delivery,
+    image: Option<String>,
+}
+
+fn window_target(pid: i32, window: u32) -> Value {
+    json!({"kind": "window", "pid": pid, "window_id": window})
+}
+
+/// cua's key names for a chord: modifiers first, then the key.
+fn chord_keys(chord: &str) -> Vec<String> {
+    chord
+        .split('+')
+        .map(|p| match p.trim().to_ascii_lowercase().as_str() {
+            "command" | "meta" | "super" => "cmd".to_owned(),
+            "opt" | "alt" => "option".to_owned(),
+            "control" | "ctl" => "ctrl".to_owned(),
+            "esc" => "escape".to_owned(),
+            other => other.to_owned(),
+        })
+        .collect()
+}
+
+impl Backend for Native {
+    fn apps(&mut self, running: bool) -> Result<Vec<RawApp>, String> {
+        let r = self.call("list_apps", json!({}))?;
+        Ok(r.structured["apps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| !running || a["running"].as_bool().unwrap_or(false))
+            .filter_map(|a| {
+                Some(RawApp {
+                    name: a["name"].as_str().unwrap_or_default().to_owned(),
+                    bundle_id: a["bundle_id"].as_str()?.to_owned(),
+                    pid: a["pid"].as_i64()? as i32,
+                    claims_http: false,
+                })
+            })
+            .collect())
+    }
+
+    fn windows(&mut self, pid: i32) -> Result<Vec<WindowRow>, String> {
+        let r = self.call("list_windows", json!({"pid": pid}))?;
+        Ok(r.structured["windows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|w| w.get("kind").is_none_or(Value::is_null))
+            .filter_map(|w| {
+                let b = &w["bounds"];
+                Some(WindowRow {
+                    window: w["window_id"].as_u64()? as u32,
+                    title: w["title"].as_str().unwrap_or_default().to_owned(),
+                    frame: [b["x"].as_f64()?, b["y"].as_f64()?, b["width"].as_f64()?, b["height"].as_f64()?],
+                    on_screen: w["is_on_screen"].as_bool().unwrap_or(false),
+                    minimized: w["minimized"].as_bool().unwrap_or(false),
+                })
+            })
+            .collect())
+    }
+
+    fn launch(&mut self, params: &LaunchParams) -> Result<LaunchResult, String> {
+        if !params.env.is_empty() {
+            return Err("desktop_launch cannot set environment variables yet; leave env out".into());
+        }
+        let r = self.call("launch_app", json!({"name": params.path, "additional_arguments": params.args}))?;
+        let s = &r.structured;
+        Ok(LaunchResult {
+            pid: s["pid"].as_i64().ok_or("launch_app gave no pid")? as i32,
+            bundle_id: s["bundle_id"].as_str().unwrap_or_default().to_owned(),
+            window: s["windows"][0]["window_id"].as_u64().map(|w| w as u32),
+        })
+    }
+
+    fn tree(&mut self, session: &str, pid: i32, window: u32) -> Result<Vec<Element>, String> {
+        let r = self.call(
+            "get_window_state",
+            json!({"pid": pid, "window_id": window, "session": session, "include_screenshot": false, "max_elements": 4000}),
+        )?;
+        Ok(r.structured["elements"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| {
+                let password = e["is_password"].as_bool() == Some(true);
+                let f = &e["frame"];
+                Element {
+                    node: Node {
+                        index: 0,
+                        depth: e["depth"].as_u64().unwrap_or(0) as u16,
+                        role: if password { "AXSecureTextField".into() } else { e["role"].as_str().unwrap_or_default().to_owned() },
+                        title: e["label"].as_str().unwrap_or_default().to_owned(),
+                        value: if password { None } else { e["value"].as_str().map(str::to_owned) },
+                        enabled: e["enabled"].as_bool().unwrap_or(true),
+                        frame: Some([f["x"].as_f64(), f["y"].as_f64(), f["w"].as_f64(), f["h"].as_f64()])
+                            .and_then(|[x, y, w, h]| Some([x?, y?, w?, h?])),
+                    },
+                    token: e["element_token"].as_str().unwrap_or_default().to_owned(),
+                }
+            })
+            .collect())
+    }
+
+    fn act(&mut self, session: &str, pid: i32, window: u32, step: &Step, target: Target) -> Result<Delivery, String> {
+        let at = |args: &mut Value| match target {
+            Target::Element(e) => args["element_token"] = json!(e.token),
+            Target::Point(x, y) => {
+                args["x"] = json!(x);
+                args["y"] = json!(y);
+            }
+            Target::None => {}
+        };
+        let r = match step.action {
+            StepAction::Click | StepAction::DoubleClick | StepAction::RightClick => {
+                let mut args = json!({"target": window_target(pid, window), "delivery_mode": "background", "session": session});
+                at(&mut args);
+                match step.action {
+                    StepAction::DoubleClick => args["count"] = json!(2),
+                    StepAction::RightClick => args["button"] = json!("right"),
+                    _ => {}
+                }
+                self.call("click", args)?
+            }
+            StepAction::SetValue => {
+                let Target::Element(e) = target else { return Err("set_value needs a ref".into()) };
+                self.call("set_value", json!({"element_token": e.token, "value": step.text.clone().unwrap_or_default()}))?
+            }
+            StepAction::Type => {
+                if !matches!(target, Target::None) {
+                    let mut focus = json!({"target": window_target(pid, window), "delivery_mode": "background", "session": session});
+                    at(&mut focus);
+                    self.call("click", focus)?;
+                }
+                let args = json!({"text": step.text.clone().unwrap_or_default(), "target": window_target(pid, window), "session": session});
+                self.call("type_text", args)?
+            }
+            StepAction::Key => {
+                let keys = chord_keys(step.keys.as_deref().unwrap_or_default());
+                if keys.len() > 1 {
+                    self.call("hotkey", json!({"keys": keys, "target": window_target(pid, window), "session": session}))?
+                } else {
+                    let key = keys.into_iter().next().ok_or("key needs keys")?;
+                    self.call("press_key", json!({"key": key, "target": window_target(pid, window), "session": session}))?
+                }
+            }
+            StepAction::Scroll => {
+                let (x, y) = match target {
+                    Target::Element(e) => e.node.frame.map(|[x, y, w, h]| (x + w / 2.0, y + h / 2.0)).ok_or("the element has no frame")?,
+                    Target::Point(x, y) => (x, y),
+                    Target::None => return Err("scroll needs a ref or x and y".into()),
+                };
+                let (dx, dy) = (step.dx.unwrap_or(0.0), step.dy.unwrap_or(0.0));
+                let direction = if dy.abs() >= dx.abs() {
+                    if dy > 0.0 { "down" } else { "up" }
+                } else if dx > 0.0 {
+                    "right"
+                } else {
+                    "left"
+                };
+                let amount = dx.abs().max(dy.abs()).max(1.0).round() as u64;
+                self.call(
+                    "scroll",
+                    json!({"x": x, "y": y, "direction": direction, "amount": amount, "target": window_target(pid, window), "session": session, "delivery_mode": "background"}),
+                )?
+            }
+            StepAction::Menu => self.call(
+                "invoke_menu",
+                json!({"pid": pid, "window_id": window, "path": step.menu.clone().unwrap_or_default(), "session": session}),
+            )?,
+            StepAction::Wait => return Ok(Delivery::Background),
+        };
+        Ok(r.delivery)
+    }
+
+    fn screenshot(&mut self, session: &str, pid: i32, window: u32) -> Result<Shot, String> {
+        use base64::Engine;
+        let r = self.call(
+            "get_window_state",
+            json!({"pid": pid, "window_id": window, "session": session, "include_screenshot": true, "max_elements": 1}),
+        )?;
+        let data = r.image.ok_or("the window gave no image (Screen Recording may be off)")?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| format!("screenshot: {e}"))?;
+        let image = image::load_from_memory(&bytes).map_err(|e| format!("screenshot: {e}"))?;
+        jpeg(image)
+    }
+
+    fn end_session(&mut self, session: &str) {
+        let _ = self.call("end_session", json!({"session": session}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cuas_cursor_overlay_is_off_and_baaz_owns_permission_prompts() {
+        let options = host_options();
+        assert!(!options.cursor.enabled, "Baaz's Desktop pane draws the cursor");
+        assert!(options.host_owns_permission_ux, "cua must never raise its own permission prompts");
+        assert!(options.authorization_host.is_none() && options.register_host_tools.is_none());
+    }
+
+    #[test]
+    fn chords_use_cuas_key_names() {
+        assert_eq!(chord_keys("cmd+opt+esc"), ["cmd", "option", "escape"]);
+        assert_eq!(chord_keys("Command+S"), ["cmd", "s"]);
+    }
+}

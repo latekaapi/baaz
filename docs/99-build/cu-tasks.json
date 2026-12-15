@@ -135,10 +135,10 @@
    "behaviour": "baaz-desktop serves the 8 tools over NDJSON with a Scripted twin; cua's own cursor-overlay window is off (Baaz's Desktop pane draws the cursor)",
    "test_first": "desktop-driver tests drive the NDJSON loop with the Scripted backend (no TCC): every tool answers; unknown tool Err; child exit mid-call answers 'the desktop driver stopped'",
    "check": "none",
-   "status": "TODO",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "crates/desktop-driver/tests/ndjson_server.rs (spawns baaz-desktop serve --scripted, talks desktop_core::wire): every_desktop_tool_answers, refs_go_stale_after_a_new_read, a_multi_step_act_reaches_the_fixture_state, refusals_and_unknown_tools_are_errors, a_child_that_exits_mid_call_answers_stopped, end_session_drops_the_sessions_snapshots (6 passed); src/native.rs: cuas_cursor_overlay_is_off_and_baaz_owns_permission_prompts, chords_use_cuas_key_names; desktop-core wire::tests (3); cd crates/desktop-driver && cargo test all green, clippy -D warnings clean; check-architecture green; check: none",
+   "notes": "red: ndjson_server: 5 of 6 failed against the CU0.2 binary (no serve command), e.g. 'panicked at tests/ndjson_server.rs:72:50' (desktop_apps); the mid-call test passed trivially then (the stub exited at once) and is meaningful only since serve exists. Finding while going green: with the runtime linked the binary aborted at load, 'Library not loaded: @rpath/libswift_Concurrency.dylib' (screencapturekit's Swift bridge; transitive rpath args are dropped by Cargo) — build.rs adds -rpath /usr/lib/swift as cua's own binary does. Design: the server does every check and all shaping for both backends; refusals (hard and tier) are checked for every step before any runs and answer Err with nothing done (CU2.4's 'Err, no card'); a stale ref or a backend failure answers Ok with stopped{step, reason}; an act with observe diff/tree starts a new snapshot and returns its name in an extra 'snapshot' field so refs in the diff are usable. Scripted backend = BaazFixture in memory (+ Safari, Terminal, sh.baaz.check, loginwindow for tier/refusal paths). Native backend maps the tools onto cua's call_tool (list_apps, list_windows, get_window_state, click, set_value, type_text, hotkey/press_key, scroll, invoke_menu, launch_app, end_session); it is compiled and unit-tested only — the spike (CU0.3/0.4) exercises it. Known native gaps, logged in cu-findings.md: claims_http is never true (no Info.plist read yet), desktop_launch env is refused.",
    "owner_gate": ""
   },
   {

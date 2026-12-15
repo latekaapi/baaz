@@ -12,3 +12,4 @@
 pub mod safety;
 pub mod tools;
 pub mod tree;
+pub mod wire;

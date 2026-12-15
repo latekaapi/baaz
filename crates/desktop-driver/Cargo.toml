@@ -21,7 +21,14 @@ path = "src/main.rs"
 # (tests/licence_ratchet.rs).
 cua-driver-sdk = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
 cua-driver-contract = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
+cursor-overlay = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
 serde_json = "1"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+desktop-core = { path = "../desktop-core" }
+# Already in the tree through cua; screenshots are re-encoded as JPEG here.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
 [dev-dependencies]
 serde_json = "1"

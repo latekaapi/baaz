@@ -1031,12 +1031,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "desktop-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "desktop-driver"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "cua-driver-contract",
  "cua-driver-sdk",
+ "cursor-overlay",
+ "desktop-core",
+ "image",
+ "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -3394,6 +3408,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
