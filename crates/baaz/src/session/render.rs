@@ -410,6 +410,7 @@ impl SessionView {
         // refcounts.
         let (mirror, live) = self.terminal_mirror_snapshot(cx);
         Folds {
+            terminal_asks: self.runtime.read(cx).asks.own_asks.terminal_asks(),
             toggled: Rc::clone(&self.toggled),
             toggle: {
                 let toggle = cx.listener(|this: &mut Self, key: &String, _, cx| {

@@ -44,7 +44,12 @@ impl AskKind {
             };
             return Question::check(command, reason, headline, allows, "the check was not run and no task was made");
         }
-        Question {
+        let (target, send) = match &runs {
+            Runs::Keys { target, .. } => (target.clone(), true),
+            _ => (command.trim().to_owned(), false),
+        };
+        let mut question = Question {
+            terminal: Some(TerminalCard { target, send, keys_title: None }),
             tool: "terminal_run",
             body: ApprovalBodyKind::Command,
             line: command.trim().to_owned(),
@@ -52,7 +57,17 @@ impl AskKind {
             headline: headline.to_owned(),
             allows,
             undone: "nothing was typed",
+        };
+        if let (AskKind::Command, Runs::Keys { program: Some(program), preview, .. }) = (self, runs) {
+            question.tool = "terminal_send";
+            question.line = preview;
+            question.reason = "The program is already running in your terminal with your access to this Mac.".to_owned();
+            question.headline = format!("Send keys to {program}?");
+            if let Some(card) = &mut question.terminal {
+                card.keys_title = Some(question.headline.clone());
+            }
         }
+        question
     }
 }
 
@@ -80,6 +95,7 @@ impl Allowed {
 
 /// One card of Baaz's own.
 pub(crate) struct Question {
+    terminal: Option<TerminalCard>,
     tool: &'static str,
     body: ApprovalBodyKind,
     /// What would be done, as the card shows it.
@@ -96,7 +112,7 @@ pub(crate) struct Question {
 impl Question {
     /// One about a command Baaz itself would run.
     fn check(command: &str, reason: &str, headline: &str, allows: Option<Allowed>, undone: &'static str) -> Self {
-        Self { tool: "check", body: ApprovalBodyKind::Command, line: command.trim().to_owned(), reason: reason.to_owned(), headline: headline.to_owned(), allows, undone }
+        Self { terminal: None, tool: "check", body: ApprovalBodyKind::Command, line: command.trim().to_owned(), reason: reason.to_owned(), headline: headline.to_owned(), allows, undone }
     }
 }
 
@@ -117,13 +133,48 @@ pub(crate) struct OwnAsks {
 }
 
 impl OwnAsks {
+    pub(super) fn terminal_asks(&self) -> TerminalAsks {
+        TerminalAsks(self.waiting.iter().filter_map(|(id, waiting)| Some((id.clone(), waiting.terminal.clone()?))).collect())
+    }
+
     /// A yes to one command does not outlive the turn it was given in.
     pub(super) fn turn_over(&mut self) {
         self.said_yes.clear();
     }
 }
 
+/// The bridge holds the command in a separate turn from its live tool
+/// row. Share only the pending terminal cards with the transcript.
+#[derive(Default)]
+pub(crate) struct TerminalAsks(HashMap<String, Rc<TerminalCard>>);
+
+struct TerminalCard {
+    target: String,
+    send: bool,
+    keys_title: Option<String>,
+}
+
+impl TerminalAsks {
+    pub(crate) fn title(&self, id: &str) -> Option<String> {
+        self.0.get(id)?.keys_title.clone()
+    }
+
+    pub(crate) fn waiting(&self, call: &aui_protocol::ToolCall) -> bool {
+        use aui_protocol::ToolStatus;
+        use mcp_bridge::names;
+        if call.status == ToolStatus::Pending {
+            return crate::tool_words::terminal_input(call).is_some();
+        }
+        if call.status != ToolStatus::Running || self.0.is_empty() {
+            return false;
+        }
+        let Some((tool, target)) = crate::tool_words::terminal_input(call) else { return false };
+        self.0.values().any(|card| card.send == (tool == names::TERMINAL_SEND) && card.target == target.trim())
+    }
+}
+
 struct Waiting {
+    terminal: Option<Rc<TerminalCard>>,
     allows: Option<Allowed>,
     undone: &'static str,
     reply: AskReply,
@@ -195,6 +246,7 @@ impl SessionRuntime {
     /// the same; asked every time.
     pub(crate) fn ask_unproven(&mut self, title: &str, why: String, reply: AskReply, cx: &mut Context<Self>) {
         let question = Question {
+            terminal: None,
             tool: crate::transcript::UNPROVEN_LAND,
             body: ApprovalBodyKind::Other,
             line: title.to_owned(),
@@ -211,6 +263,7 @@ impl SessionRuntime {
     /// session" answers after it ([`Allowed::Message`]).
     pub(crate) fn ask_message(&mut self, allows: Allowed, title: &str, why: String, words: &str, reply: AskReply, cx: &mut Context<Self>) {
         let question = Question {
+            terminal: None,
             tool: "session_send",
             body: ApprovalBodyKind::Other,
             line: format!("To “{title}”: {}", words.trim()),
@@ -243,6 +296,7 @@ impl SessionRuntime {
             choices.insert(1, provider::ApprovalAnswer::ThisSession.choice("session"));
         }
         let options = provider::ApprovalOption::of_choices(&choices);
+        let terminal = question.terminal.map(Rc::new);
         let card = Block::Approval {
             id: id.clone(),
             tool: question.tool.into(),
@@ -265,7 +319,7 @@ impl SessionRuntime {
         crate::baaz_log!("provider approval {id}: Baaz asks the person ({}; a turn {})", question.tool, if self.turn.busy() { "runs" } else { "does not run" });
         let landed = self.append_client_block(&id, card);
         self.announce_landed(&landed, cx);
-        self.asks.own_asks.waiting.insert(id.clone(), Waiting { allows: question.allows, undone: question.undone, reply });
+        self.asks.own_asks.waiting.insert(id.clone(), Waiting { terminal, allows: question.allows, undone: question.undone, reply });
         self.inject_external_approval(
             ExternalApproval {
                 id,
@@ -288,7 +342,7 @@ impl SessionRuntime {
             return false;
         }
         // A second press finds nothing waiting and changes nothing.
-        let Some(Waiting { allows, undone, reply }) = self.asks.own_asks.waiting.remove(approval_id) else { return true };
+        let Some(Waiting { allows, undone, reply, .. }) = self.asks.own_asks.waiting.remove(approval_id) else { return true };
         self.asks.external_approvals.resolve(approval_id);
         cx.emit(RuntimeEvent::ApprovalDecided(approval_id.to_owned()));
         self.remove_own_card(approval_id, cx);

@@ -143,6 +143,7 @@ pub fn approval_title(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> Strin
 /// under it — a reasoning trace collapses the moment it finishes — still honours
 /// a person who opened it by hand.
 pub struct Folds {
+    pub terminal_asks: crate::session::own_ask::TerminalAsks,
     /// Keys (`"<turn id>:<block index>"`) of the cards toggled by hand.
     ///
     /// Shared, not copied: every one of these maps is read by the frame and
@@ -1390,8 +1391,7 @@ pub fn fold_plan_cached(turn: &Turn, settled: bool, toggled: &HashSet<String>) -
 pub struct LiveRun {
     /// The run's block indices, in turn order; the current call is last.
     pub blocks: Vec<usize>,
-    /// Verb naming the current call: present tense while in flight
-    /// ("Running"), past tense once everything finished ("Ran").
+    /// Waiting, a present-tense action, or the finished action.
     pub verb: String,
     /// What the current call works on.
     pub target: String,
@@ -1403,12 +1403,9 @@ pub struct LiveRun {
     pub earlier: usize,
     /// The run's wall-clock time, saturating at the frame's clock.
     pub elapsed_ms: u64,
-    /// Whether any member call is still in flight: the row spins and
-    /// ticks only then. An all-finished run reads past tense with its
-    /// measured total.
+    /// Spin and tick only while working without a pending decision.
     pub running: bool,
-    /// Whether the named call waits on the person (it has not run): the row
-    /// draws neither the spinner nor the done check.
+    /// A row awaiting the person shows neither a spinner nor a check.
     pub waiting: bool,
 }
 
@@ -1423,8 +1420,9 @@ pub struct LiveRun {
 /// card, or queued behind another call's card) reads "Waiting to …",
 /// never "Running" and never its past tense.
 pub fn run_verb_target(call: &ToolCall) -> (String, String) {
-    if let Some(words) = crate::tool_words::own_tool_words(call) {
-        return words;
+    if let Some((verb, target)) = crate::tool_words::own_tool_words(call) {
+        let waits = call.status == ToolStatus::Pending && crate::tool_words::terminal_input(call).is_some();
+        return (if waits { "Waiting".into() } else { verb }, target);
     }
     if call.status == ToolStatus::Pending {
         let verb = match &call.kind {
@@ -1568,6 +1566,10 @@ fn approval_pairs(blocks: &[Block]) -> Vec<(usize, usize)> {
 /// rows. Only live turns collapse; settled turns fold instead (see
 /// [`fold_plan`]).
 pub fn live_runs(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>) -> Vec<LiveRun> {
+    live_runs_with_asks(turn, now_ms, starts, &Default::default())
+}
+
+pub(crate) fn live_runs_with_asks(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>, asks: &crate::session::own_ask::TerminalAsks) -> Vec<LiveRun> {
     let Turn::Assistant { blocks, timestamp, .. } = turn else { return Vec::new() };
     // Q1b: one covered call per approval card, hidden outright — the card
     // is the row, never a second card beside it, and the hidden call
@@ -1639,15 +1641,16 @@ pub fn live_runs(turn: &Turn, now_ms: u64, starts: &HashMap<String, u64>) -> Vec
         // reads the last call's settled (past-tense) verb.
         let speaker = live_call.unwrap_or(last);
         let (verb, target) = run_verb_target(&speaker);
+        let waiting = speaker.status == ToolStatus::Pending || asks.waiting(&speaker);
         runs.push(LiveRun {
             earlier: blocks_taken.len() - 1,
             blocks: blocks_taken,
-            verb,
+            verb: if waiting && running { "Waiting".into() } else { verb },
             target,
             command: matches!(speaker.kind, ToolKind::Shell),
             elapsed_ms: run_ms,
-            running,
-            waiting: speaker.status == ToolStatus::Pending,
+            running: running && !waiting,
+            waiting,
         });
     };
     for (index, block) in blocks.iter().enumerate() {
@@ -2067,7 +2070,7 @@ pub fn turn_row(turn: &Turn, row: usize, settled: bool, folds: &Folds, window: &
                 Some(TurnSlot::LiveRun(indices)) => {
                     let start = indices.first().copied().unwrap_or(0);
                     let open = folds.open(&live_key(id, start), false);
-                    match live_runs(turn, folds.now_ms, &folds.tool_starts)
+                    match live_runs_with_asks(turn, folds.now_ms, &folds.tool_starts, &folds.terminal_asks)
                         .into_iter()
                         .find(|run| run.blocks.first() == Some(&start))
                     {
@@ -2702,7 +2705,7 @@ fn approval_block_card(id: ElementId, block: &Block, folds: &Folds) -> AnyElemen
     };
     let shown = approval_shown(tool, command, state, &folds.titles);
     let mut card = approval_card(id, tool.clone(), shown, state.clone())
-        .title(approval_title(*body_kind, tool))
+        .title(folds.terminal_asks.title(approval_id).unwrap_or_else(|| approval_title(*body_kind, tool)))
         .subtitle(why_it_asks(approval_id, reason, if *body_kind == aui_protocol::ApprovalBodyKind::Command { command.as_ref() } else { "" }).unwrap_or_else(|| approval_subtitle(*body_kind, tool, &folds.workspace_root)))
         .reason(reason.clone())
         .cwd(cwd.clone())
@@ -3117,7 +3120,8 @@ fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, answ
     };
     let unfold = unfold_key(key);
     let shown_body = body.clone();
-    let mut card = tool_card(id, verb, target, call.status, body)
+    let (verb, status) = if folds.terminal_asks.waiting(call) { ("Waiting".into(), ToolStatus::Pending) } else { (verb, call.status) };
+    let mut card = tool_card(id, verb, target, status, body)
         .duration_ms(call.duration_ms)
         .diff_stat(call.diff_stat)
         .open(folds.open(key, default_open(call) && !(answered && call_failed(call))))

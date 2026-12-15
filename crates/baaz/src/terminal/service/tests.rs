@@ -1465,6 +1465,31 @@ fn a_command_typed_into_an_idle_agent_tab_is_a_task_and_an_answer_is_not(cx: &mu
     assert_eq!(polled_rows(cx, &fx, "s1").len(), 1, "an answer is not a task");
 }
 
+#[gpui::test]
+fn terminal_approval_previews_only_the_new_keys_in_a_busy_tab(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "s1");
+    let busy = open_recording(cx, &fx, "pager", TabOwner::Agent, running_script("pager", "/usr/bin/less README.md"), "pager");
+    let idle = open_recording(cx, &fx, "shell", TabOwner::Agent, vec![], "shell");
+    for tab in [&busy, &idle] {
+        result(&call(cx, &fx, "terminal_send", json!({"tab": tab, "text": "G"})));
+    }
+    cx.update(|cx| {
+        assert_eq!(fx.service.lines_after(&idle, "q", cx), ["Gq"]);
+        assert_eq!(fx.service.lines_after(&busy, "q", cx), ["q"]);
+        assert_eq!(fx.service.guard_lines(&busy, "q", cx), ["Gq", "q"]);
+    });
+    let asks = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let held = asks.clone();
+    fx.service.set_ask_hook(move |_, ask| held.lock().expect("asks").push(ask));
+    let (mut reader, id) = bsend(&fx, "s1", "terminal_send", json!({"tab": busy, "text": "q"}));
+    drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+    let ask = asks.lock().expect("asks").pop().expect("one question");
+    assert_eq!(ask.runs, Runs::Keys { program: Some("less".into()), preview: "q".into(), target: "q".into() });
+    assert_eq!(ask.command, "Gq", "a decision stays tied to all guarded input");
+    (ask.reply)(Ok(()));
+    result(&breceive(cx, &fx, &mut reader, id));
+}
+
 /// A backend that keeps every byte written to it in a log the test
 /// holds, and never answers: what reached the tab, and nothing else.
 struct LoggedBackend {
@@ -1617,7 +1642,7 @@ fn every_command_waits_for_the_harness_and_reading_never_does(cx: &mut gpui::Tes
 fn the_worst_line_of_a_paste_is_the_one_asked_about() {
     use provider::shell_guard::Push;
     let asks = |lines: &[&str]| {
-        let typed = Typed { lines: lines.iter().map(|line| (*line).to_owned()).collect(), enters: true, keys: String::new(), types: true };
+        let typed = Typed { runs: Runs::Terminal, lines: lines.iter().map(|line| (*line).to_owned()).collect(), enters: true, keys: String::new(), types: true };
         typed.asks(&HashMap::new())
     };
     for lines in [["git push origin main", "git push --force"], ["git push --force", "git push origin main"]] {

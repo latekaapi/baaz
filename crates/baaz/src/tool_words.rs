@@ -12,6 +12,32 @@ fn param<'a>(params: Params<'a>, name: &str) -> &'a str {
     params.iter().find(|(key, _)| key == name).map(|(_, value)| value.trim()).unwrap_or("")
 }
 
+/// The terminal input a provider shows as a shell card or a Baaz MCP call.
+pub(crate) fn terminal_input(call: &ToolCall) -> Option<(&str, String)> {
+    match (&call.kind, &call.body) {
+        (ToolKind::Shell, _) if crate::transcript::is_terminal_card(call) => Some((names::TERMINAL_RUN, call.target.clone())),
+        (ToolKind::Shell, _) if transcript_core::Verbs::terminal_other(names::TERMINAL_SEND).is_some_and(|v| call.verb == v.present) => {
+            Some((names::TERMINAL_SEND, call.target.clone()))
+        }
+        (ToolKind::Mcp { server, tool }, ToolBody::Mcp { params, .. }) if server == "baaz" => {
+            let wrapped = matches!(tool.as_str(), mcp_bridge::TOOL_RUN | mcp_bridge::TOOL_SEARCH);
+            let name = mcp_bridge::bare_tool_name(if wrapped { param(params, "call") } else { tool });
+            if !matches!(name, names::TERMINAL_RUN | names::TERMINAL_SEND) {
+                return None;
+            }
+            let args = if wrapped {
+                serde_json::from_str(param(params, "arguments")).ok()?
+            } else {
+                let keys = param(params, "keys");
+                let keys = serde_json::from_str::<Vec<String>>(keys).unwrap_or_else(|_| vec![keys.to_owned()]);
+                serde_json::json!({"command": param(params, "command"), "text": param(params, "text"), "keys": keys})
+            };
+            Some((name, transcript_core::tool::terminal_call(name, &args).1))
+        }
+        _ => None,
+    }
+}
+
 /// `call`'s verb and what it was done to, when it is one of Baaz's own
 /// tools; `None` for any other tool, which keeps its own words.
 pub(crate) fn own_tool_words(call: &ToolCall) -> Option<(String, String)> {
@@ -221,6 +247,20 @@ mod tests {
     fn said(tool: &str, params: &[(&str, &str)], result: &str) -> String {
         let (verb, what) = own_tool_words(&call(tool, params, result, ToolStatus::Success)).expect("one of Baaz's own");
         format!("{verb} {what}").trim().to_owned()
+    }
+
+    #[test]
+    fn terminal_approval_previews_wait_before_sending() {
+        for (name, key) in [("terminal_run", "command"), ("terminal_send", "text")] {
+            let pending = call(name, &[(key, "q")], "", ToolStatus::Pending);
+            let (verb, target) = crate::transcript::run_verb_target(&pending);
+            assert_eq!(target, "q");
+            assert!(verb.starts_with("Waiting"), "{name}: {verb}");
+        }
+        let keys = call("terminal_send", &[("keys", r#"["down","enter"]"#)], "", ToolStatus::Running);
+        assert_eq!(terminal_input(&keys), Some(("terminal_send", "down enter".into())));
+        let wrapped = call(mcp_bridge::TOOL_RUN, &[("call", "terminal_run"), ("arguments", r#"{"command":"echo  hi"}"#)], "", ToolStatus::Running);
+        assert_eq!(terminal_input(&wrapped), Some(("terminal_run", "echo  hi".into())));
     }
 
     #[test]

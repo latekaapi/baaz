@@ -849,6 +849,44 @@ fn a_lost_connection_settles_the_turn_and_a_claude_lane_keeps_listening(
     });
 }
 
+#[gpui::test]
+fn terminal_approval_previews_wait_only_on_the_matching_call(cx: &mut gpui::TestAppContext) {
+    use crate::terminal::service::{AskKind, Runs};
+    use aui_protocol::{Block, PermissionMode, ToolKind, ToolStatus, Turn};
+    use transcript_core::Verbs;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (view, _tx) = open_lane_view_as(vc, "s-1", "codex");
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        rt.store.set_mode(PermissionMode::OnRequest);
+        let keys = Runs::Keys { program: Some("less".into()), preview: "q".into(), target: "q".into() };
+        let send = Verbs::terminal_other("terminal_send").expect("send");
+        for (runs, verbs, guarded, shown) in [(Runs::Terminal, Verbs::TERMINAL, "echo hi", "echo hi"), (keys, send, "Gq", "q")] {
+            rt.ask_terminal(AskKind::Command, guarded, runs, false, Box::new(|answer| assert!(answer.is_ok())), cx);
+            let turn = rt.session().expect("session").turns.last().expect("approval");
+            let [Block::Approval { command, id, .. }] = turn.blocks() else { panic!("expected one approval") };
+            let id = id.clone();
+            assert_eq!(command, shown);
+            let row = |target: &str, asks| {
+                let call = transcript_core::tool::ToolEvent::new("call", ToolKind::Shell, target, ToolStatus::Running).verbs(verbs).block();
+                let turn = Turn::Assistant { id: "tool".into(), blocks: vec![call], meta: Default::default(), timestamp: None };
+                crate::transcript::live_runs_with_asks(&turn, 1, &Default::default(), &asks).remove(0)
+            };
+            let pending = || rt.asks.own_asks.terminal_asks();
+            if guarded != shown {
+                assert_eq!(pending().title(&id).as_deref(), Some("Send keys to less?"));
+            }
+            assert!(row("other", pending()).running);
+            let waiting = row(shown, pending());
+            assert_eq!(waiting.verb, "Waiting");
+            assert!(waiting.waiting && !waiting.running);
+            rt.decide(id, "once".into(), None, cx);
+            assert!(row(shown, rt.asks.own_asks.terminal_asks()).running);
+        }
+    }));
+}
+
 /// docs/90 11.8, 12.1: in Auto a command through Baaz's
 /// terminal tools puts a card up on every provider — Once, This session,
 /// Deny — that answers the held call; Once frees nothing else; This
