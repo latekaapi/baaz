@@ -16,3 +16,4 @@ baaz-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
+tungstenite = { version = "0.28.0", default-features = false, features = ["handshake"] }

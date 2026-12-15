@@ -13,6 +13,7 @@ pub mod fold;
 pub mod pairing;
 pub mod project;
 pub mod push;
+pub mod relay;
 pub mod replay;
 pub mod rows;
 pub mod sas;

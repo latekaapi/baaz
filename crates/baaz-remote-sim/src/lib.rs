@@ -13,6 +13,7 @@
 //! it, to that connection and to others subscribed to what changed.
 
 pub mod phone;
+pub mod relay;
 pub mod state;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

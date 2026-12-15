@@ -1,12 +1,16 @@
-//! `baaz-remote-sim --state <dir> [--name <mac name>] [--fixtures <dir>] [--list]`
+//! `baaz-remote-sim --state <dir> [--name <mac name>] [--fixtures <dir>] [--list] [--relay ws://127.0.0.1:<port>]`
 //!
 //! A headless Mac. `--state` keeps who it is in a JSON file, so two state
 //! dirs are two Macs. `--list` prints the Mac's list snapshot as the phone
-//! would receive it and exits. It never starts a provider CLI.
+//! would receive it and exits. `--relay` connects to a local relay, prints
+//! `online <mac_id> <name>` once it is in, and serves until the relay goes;
+//! the enrollment secret comes from `BAAZ_RELAY_ENROLL`, a stand-in phone's
+//! token from `BAAZ_SIM_PROBE_TOKEN`. It never starts a provider CLI.
 
 use std::path::PathBuf;
 
 use baaz_remote::wire::{DeviceInfo, HaveList, PhoneHello, PhoneMsg, PROTO};
+use baaz_remote_sim::relay::{connect, serve, RelayOptions};
 use baaz_remote_sim::state::SimState;
 use baaz_remote_sim::{fixtures_dir, SimMac};
 
@@ -15,6 +19,7 @@ struct Args {
     name: String,
     fixtures: PathBuf,
     list: bool,
+    relay: Option<String>,
 }
 
 fn parse() -> Result<Args, String> {
@@ -23,16 +28,18 @@ fn parse() -> Result<Args, String> {
     let mut name = "Sim Mac".to_owned();
     let mut fixtures = fixtures_dir();
     let mut list = false;
+    let mut relay = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--state" => state = args.next().map(PathBuf::from),
             "--name" => name = args.next().ok_or("--name needs a value")?,
             "--fixtures" => fixtures = args.next().map(PathBuf::from).ok_or("--fixtures needs a dir")?,
             "--list" => list = true,
+            "--relay" => relay = Some(args.next().ok_or("--relay needs a ws:// URL")?),
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    Ok(Args { state: state.ok_or("--state <dir> is required")?, name, fixtures, list })
+    Ok(Args { state: state.ok_or("--state <dir> is required")?, name, fixtures, list, relay })
 }
 
 fn now() -> u64 {
@@ -47,7 +54,7 @@ fn main() {
             std::process::exit(2);
         }
     };
-    let state = match SimState::load_or_create(&args.state, &args.name) {
+    let mut state = match SimState::load_or_create(&args.state, &args.name) {
         Ok(state) => state,
         Err(error) => {
             eprintln!("baaz-remote-sim: cannot keep state in {}: {error}", args.state.display());
@@ -65,6 +72,22 @@ fn main() {
         });
         for (_, msg) in mac.handle(0, hello, now()) {
             println!("{}", serde_json::to_string(&msg).unwrap_or_default());
+        }
+        return;
+    }
+    if let Some(url) = args.relay {
+        let opts = RelayOptions {
+            url,
+            enroll: std::env::var("BAAZ_RELAY_ENROLL").ok().filter(|s| !s.is_empty()),
+            probe_token: std::env::var("BAAZ_SIM_PROBE_TOKEN").ok().filter(|s| !s.is_empty()),
+        };
+        let result = connect(&mut state, &args.state, &opts).and_then(|mut socket| {
+            println!("online {} {}", state.identity().mac_id(), state.name);
+            serve(&mut socket)
+        });
+        if let Err(error) = result {
+            eprintln!("baaz-remote-sim: {error}");
+            std::process::exit(1);
         }
         return;
     }

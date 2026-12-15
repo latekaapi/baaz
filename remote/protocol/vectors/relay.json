@@ -1,0 +1,9 @@
+{
+  "mac_id": "owmxo3bqqxr7twqncmdr5mfuvn",
+  "challenge": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+  "auth": "{\"t\":\"auth\",\"mac_pub\":\"bnoc3Smwt4_ROvTFWY_v9O8qlxZuPKby5Pv8zYBQW_E\",\"sig\":\"bPIwMbwskR4SSNBs4geUxY_wB46QEYaMRiDBE2qOr6ossDUL0gFwzY9T6qPyss42YQxGa8FjrA3m_2sQFJDyCw\",\"enroll\":\"enroll-secret\"}",
+  "allow_version": 7,
+  "allow_message": "baaz-allow/1\nowmxo3bqqxr7twqncmdr5mfuvn\n7\npair-a a70bf50e531ce1a817561f2f5d5b6645d4e806becf58ccc5e8cf6b8045a090a8\npair-b 49e2bb7eab54cf09b409ffafd3fa8a8a955a60eb972faacaefbed3dbd3207132\n",
+  "allow": "{\"t\":\"set_allow\",\"version\":7,\"entries\":[{\"pair_id\":\"pair-b\",\"token_hash\":\"49e2bb7eab54cf09b409ffafd3fa8a8a955a60eb972faacaefbed3dbd3207132\"},{\"pair_id\":\"pair-a\",\"token_hash\":\"a70bf50e531ce1a817561f2f5d5b6645d4e806becf58ccc5e8cf6b8045a090a8\"}],\"sig\":\"FpUEAoLVqeD4yulDfT5i_vDeP7P-CXUmloMSmj9LvKUTKHrxDh7J8e1afy1DTUxxzrROg07-RISFxqX0yvG8Cg\"}",
+  "open_slot": "{\"t\":\"open_slot\",\"slot_id\":\"slot-1\",\"token_hash\":\"5e7f3dff93cbfb6045a99ca06358e900c021cf1d5d78e833098764920a4cd518\",\"exp\":1765800300000}"
+}

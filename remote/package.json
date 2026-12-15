@@ -6,7 +6,10 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p relay/tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "relay:dev": "wrangler dev --local --ip 127.0.0.1 --port 8787 --config relay/wrangler.toml",
+    "relay:dev-keys": "node scripts/relay-dev-keys.mjs",
+    "two-macs": "scripts/two-macs.sh"
   },
   "dependencies": {
     "@preact/signals": "2.12.0",
