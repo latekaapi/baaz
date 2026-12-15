@@ -50,6 +50,8 @@ directory when changing versions. The release default is `target/check/cef`.
 1. Run `scripts/test-release.sh`. The test damages a signed renderer in staging and requires rejection before DMG creation.
 2. Run `scripts/release.sh --dry-run`. This rehearses the build, hardened signing and verification locally.
    The resulting `*-dry-run.dmg` uses the check identifier and an ad hoc signature. Keep it local.
+   Both modes remap source paths and scan every signed Mach-O for `/Users/`. A failed scan
+   stops the release. A rejected rehearsal in `target/check/rejected.*` is for diagnosis only.
 3. For distribution, install one valid Developer ID Application identity with its private key and
    set up `xcrun notarytool store-credentials baaz-notary` privately in the release account.
 4. Run `scripts/release.sh --distribute`. It signs each library, framework, helper and executable,

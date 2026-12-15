@@ -20,6 +20,13 @@ fi
 export CARGO_TARGET_DIR="$root/target"
 export CEF_PATH="${CEF_PATH:-$root/target/check/cef}"
 export MACOSX_DEPLOYMENT_TARGET=14.0
+# Apply the same remaps to Baaz, the bridge and the standalone helper.
+# rustc uses the last match. Cargo's encoded form preserves spaces in paths.
+flags=("--remap-path-prefix=$HOME=/build" "--remap-path-prefix=$HOME/.cargo=/cargo"
+       "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" "--remap-path-prefix=$root=/src/baaz")
+export RUSTFLAGS="${flags[*]}"
+export CARGO_ENCODED_RUSTFLAGS
+CARGO_ENCODED_RUSTFLAGS=$(IFS=$'\x1f'; printf '%s' "${flags[*]}")
 mkdir -p target/check
 stage=$(mktemp -d "$root/target/check/release.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -98,6 +105,16 @@ hdiutil create -quiet -srcfolder "$stage/image" -volname Baaz -format UDZO -fs A
 hdiutil verify "$dmg"
 codesign --force "$timestamp" --sign "$id" "$dmg"
 codesign --verify --strict "$dmg"
+if ! scripts/check-release-paths.sh "$app"; then
+    # Retain only ad hoc test images for local diagnosis. A failed release
+    # never reaches submission or the artifact directory.
+    if [[ $id == - ]]; then
+        rejected=$(mktemp -d "$root/target/check/rejected.XXXXXXXX")
+        mv "$dmg" "$rejected/"
+        echo "Rejected local rehearsal $rejected/$name" >&2
+    fi
+    fail "payload path check failed"
+fi
 if [[ $id != - ]]; then
     xcrun notarytool submit "$dmg" --keychain-profile baaz-notary --wait --output-format json > "$stage/result.json"
     status=$(plutil -extract status raw "$stage/result.json")
