@@ -40,7 +40,7 @@
    "status": "TODO",
    "commit": "",
    "evidence": "",
-   "notes": "needs CU-O1 then CU-O2a. Sign the spike with the CU-O1 identity and build it once: the spike is the baaz-desktop NDJSON server in an .app driven over files, so a test change needs no rebuild (a rebuild of an ad-hoc app loses the grant)",
+   "notes": "needs CU-O1 then CU-O2a. Sign the spike with the Apple Development identity (BAAZ_SIGN_IDENTITY, from `security find-identity`), hardened runtime off for the spike; build it once: the spike is the baaz-desktop NDJSON server in an .app driven over files, so a test change needs no rebuild",
    "owner_gate": "CU-O2a"
   },
   {
@@ -238,6 +238,20 @@
    "evidence": "",
    "notes": "",
    "owner_gate": ""
+  },
+  {
+   "id": "CU2.0",
+   "tier": "MUST",
+   "stage": "CU2",
+   "merge": "post",
+   "behaviour": "The check build (and the baaz-desktop child inside it) is signed with the Apple Development identity when BAAZ_SIGN_IDENTITY is set, ad hoc otherwise, so macOS keeps its Accessibility and Screen Recording grants across rebuilds",
+   "test_first": "script test: build twice with a source change between; `codesign -dr - ` designated requirement is identical both times and names the Team ID (fails today: ad hoc → cdhash requirement)",
+   "check": "live: after CU-O2b, rebuild the check build and confirm AXIsProcessTrusted() is still true without re-granting",
+   "status": "TODO",
+   "commit": "",
+   "evidence": "",
+   "notes": "",
+   "owner_gate": "CU-O1"
   },
   {
    "id": "CU2.1",
@@ -540,7 +554,7 @@
    "merge": "post",
    "behaviour": "The bundle ships baaz-desktop and the MIT notice; check build keeps the probe",
    "test_first": "bundle test/ratchet: Contents/MacOS/baaz-desktop and Resources/THIRD_PARTY_NOTICES-cua.md present",
-   "check": "build both bundles",
+   "check": "build both bundles; scripts/release.sh (from Astra's merge) signs Contents/MacOS/baaz-desktop with the Developer ID identity, hardened runtime and a timestamp, and its signature check covers it (release.sh --dry-run passes)",
    "status": "TODO",
    "commit": "",
    "evidence": "",
@@ -552,13 +566,13 @@
    "tier": "MUST",
    "stage": "owner",
    "merge": "pre",
-   "behaviour": "One stable signing identity for check build and shipped app",
+   "behaviour": "Apple Developer Program signing identities exist in the login keychain: 'Apple Development' (local builds) and 'Developer ID Application' (releases), same Team ID",
    "test_first": "n/a",
-   "check": "Owner runs: security find-identity -v -p codesigning; tells the agent the identity name (Developer ID Application or Apple Development, same Team ID for both). If none: Keychain Access > Certificate Assistant > Create a Certificate…, name 'Baaz Local Signing', type Code Signing.",
+   "check": "Owner, after Apple approves the enrolment: Xcode › Settings › Accounts › + Apple ID › select the team › Manage Certificates… › + › Apple Development, then + › Developer ID Application. Check: `security find-identity -v -p codesigning` lists both. Tell the lane 'CU-O1 done'. The lane reads the identity from that command and passes it as BAAZ_SIGN_IDENTITY; it never writes the identity's name (it contains a real name) into a committed file.",
    "status": "BLOCKED-OWNER",
    "commit": "",
    "evidence": "",
-   "notes": "ad-hoc today: bundle.sh:309",
+   "notes": "Self-signed fallback only if the owner says so: Keychain Access › Certificate Assistant › Create a Certificate… 'Baaz Local Signing', Self-Signed Root, Code Signing",
    "owner_gate": ""
   },
   {

@@ -21,7 +21,9 @@ gates are green on merged `main`; `docs/99-build/cu-90-report.md` is written.
   (`docs/98-astra-fixes/01-handoff.md:27`), so Astra will likely change signing in `scripts/bundle.sh`.
 - Today the bundle is **ad-hoc signed** (`scripts/bundle.sh:309`, `codesign --force --deep --sign -`). macOS TCC
   keys an ad-hoc app on its code hash, so **every rebuild silently loses Accessibility / Screen Recording**. This is
-  the single biggest blocker; see CU-O1.
+  the single biggest blocker. The owner enrolled in the Apple Developer Program on 15 Dec: CU-O1 is now making the
+  Apple Development and Developer ID Application certificates, and CU2.0 signs the check build with the first. A
+  designated requirement built on the Team ID survives rebuilds; an ad-hoc cdhash does not.
 - The check build is a different app to macOS: bundle id `sh.baaz.check` (`scripts/baaz-check.sh:24`) vs
   `sh.baaz.app` (`scripts/bundle.sh:46`). Each needs its own grant. `target/debug/baaz` run from a shell has **no**
   identity of its own: TCC asks whichever app launched it, so captures and `cargo test` must never need TCC.
