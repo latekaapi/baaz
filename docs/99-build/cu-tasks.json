@@ -164,7 +164,7 @@
    "test_first": "mcp-bridge test against a fake socket (pattern: crates/mcp-bridge/tests/terminal_relay.rs)",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "",
+   "commit": "c65b466c",
    "evidence": "crates/mcp-bridge/tests/desktop_relay.rs (fake Baaz socket, real serve_loop): a_desktop_screenshot_reaches_the_model_as_an_image_and_its_kept_path, a_read_with_a_screenshot_keeps_its_tree_as_text_beside_the_image, other_desktop_calls_forward_as_text (3 passed); cargo test -p mcp-bridge all green; clippy clean; check: none",
    "notes": "red: desktop_relay: 2 of 3 failed before the shaping, e.g. 'panicked at crates/mcp-bridge/tests/desktop_relay.rs:135:9' (content[0] was text, not an image). The wire the socket will answer (Phase B DesktopTools): desktop_screenshot result {image_base64, mime, path, width, height}; desktop_read with screenshot:true nests the same under 'image'. The bridge turns it into an MCP image block (mime from the result, JPEG by default) followed by the browser's own 'Saved as <path>. ...' line, so mcp_bridge::browser::screenshot_path reads the kept file for the transcript card (CU4.4); a read keeps its tree JSON as a text block before the image, with no base64 left in text. The fake socket reuses browser_tools.rs's server verbatim.",
    "owner_gate": ""
