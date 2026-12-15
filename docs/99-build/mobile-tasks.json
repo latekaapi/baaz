@@ -289,10 +289,10 @@
    "behaviour": "PWA crypto + pairing (link/scan; emoji; mismatch abort); keys non-extractable in IndexedDB",
    "test_first": "vitest vectors; Playwright pair_mismatch_aborts",
    "check": "Screenshots: pair + emoji",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "425d6201",
+   "evidence": "evidence/MB21/pair-emoji.png, pair-done.png, pair-refused.png; e2e pairs_with_a_mac_and_keeps_the_key_unreadable + pair_mismatch_aborts; vitest pairing.test.ts",
+   "notes": "Scan = the phone's camera app opens the /pair link (no in-app scanner); planted reds: ignore don't-match, extractable K_pair, sim without replay window",
    "owner_gate": ""
   },
   {
@@ -303,10 +303,10 @@
    "behaviour": "Macs + Inbox across two Macs; presence; asleep-since",
    "test_first": "Playwright inbox_merges_two_macs; mac_offline_shows_asleep",
    "check": "Screenshots",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "49d4aa3c",
+   "evidence": "evidence/MB22/inbox-two-macs.png, macs-asleep.png; e2e inbox_merges_two_macs + mac_offline_shows_asleep (3 green runs)",
+   "notes": "inline Approve/Deny in the inbox arrive with MB23 (needs the session's asks); relay webSocketError fix found here",
    "owner_gate": ""
   },
   {
@@ -317,10 +317,10 @@
    "behaviour": "Session view: WireBlocks, ask cards, reply, stop; gap→snapshot reducer",
    "test_first": "vitest reducer_gap_resubscribes; Playwright approve_from_session",
    "check": "Screenshots each block kind",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "08d0a632",
+   "evidence": "evidence/MB23/session-*.png (approval, question, plan, edit, todo); vitest streams.test.ts; e2e approve_from_session, approve_from_inbox_and_reply, each_block_kind",
+   "notes": "planted: deltas ignored -> 3 e2e + reducer test red",
    "owner_gate": ""
   },
   {
@@ -331,10 +331,10 @@
    "behaviour": "Diff screen (files + hunks; read-only)",
    "test_first": "Playwright diff_shows_hunks over edit.jsonl",
    "check": "Screenshot",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "17178f98",
+   "evidence": "evidence/MB24/diff.png; e2e diff_shows_hunks",
+   "notes": "sim lists one entry per edit; phone merges by path",
    "owner_gate": ""
   },
   {
@@ -345,10 +345,10 @@
    "behaviour": "New session flow Mac→project→provider→prompt (enabled providers only)",
    "test_first": "Playwright new_session_lands_in_view",
    "check": "Screenshot",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "6ac9b84a",
+   "evidence": "evidence/MB25/new-session.png, new-session-landed.png; e2e new_session_lands_in_view",
+   "notes": "planted: disabled agents offered -> red",
    "owner_gate": ""
   },
   {
@@ -359,10 +359,10 @@
    "behaviour": "SW push + actions; Approve sends Once choice, Deny sends deny; result replaces notification; the notification carries Approve/Deny only when the ask's whole detail fits the body (≤120 chars, one line), otherwise its single action is Open",
    "test_first": "vitest sw_handlers (fake self) incl. long_command_has_no_approve_action; Playwright: CDP deliverPushMessage with the PLAINTEXT payload JSON; no pushManager.subscribe in e2e (the subscription is a fixture key pair). Encryption is proven by MB14 and MB18",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "1a428045",
+   "evidence": "vitest pwa/test/sw.test.ts (6); e2e push_approve_goes_through_the_relay; relay cmd.test CORS; sim cmd_http test",
+   "notes": "CORS on /cmd + /v1/vapid found by the e2e; push payload ask carries detail so the SW can judge 'fits'; notification click in e2e is a synthetic NotificationEvent (no CDP for clicks)",
    "owner_gate": ""
   },
   {
@@ -373,10 +373,10 @@
    "behaviour": "Offline cache: last list + 10 sessions readable with Mac offline; storage-evicted message",
    "test_first": "Playwright offline_mac_readable",
    "check": "Screenshot",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "a02182f6",
+   "evidence": "evidence/MB27/offline-session.png, storage-evicted.png; e2e offline_mac_readable",
+   "notes": "planted: kept list not loaded -> red; 20 MB cap held by 10 sessions x 2 MB",
    "owner_gate": ""
   },
   {
@@ -387,10 +387,10 @@
    "behaviour": "a11y: axe clean on every screen; every control labelled",
    "test_first": "Playwright axe per screen",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "77edeaee",
+   "evidence": "e2e a11y.spec.ts axe_every_screen + axe_pair_refused",
+   "notes": "planted low-contrast .btn-primary -> red (color-contrast); a removed sr-only label stayed green because the placeholder still names the field; found: /new cold-open bug",
    "owner_gate": ""
   },
   {
@@ -401,10 +401,10 @@
    "behaviour": "Security suite (spec §7.2 items 1, 3, 4, 5, 6, 7, 9, 10) against the sim and the local relay",
    "test_first": "each of the eight tests seen red on a planted defect, then green",
    "check": "the eight test names and the plant used for each, in evidence",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "3a49fe7e",
+   "evidence": "evidence/MB28a/README.md (eight tests + plants), plant-*.txt, plants.json",
+   "notes": "found+fixed: sim replay window not persisted; sim answered misdirected cmd_http. Hide-details clause of §7.2.7 is MB39/MB41a. Trap: mv-restore kept old mtime -> stale cargo binary; runner now touches",
    "owner_gate": ""
   },
   {

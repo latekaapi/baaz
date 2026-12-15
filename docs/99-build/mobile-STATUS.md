@@ -1,17 +1,17 @@
 # 99 mobile lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase A · stage M2 (PWA) · next row MB21 (pairing UI + WebCrypto; sim serves pairing over the relay slot)
-- Next three actions: 1) MB21 phone pairing (link, emoji, mismatch abort, non-extractable keys in IndexedDB) with the
-  sim pairing over the relay 2) MB22 inbox across two Macs 3) MB23 session view + gap reducer
-- Half-done: MB21 started: proto/ids.ts, proto/link.ts and the non-extractable key helpers in crypto.ts/seal.ts are
-  written, uncommitted, untested.
-- M1 closed: gate 2026-12-15 14:12 (logs gates/20261215-141217) all PASS but `npm run build`/`e2e`, which did not
-  exist until MB20 (both PASS since); review (17 findings) fixed in 50656060 + f8c337c9, one declined, one moved to
-  MB21 (mobile-findings.md).
-- Kit commit: 6ff3cc4b · HEAD: f8c337c9 · based on main: 173bfcd9
+- Phase A DONE (MB01–MB28a VERIFIED; MB-D1..D4 parked BLOCKED-OWNER, Phase B). Next: Phase B per the contract, after
+  the Astra lane merges: rebase onto main, then MB29 onward.
+- Half-done: nothing.
+- M2 closed: gate 2026-12-15 15:35 (logs gates/20261215-153544) GATE PASS; review (12 findings) all fixed in
+  9989741d, each red on a plant (evidence/MB28a/review-plants.json); final gate after the records commit.
+- Found while building M2: the sim's replay window was in memory and it answered a misdirected cmd_http (both fixed
+  in 3a49fe7e); push_sub, the 4401 screen and clock skew had no row (built in 9989741d). See mobile-findings.md.
+- Kit commit: 6ff3cc4b · code HEAD: 9989741d · based on main: 173bfcd9
 - Real turns used: Codex 0 · Claude Code 0 · Muse 0
 - Build: PATH=~/Projects/c91-wt/bin:$PATH (target in ~/.cache/c91-p99m). Helper: scratchpad rec.py sets row status/commit/evidence/notes + a log line.
+  Plant runners (scratchpad plants.py, plants-review.py) touch restored files so cargo rebuilds.
 
 ## Log
 - 2026-12-15 MB01 VERIFIED c67895ce: wire types + 22 goldens
@@ -36,3 +36,13 @@
 - 2026-12-15 MB19 VERIFIED ba0bc24b: MB19 VERIFIED ba0bc24b: sim over real WS, two Macs
 - 2026-12-15 MB20 VERIFIED a56d5c24: MB20 VERIFIED a56d5c24: PWA scaffold
 - 2026-12-15 M1 checkpoint: review fixes 50656060 (stream epochs ≤ 2^53) + f8c337c9 (relay caps, POST /cmd, enroll 403, presence names, VAPID subject)
+- 2026-12-15 MB21 VERIFIED 425d6201: pairing UI + WebCrypto + sim pairing
+- 2026-12-15 MB22 VERIFIED 49d4aa3c: inbox across two Macs + presence
+- 2026-12-15 MB23 VERIFIED 08d0a632: session view + gap reducer
+- 2026-12-15 MB24 VERIFIED 17178f98: diff screen
+- 2026-12-15 MB25 VERIFIED 6ac9b84a: new session flow
+- 2026-12-15 MB26 VERIFIED 1a428045: SW push + actions
+- 2026-12-15 MB27 VERIFIED a02182f6: offline cache
+- 2026-12-15 MB28 VERIFIED 77edeaee: axe clean
+- 2026-12-15 MB28a VERIFIED 3a49fe7e: security suite
+- 2026-12-15 M2 checkpoint: gate PASS 15:35; review 12 findings fixed in 9989741d (pasted link, worker answer check, persisted m2p window, push_sub, clock offset, 4401 removal, Changes waits for socket, cache queue, ack ok, Once e2e, /cmd in content test, /v1/vapid GET only)
