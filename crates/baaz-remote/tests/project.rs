@@ -3,9 +3,9 @@
 //! ≤ 4 KB tail, and a turn over the 96 KiB frame cap loses its largest tool
 //! outputs first.
 
-use aui_protocol::{Block, ToolBody, ToolCall, ToolKind, ToolStatus, Turn, TurnMeta};
+use aui_protocol::{ActivityState, Block, MarkerKind, Step, StepState, ThinkingState, ToolBody, ToolCall, ToolKind, ToolStatus, Turn, TurnMeta};
 use baaz_remote::fold::fold_recording;
-use baaz_remote::project::{project_turn, FRAME_CAP, OUTPUT_TAIL};
+use baaz_remote::project::{project_turn, OUTPUT_TAIL, THINKING_CHARS, TURN_CAP};
 use baaz_remote::wire::{WireBlock, WireTurn};
 
 fn fixture(name: &str) -> Vec<WireTurn> {
@@ -107,7 +107,7 @@ fn oversized_turn_truncates_largest_outputs_first() {
     let turn = Turn::Assistant { id: "t".into(), blocks, meta: TurnMeta::default(), timestamp: None };
     let wire = project_turn(&turn);
     let size = serde_json::to_vec(&wire).unwrap().len();
-    assert!(size <= FRAME_CAP, "{size} > {FRAME_CAP}");
+    assert!(size <= TURN_CAP, "{size} > {TURN_CAP}");
     assert!(wire.truncated);
     assert!(matches!(wire.blocks.last(), Some(WireBlock::Text { text }) if text == "the summary stays whole"));
     let small = wire.blocks.iter().find_map(|b| match b {
@@ -126,4 +126,46 @@ fn plan_projects_items_and_state() {
     });
     assert!(matches!(plan, Some((n, ref s)) if n > 0 && s == "proposed"), "{:?}", kinds(&turns));
     assert!(!turns.last().unwrap().finished, "a proposed plan keeps the turn open");
+}
+
+fn assistant(blocks: Vec<Block>) -> Turn {
+    Turn::Assistant { id: "t".into(), blocks, meta: TurnMeta::default(), timestamp: None }
+}
+
+#[test]
+fn thinking_keeps_its_first_400_characters() {
+    let long: String = "é".repeat(1000);
+    let wire = project_turn(&assistant(vec![Block::Thinking { text: long, elapsed_ms: 0, summary: None, state: ThinkingState::Done }]));
+    let WireBlock::Thinking { text } = &wire.blocks[0] else { panic!("{wire:?}") };
+    assert_eq!(text.chars().count(), THINKING_CHARS);
+}
+
+#[test]
+fn goal_error_marker_generic_and_activity_project() {
+    let wire = project_turn(&assistant(vec![
+        Block::Goal { objective: "Green".into(), status: "active".into(), percent_complete: None, current_work: None, next_work: None },
+        Block::Error { title: "Failed".into(), detail: "exit 1".into(), retryable: false },
+        Block::Marker { kind: MarkerKind::ContextCompacted, text: String::new() },
+        Block::Generic { kind: "web_search".into(), status: "done".into(), text: "Searched".into() },
+        Block::Activity {
+            steps: vec![Step { verb: "Read".into(), target: "a.rs".into(), state: StepState::Done, result: Some("12 lines".into()) }],
+            summary: "Read 1 file".into(),
+            elapsed_ms: 0,
+            state: ActivityState::Done,
+        },
+    ]));
+    assert_eq!(kinds(std::slice::from_ref(&wire)), ["goal", "error", "marker", "generic", "tool_group"]);
+    assert!(wire.failed, "an error block fails the turn");
+    assert!(matches!(&wire.blocks[2], WireBlock::Marker { text } if text == "Context compacted"));
+    assert!(matches!(&wire.blocks[4], WireBlock::ToolGroup { tools, .. } if tools[0].output_tail == "12 lines"));
+}
+
+#[test]
+fn a_turn_too_big_without_cuttable_text_still_fits() {
+    // Plans and todos have no output to cut: the largest are replaced by a card.
+    let items: Vec<String> = (0..3000).map(|i| format!("step {i} of a very long plan that goes on")).collect();
+    let blocks = (0..3).map(|i| Block::Plan { id: format!("p{i}"), items: items.clone(), sections: vec![], state: aui_protocol::PlanState::Accepted }).collect();
+    let wire = project_turn(&assistant(blocks));
+    assert!(serde_json::to_vec(&wire).unwrap().len() <= TURN_CAP);
+    assert!(wire.truncated);
 }

@@ -75,7 +75,7 @@ impl TestPhone {
 
     /// Open a session, holding what the phone already has of it.
     pub fn subscribe(&mut self, mac: &mut SimMac, sid: &str, now: u64) {
-        let have = self.sessions.get(sid).and_then(|s| s.follower.have());
+        let have = self.sessions.get(sid).and_then(|s| s.follower.have()).map(SessHave::from);
         self.send(mac, PhoneMsg::Subscribe(Subscribe { sid: sid.into(), have }), now);
     }
 

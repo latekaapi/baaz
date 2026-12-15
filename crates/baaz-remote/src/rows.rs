@@ -2,7 +2,7 @@
 
 use baaz_core::sidebar::{NeedKind, SessionEntry, SessionState};
 
-use crate::wire::{Need, Row, RowState};
+use crate::wire::{Ask, AskKind, Need, Row, RowState};
 
 /// Whether the phone may see a row: not hidden, archived or a throwaway side
 /// session — the rows a person can see in the window.
@@ -17,7 +17,7 @@ pub fn shown(entry: &SessionEntry) -> bool {
 ///
 /// State and need follow the sidebar's one rule
 /// ([`SessionEntry::session_state`]); a pending plan is told by the
-/// session's asks, which the row does not carry.
+/// session's asks, which the row does not carry: see [`with_asks`].
 pub fn project_row(entry: &SessionEntry) -> Option<Row> {
     if !shown(entry) {
         return None;
@@ -42,4 +42,15 @@ pub fn project_row(entry: &SessionEntry) -> Option<Row> {
         pinned: entry.pinned,
         archived: false,
     })
+}
+
+/// A row whose session has `asks` pending: a plan waiting on the person makes
+/// the row *needs you* with `need: plan` when nothing else already does
+/// (the sidebar's state has no plan kind).
+pub fn with_asks(mut row: Row, asks: &[Ask]) -> Row {
+    if row.state != RowState::NeedsYou && asks.iter().any(|a| a.kind == AskKind::Plan) {
+        row.state = RowState::NeedsYou;
+        row.need = Some(Need::Plan);
+    }
+    row
 }

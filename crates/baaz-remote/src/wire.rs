@@ -130,6 +130,9 @@ pub enum Need {
     Approval,
     Question,
     Plan,
+    /// A need this build does not know.
+    #[serde(other)]
+    Other,
 }
 
 /// One session row of the list.
@@ -219,6 +222,7 @@ pub struct SessHeader {
 pub enum Role {
     User,
     #[default]
+    #[serde(other)]
     Assistant,
 }
 
@@ -243,11 +247,13 @@ pub struct WireTurn {
 #[serde(rename_all = "snake_case")]
 pub enum ToolState {
     Pending,
-    #[default]
-    Running,
     Success,
     Error,
     Cancelled,
+    /// Running, or a state this build does not know.
+    #[default]
+    #[serde(other)]
+    Running,
 }
 
 /// One tool call, as the phone draws it.
@@ -269,6 +275,8 @@ pub enum CardState {
     Pending,
     Allowed,
     Denied,
+    /// Cancelled, or a state this build does not know: never actionable.
+    #[serde(other)]
     Cancelled,
 }
 
@@ -341,16 +349,23 @@ pub enum AskKind {
     Approval,
     Question,
     Plan,
+    /// A kind this build does not know: shown, never answered.
+    #[serde(other)]
+    Other,
 }
 
 /// The one vocabulary of approval answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
     Once,
     ThisSession,
     AlwaysHere,
     Deny,
+    /// An answer this build does not know: never offered as a button.
+    #[default]
+    #[serde(other)]
+    Other,
 }
 
 impl From<provider::ApprovalAnswer> for Answer {
@@ -365,7 +380,8 @@ impl From<provider::ApprovalAnswer> for Answer {
 }
 
 /// One answer an approval offers, and the adapter's choice id for it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AskOption {
     pub answer: Answer,
     pub choice: String,
@@ -511,12 +527,32 @@ pub struct WireError {
     pub message: String,
 }
 
+/// What the phone holds of a session stream: its epoch and last sseq.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessHave {
+    pub epoch: u64,
+    pub sseq: u64,
+}
+
+impl From<SessHave> for Have {
+    fn from(have: SessHave) -> Self {
+        Have { epoch: have.epoch, seq: have.sseq }
+    }
+}
+
+impl From<Have> for SessHave {
+    fn from(have: Have) -> Self {
+        SessHave { epoch: have.epoch, sseq: have.seq }
+    }
+}
+
 /// Start (or resume) a session's stream.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Subscribe {
     pub sid: String,
-    pub have: Option<Have>,
+    pub have: Option<SessHave>,
 }
 
 /// Stop a session's stream.
@@ -545,6 +581,9 @@ pub struct Bye {}
 pub enum PlanAction {
     Accept,
     Reject,
+    /// An action this build does not know: refused `bad_request`.
+    #[serde(other)]
+    Unknown,
 }
 
 /// What a command asks the Mac to do.

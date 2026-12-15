@@ -2,7 +2,8 @@
 //! phone, and the row's state and need follow the sidebar's one state rule.
 
 use baaz_core::sidebar::{local_started_row, SessionEntry};
-use baaz_remote::rows::project_row;
+use baaz_remote::rows::{project_row, with_asks};
+use baaz_remote::wire::{Ask, AskKind};
 use baaz_remote::wire::{Need, RowState};
 use chrono::{Local, TimeZone};
 use provider::facts::Attention;
@@ -61,4 +62,16 @@ fn every_state_maps() {
     assert_eq!(states, [RowState::Working, RowState::Failed, RowState::DoneUnread]);
     let provider = project_row(&entry("p")).unwrap().provider;
     assert!(!provider.is_empty(), "the provider key is sent");
+}
+
+#[test]
+fn pending_plan_makes_the_row_need_you() {
+    let plan = Ask { id: "p".into(), kind: AskKind::Plan, ..Ask::default() };
+    let row = with_asks(project_row(&entry("p")).unwrap(), std::slice::from_ref(&plan));
+    assert_eq!((row.state, row.need), (RowState::NeedsYou, Some(Need::Plan)));
+    // An approval already waiting keeps its own need.
+    let mut waiting = entry("w");
+    waiting.approval_command = Some("ls".into());
+    let row = with_asks(project_row(&waiting).unwrap(), &[plan]);
+    assert_eq!(row.need, Some(Need::Approval));
 }

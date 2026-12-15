@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::wire::{Ask, AskKind, Cmd, ErrorCode, MacMsg, Op, ProviderInfo, WireError};
+use crate::wire::{Ask, AskKind, Cmd, ErrorCode, MacMsg, Op, PlanAction, ProviderInfo, WireError};
 
 /// How many recent `cmd_id`s the Mac remembers.
 pub const DEDUPE: usize = 1024;
@@ -103,15 +103,20 @@ fn refusal(cmd: &Cmd, code: ErrorCode, message: &str) -> WireError {
 type Refused = (ErrorCode, &'static str);
 
 fn judge(cmd: &Cmd, now: u64, mac: &dyn MacView) -> Result<(), Refused> {
-    if cmd.issued_at + PAST_WINDOW < now || cmd.issued_at > now + FUTURE_SKEW {
+    // Saturating: `issued_at` is the phone's number and must not overflow.
+    if cmd.issued_at.saturating_add(PAST_WINDOW) < now || cmd.issued_at > now.saturating_add(FUTURE_SKEW) {
         return Err((ErrorCode::StaleCommand, "This command is too old"));
     }
-    if let Op::NewSession { project_id, provider, prompt, .. } = &cmd.op {
+    if let Op::NewSession { project_id, provider, prompt, model } = &cmd.op {
         if prompt.trim().is_empty() {
             return Err((ErrorCode::BadRequest, "Write a prompt first"));
         }
-        if !mac.provider(provider).is_some_and(|p| p.enabled) {
+        let Some(provider) = mac.provider(provider).filter(|p| p.enabled) else {
             return Err((ErrorCode::Unsupported, "That provider is not available on this Mac"));
+        };
+        // Picking a model is capability-gated (rule 13).
+        if model.is_some() && !provider.caps.iter().any(|c| c == "models") {
+            return Err((ErrorCode::Unsupported, "That provider does not offer a choice of model"));
         }
         return match mac.project_folder_exists(project_id) {
             None => Err((ErrorCode::BadRequest, "Unknown project")),
@@ -152,6 +157,7 @@ fn judge(cmd: &Cmd, now: u64, mac: &dyn MacView) -> Result<(), Refused> {
                 Err((ErrorCode::BadRequest, "Pick one of the offered choices"))
             }
         }
+        Op::Plan { action: PlanAction::Unknown, .. } => Err((ErrorCode::BadRequest, "Accept or reject the plan")),
         Op::Plan { ask_id, .. } => pending(ask_id, AskKind::Plan).map(|_| ()),
         _ => Ok(()),
     }

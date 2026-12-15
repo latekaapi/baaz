@@ -132,3 +132,38 @@ fn state_dirs_are_separate_macs() {
     assert_eq!(SimState::load_or_create(&a, "Renamed").unwrap(), first);
     std::fs::remove_dir_all(root).ok();
 }
+
+/// Every message the Mac sends fits one frame: a delta carrying two large
+/// turns is split, and a snapshot's first part counts its asks and header.
+#[test]
+fn every_message_fits_the_frame_cap() {
+    use aui_protocol::{ApprovalScope, ApprovalState, Block, Session, Turn, TurnMeta};
+    use baaz_remote::project::FRAME_CAP;
+    use baaz_remote_sim::SimSession;
+
+    let big = |id: &str, n: usize| Turn::Assistant { id: id.into(), blocks: vec![Block::text("x".repeat(n))], meta: TurnMeta::default(), timestamp: None };
+    let mut session = Session::new("big", aui_protocol::Provider::Claude, "m", "/demo");
+    session.turns = vec![big("a1", 60_000), big("a2", 60_000)];
+    let approvals: Vec<Block> = (0..12)
+        .map(|i| Block::approval(format!("ap{i}"), "Bash", "y".repeat(2_000), "", "/demo", vec![], ApprovalScope::ThisCommand, ApprovalState::Pending, None))
+        .collect();
+    session.turns.push(Turn::Assistant { id: "asks".into(), blocks: approvals, meta: TurnMeta::default(), timestamp: None });
+    let mut mac = SimMac::demo("Studio", 7, &fixtures_dir());
+    mac.add(SimSession { session, title: "Big".into(), provider: "claude-code".into(), busy: true, unread: false, updated: NOW });
+
+    let phone = Loopback { conn: 1 };
+    phone.send(&mut mac, hello());
+    let snapshot = phone.send(&mut mac, PhoneMsg::Subscribe(Subscribe { sid: "big".into(), have: None }));
+    assert!(snapshot.len() >= 2, "paged: {} parts", snapshot.len());
+    for msg in &snapshot {
+        assert!(serde_json::to_vec(msg).unwrap().len() <= FRAME_CAP);
+    }
+    // Both big turns change in one go: the change goes out as several deltas.
+    let reply = phone.send(&mut mac, PhoneMsg::Cmd(Cmd { cmd_id: "s".into(), issued_at: NOW, op: Op::Send { sid: "big".into(), text: "z".repeat(60_000) } }));
+    let deltas: Vec<&MacMsg> = reply.iter().filter(|m| matches!(m, MacMsg::SessDelta(_))).collect();
+    assert!(!deltas.is_empty());
+    for msg in &reply {
+        let size = serde_json::to_vec(msg).unwrap().len();
+        assert!(size <= FRAME_CAP, "{size} > {FRAME_CAP}");
+    }
+}

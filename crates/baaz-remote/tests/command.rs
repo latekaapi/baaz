@@ -166,3 +166,24 @@ fn bad_request() {
     let empty = Op::Send { sid: "s-1".into(), text: "  ".into() };
     assert_eq!(code(g.check(&cmd("6", NOW, empty), NOW, &m)), Some(ErrorCode::BadRequest));
 }
+
+#[test]
+fn issued_at_from_the_phone_cannot_overflow() {
+    let mut g = CommandGate::default();
+    assert_eq!(code(g.check(&cmd("max", u64::MAX, decide("yes")), NOW, &mac())), Some(ErrorCode::StaleCommand));
+    assert_eq!(code(g.check(&cmd("zero", 0, decide("yes")), NOW, &mac())), Some(ErrorCode::StaleCommand));
+}
+
+#[test]
+fn model_choice_needs_the_models_capability() {
+    let mut g = CommandGate::default();
+    let pick = Op::NewSession { project_id: "p-1".into(), provider: "codex".into(), model: Some("gpt-5".into()), prompt: "x".into() };
+    assert_eq!(code(g.check(&cmd("1", NOW, pick), NOW, &mac())), Some(ErrorCode::Unsupported));
+}
+
+#[test]
+fn unknown_plan_action_is_a_bad_request() {
+    let mut g = CommandGate::default();
+    let plan = Op::Plan { sid: "s-1".into(), ask_id: "pl".into(), action: PlanAction::Unknown };
+    assert_eq!(code(g.check(&cmd("1", NOW, plan), NOW, &mac())), Some(ErrorCode::BadRequest));
+}

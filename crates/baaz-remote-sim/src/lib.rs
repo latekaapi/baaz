@@ -26,8 +26,8 @@ use baaz_remote::asks::pending_asks;
 use baaz_remote::changes::TurnTracker;
 use baaz_remote::command::{CommandGate, MacView, SessionFacts, Verdict};
 use baaz_remote::fold::fold_recording;
-use baaz_remote::project::FRAME_CAP;
-use baaz_remote::rows::project_row;
+use baaz_remote::project::TURN_CAP;
+use baaz_remote::rows::{project_row, with_asks};
 use baaz_remote::stream::{CatchUp, Stream};
 use baaz_remote::wire::*;
 use chrono::{Local, TimeZone};
@@ -197,23 +197,17 @@ impl SimMac {
         entry.running = sim.busy;
         entry.unread = sim.unread;
         let asks = pending_asks(&sim.session);
-        let mut need = None;
         match asks.first() {
             Some(ask) if ask.kind == AskKind::Approval => entry.approval_command = Some(ask.detail.clone()),
             Some(ask) if ask.kind == AskKind::Question => entry.pending_question = Some(ask.detail.clone()),
-            Some(_) => need = Some(Need::Plan),
-            None => {}
+            _ => {}
         }
         entry.last_ask = sim.session.turns.iter().rev().find_map(|t| match t {
             Turn::User { text, .. } => Some(text.clone()),
             _ => None,
         });
-        let mut row = project_row(&entry).expect("sim rows are visible");
+        let mut row = with_asks(project_row(&entry).expect("sim rows are visible"), &asks);
         row.provider = sim.provider.clone();
-        if need.is_some() {
-            row.state = RowState::NeedsYou;
-            row.need = need;
-        }
         row
     }
 
@@ -258,13 +252,16 @@ impl SimMac {
         let stream = self.streams.get_mut(sid).expect("subscribed");
         let turns = stream.tracker.seed(session);
         stream.asks = pending_asks(session);
+        // Part 0 also carries the asks and the header; every part carries
+        // its wrapper.
+        let fixed = serde_json::to_vec(&(&stream.asks, &header)).map_or(0, |b| b.len());
         let mut parts: Vec<Vec<WireTurn>> = vec![Vec::new()];
-        let mut size = 0;
+        let mut size = fixed;
         for turn in turns {
             let bytes = serde_json::to_vec(&turn).map_or(0, |b| b.len());
-            if size + bytes > FRAME_CAP - 4096 && !parts.last().is_some_and(Vec::is_empty) {
+            if size + bytes > TURN_CAP && !parts.last().is_some_and(Vec::is_empty) {
                 parts.push(Vec::new());
-                size = 0;
+                size = serde_json::to_vec(&header).map_or(0, |b| b.len());
             }
             size += bytes;
             parts.last_mut().expect("one part").push(turn);
@@ -283,6 +280,7 @@ impl SimMac {
                     part: i as u32,
                     parts: count,
                     asks: if i == 0 { stream.asks.clone() } else { Vec::new() },
+                    // Later parts carry the header too; the phone reads part 0's.
                 })
             })
             .collect()
@@ -358,7 +356,7 @@ impl SimMac {
             subscribers: BTreeSet::new(),
         });
         stream.subscribers.insert(conn);
-        let catch_up = if fresh { CatchUp::Snapshot } else { stream.stream.catch_up(sub.have) };
+        let catch_up = if fresh { CatchUp::Snapshot } else { stream.stream.catch_up(sub.have.map(Have::from)) };
         match catch_up {
             CatchUp::Snapshot => self.sess_snapshot(&sub.sid).into_iter().map(|m| (conn, m)).collect(),
             CatchUp::Replay(changes) => changes
@@ -432,7 +430,8 @@ impl SimMac {
                         if id == ask_id {
                             *state = match action {
                                 PlanAction::Accept => PlanState::Accepted,
-                                PlanAction::Reject => PlanState::Rejected,
+                                // The gate refuses an unknown action.
+                                PlanAction::Reject | PlanAction::Unknown => PlanState::Rejected,
                             };
                         }
                     }
@@ -540,9 +539,13 @@ impl SimMac {
             return out;
         }
         ops.push(SessOp::Header(header));
-        let sseq = stream.stream.push(ops.clone());
-        for conn in &stream.subscribers {
-            out.push((*conn, MacMsg::SessDelta(SessDelta { sid: sid.into(), stream_epoch: epoch, sseq, ops: ops.clone() })));
+        // Each delta fits one frame: a turn is at most TURN_CAP, so ops are
+        // grouped until the next would overflow, each group its own sseq.
+        for group in fit_ops(ops) {
+            let sseq = stream.stream.push(group.clone());
+            for conn in &stream.subscribers {
+                out.push((*conn, MacMsg::SessDelta(SessDelta { sid: sid.into(), stream_epoch: epoch, sseq, ops: group.clone() })));
+            }
         }
         out
     }
@@ -613,4 +616,20 @@ fn edits(session: &Session) -> Vec<aui_protocol::Diff> {
             _ => None,
         })
         .collect()
+}
+
+/// Group session ops so each group's delta fits [`TURN_CAP`].
+fn fit_ops(ops: Vec<SessOp>) -> Vec<Vec<SessOp>> {
+    let mut groups: Vec<Vec<SessOp>> = vec![Vec::new()];
+    let mut size = 0;
+    for op in ops {
+        let bytes = serde_json::to_vec(&op).map_or(0, |b| b.len());
+        if size + bytes > TURN_CAP && !groups.last().is_some_and(Vec::is_empty) {
+            groups.push(Vec::new());
+            size = 0;
+        }
+        size += bytes;
+        groups.last_mut().expect("one group").push(op);
+    }
+    groups
 }

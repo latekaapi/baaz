@@ -13,8 +13,14 @@ use aui_protocol::{
 
 use crate::wire::{CardState, Role, ToolState, WireBlock, WireFileChange, WireTodo, WireTool, WireTurn};
 
-/// The plaintext frame cap: a projected turn never serialises bigger.
+/// The plaintext frame cap: no message serialises bigger.
 pub const FRAME_CAP: usize = 96 * 1024;
+/// Room kept for the message around one turn (a `sess_delta` or
+/// `sess_snapshot` with its header): a projected turn fits in
+/// [`FRAME_CAP`] minus this.
+pub const WRAPPER_ROOM: usize = 4 * 1024;
+/// The most one projected turn serialises to.
+pub const TURN_CAP: usize = FRAME_CAP - WRAPPER_ROOM;
 /// The most tool output a block carries: its tail.
 pub const OUTPUT_TAIL: usize = 4 * 1024;
 /// The most thinking a block carries: its head, in characters.
@@ -304,17 +310,24 @@ fn cuttables(turn: &mut WireTurn) -> Vec<(u8, &mut String)> {
     out
 }
 
-/// Cut the turn to [`FRAME_CAP`]: halve the largest tool output, again and
-/// again, then the largest text when no tool output is left to cut.
+/// Cut the turn to [`TURN_CAP`]: halve the largest tool output, again and
+/// again, then the largest text when no tool output is left to cut, and last
+/// replace the largest remaining blocks by a short card.
 fn fit(turn: &mut WireTurn) {
-    let mut over = size(turn).saturating_sub(FRAME_CAP);
+    let mut over = size(turn).saturating_sub(TURN_CAP);
     while over > 0 {
         let mut parts = cuttables(turn);
         let class = if parts.iter().any(|(c, s)| *c == 0 && !s.is_empty()) { 0 } else { 1 };
-        let Some((_, largest)) = parts.iter_mut().filter(|(c, _)| *c == class).max_by_key(|(_, s)| s.len()) else { break };
-        if largest.is_empty() {
-            break;
-        }
+        let largest = parts.iter_mut().filter(|(c, _)| *c == class).max_by_key(|(_, s)| s.len()).filter(|(_, s)| !s.is_empty());
+        let Some((_, largest)) = largest else {
+            drop(parts);
+            replace_largest_block(turn);
+            over = size(turn).saturating_sub(TURN_CAP);
+            if !turn.blocks.iter().any(|b| !matches!(b, WireBlock::Generic { .. })) {
+                break;
+            }
+            continue;
+        };
         // Cut what is over, but at most half of this string per step, so the
         // largest outputs shrink first and smaller ones are left alone.
         let len = largest.len();
@@ -322,7 +335,22 @@ fn fit(turn: &mut WireTurn) {
         let kept = if class == 0 { tail(largest, keep) } else { head(largest, keep) };
         **largest = kept;
         turn.truncated = true;
-        let now = size(turn).saturating_sub(FRAME_CAP);
+        let now = size(turn).saturating_sub(TURN_CAP);
         over = now;
+    }
+}
+
+/// Replace the largest block that is not already a cut card by one.
+fn replace_largest_block(turn: &mut WireTurn) {
+    let largest = turn
+        .blocks
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| !matches!(b, WireBlock::Generic { .. }))
+        .max_by_key(|(_, b)| serde_json::to_vec(b).map_or(0, |v| v.len()))
+        .map(|(i, _)| i);
+    if let Some(i) = largest {
+        turn.blocks[i] = WireBlock::Generic { title: "Too large to show here".into() };
+        turn.truncated = true;
     }
 }

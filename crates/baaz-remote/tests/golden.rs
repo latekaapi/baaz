@@ -162,7 +162,7 @@ fn p2m() -> Vec<(&'static str, PhoneMsg)> {
             device: DeviceInfo { name: "Pixel".into() },
             have: HaveList { list: Some(Have { epoch: 7, seq: 3 }) },
         })),
-        ("p2m-subscribe", PhoneMsg::Subscribe(Subscribe { sid: "s-1".into(), have: Some(Have { epoch: 7, seq: 1 }) })),
+        ("p2m-subscribe", PhoneMsg::Subscribe(Subscribe { sid: "s-1".into(), have: Some(SessHave { epoch: 7, sseq: 1 }) })),
         ("p2m-unsubscribe", PhoneMsg::Unsubscribe(Unsubscribe { sid: "s-1".into() })),
         ("p2m-cmd-send", cmd(Op::Send { sid: "s-1".into(), text: "Also run clippy".into() })),
         ("p2m-cmd-decide", cmd(Op::Decide { sid: "s-1".into(), ask_id: "a-1".into(), choice: "allow_once".into() })),
@@ -236,4 +236,20 @@ fn unknown_tags_and_fields_decode() {
     assert_eq!(r.state, RowState::Idle);
     assert_eq!(negotiate(1, 1), Some(1));
     assert_eq!(negotiate(2, 3), None);
+}
+
+/// Every enum a newer Mac or phone may extend decodes an unknown value to its
+/// fallback instead of failing the whole message.
+#[test]
+fn unknown_enum_values_fall_back() {
+    let row: Row = serde_json::from_str(r#"{"id":"s","need":"telepathy"}"#).unwrap();
+    assert_eq!(row.need, Some(Need::Other));
+    let turn: WireTurn = serde_json::from_str(r#"{"id":"t","role":"narrator","blocks":[{"kind":"tool","status":"levitating"},{"kind":"approval","id":"a","headline":"h","detail":"d","state":"pondering"}]}"#).unwrap();
+    assert_eq!(turn.role, Role::Assistant);
+    assert!(matches!(&turn.blocks[0], WireBlock::Tool(t) if t.status == ToolState::Running));
+    assert!(matches!(&turn.blocks[1], WireBlock::Approval { state: CardState::Cancelled, .. }), "an unknown card state is never actionable");
+    let ask: Ask = serde_json::from_str(r#"{"id":"a","kind":"riddle","options":[{"answer":"forever"}]}"#).unwrap();
+    assert_eq!((ask.kind, ask.options[0].answer), (AskKind::Other, Answer::Other));
+    let cmd: PhoneMsg = serde_json::from_str(r#"{"t":"cmd","cmd_id":"c","issued_at":1,"op":"plan","sid":"s","ask_id":"p","action":"defer"}"#).unwrap();
+    assert!(matches!(cmd, PhoneMsg::Cmd(Cmd { op: Op::Plan { action: PlanAction::Unknown, .. }, .. })), "the command still has its id to answer");
 }
