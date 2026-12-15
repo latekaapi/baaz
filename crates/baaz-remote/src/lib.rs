@@ -12,6 +12,7 @@ pub mod command;
 pub mod fold;
 pub mod pairing;
 pub mod project;
+pub mod push;
 pub mod replay;
 pub mod rows;
 pub mod sas;
