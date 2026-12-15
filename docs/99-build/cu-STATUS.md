@@ -1,10 +1,10 @@
 # 99 cu lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase / stage / row: Phase A; CU1 pre rows all VERIFIED; preparing the CU0 spike (no row IN-PROGRESS)
+- Phase / stage / row: Phase A CHECKPOINT reached; progress.py --phase pre says PHASE DONE; no row IN-PROGRESS
 - Order (owner-approved 15 Dec): CU0.1, CU0.5, CU0.2, CU1.1, CU1.2, CU1.3, CU1.6, CU1.4, CU1.5, then the spike
   rows CU0.3/0.4/0.7 once CU-O1 and CU-O2a are done (BLOCKED-OWNER until then); CU0.6 DEFERRED
-- Next three actions: 1) spike app script + ignored spike tests (ready for CU-O1/O2a) 2) cu-10-spike.md 3) gate.sh cu pre + rationale-blind review, Phase A checkpoint
+- Next three actions (all wait on the owner): 1) after CU-O1: build the spike (scripts/desktop-spike.sh) and run spike_starts_untrusted 2) after CU-O2a: spike_reads_fixture, spike_background_input x20 → CU0.3/0.4 3) CU0.7 verdict in cu-10-spike.md; Phase B only if GO
 - Half-done: none
 - Kit commit: 8d9d411a · HEAD: see git log · based on main: 173bfcd9
 - Real turns used: Codex 0 · Claude Code 0 · Muse 0
@@ -22,3 +22,12 @@
 - 2026-12-15 CU1.6 VERIFIED 51874cb6 — computer-use/cua_repl disables tested on the argv; use-own-MCP gap logged
 - 2026-12-15 CU1.4 VERIFIED 2b99d9b9 — desktop family in TOOL_TABLE (61) and the bridge; tool_words red until CU1.7 (agreed)
 - 2026-12-15 CU1.5 VERIFIED c65b466c — screenshot image block + kept path
+- 2026-12-15 spike prepared 3420247b — desktop-spike.sh (signed .app, exits 3 without BAAZ_SIGN_IDENTITY), spike_live.rs (3 ignored), serve --timings, cu-10-spike.md (UNPROVEN)
+- 2026-12-15 CU0.3/CU0.4/CU0.7 BLOCKED-OWNER (CU-O1 then CU-O2a); CU0.6 DEFERRED (owner-approved) f4292047
+- 2026-12-15 stage review (CU0+CU1, rationale-blind subagent): 12 findings; fixed 2ad393db (typing target, secure subrole, chord spelling, launch, refs per window, wait snapshot, screenshot bytes/refs, pixels, release, http browsers, descendants, menu items); security-prompt refusal → CU2.4, crop + launch-outside-root logged in cu-findings.md
+- 2026-12-15 provider-codex pump test flaked once in the first gate under load (passes 3/3 alone; pre-existing, cu-findings.md)
+
+## Phase A checkpoint (2026-12-15)
+- VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
+- Known red by agreement: crates/baaz tool_words (every_tool_baaz_gives_an_agent_has_words) until CU1.7 (Phase B).
+- Verdict for Phase B: UNPROVEN until the spike runs; the lane stops here.
