@@ -9,10 +9,10 @@
    "behaviour": "New crate baaz-remote: wire types for every §1.1 message; serde round-trip; golden JSON written to remote/protocol/golden",
    "test_first": "unit: golden_files_round_trip (no files → red)",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "c67895ce",
+   "evidence": "test baaz-remote::golden::golden_files_round_trip (red: 22 'missing golden' lines; green after BAAZ_REMOTE_WRITE_GOLDEN=1); unknown_tags_and_fields_decode; cargo test/clippy/doc -p baaz-remote green",
+   "notes": "red: golden_files_round_trip: missing golden: m2p-hello.json (+21 more). WireBlock::Generic carries a title (spec §1.2 generic{title}) via a lenient decoder: unknown or unreadable kinds fall back to it. The TS parse of the same goldens lands with the npm project (MB13, owner-approved order).",
    "owner_gate": ""
   },
   {
@@ -23,10 +23,10 @@
    "behaviour": "Projection Turn→WireTurn for all Block kinds; tool output tail 4KB; 96KiB frame cap truncates largest outputs first",
    "test_first": "unit per kind over claude-code/{permission;edit;todo;ask-user-question}.jsonl replays + an oversized synthetic turn",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "e4c422aa",
+   "evidence": "tests/project.rs: permission_projects_user_text_and_approval, edit_projects_tools_and_file_changes, todo_projects_todo_items, ask_user_question_projects_question_choices, plan_projects_items_and_state, tool_output_is_a_bounded_tail, oversized_turn_truncates_largest_outputs_first (all 6 red on the stub, green after)",
+   "notes": "red: oversized_turn_truncates_largest_outputs_first: assertion failed: wire.truncated (all six red on an empty stub). Fixtures with host->cli '_dir' lines are folded without them (they are what the host sent). aui v0.7.42 has no file-changes block, so file_changes is derived from a turn's Edit tool diffs and approval changes.",
    "owner_gate": ""
   },
   {
@@ -37,10 +37,10 @@
    "behaviour": "Row projection from SessionEntry; hidden/archived/side rows never sent; state+need mapping",
    "test_first": "unit: hidden_and_side_rows_absent; needs_you_approval_maps",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "6e4583e3",
+   "evidence": "tests/rows.rs: hidden_and_side_rows_absent, needs_you_approval_maps, every_state_maps (red on a None stub, green after)",
+   "notes": "red: hidden_and_side_rows_absent: a plain row is sent. Filter copied as rows::shown (owner-approved; findings). need=plan comes from asks, not the row (findings).",
    "owner_gate": ""
   },
   {
@@ -51,10 +51,10 @@
    "behaviour": "Ask extraction from pending cards incl. ApprovalOption::of_choices; settled cards are not asks",
    "test_first": "unit over permission.jsonl before/after the decide frame",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "bfa469bc",
+   "evidence": "tests/asks.rs: permission_approval_is_an_ask_until_decided (fold of permission.jsonl up to its can_use_tool request → one approval ask whose options equal of_choices; whole fold → no asks), open_question_and_plan_are_asks",
+   "notes": "red: permission_approval_is_an_ask_until_decided: assertion left == right failed (0 asks vs 1) on an empty stub. 'Approving' (decision in flight) is not an ask, so the phone cannot answer twice.",
    "owner_gate": ""
   },
   {
@@ -65,10 +65,10 @@
    "behaviour": "Streams: epoch+seq; ring 256 ops/2MiB; have→replay or snapshot; new epoch→snapshot",
    "test_first": "unit: gap_forces_snapshot; replay_after_seq; restart_epoch_snapshots",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "1ad00677",
+   "evidence": "tests/stream.rs: gap_forces_snapshot, replay_after_seq, restart_epoch_snapshots, ring_is_bounded_by_bytes_too, follower_drops_the_stream_on_a_gap_or_new_epoch (5 red on a stub, green after)",
+   "notes": "red: replay_after_seq: assertion left == right failed (stub replayed nothing). Follower (phone side of a stream) lives here so the Rust test client (MB09) and the TS reducer (MB23) share one rule.",
    "owner_gate": ""
   },
   {
@@ -79,10 +79,10 @@
    "behaviour": "Command validation: cmd_id dedupe, issued_at window, ask_settled, unsupported-by-caps",
    "test_first": "unit per error code",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "b1ed4863",
+   "evidence": "tests/command.rs: valid_commands_run, duplicate_replays_the_first_reply, dedupe_remembers_the_last_1024, stale_command, ask_settled, unknown_session, unsupported, folder_gone, bad_request (8 red on a Run-everything stub, green after)",
+   "notes": "red: ask_settled: panicked 'Run' (stub ran a command for a settled card). mac_busy is left to the bridge (it depends on the runtime's state, not the command). Refusals are remembered too, so a repeated refused command gets the same refusal.",
    "owner_gate": ""
   },
   {
@@ -93,10 +93,10 @@
    "behaviour": "Turn-hash change detection (no take_dirty); tick ≤2ms on a 300-turn session",
    "test_first": "unit: only_changed_turns_upserted + timing test",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "3a6948cf",
+   "evidence": "tests/changes.rs: only_changed_turns_upserted, an_old_turn_with_a_pending_card_is_watched, tick_budget_300_turns (median of 50 ticks ≤ 2 ms; measured 17–25 µs in the dev profile over 3 runs)",
+   "notes": "red: only_changed_turns_upserted: assertion left == right failed, left: [] (stub sent nothing). Timing runs in the normal dev profile (no --release needed): median ~20 µs, 100× under budget. A quick tick also re-projects turns it has never seen, so a burst of >8 new turns between ticks is not missed.",
    "owner_gate": ""
   },
   {
@@ -107,10 +107,10 @@
    "behaviour": "baaz-remote-sim: folds fixtures via ProviderDescriptor::replay into SessionStore; scripted decide/send/answer/plan/new_session; --state dir",
    "test_first": "integration: sim_approves_fixture_ask (in-process loopback transport)",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "45ef2fcc",
+   "evidence": "tests/sim.rs: sim_approves_fixture_ask, sim_scripts_send_answer_plan_and_new_session, state_dirs_are_separate_macs; cargo run -p baaz-remote-sim -- --state <scratch> --list prints hello + list_snapshot",
+   "notes": "red: sim_approves_fixture_ask: panicked '[]' (the test was written against a stub SimMac that answered nothing; the drafted implementation was moved aside until the red was seen). Second red after restoring: new_session's row went out in no list delta (the row was cached before the change was told) — fixed. Stream epoch comes from the clock here; MB19 draws it at random.",
    "owner_gate": ""
   },
   {
@@ -121,10 +121,10 @@
    "behaviour": "In-process test client: misses frames; catches up by replay and by snapshot; approves an ask",
    "test_first": "integration: client_catches_up_then_approves",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "plan.md M0 done-when",
+   "status": "VERIFIED",
+   "commit": "c17cf45e",
+   "evidence": "tests/catch_up.rs: client_catches_up_then_approves (compile red: no phone module; then plant: stream catch_up never snapshots on a ring gap → red 'the Mac sends the snapshot itself; it never replays a stream with a hole, left: 2'; plant removed → green)",
+   "notes": "red: client_catches_up_then_approves: unresolved import baaz_remote_sim::phone (the client did not exist). The Mac side it exercises was built in MB05/MB08, so the assertion-level red is a planted defect in Stream::catch_up; the first plant slipped through (the phone healed itself via its own gap check), so the test now also asserts gaps == 0 after a long absence.",
    "owner_gate": ""
   },
   {
@@ -135,10 +135,10 @@
    "behaviour": "Sealing: AES-256-GCM, hdr as AAD, per-direction keys; tamper of hdr/nonce/ct rejected",
    "test_first": "unit: tampered_header_rejected etc.; vectors file",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "b0bdd740",
+   "evidence": "tests/seal.rs: round_trip_each_direction, tampered_header_rejected, tampered_nonce_or_ciphertext_rejected, other_pairing_or_direction_rejected, seal_vectors_match (5 red on a stub; vectors file remote/protocol/vectors/seal.json)",
+   "notes": "red: tampered_header_rejected: EOF while parsing (stub sealed nothing); round_trip: Err(Malformed). Epoch in the header is a decimal string (findings: wider than JS numbers). TS consumes the vectors from MB13 on.",
    "owner_gate": ""
   },
   {
@@ -149,10 +149,10 @@
    "behaviour": "Replay window per §2.4 (64 epochs; 24h; ctr monotonic; persisted)",
    "test_first": "unit: replayed_frame_rejected; old_epoch_rejected; two_live_epochs_ok",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "faab1e76",
+   "evidence": "tests/replay.rs: replayed_frame_rejected, old_epoch_rejected, two_live_epochs_ok, window_survives_a_restart, check_does_not_record (4 red on an accept-everything stub, green after)",
+   "notes": "red: replayed_frame_rejected: assertion failed 'same frame again'. 'Within 24 h' read as |ts − now| ≤ 24 h (both directions). Persisting before apply is the bridge's/sim's job; the window serialises (window_survives_a_restart).",
    "owner_gate": ""
   },
   {
@@ -163,10 +163,10 @@
    "behaviour": "Pairing state machine p1–p5 with commit/reveal + SAS + HMAC confirms; nothing persisted before both confirms",
    "test_first": "unit: wrong_emoji_persists_nothing; bad_mac_sig_aborts; commit_mismatch_aborts",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "7deb3542",
+   "evidence": "tests/pairing.rs: matching_emoji_pair_both_sides, wrong_emoji_persists_nothing, bad_mac_sig_aborts, commit_mismatch_aborts, bad_phone_confirm_aborts, expired_slot_aborts (6 red on a stub, green after)",
+   "notes": "red: matching_emoji_pair_both_sides: 'the QR link parses' (stub). Byte fields on the pairing socket are b64url strings. SAS bytes → emoji is MB13.",
    "owner_gate": ""
   },
   {
