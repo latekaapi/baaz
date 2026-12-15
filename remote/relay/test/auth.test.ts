@@ -65,7 +65,7 @@ describe("phone auth", () => {
     const mac = await newMac();
     const m = await connectMac(mac);
     const token = randomToken();
-    await allow(m, 1, [{ pair_id: "pair-a", token }]);
+    await allow(m, mac, 1, [{ pair_id: "pair-a", token }]);
     expect((await upgrade(`/v1/m/${mac.id}/phone/pair-a`)).status).toBe(401);
     expect((await upgrade(`/v1/m/${mac.id}/phone/pair-a`, { Authorization: `Bearer ${randomToken()}` })).status).toBe(401);
     expect((await upgrade(`/v1/m/${mac.id}/phone/pair-b`, { Authorization: `Bearer ${token}` })).status).toBe(401);

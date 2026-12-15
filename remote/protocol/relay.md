@@ -38,11 +38,35 @@ Until authenticated, any other frame closes the socket with 4401.
 - `{"t":"open_slot","slot_id":…,"token_hash":<hex>,"exp":<unix ms>}`: one
   open slot at a time; a new one replaces the old; `exp` at most 10 min ahead.
 - `{"t":"close_slot"}`
-- `{"t":"set_allow","version":n,"entries":[{"pair_id":…,"token_hash":<hex>}],"sig":<sig>}`
+- `{"t":"set_allow","version":n,"entries":[{"pair_id":…,"token_hash":<hex>}],"sig":<sig>}`:
+  at most 16 entries; `version` must be above the current one
+  (`relay_error stale_allow`); `sig` is the Mac's Ed25519 signature over
+  `"baaz-allow/1\n" ‖ mac_id ‖ "\n" ‖ version ‖ "\n"` followed by one
+  `"<pair_id> <token_hash>\n"` per entry, sorted by pair id. A phone whose
+  entry goes away or changes is closed with 4401 and its queue dropped.
 - `{"t":"pair","slot":<slot_id>,"m":<text>}`: to the pairing phone.
 - `{"t":"push",…}`: spec §2.6.
 - `{"t":"ping"}` → `{"t":"pong"}`: a barrier; the relay has applied every
   frame sent before it.
+
+## Relay → phone
+
+- `{"t":"presence","online":bool,"since":<unix ms>?}`: on connect and
+  whenever the Mac comes or goes (`since`: when it was last seen).
+- `{"t":"mac_offline"}`: a frame waited 60 s and the Mac did not come back.
+- sealed frames from the Mac, verbatim, including those queued while the
+  phone was away.
+
+## Limits and close codes
+
+| | |
+|---|---|
+| Frame over 128 KiB | close 1009 |
+| Over 50 messages/s per socket (burst 200) | close 4429 |
+| Not (or no longer) authorised | close 4401 |
+| A newer socket for the same Mac or pairing | close 4409 |
+| Mac → absent phone | queued, newest 64 frames or 1 MiB per pairing, 10 min |
+| Phone → absent Mac | held 60 s, then `mac_offline` |
 
 ## Relay → Mac
 

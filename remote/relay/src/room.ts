@@ -1,11 +1,12 @@
 // One Mac's room: its sockets, allow-list and pairing slot. Built on the
-// hibernation API: every socket's role and auth live in its attachment, so
-// the object can be evicted between messages and pick up where it left off.
-// Sealed frames are routed by the pair id in their clear header and never
-// opened; logs carry ids, sizes and close codes only.
+// hibernation API: every socket's role and auth live in its attachment and
+// everything kept between messages is in storage, so the object can be
+// evicted between messages and pick up where it left off. Sealed frames are
+// routed by the pair id in their clear header and never opened; logs carry
+// ids, sizes and close codes only.
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./index";
-import { b64url, fromB64url, macIdOf, MAC_ID, PAIR_ID, sameHash, tokenHash } from "./ids";
+import { allowMessage, b64url, fromB64url, macIdOf, MAC_ID, PAIR_ID, sameHash, tokenHash } from "./ids";
 
 /** What a socket is, kept across hibernation. */
 type Attachment =
@@ -24,10 +25,27 @@ interface Slot {
   exp: number;
 }
 
+/** A frame waiting for its reader. */
+interface Waiting {
+  at: number;
+  frame: string;
+}
+
 export const CLOSE_AUTH = 4401;
+export const CLOSE_REPLACED = 4409;
+export const CLOSE_RATE = 4429;
+export const CLOSE_TOO_BIG = 1009;
+export const FRAME_MAX = 128 * 1024;
+export const RATE_PER_SEC = 50;
+export const RATE_BURST = 200;
 export const SLOT_MAX_AHEAD_MS = 10 * 60_000;
 export const MAX_PAIRINGS = 16;
+export const QUEUE_FRAMES = 64;
+export const QUEUE_BYTES = 1024 * 1024;
+export const QUEUE_TTL_MS = 10 * 60_000;
+export const HOLD_MS = 60_000;
 const PROTOCOL = "baaz-relay.1";
+const HASH = /^[0-9a-f]{64}$/;
 
 type Json = Record<string, unknown>;
 
@@ -46,7 +64,7 @@ export function sealedPair(frame: Json): string | null {
   const hdr = fromB64url(frame.s.split(".")[0] ?? "");
   if (!hdr) return null;
   const header = parse(new TextDecoder().decode(hdr));
-  return typeof header?.p === "string" ? header.p : null;
+  return typeof header?.p === "string" && PAIR_ID.test(header.p) ? header.p : null;
 }
 
 /** A bearer token from the Authorization header or a `bearer.` subprotocol. */
@@ -58,7 +76,29 @@ function bearer(request: Request): { token: string | null; subprotocol: boolean 
   return { token, subprotocol: token !== null };
 }
 
+/** Storage keys sort in arrival order within a pair: time, then a counter. */
+function seqKey(prefix: string, n: number): string {
+  return `${prefix}${Date.now().toString().padStart(15, "0")}:${n.toString().padStart(9, "0")}`;
+}
+
+/** A token bucket per socket. In memory: after an eviction the bucket is full again. */
+class Bucket {
+  private tokens = RATE_BURST;
+  private last = Date.now();
+  take(): boolean {
+    const now = Date.now();
+    this.tokens = Math.min(RATE_BURST, this.tokens + ((now - this.last) / 1000) * RATE_PER_SEC);
+    this.last = now;
+    if (this.tokens < 1) return false;
+    this.tokens -= 1;
+    return true;
+  }
+}
+
 export class MacRoom extends DurableObject<Env> {
+  private buckets = new WeakMap<WebSocket, Bucket>();
+  private counter = 0;
+
   async fetch(request: Request): Promise<Response> {
     const parts = new URL(request.url).pathname.split("/");
     const [, , , macId, kind, id, extra] = parts;
@@ -72,18 +112,19 @@ export class MacRoom extends DurableObject<Env> {
     return new Response("not found", { status: 404 });
   }
 
-  private accept(attachment: Attachment, tags: string[], subprotocol = false): Response {
+  private accept(attachment: Attachment, tags: string[], subprotocol = false): { response: Response; server: WebSocket } {
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server, tags);
     server.serializeAttachment(attachment);
     const headers = subprotocol ? { "Sec-WebSocket-Protocol": PROTOCOL } : undefined;
-    if (attachment.role === "mac") server.send(JSON.stringify({ t: "challenge", c: attachment.challenge }));
-    return new Response(null, { status: 101, webSocket: client, headers });
+    return { response: new Response(null, { status: 101, webSocket: client, headers }), server };
   }
 
   private acceptMac(macId: string): Response {
     const challenge = b64url(crypto.getRandomValues(new Uint8Array(32)));
-    return this.accept({ role: "mac", mac_id: macId, authed: false, challenge }, ["mac"]);
+    const { response, server } = this.accept({ role: "mac", mac_id: macId, authed: false, challenge }, ["mac"]);
+    send(server, JSON.stringify({ t: "challenge", c: challenge }));
+    return response;
   }
 
   private async acceptPhone(request: Request, pairId: string): Promise<Response> {
@@ -93,7 +134,14 @@ export class MacRoom extends DurableObject<Env> {
     if (!token || !want || !sameHash(await tokenHash(token), want)) {
       return new Response("unauthorized", { status: 401 });
     }
-    return this.accept({ role: "phone", pair_id: pairId }, ["phone", `pair:${pairId}`], subprotocol);
+    const older = this.ctx.getWebSockets(`pair:${pairId}`);
+    const { response, server } = this.accept({ role: "phone", pair_id: pairId }, ["phone", `pair:${pairId}`], subprotocol);
+    for (const ws of older) close(ws, CLOSE_REPLACED, "replaced");
+    const online = this.mac() !== undefined;
+    const since = await this.ctx.storage.get<number>("last_seen");
+    send(server, JSON.stringify({ t: "presence", online, ...(online || since === undefined ? {} : { since }) }));
+    for (const w of await this.drain(`q:${pairId}:`, QUEUE_TTL_MS)) send(server, w.frame);
+    return response;
   }
 
   private async acceptPair(request: Request, slotId: string): Promise<Response> {
@@ -107,24 +155,67 @@ export class MacRoom extends DurableObject<Env> {
       return new Response("unauthorized", { status: 401 });
     }
     await this.ctx.storage.delete("slot");
-    return this.accept({ role: "pair", slot_id: slotId }, ["pair", `slot:${slotId}`], subprotocol);
+    return this.accept({ role: "pair", slot_id: slotId }, ["pair", `slot:${slotId}`], subprotocol).response;
   }
 
   private mac(): WebSocket | undefined {
-    return this.ctx.getWebSockets("mac").find((ws) => (ws.deserializeAttachment() as Attachment & { authed?: boolean }).authed);
+    return this.ctx.getWebSockets("mac").find((ws) => (ws.deserializeAttachment() as { authed?: boolean }).authed);
+  }
+
+  private toMac(text: string): void {
+    const mac = this.mac();
+    if (mac) send(mac, text);
+  }
+
+  private phones(): WebSocket[] {
+    return this.ctx.getWebSockets("phone");
+  }
+
+  /** Removes and returns the live entries under a prefix, oldest first. */
+  private async drain(prefix: string, ttl: number): Promise<Waiting[]> {
+    const entries = await this.ctx.storage.list<Waiting>({ prefix });
+    if (entries.size === 0) return [];
+    await this.ctx.storage.delete([...entries.keys()]);
+    const now = Date.now();
+    return [...entries.values()].filter((w) => now - w.at <= ttl);
+  }
+
+  /** Queues a frame for an absent phone, keeping the newest within the caps. */
+  private async enqueue(pairId: string, frame: string): Promise<void> {
+    const prefix = `q:${pairId}:`;
+    await this.ctx.storage.put<Waiting>(seqKey(prefix, this.counter++), { at: Date.now(), frame });
+    const entries = [...(await this.ctx.storage.list<Waiting>({ prefix })).entries()];
+    const now = Date.now();
+    let bytes = entries.reduce((n, [, w]) => n + w.frame.length, 0);
+    const drop: string[] = [];
+    entries.forEach(([key, w], i) => {
+      const over = entries.length - drop.length > QUEUE_FRAMES || bytes > QUEUE_BYTES;
+      if (now - w.at > QUEUE_TTL_MS || (over && i < entries.length - 1)) {
+        drop.push(key);
+        bytes -= w.frame.length;
+      }
+    });
+    if (drop.length > 0) await this.ctx.storage.delete(drop);
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    // Messages already in flight when the relay closed a socket are dropped.
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const size = typeof message === "string" ? new TextEncoder().encode(message).length : message.byteLength;
+    if (size > FRAME_MAX) return close(ws, CLOSE_TOO_BIG, "frame too large");
+    let bucket = this.buckets.get(ws);
+    if (!bucket) this.buckets.set(ws, (bucket = new Bucket()));
+    if (!bucket.take()) return close(ws, CLOSE_RATE, "too many messages");
     const text = typeof message === "string" ? message : new TextDecoder().decode(message);
     const at = ws.deserializeAttachment() as Attachment;
     switch (at.role) {
       case "mac":
         if (!at.authed) return this.authenticate(ws, at, text);
-        return this.fromMac(ws, text);
+        return this.fromMac(ws, at, text);
       case "phone":
         return this.fromPhone(at, text);
       case "pair":
-        this.mac()?.send(JSON.stringify({ t: "pair", slot: at.slot_id, m: text }));
+        this.toMac(JSON.stringify({ t: "pair", slot: at.slot_id, m: text }));
         return;
     }
   }
@@ -133,7 +224,7 @@ export class MacRoom extends DurableObject<Env> {
     const msg = parse(text);
     const pub = typeof msg?.mac_pub === "string" ? fromB64url(msg.mac_pub) : null;
     const sig = typeof msg?.sig === "string" ? fromB64url(msg.sig) : null;
-    const refuse = () => ws.close(CLOSE_AUTH, "unauthorized");
+    const refuse = () => close(ws, CLOSE_AUTH, "unauthorized");
     if (msg?.t !== "auth" || !pub || !sig || pub.length !== 32) return refuse();
     const bound = await this.ctx.storage.get<string>("mac_pub");
     if (bound !== undefined) {
@@ -145,36 +236,41 @@ export class MacRoom extends DurableObject<Env> {
       if ((await macIdOf(pub)) !== at.mac_id) return refuse();
     }
     const signed = new Uint8Array([...new TextEncoder().encode(`baaz-relay/1${at.mac_id}`), ...fromB64url(at.challenge)!]);
-    let valid = false;
-    try {
-      const key = await crypto.subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"]);
-      valid = await crypto.subtle.verify("Ed25519", key, sig, signed);
-    } catch {
-      valid = false;
-    }
-    if (!valid) return refuse();
+    if (!(await verify(pub, sig, signed))) return refuse();
     if (bound === undefined) await this.ctx.storage.put("mac_pub", b64url(pub));
+    for (const other of this.ctx.getWebSockets("mac")) if (other !== ws) close(other, CLOSE_REPLACED, "replaced");
     ws.serializeAttachment({ ...at, authed: true, challenge: "" });
-    ws.send(JSON.stringify({ t: "authed" }));
+    send(ws, JSON.stringify({ t: "authed" }));
+    for (const w of await this.drain("h:", HOLD_MS)) send(ws, w.frame);
+    this.presence(true);
   }
 
-  private async fromMac(ws: WebSocket, text: string): Promise<void> {
+  private presence(online: boolean, since?: number): void {
+    const text = JSON.stringify({ t: "presence", online, ...(since === undefined ? {} : { since }) });
+    for (const phone of this.phones()) send(phone, text);
+  }
+
+  private async fromMac(ws: WebSocket, at: Extract<Attachment, { role: "mac" }>, text: string): Promise<void> {
     const msg = parse(text);
     if (!msg) return;
     if (typeof msg.s === "string") {
       const pairId = sealedPair(msg);
-      if (pairId) for (const phone of this.ctx.getWebSockets(`pair:${pairId}`)) phone.send(text);
+      const allow = await this.ctx.storage.get<AllowList>("allow");
+      if (!pairId || !allow?.entries[pairId]) return;
+      const phones = this.ctx.getWebSockets(`pair:${pairId}`);
+      if (phones.length > 0) for (const phone of phones) send(phone, text);
+      else await this.enqueue(pairId, text);
       return;
     }
-    const error = (code: string) => ws.send(JSON.stringify({ t: "relay_error", code }));
+    const error = (code: string) => send(ws, JSON.stringify({ t: "relay_error", code }));
     switch (msg.t) {
       case "ping":
-        ws.send(JSON.stringify({ t: "pong" }));
+        send(ws, JSON.stringify({ t: "pong" }));
         return;
       case "open_slot": {
         const { slot_id, token_hash, exp } = msg;
         const now = Date.now();
-        if (typeof slot_id !== "string" || !PAIR_ID.test(slot_id) || typeof token_hash !== "string" || !/^[0-9a-f]{64}$/.test(token_hash)
+        if (typeof slot_id !== "string" || !PAIR_ID.test(slot_id) || typeof token_hash !== "string" || !HASH.test(token_hash)
           || typeof exp !== "number" || exp <= now || exp > now + SLOT_MAX_AHEAD_MS) {
           return error("bad_slot");
         }
@@ -184,22 +280,11 @@ export class MacRoom extends DurableObject<Env> {
       case "close_slot":
         await this.ctx.storage.delete("slot");
         return;
-      case "set_allow": {
-        const { version, entries } = msg;
-        if (typeof version !== "number" || !Array.isArray(entries) || entries.length > MAX_PAIRINGS) return error("bad_allow");
-        const list: Record<string, string> = {};
-        for (const e of entries as Json[]) {
-          if (typeof e?.pair_id !== "string" || !PAIR_ID.test(e.pair_id) || typeof e.token_hash !== "string" || !/^[0-9a-f]{64}$/.test(e.token_hash)) {
-            return error("bad_allow");
-          }
-          list[e.pair_id] = e.token_hash;
-        }
-        await this.ctx.storage.put<AllowList>("allow", { version, entries: list });
-        return;
-      }
+      case "set_allow":
+        return this.setAllow(at.mac_id, msg, error);
       case "pair": {
         if (typeof msg.slot !== "string" || typeof msg.m !== "string") return error("bad_pair");
-        for (const phone of this.ctx.getWebSockets(`slot:${msg.slot}`)) phone.send(msg.m);
+        for (const phone of this.ctx.getWebSockets(`slot:${msg.slot}`)) send(phone, msg.m);
         return;
       }
       default:
@@ -207,20 +292,94 @@ export class MacRoom extends DurableObject<Env> {
     }
   }
 
-  private fromPhone(at: Extract<Attachment, { role: "phone" }>, text: string): void {
+  private async setAllow(macId: string, msg: Json, error: (code: string) => void): Promise<void> {
+    const { version, entries, sig } = msg;
+    if (!Number.isSafeInteger(version) || !Array.isArray(entries) || entries.length > MAX_PAIRINGS || typeof sig !== "string") {
+      return error("bad_allow");
+    }
+    const list: Record<string, string> = {};
+    const checked: { pair_id: string; token_hash: string }[] = [];
+    for (const e of entries as Json[]) {
+      if (typeof e?.pair_id !== "string" || !PAIR_ID.test(e.pair_id) || typeof e.token_hash !== "string" || !HASH.test(e.token_hash)) {
+        return error("bad_allow");
+      }
+      list[e.pair_id] = e.token_hash;
+      checked.push({ pair_id: e.pair_id, token_hash: e.token_hash });
+    }
+    const pub = fromB64url((await this.ctx.storage.get<string>("mac_pub")) ?? "");
+    const signature = fromB64url(sig);
+    const signed = new TextEncoder().encode(allowMessage(macId, version as number, checked));
+    if (!pub || !signature || !(await verify(pub, signature, signed))) return error("bad_allow");
+    const current = await this.ctx.storage.get<AllowList>("allow");
+    if (current && (version as number) <= current.version) return error("stale_allow");
+    await this.ctx.storage.put<AllowList>("allow", { version: version as number, entries: list });
+    // Removed (or re-keyed) phones are closed, and their waiting frames dropped.
+    for (const phone of this.phones()) {
+      const pairId = (phone.deserializeAttachment() as { pair_id: string }).pair_id;
+      if (current?.entries[pairId] !== list[pairId]) close(phone, CLOSE_AUTH, "removed");
+    }
+    for (const pairId of Object.keys(current?.entries ?? {})) {
+      if (!list[pairId]) await this.drain(`q:${pairId}:`, 0);
+    }
+  }
+
+  private async fromPhone(at: Extract<Attachment, { role: "phone" }>, text: string): Promise<void> {
     const msg = parse(text);
     // A phone speaks only sealed frames for its own pairing.
     if (!msg || sealedPair(msg) !== at.pair_id) return;
-    this.mac()?.send(text);
+    const mac = this.mac();
+    if (mac) return send(mac, text);
+    // Held while the Mac reconnects; after HOLD_MS the phone hears mac_offline.
+    await this.ctx.storage.put<Waiting & { pair: string }>(seqKey("h:", this.counter++), { at: Date.now(), frame: text, pair: at.pair_id });
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + HOLD_MS);
+  }
+
+  async alarm(): Promise<void> {
+    const held = await this.ctx.storage.list<Waiting & { pair: string }>({ prefix: "h:" });
+    const now = Date.now();
+    const expired = [...held].filter(([, w]) => now - w.at >= HOLD_MS);
+    await this.ctx.storage.delete(expired.map(([key]) => key));
+    for (const pair of new Set(expired.map(([, w]) => w.pair))) {
+      for (const phone of this.ctx.getWebSockets(`pair:${pair}`)) send(phone, JSON.stringify({ t: "mac_offline" }));
+    }
+    const rest = [...held].filter(([, w]) => now - w.at < HOLD_MS);
+    if (rest.length > 0) await this.ctx.storage.setAlarm(Math.min(...rest.map(([, w]) => w.at)) + HOLD_MS);
   }
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
     const at = ws.deserializeAttachment() as Attachment;
-    if (at.role === "pair") this.mac()?.send(JSON.stringify({ t: "pair_closed", slot: at.slot_id }));
-    try {
-      ws.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
-    } catch {
-      // Already closed.
+    close(ws, code === 1005 || code === 1006 ? 1000 : code, "closed");
+    if (at.role === "pair") this.toMac(JSON.stringify({ t: "pair_closed", slot: at.slot_id }));
+    if (at.role === "mac" && at.authed && this.mac() === undefined) {
+      const since = Date.now();
+      await this.ctx.storage.put("last_seen", since);
+      this.presence(false, since);
     }
+  }
+}
+
+/** Sends unless the socket has closed meanwhile. */
+function send(ws: WebSocket, text: string): void {
+  try {
+    ws.send(text);
+  } catch {
+    // Closed: the reader reconnects and catches up.
+  }
+}
+
+function close(ws: WebSocket, code: number, reason: string): void {
+  try {
+    ws.close(code, reason);
+  } catch {
+    // Already closed.
+  }
+}
+
+async function verify(pub: Uint8Array, sig: Uint8Array, message: Uint8Array): Promise<boolean> {
+  try {
+    const key = await crypto.subtle.importKey("raw", pub, { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify("Ed25519", key, sig, message);
+  } catch {
+    return false;
   }
 }

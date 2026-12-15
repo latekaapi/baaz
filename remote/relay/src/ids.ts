@@ -61,3 +61,12 @@ export function fromB64url(text: string): Uint8Array | null {
 
 export const MAC_ID = /^[a-z2-7]{26}$/;
 export const PAIR_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * What the Mac signs for an allow-list: its id, the version and each entry
+ * sorted by pair id, one per line (protocol/relay.md).
+ */
+export function allowMessage(macId: string, version: number, entries: { pair_id: string; token_hash: string }[]): string {
+  const lines = [...entries].sort((a, b) => (a.pair_id < b.pair_id ? -1 : a.pair_id > b.pair_id ? 1 : 0)).map((e) => `${e.pair_id} ${e.token_hash}\n`);
+  return `baaz-allow/1\n${macId}\n${version}\n${lines.join("")}`;
+}

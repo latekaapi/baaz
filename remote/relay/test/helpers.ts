@@ -1,7 +1,7 @@
 // Test-side Mac and phone: open sockets through the Worker the way the real
 // ones will, and read what comes back in order.
 import { SELF } from "cloudflare:test";
-import { b64url, fromB64url, macIdOf, tokenHash } from "../src/ids";
+import { allowMessage, b64url, fromB64url, macIdOf, tokenHash } from "../src/ids";
 
 export const ENROLL = "test-enroll-secret";
 
@@ -81,13 +81,26 @@ export function randomToken(): string {
 
 export { tokenHash };
 
-/** Puts one phone on the Mac's allow-list and waits until the relay has it. */
-export async function allow(mac: Socket, version: number, entries: { pair_id: string; token: string }[]): Promise<void> {
+/** The allow-list frame, signed by the Mac (protocol/relay.md). */
+export async function signAllow(mac: TestMac, version: number, entries: { pair_id: string; token: string }[]): Promise<Record<string, unknown>> {
   const hashed = await Promise.all(entries.map(async (e) => ({ pair_id: e.pair_id, token_hash: await tokenHash(e.token) })));
-  mac.send({ t: "set_allow", version, entries: hashed });
+  const msg = new TextEncoder().encode(allowMessage(mac.id, version, hashed));
+  const sig = new Uint8Array(await crypto.subtle.sign("Ed25519", mac.keys.privateKey, msg));
+  return { t: "set_allow", version, entries: hashed, sig: b64url(sig) };
+}
+
+/** Puts phones on the Mac's allow-list and waits until the relay has it. */
+export async function allow(mac: Socket, who: TestMac, version: number, entries: { pair_id: string; token: string }[]): Promise<void> {
+  mac.send(await signAllow(who, version, entries));
   mac.send({ t: "ping" });
   const reply = await mac.next();
   if (reply.t !== "pong") throw new Error(`set_allow: ${reply.raw}`);
+}
+
+/** A stand-in sealed frame: only its clear header matters to the relay. */
+export function sealedFrame(pairId: string, body: string): string {
+  const hdr = b64url(new TextEncoder().encode(JSON.stringify({ v: 1, p: pairId, d: "m2p", e: "1", c: 1 })));
+  return JSON.stringify({ s: `${hdr}.AAAAAAAAAAAAAAAA.${body}` });
 }
 
 export async function openSlot(mac: Socket, slotId: string, token: string, exp: number): Promise<void> {
