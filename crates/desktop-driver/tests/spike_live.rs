@@ -40,6 +40,8 @@ fn scratch(name: &str) -> PathBuf {
 fn run_spike(dir: &Path, stdin: &str, args: &[&str]) -> (String, String) {
     let (input, out, err) = (dir.join("in.ndjson"), dir.join("out.ndjson"), dir.join("err.txt"));
     std::fs::write(&input, stdin).unwrap();
+    // `open --stdout/--stderr` append to an existing file.
+    let _ = (std::fs::remove_file(&out), std::fs::remove_file(&err));
     let status = Command::new("/usr/bin/open")
         .args(["-g", "-n", "-W", "--stdin"])
         .arg(&input)
@@ -154,6 +156,7 @@ fn spike_starts_untrusted() {
 #[ignore = "needs the spike app's Accessibility and Screen Recording grant"]
 fn spike_reads_fixture() {
     let dir = scratch("reads");
+    println!("scratch {}", dir.display());
     let fixture = Fixture::start(&dir);
     let mut calls: Vec<(&str, Value)> = (0..20).map(|_| ("desktop_read", json!({"app": FIXTURE}))).collect();
     calls.push(("desktop_windows", json!({"app": FIXTURE})));
@@ -165,7 +168,6 @@ fn spike_reads_fixture() {
         assert!(tree.contains(control), "{control} missing from\n{tree}");
     }
     let reads = ms[..20].to_vec();
-    assert!(median(reads.clone()) <= 300, "read median over 300 ms: {reads:?}");
 
     let window = &replies[20][0];
     let shot = &replies[21];
@@ -175,13 +177,16 @@ fn spike_reads_fixture() {
     assert!(((sw / sh) - (w / h)).abs() < 0.02, "shot {sw}x{sh} vs window {w}x{h}");
     assert!(Path::new(shot["path"].as_str().unwrap()).exists());
     let _ = fixture.state();
-    println!("read ms {reads:?}; shot {}", shot["path"]);
+    println!("read ms {reads:?} median {}; shot {}", median(reads.clone()), shot["path"]);
+    // Last, so a slow run still reports the checks above.
+    assert!(median(reads.clone()) <= 300, "read median over 300 ms: {reads:?}");
 }
 
 #[test]
 #[ignore = "needs the spike app's grant and HIDIdleTime over 120 s"]
 fn spike_background_input() {
     let dir = scratch("input");
+    println!("scratch {}", dir.display());
     let fixture = Fixture::start(&dir);
     let (first, _) = drive(&dir, &[("desktop_read", json!({"app": FIXTURE}))]);
     let read = &first[0];

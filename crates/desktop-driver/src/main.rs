@@ -52,7 +52,7 @@ fn main() {
             let result = if scripted {
                 server::Server::new(scripted::Scripted::default(), runs, own).with_timings(timings).serve(input, stdout().lock())
             } else {
-                match native::Native::start() {
+                match native::Native::start(timings) {
                     Ok(backend) => server::Server::new(backend, runs, own).with_timings(timings).serve(input, stdout().lock()),
                     Err(e) => {
                         eprintln!("baaz-desktop: {e}");

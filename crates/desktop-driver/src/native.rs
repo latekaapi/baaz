@@ -34,10 +34,12 @@ pub struct Native {
     driver: Arc<CuaDriver>,
     /// Whether the app bundle at a path claims `http` URLs, read once.
     claims_http: HashMap<String, bool>,
+    /// Write each cua call's milliseconds to stderr (`serve --timings`).
+    trace: bool,
 }
 
 impl Native {
-    pub fn start() -> Result<Native, String> {
+    pub fn start(trace: bool) -> Result<Native, String> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -47,17 +49,21 @@ impl Native {
             let _guard = runtime.enter();
             CuaDriver::try_create_for_host(host_options()).map_err(|e| format!("start cua-driver: {e}"))?
         };
-        Ok(Native { runtime, driver, claims_http: HashMap::new() })
+        Ok(Native { runtime, driver, claims_http: HashMap::new(), trace })
     }
 
     /// One cua tool call; its structured result, or its text as the error.
     fn call(&self, tool: &str, args: Value) -> Result<CallResult, String> {
+        let started = std::time::Instant::now();
         let result = self
             .runtime
             .block_on(self.driver.call_tool(tool.to_owned(), args.to_string()))
             .map_err(|e| format!("{tool}: {e}"))?;
         if result.is_error {
             return Err(if result.text.is_empty() { format!("{tool} failed") } else { result.text });
+        }
+        if self.trace {
+            eprintln!("cua {tool} {} ms {} bytes", started.elapsed().as_millis(), result.structured_json.as_deref().map_or(0, str::len));
         }
         let structured = result.structured_json.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
         let delivery = match result.action.as_ref().and_then(|a| a.delivery.as_ref()) {
@@ -227,6 +233,11 @@ impl Backend for Native {
             "get_window_state",
             json!({"pid": pid, "window_id": window, "session": session, "include_screenshot": false, "max_elements": 4000, "tree_format": "elements"}),
         )?;
+        if self.trace {
+            let s = &r.structured;
+            let count = |k: &str| s[k].as_array().map_or(0, Vec::len);
+            eprintln!("cua tree element_count {} elements {} observations {}", s["element_count"], count("elements"), count("observations"));
+        }
         Ok(elements_of(&r.structured))
     }
 
