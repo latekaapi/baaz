@@ -2,7 +2,7 @@
 // sections, each row naming its Mac.
 import { useSignal } from "@preact/signals";
 import { useEffect, useMemo } from "preact/hooks";
-import { inbox, links, navigate, type InboxRow } from "../model";
+import { evicted, inbox, links, navigate, type InboxRow } from "../model";
 import { presenceText, shortTime } from "../time";
 import { refusal } from "./session";
 
@@ -92,7 +92,7 @@ export function Inbox() {
       </div>
       {none ? (
         <div class="empty">
-          <p class="empty-lead">No Macs yet</p>
+          <p class="empty-lead">{evicted.value ? "This phone forgot its pairings — pair again." : "No Macs yet"}</p>
           <p class="empty-body">Pair this phone with Baaz on a Mac to see its sessions here.</p>
           <button class="btn btn-primary" type="button" onClick={() => navigate("/macs")}>Pair a Mac</button>
         </div>

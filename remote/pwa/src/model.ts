@@ -3,6 +3,7 @@ import { computed, signal } from "@preact/signals";
 import { MacLink } from "./conn";
 import type { Row } from "./proto/wire";
 import { parseLink, type PairLink } from "./proto/link";
+import { wasPaired } from "./cache";
 import { listPairings, type Pairing } from "./store";
 
 /** The path the app shows. */
@@ -39,8 +40,12 @@ export const pairings = signal<Pairing[] | null>(null);
 /** One live link per paired Mac, by pair id. */
 export const links = signal<Map<string, MacLink>>(new Map());
 
+/** True when this phone had pairings and the browser has since cleared them. */
+export const evicted = signal(false);
+
 export async function loadPairings(): Promise<void> {
   const list = (await listPairings()).sort((a, b) => a.paired_at - b.paired_at);
+  evicted.value = list.length === 0 && wasPaired();
   pairings.value = list;
   const next = new Map<string, MacLink>();
   for (const p of list) {
@@ -48,7 +53,7 @@ export async function loadPairings(): Promise<void> {
     if (live) next.set(p.pair_id, live);
     else {
       const link = new MacLink(p);
-      link.start();
+      void link.begin();
       next.set(p.pair_id, link);
     }
   }

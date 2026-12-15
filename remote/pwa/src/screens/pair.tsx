@@ -5,6 +5,7 @@ import { deviceName, pair, PairError, type PairFailure } from "../pair";
 import type { PairLink } from "../proto/link";
 import type { SasEmoji } from "../proto/sas";
 import { loadPairings, navigate, pairLink } from "../model";
+import { markPaired } from "../cache";
 import { savePairing } from "../store";
 
 type Step =
@@ -58,6 +59,9 @@ function PairFlow({ link }: { link: PairLink | null }) {
         waiting: () => (step.value = { at: "waiting" }),
       });
       await savePairing(pairing);
+      markPaired();
+      // Ask the browser not to clear what this phone keeps.
+      void navigator.storage?.persist?.();
       await loadPairings();
       step.value = { at: "done", name: pairing.mac_name };
     } catch (e) {

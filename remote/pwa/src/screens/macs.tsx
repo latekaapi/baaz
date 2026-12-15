@@ -1,7 +1,7 @@
 // The Macs this phone is paired with, and how to pair another.
 import { useSignal } from "@preact/signals";
 import { parseLink } from "../proto/link";
-import { links, navigate, pairings } from "../model";
+import { evicted, links, navigate, pairings } from "../model";
 import { presenceText } from "../time";
 
 function AddMac() {
@@ -46,6 +46,9 @@ export function Macs() {
   return (
     <section class="screen" aria-labelledby="macs-title">
       <h1 id="macs-title" class="title">Macs</h1>
+      {evicted.value && (
+        <p class="banner" role="alert">This phone forgot its pairings — pair again.</p>
+      )}
       {list === null ? null : list.length === 0 ? (
         <div class="empty">
           <p class="empty-lead">No Macs yet</p>

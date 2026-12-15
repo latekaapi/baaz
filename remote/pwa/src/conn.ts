@@ -3,6 +3,7 @@
 import { signal, type Signal } from "@preact/signals";
 import { frameKeysFromBase, open, seal, type FrameKeys } from "./proto/seal";
 import { decodeMac, MAX_VERSION, MIN_VERSION, PROTO, type ErrorCode, type MacMsg, type Op, type PhoneMsg } from "./proto/wire";
+import { cachedList, cachedSession, keepList, keepSession } from "./cache";
 import { applyList, reduceSess, type ListState, type SessState } from "./streams";
 import type { Pairing } from "./store";
 
@@ -53,6 +54,13 @@ export class MacLink {
     return this.pairing.mac_id;
   }
 
+  /** Loads what the phone kept from last time, then connects. */
+  async begin(): Promise<void> {
+    const kept = await cachedList(this.pairing.pair_id).catch(() => undefined);
+    if (kept && !this.list.value) this.list.value = kept;
+    this.start();
+  }
+
   start(): void {
     this.stopped = false;
     const p = this.pairing;
@@ -79,7 +87,14 @@ export class MacLink {
   /** A session's state, following it while anything watches. Call the returned function to stop. */
   watch(sid: string): { state: Signal<SessState | null>; stop: () => void } {
     let state = this.sessions.get(sid);
-    if (!state) this.sessions.set(sid, (state = signal<SessState | null>(null)));
+    if (!state) {
+      const fresh = signal<SessState | null>(null);
+      this.sessions.set(sid, (state = fresh));
+      // What the phone kept, until the Mac answers (or for good, while it sleeps).
+      void cachedSession(this.pairing.pair_id, sid).then((kept) => {
+        if (kept && !fresh.value) fresh.value = kept;
+      });
+    }
     const n = (this.watchers.get(sid) ?? 0) + 1;
     this.watchers.set(sid, n);
     if (n === 1) void this.subscribe(sid);
@@ -195,6 +210,7 @@ export class MacLink {
       if (!state) return;
       const step = reduceSess(state.value, msg);
       state.value = step.state;
+      if (step.state && step.state.missing === 0) void keepSession(this.pairing.pair_id, msg.sid, step.state);
       if (step.resubscribe) void this.subscribe(msg.sid);
       return;
     }
@@ -213,12 +229,16 @@ export class MacLink {
     if (msg.t === "list_snapshot") {
       const { stream_epoch: epoch, seq, rows, projects, providers } = msg;
       this.list.value = { epoch, seq, rows, projects, providers };
+      void keepList(this.pairing.pair_id, this.list.value);
     } else if (msg.t === "list_delta") {
       const next = applyList(this.list.value, msg.stream_epoch, msg.seq, msg.ops);
       if (next === "gap") {
         this.list.value = null;
         void this.hello();
-      } else this.list.value = next;
+      } else if (next) {
+        this.list.value = next;
+        void keepList(this.pairing.pair_id, next);
+      }
     }
   }
 }
