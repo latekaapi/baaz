@@ -252,7 +252,7 @@ Defaults for the specs' open questions (use these; the owner may change them in 
 | CU | cua's own cursor overlay | Off; Baaz's Desktop pane draws the cursor |
 | CU | Quit/Log Out menu titles | English titles plus the bundle-id tier table and the shortcut deny list; other languages later |
 | CU | Real turns | ≤ 8 Codex, 1 Claude Code, 0 Muse |
-| CU | Signing (CU-O1) | The owner makes a local code-signing identity before CU0.3; the spike and check build are signed with it |
+| CU | Signing (CU-O1) | The owner is enrolled in the Apple Developer Program (15 Dec). Local builds — the CU0 spike and, from CU2.0, the check build with its `baaz-desktop` child — are signed with the **Apple Development** identity; releases with **Developer ID Application** through Astra's `scripts/release.sh`. Read the identity with `security find-identity -v -p codesigning` and pass it as `BAAZ_SIGN_IDENTITY`; never commit its name (it contains a real name). Until the certificates exist, CU0.3 onward waits on CU-O1 |
 | M | Approve from a notification without unlocking | Allowed, only when the whole command fits the notification; "require unlock" (MB44) is a setting, off |
 | M | PWA and relay on one origin | Yes |
 | M | Push on finished and failed too | Yes, with per-Mac mute |

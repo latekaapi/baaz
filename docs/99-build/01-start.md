@@ -8,10 +8,15 @@ running in the Codex app. Nothing is pushed; at the end your main Claude session
    (`plan/99-mobile`), each with the kit committed as its first commit, frozen task locks, a state copy, and
    `.claude/settings.local.json` deny rules.
 2. Free disk ≥ 40 GB for Phase A (`df -h /System/Volumes/Data`).
-3. **You, for the CU lane (CU-O1), any time before it reaches CU0.3:** make a local code-signing identity so
-   macOS permissions survive rebuilds. Keychain Access › menu Keychain Access › Certificate Assistant › Create a
-   Certificate… › Name `Baaz Local Signing`, Identity Type *Self-Signed Root*, Certificate Type *Code Signing* ›
-   Create. Then tell the CU lane "CU-O1 done: Baaz Local Signing".
+3. **You, once Apple approves the enrolment (CU-O1; it also unblocks Astra's signed release):**
+   - Xcode › Settings › Accounts › **+** › Apple ID › sign in › select your team › **Manage Certificates…** ›
+     **+** › *Apple Development*, then **+** › *Developer ID Application* (only the Account Holder can make this one).
+   - Check in Terminal: `security find-identity -v -p codesigning` lists both, with the same Team ID in brackets.
+   - For notarisation (Astra's decision D2): make an app-specific password at account.apple.com › Sign-In and
+     Security › App-Specific Passwords, then run
+     `xcrun notarytool store-credentials baaz-notary --apple-id <your Apple ID> --team-id <Team ID>` and paste
+     the password when asked. Never paste it into a chat.
+   - Tell the CU lane "CU-O1 done", and tell Astra "D2 is ready".
 4. Read the defaults in `00-contract.md` §8. Change any in the first message if you disagree.
 
 ## B. Start each lane (Claude desktop app › Code)
