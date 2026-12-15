@@ -11,6 +11,7 @@ pub mod changes;
 pub mod command;
 pub mod fold;
 pub mod project;
+pub mod replay;
 pub mod rows;
 pub mod seal;
 pub mod stream;
