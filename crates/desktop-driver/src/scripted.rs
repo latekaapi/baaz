@@ -155,7 +155,8 @@ impl Backend for Scripted {
     }
 
     fn parent_of(&mut self, pid: i32) -> Option<i32> {
-        (pid == 4305).then_some(4306)
+        // Apps opened by the user are children of launchd (pid 1).
+        Some(if pid == 4305 { 4306 } else { 1 })
     }
 
     fn tree(&mut self, _session: &str, pid: i32, _window: u32) -> Result<Vec<Element>, String> {

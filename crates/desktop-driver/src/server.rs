@@ -63,7 +63,10 @@ pub struct Server<B: Backend> {
 }
 
 impl<B: Backend> Server<B> {
-    pub fn new(backend: B, runs: PathBuf, own_pids: Vec<i32>) -> Server<B> {
+    pub fn new(backend: B, runs: PathBuf, mut own_pids: Vec<i32>) -> Server<B> {
+        // launchd is the parent of a driver started by `open`, and of every
+        // app: it is never Baaz.
+        own_pids.retain(|&pid| pid > 1);
         Server { backend, runs, sessions: HashMap::new(), own_pids, timings: false }
     }
 
@@ -496,6 +499,15 @@ mod tests {
         assert!(err.contains("Baaz"), "{err}");
         let mut s = server(vec![9999]);
         assert!(call(&mut s, "desktop_windows", json!({"app": "com.example.helper"})).is_ok());
+    }
+
+    #[test]
+    fn a_driver_started_by_launchd_still_reads_other_apps() {
+        // `open` makes launchd (pid 1) the driver's parent, and launchd is
+        // every app's parent too: it is never counted as Baaz.
+        let mut s = server(vec![7777, 1]);
+        call(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        call(&mut s, "desktop_windows", json!({"app": "com.example.helper"})).unwrap();
     }
 
     #[test]
