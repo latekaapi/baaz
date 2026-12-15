@@ -146,7 +146,7 @@ fn project_block(block: &Block) -> WireBlock {
     }
 }
 
-fn approval_headline(tool: &str, reason: &str) -> String {
+pub(crate) fn approval_headline(tool: &str, reason: &str) -> String {
     let reason = reason.trim();
     if reason.is_empty() {
         format!("Allow {tool}?")
@@ -274,7 +274,7 @@ fn tail(text: &str, max: usize) -> String {
 }
 
 /// The first `max` bytes of `text`, on a char boundary.
-fn head(text: &str, max: usize) -> String {
+pub(crate) fn head(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }
