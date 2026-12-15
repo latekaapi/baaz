@@ -52,7 +52,6 @@ function Item({ row, link }: InboxRow) {
       <button
         class="row-button"
         type="button"
-        aria-label={`${row.title}, ${link.pairing.mac_name}, ${label}`}
         onClick={() => navigate(`/s/${link.pairing.pair_id}/${encodeURIComponent(row.id)}`)}
       >
         <span class="row-title">{row.title}</span>

@@ -15,7 +15,7 @@ test("inbox_merges_two_macs", async ({ page }) => {
     await expect(needs.getByRole("listitem")).toHaveCount(6);
     await expect(needs.locator("[data-mac]").filter({ hasText: "Studio Mac" })).toHaveCount(3);
     await expect(needs.locator("[data-mac]").filter({ hasText: "Laptop" })).toHaveCount(3);
-    await expect(needs.getByRole("button", { name: "Ping the bridge tool, Laptop, Approval" })).toBeVisible();
+    await expect(needs.getByRole("button", { name: /^Ping the bridge tool Approval · Laptop/ })).toBeVisible();
     await expect(page.getByRole("list", { name: "Finished" }).getByRole("listitem")).toHaveCount(4);
     await page.screenshot({ path: test.info().outputPath("inbox-two-macs.png"), fullPage: true });
     await page.getByRole("link", { name: "Macs" }).click();

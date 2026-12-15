@@ -8,7 +8,7 @@ test("approve_from_session", async ({ page }) => {
   try {
     await pairPhone(page, sim);
     await page.getByRole("button", { name: "Open inbox" }).click();
-    await page.getByRole("button", { name: /^Ping the bridge tool, Studio Mac/ }).click();
+    await page.getByRole("button", { name: /^Ping the bridge tool Approval · Studio Mac/ }).click();
     await expect(page).toHaveURL(/\/s\/[^/]+\/sim-approval$/);
     const ask = page.locator("section.ask[data-kind=approval]");
     await expect(ask).toBeVisible();

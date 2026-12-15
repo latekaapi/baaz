@@ -1,7 +1,7 @@
 // Starting a session from the phone: Mac → project → provider (only the
 // ones the Mac has enabled, named as the Mac names them) → prompt.
 import { useSignal } from "@preact/signals";
-import { links, navigate } from "../model";
+import { links, navigate, pairings } from "../model";
 import { refusal } from "./session";
 
 function Choice({ name, legend, items, value, set }: {
@@ -29,7 +29,9 @@ function Choice({ name, legend, items, value, set }: {
 
 export function NewSession() {
   const all = [...links.value.values()];
-  const macId = useSignal(all.length === 1 ? all[0]!.pairing.pair_id : "");
+  const picked = useSignal("");
+  // One Mac needs no choosing, even when the pairings load after this screen.
+  const macId = { value: picked.value || (all.length === 1 ? all[0]!.pairing.pair_id : "") };
   const project = useSignal("");
   const provider = useSignal("");
   const prompt = useSignal("");
@@ -56,6 +58,7 @@ export function NewSession() {
     if (typeof sid === "string") navigate(`/s/${link.pairing.pair_id}/${encodeURIComponent(sid)}`, true);
   };
 
+  if (pairings.value === null) return null;
   if (all.length === 0) {
     return (
       <section class="screen" aria-labelledby="new-title">
@@ -75,7 +78,7 @@ export function NewSession() {
           items={all.map((l) => ({ id: l.pairing.pair_id, label: l.pairing.mac_name, note: l.presence.value.online === false ? "asleep" : undefined }))}
           value={macId.value}
           set={(id) => {
-            macId.value = id;
+            picked.value = id;
             project.value = "";
           }}
         />
