@@ -3,8 +3,14 @@
     "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "vite/client"
+    ],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
@@ -17,5 +23,15 @@
     "jsx": "react-jsx",
     "jsxImportSource": "preact"
   },
-  "include": ["pwa/src", "protocol/test"]
+  "include": [
+    "pwa/src",
+    "pwa/test",
+    "protocol/test",
+    "e2e",
+    "playwright.config.ts",
+    "scripts/*.d.mts"
+  ],
+  "exclude": [
+    "pwa/src/sw.ts"
+  ]
 }

@@ -1,0 +1,35 @@
+/* The phone app's layout. Every colour and size comes from tokens.css. */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--t-body-fs);
+  line-height: var(--t-body-lh);
+  -webkit-font-smoothing: antialiased;
+}
+.app { min-height: 100dvh; display: flex; flex-direction: column; }
+.bar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  min-height: var(--bar-default);
+  padding: 0 var(--sp-5);
+  padding-top: env(safe-area-inset-top);
+  background: var(--bg);
+  border-bottom: thin solid var(--line);
+}
+.brand { font-weight: 600; font-size: var(--t-title-fs); line-height: var(--t-title-lh); }
+.main { flex: 1; padding: var(--sp-5); }
+.screen { display: flex; flex-direction: column; gap: var(--sp-5); }
+.title { margin: 0; font-size: var(--t-h1-fs); font-weight: 600; line-height: var(--t-h1-lh); }
+.empty {
+  border: thin solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--sp-6) var(--sp-5);
+  background: var(--surface-1);
+}
+.empty-lead { margin: 0 0 var(--sp-2); font-weight: 600; }
+.empty-body { margin: 0; color: var(--fg-muted); }
