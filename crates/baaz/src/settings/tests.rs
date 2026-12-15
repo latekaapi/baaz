@@ -560,6 +560,7 @@ fn every_rendered_setting_id_has_exactly_one_page() {
     // The layout switches are all covered, and unknown ids name no
     // page.
     for id in [
+        "check_updates",
         "auto_title",
         "auto_summary",
         "handoff_model_summary",

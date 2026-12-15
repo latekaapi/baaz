@@ -23,7 +23,7 @@ use aui::overlay::{
     anchored_menu, dialog, popover_layer, DialogKind, MenuAlign, MenuSide,
 };
 use aui::transcript::handoff_confirm;
-use aui_tokens::scale;
+use aui_tokens::{scale, AuiStyled, TextRole};
 use gpui::{
     div, prelude::*, px, AnyElement, Context, SharedString, Window,
 };
@@ -197,6 +197,8 @@ pub(crate) enum DialogEvent {
     Primary { action: DialogAction, target: Option<String> },
     /// The secondary button (Cancel, Dismiss, "Not now").
     Secondary { action: DialogAction },
+    /// Open the release page from About.
+    ViewRelease,
 }
 
 impl gpui::EventEmitter<DialogEvent> for DialogView {}
@@ -324,7 +326,24 @@ impl Render for DialogView {
         // kind tile; confirmations keep the tile, and the toast stack stays
         // text-only.
         let mascot = (kind == DialogKind::Error).then(|| crate::mascot::error_mascot(crate::mascot::ErrorMascot::classify(&title, &detail)));
-        let mut card = dialog("dialog", title).kind(kind).body(detail).danger(danger).primary(primary_label);
+        let mut card = dialog("dialog", title).kind(kind).danger(danger).primary(primary_label);
+        let version = crate::updates::available(layout::Layout::get(cx));
+        if let (DialogAction::About { .. }, Some(tag)) = (action, version) {
+            let tag = tag.to_owned();
+            let view = cx.entity().downgrade();
+            card = card.rich_body(move |p, cx| {
+                let view = view.clone();
+                let row = crate::updates::notice("about-release", &tag).on_action(move |_, cx| {
+                    let _ = view.update(cx, |_, cx| cx.emit(DialogEvent::ViewRelease));
+                });
+                v_flex().gap(px(scale::SP_4))
+                    .child(div().w_full().text_role(TextRole::Body, cx).text_color(p.fg_muted).child(detail.clone()))
+                    .child(row)
+                    .into_any_element()
+            });
+        } else {
+            card = card.body(detail);
+        }
         if let Some(mascot) = mascot {
             card = card.leading(mascot);
         }
@@ -984,6 +1003,10 @@ impl Harness {
     fn on_dialog_event(&mut self, event: DialogEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             DialogEvent::Primary { action, target } => self.run_dialog_primary(action, target, window, cx),
+            DialogEvent::ViewRelease => {
+                self.close_dialog(cx);
+                self.view_release(window, cx);
+            }
             DialogEvent::Secondary { action } => {
                 if let DialogAction::About { notices: true } = action {
                     if let Some(path) = bundled_notices().filter(|_| !crate::runtime::captures()) {

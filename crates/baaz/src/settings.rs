@@ -117,7 +117,7 @@ use crate::layout::LayoutGlobal as _;
 use crate::layout::TextSizeToken as _;
 use crate::providers::ProviderMark as _;
 
-/// Flip one Sidebar switch in `layout` by row id. `false` is an unknown id,
+/// Flip one Settings switch in `layout` by row id. `false` is an unknown id,
 /// ignored by every caller. Pure, so tests drive it without a window;
 /// [`Harness::flip_setting`] and the `auto-*` step verbs run it inside
 /// [`crate::layout::Layout::update`], which persists and redraws.
@@ -125,6 +125,12 @@ pub(crate) fn apply_setting(layout: &mut Layout, id: &str, on: bool) -> bool {
     match id {
         "summary_line" => layout.summary_line = on,
         "group_branch" => layout.group_branch = on,
+        "check_updates" => {
+            layout.check_updates = on;
+            if !on {
+                layout.available_update = None;
+            }
+        }
         "auto_title" => layout.auto_title = on,
         "auto_summary" => layout.auto_summary = on,
         "handoff_model_summary" => layout.handoff_model_summary = on,
@@ -355,7 +361,7 @@ pub(crate) fn settings_crumb_target(section: &str, index: usize) -> Option<&'sta
 /// actually carries ([`shortcut_row_id`]); both live on Shortcuts.
 pub(crate) fn setting_home(id: &str) -> Option<&'static str> {
     match id {
-        "auto_title" | "auto_summary" | "handoff_model_summary" | "fold_finished_turns" | "open_in" => Some("general"),
+        "check_updates" | "auto_title" | "auto_summary" | "handoff_model_summary" | "fold_finished_turns" | "open_in" => Some("general"),
         "archive_on_merge" | "branch_prefix" => Some("git"),
         "theme" | "summary_line" => Some("appearance"),
         "group_branch" => Some("sidebar"),
@@ -378,6 +384,12 @@ pub(crate) fn setting_home(id: &str) -> Option<&'static str> {
 #[cfg(test)]
 pub(crate) fn general_settings_rows(layout: &Layout) -> Vec<SettingsRow> {
     vec![
+        SettingsRow::Switch {
+            id: SharedString::from("check_updates"),
+            label: SharedString::from(general::UPDATE_LABEL),
+            detail: Some(general::UPDATE_DETAIL.into()),
+            on: layout.check_updates,
+        },
         SettingsRow::Switch {
             id: SharedString::from("auto_title"),
             label: SharedString::from("Name sessions automatically"),
@@ -1485,7 +1497,7 @@ impl SettingsPage {
     }
 
     /// One switch row: the library's settings row, its switch named by the
-    /// row's title and, for automatic naming, its usage disclosure.
+    /// row's title and any usage or network disclosure.
     fn settings_switch_row(
         &self,
         row_id: &str,
@@ -1499,7 +1511,7 @@ impl SettingsPage {
         let flip = cx.listener(move |_: &mut Self, _: &SwitchIntent, _, cx| {
             cx.emit(SettingsEvent::Flip { id: id.clone(), on: !on });
         });
-        let name = if row_id == "auto_title" { format!("{label}. {detail}") } else { label.to_string() };
+        let name = if matches!(row_id, "auto_title" | "check_updates") { format!("{label}. {detail}") } else { label.to_string() };
         settings_row(label.to_string())
             .description(detail.to_string())
             .control(

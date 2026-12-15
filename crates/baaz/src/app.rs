@@ -2165,7 +2165,7 @@ impl Harness {
                 let index = nth.index;
                 this.with_session(cx, |view, cx| view.choose_nth(index, window, cx));
             }))
-            .children(banner)
+            .children(banner).children(self.update_banner(cx))
             .child(body)
             .child(dock)
             .into_any_element()

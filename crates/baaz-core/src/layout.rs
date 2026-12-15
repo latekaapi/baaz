@@ -497,6 +497,15 @@ pub struct Layout {
     /// group-branch` flips it for captures.
     #[serde(rename = "groupBranch", default)]
     pub group_branch: bool,
+    /// Settings › General. Check the public release feed once a day.
+    #[serde(rename = "checkUpdates", default = "default_true")]
+    pub check_updates: bool,
+    /// Unix seconds of the last attempt, including offline checks.
+    #[serde(rename = "lastUpdateCheck", default)]
+    pub last_update_check: u64,
+    /// A newer stable version, checked again against the installed version at launch.
+    #[serde(rename = "availableUpdate", default, skip_serializing_if = "Option::is_none")]
+    pub available_update: Option<String>,
     /// Settings › General. The first message can trigger automatic naming
     /// with up to two calls. On by default. Off keeps the first-prompt label.
     #[serde(rename = "autoTitle", default = "default_true")]
@@ -995,6 +1004,9 @@ impl Default for Layout {
             summary_line: false,
             notify: None,
             group_branch: false,
+            check_updates: true,
+            last_update_check: 0,
+            available_update: None,
             auto_title: true,
             auto_summary: true,
             handoff_model_summary: true,

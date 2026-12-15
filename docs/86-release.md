@@ -28,6 +28,14 @@ Baaz never refuses to run over its engine's age. About Baaz names the engine the
 158.0.8127.108 (CEF 158.0.7)", from the `BaazEngine` key `bundle.sh` writes into `Info.plist`), so a person or a bug
 report can tell which one it is.
 
+## Release notices
+
+Publish a stable GitHub release with a numeric tag matching the new app version, for example
+`v1.2.3` or `1.2.3`. Keep the latest release response below 65,530 bytes. Once a day, Baaz checks
+the public feed without a login or a user identifier. A newer release appears in the workspace
+and About. View release opens the GitHub page in Browse. Installation is manual.
+Settings › General › Updates turns the check off. Offline attempts stay quiet.
+
 ## How a CEF bump is made
 
 1. Find the highest stable macOS ARM64 *Minimal* build on the [CEF build server](https://cef-builds.spotifycdn.com/index.html)
