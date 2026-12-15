@@ -14,6 +14,7 @@ pub mod pairing;
 pub mod project;
 pub mod replay;
 pub mod rows;
+pub mod sas;
 pub mod seal;
 pub mod stream;
 pub mod wire;

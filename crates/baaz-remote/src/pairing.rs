@@ -218,6 +218,7 @@ impl Identity {
 
 /// What both sides derive once p3 is in.
 struct Derived {
+    ss: Vec<u8>,
     th: Vec<u8>,
     k_pair: [u8; 32],
     k_conf: Vec<u8>,
@@ -238,7 +239,7 @@ fn derive(ss: &[u8], th: Vec<u8>) -> Derived {
     let k_pair = hkdf(&th, ss, b"baaz-remote/1 pair", 32).try_into().expect("32 bytes");
     let k_conf = hkdf(&th, ss, b"confirm", 32);
     let sas = hkdf(&th, ss, b"sas", 4).try_into().expect("4 bytes");
-    Derived { th, k_pair, k_conf, sas }
+    Derived { ss: ss.to_vec(), th, k_pair, k_conf, sas }
 }
 
 /// Public derivation steps, for the shared vectors: (K_pair, K_conf, SAS).
@@ -554,6 +555,18 @@ impl PhonePairing {
     pub fn finished(&self) -> Option<&PhoneSide> {
         match &self.state {
             PhoneState::Done(side) => Some(side),
+            _ => None,
+        }
+    }
+}
+
+impl MacPairing {
+    /// The X25519 secret, while the emoji show: read only by the test that
+    /// records the shared pairing vectors. Never persisted or sent.
+    #[doc(hidden)]
+    pub fn shared_secret_for_vectors(&self) -> Option<Vec<u8>> {
+        match &self.state {
+            MacState::Confirming { derived, .. } => Some(derived.ss.clone()),
             _ => None,
         }
     }

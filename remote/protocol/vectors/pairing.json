@@ -1,0 +1,39 @@
+{
+  "link": {
+    "r": "wss://relay.test",
+    "m": "wyxim75c6m5p4ywv22ywilqweh",
+    "k": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+    "s": "5-mvVT887RWhn_-UboYuXA",
+    "t": "X4ScNC9Haky0TzNGslG2Qn0PMtGmjRKHLwEqkk1yXoM",
+    "e": 1765800300000
+  },
+  "mac_pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+  "mac_id": "wyxim75c6m5p4ywv22ywilqweh",
+  "slot": "5-mvVT887RWhn_-UboYuXA",
+  "commit": "_b0W7MpRTl11Y_N1RvLl0opOu75Qq2L_ho-Q2c-rwtE",
+  "em_pub": "Qp4uGWVw7jWqjzLfBYoVTceAPhn9aWz23-Q_7W6-_0Y",
+  "nm": "Gf0aul-nSZGB7StMRvr9W4jVMitFnrOdmtdY3YMlfYA",
+  "sig": "6Z7xGI_G3XxEC0NrumjoE_Yd6dZWfggpL82OS0f2T70-X6cYQZn2yh15ZV3ypNf_zeDLMNt0PGKYPZP1woIiBA",
+  "ep_pub": "F8VXHibdXFW91E7kRa0PPCFxTXDRAl7WmyDfqlWkslE",
+  "np": "BE6BW03ItRup-ZQ6BBx-yG1iwF1wZhyDU4deugPMpYg",
+  "ss": "ZJNKeOO9iKdvuWjlDchiuIh-_RVaKniXw8yAGnxvg3E",
+  "sas": [
+    45,
+    83,
+    197,
+    116
+  ],
+  "emoji": [
+    "🍹",
+    "🐌",
+    "🏹",
+    "💐"
+  ],
+  "derived": {
+    "th": "P7fhP5WhpsjQQLxkH1M7wSv_m4dW11wke-y2uKfltUw",
+    "k_pair": "O5PUgrCW9u6Ci-v9d5XNz7L_6VSeSq9kV04rOMkvtPw",
+    "k_conf": "M_OtxMW6MrA6zltZMwiTXyX1VqEtF-fN3Z4I7mNg2qw",
+    "p4": "dJUvtWexIFXm3kb3rKqLDDl8_l1PQ8jeACFn6xRS_iY",
+    "p5_confirm": "6BR2GqhCNH_a4qbwjnZW4D4yrYd5jfh3CJc3zW4juWk"
+  }
+}
