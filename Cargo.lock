@@ -710,7 +710,7 @@ dependencies = [
 [[package]]
 name = "aui"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.42#08f02b8c2f1b42cdd817fa80ea481580b49a5d22"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.43#2dbec524e8a66184ba279d840168448786725b1f"
 dependencies = [
  "anyhow",
  "aui-icons",
@@ -726,7 +726,7 @@ dependencies = [
 [[package]]
 name = "aui-cef"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.42#08f02b8c2f1b42cdd817fa80ea481580b49a5d22"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.43#2dbec524e8a66184ba279d840168448786725b1f"
 dependencies = [
  "aui",
  "aui-webview",
@@ -742,7 +742,7 @@ dependencies = [
 [[package]]
 name = "aui-icons"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.42#08f02b8c2f1b42cdd817fa80ea481580b49a5d22"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.43#2dbec524e8a66184ba279d840168448786725b1f"
 dependencies = [
  "anyhow",
  "gpui-pre",
@@ -752,7 +752,7 @@ dependencies = [
 [[package]]
 name = "aui-motion"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.42#08f02b8c2f1b42cdd817fa80ea481580b49a5d22"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.43#2dbec524e8a66184ba279d840168448786725b1f"
 dependencies = [
  "aui-tokens",
  "gpui-kit",
@@ -762,7 +762,7 @@ dependencies = [
 [[package]]
 name = "aui-protocol"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.42#08f02b8c2f1b42cdd817fa80ea481580b49a5d22"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.43#2dbec524e8a66184ba279d840168448786725b1f"
 dependencies = [
  "serde",
  "serde_json",
@@ -771,7 +771,7 @@ dependencies = [
 [[package]]
 name = "aui-terminal"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.42#08f02b8c2f1b42cdd817fa80ea481580b49a5d22"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.43#2dbec524e8a66184ba279d840168448786725b1f"
 dependencies = [
  "alacritty_terminal",
  "aui",
@@ -787,7 +787,7 @@ dependencies = [
 [[package]]
 name = "aui-tokens"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.42#08f02b8c2f1b42cdd817fa80ea481580b49a5d22"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.43#2dbec524e8a66184ba279d840168448786725b1f"
 dependencies = [
  "anyhow",
  "gpui-kit",
@@ -799,7 +799,7 @@ dependencies = [
 [[package]]
 name = "aui-webview"
 version = "0.1.0"
-source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.42#08f02b8c2f1b42cdd817fa80ea481580b49a5d22"
+source = "git+https://github.com/latekaapi/agentic-ui?tag=v0.7.43#2dbec524e8a66184ba279d840168448786725b1f"
 dependencies = [
  "aui",
  "aui-tokens",
@@ -1321,9 +1321,9 @@ dependencies = [
 
 [[package]]
 name = "cef"
-version = "154.4.0+154.0.33"
+version = "158.1.1+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1297b1c1d6c6606fdf4e1a5789bc0db34461d7fcfbbc4ba803b228c75f176e07"
+checksum = "cda3f0e9aeb51f330a523b065cb3d5cf393e71a8552b3699f4f617c19de3a9b1"
 dependencies = [
  "cef-dll-sys",
  "libloading 0.9.0",
@@ -1333,9 +1333,9 @@ dependencies = [
 
 [[package]]
 name = "cef-dll-sys"
-version = "154.4.0+154.0.33"
+version = "158.1.1+158.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb78c3c7e552bc01caa9fd5879f7f476f1a12105576da657ef14491e70090ea6"
+checksum = "0d2ef22ff483efebbb5eba85d75c56a5854d0ee75e58a68a37af94afc6a05f33"
 dependencies = [
  "anyhow",
  "cc",
@@ -2212,9 +2212,9 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "download-cef"
-version = "3.0.0"
+version = "3.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05ee509499d14dc47da5f824e4bb1bd558ceb259adc5475956265d48787a80da"
+checksum = "734444ee6a26f89cc9f883e9de0ced6b2afef7d4c561d7c949aeb13119f8f98d"
 dependencies = [
  "bzip2 0.6.1",
  "clap",
