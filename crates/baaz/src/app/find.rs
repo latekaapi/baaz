@@ -71,7 +71,7 @@ impl Harness {
         self.search_sync_rows(cx).into_iter().map(|(row, _, _)| row).collect()
     }
 
-    /// [`Self::search_session_rows`] with what [`crate::search::sync_sessions`]
+    /// Session rows with what [`crate::search::sync_sessions`]
     /// needs beside each row: the sessions whose stored words are the
     /// body (fetched only when the row is written), and a fingerprint of
     /// everything that decides what is written — the row's own words and

@@ -551,7 +551,7 @@ impl Harness {
     /// The pack never landed — or its pack turn terminally failed while
     /// still Prepared: the run fails with the reason, the source stays
     /// usable (a Failed card sends again), the chain links roll back,
-    /// and the destination row reads "Couldn't continue: <reason>". Past
+    /// and the destination row reads "Couldn't continue: `<reason>`". Past
     /// Prepared the move owns its state and this is a no-op (see
     /// [`crate::handoff::HandoffRun::fail_pack_turn`]). An event for an
     /// unknown destination is ignored — it belongs to no run.

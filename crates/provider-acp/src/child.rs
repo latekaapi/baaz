@@ -179,7 +179,7 @@ const BAAZ_TOOL_MODE: aui_protocol::PermissionMode = aui_protocol::PermissionMod
 /// The option to select for a permission request that names one of Baaz's
 /// own tools (its title, as the agent spells an MCP tool: `mcp__baaz__x`,
 /// `baaz/x`, `x (baaz MCP Server)` …) when the tool table settles it in
-/// [`BAAZ_TOOL_MODE`]: allow once for a read or a consent tool (Baaz's own
+/// `BAAZ_TOOL_MODE`: allow once for a read or a consent tool (Baaz's own
 /// card asks for that one), reject once for a refusal. `None` leaves it to
 /// the person's card: an act, a network read, another tool, or no such
 /// option offered.

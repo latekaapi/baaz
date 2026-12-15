@@ -248,7 +248,7 @@ pub struct Folds {
     /// turn-fold row (default on). Off leaves every run expanded after
     /// settle, for people auditing agents live. The persisted Settings
     /// switch lives outside this module's scope: the view fills this from
-    /// the layout global ([`crate::layout::Layout::get`]) every frame.
+    /// the layout global ([`crate::layout::LayoutGlobal::get`]) every frame.
     pub fold_finished_turns: bool,
     /// B12: the turn fold's `+N −M` chip: the turn id, out to the Changes
     /// view scoped to that turn (or the session without a per-turn
@@ -532,8 +532,7 @@ pub fn turn_edited_paths(turns: &[Turn], turn_id: &str) -> Vec<String> {
 /// tools — `apply_patch` included — to [`ToolKind::Edit`]/[`ToolKind::Write`],
 /// so the kind is the whole filter; blank targets are skipped and repeats
 /// keep their first position. What this cannot see (a shell edit, an MCP
-/// tool) the Changes pane takes from the session's checkpoint
-/// ([`crate::right_scopes::ScopeState::session_paths`]).
+/// tool) the Changes pane takes from the session's checkpoint.
 pub fn session_edited_paths(turns: &[Turn]) -> Vec<String> {
     fn walk(turns: &[Turn], push: &mut impl FnMut(&ToolKind, &str)) {
         for turn in turns {
@@ -1683,7 +1682,7 @@ pub(crate) fn live_runs_with_asks(turn: &Turn, now_ms: u64, starts: &HashMap<Str
 
 /// B12: one addressable row of a mapped turn: the row counts and the row
 /// renderer share this, so a click and a count never disagree. Selection
-/// is per turn id (the library's [`turn_selected_text`]), not per row, so
+/// is per turn id (the library's [`aui::transcript::turn_span_selected_text`]), not per row, so
 /// folding moves rows without moving spans.
 pub enum TurnSlot {
     /// The settled fold's header row.
@@ -2183,8 +2182,8 @@ fn live_run_row(turn_id: &str, run: &LiveRun, tail: Option<String>, open: bool, 
         .into_any_element()
 }
 
-/// B12fix: the one-line text an Artifact tool folds to: `published
-/// <title or url>` when the result names what it made, else the tool's
+/// An Artifact tool folds to a single line. It reads
+/// `published <title or url>` when the result names what it made, else the tool's
 /// own kind (`quickstart`). Pure, so the folds and the tests share it —
 /// the card never inlines the artifact body.
 pub fn artifact_summary_text(detail: &str) -> String {
@@ -2245,7 +2244,7 @@ fn words_follow(blocks: &[Block], index: usize) -> bool {
 /// under the reply, and [`assistant_turn`] is the component that draws it, so
 /// the turn's closing text block is the one that carries the meta. `meta` is
 /// `None` on a silent turn, which gets Baaz's own footer row instead
-/// (see [`silent_footer_row`]): the library must not draw its own underneath.
+/// so the library must not draw a second footer underneath.
 /// `answered` is a block with words of the agent's below it: a failure it
 /// got past keeps its line and starts closed.
 /// `timestamp` is the turn's wire time, carried so the closing block can sign
@@ -2944,8 +2943,8 @@ fn output_range(span: &MessageSelection) -> Option<std::ops::Range<usize>> {
 }
 
 /// A Baaz session or memory tool's answer as one quiet row
-/// instead of a tool card: "Saved to project memory · <title>" opening the
-/// note, "Removed from project memory · <title>", and one row per found
+/// instead of a tool card: "Saved to project memory · `<title>`" opening the
+/// note, "Removed from project memory · `<title>`", and one row per found
 /// session whose Open shows a read-only copy in the right pane. Any other
 /// call, a failed one, or an answer that does not parse stays a card.
 fn memory_tool_row(id: &ElementId, call: &ToolCall, folds: &Folds) -> Option<AnyElement> {
@@ -3390,7 +3389,7 @@ pub(crate) fn code_link_probe(workspace_root: &str) -> Option<aui::transcript::C
 }
 
 /// Whether `code` names an existing file under `root`, cached per
-/// (root, code) for [`CODE_LINK_TTL`].
+/// (root, code) for `CODE_LINK_TTL`.
 fn code_link_exists(root: &std::path::Path, code: &str) -> bool {
     thread_local! {
         static SEEN: std::cell::RefCell<HashMap<(std::path::PathBuf, String), (bool, std::time::Instant)>> = std::cell::RefCell::new(HashMap::new());

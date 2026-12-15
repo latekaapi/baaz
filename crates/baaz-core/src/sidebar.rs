@@ -177,7 +177,7 @@ pub struct SessionEntry {
     pub pull_request: Option<crate::git_ops::RowPr>,
     /// The latest message another session sent this one that the person has
     /// not read yet, as its row's context line says it ("Message from
-    /// <session> · <first line>", docs/90 6.2). Stamped by the window from
+    /// `<session>` · `<first line>`"). Stamped by the window from
     /// the session list's marks on every list build — never stored, never
     /// on the wire — and read by the app's `SessionEntry::summary`.
     pub message: Option<String>,
@@ -1048,7 +1048,7 @@ pub fn first_send_update(
 /// full pack starts with the pack header (`PACK_HEAD_PREFIX`), the bubble
 /// with "Handed off from …" (`handoff::display_text`). A text match alone,
 /// never a verdict: only a handoff destination ever has a pack turn, so
-/// callers gate this on [`is_handoff_dest`] via [`is_pack_turn`] (Y2a3) —
+/// callers check [`is_handoff_dest`] first so that
 /// a normal message starting with that phrase keeps its title and byline.
 pub fn is_pack_text(text: &str) -> bool {
     let t = text.trim_start();
@@ -1575,7 +1575,7 @@ pub fn elapsed_at(at: DateTime<Local>, now: DateTime<Local>) -> String {
 /// title that is not a prefix or an elision of that prompt (see
 /// `echoes_prompt`). Otherwise there is no second line at all: the turns
 /// meta speaks for the row. The row's own cap bounds whatever is shown.
-/// A handoff destination row's byline origin: "from <Provider>", joined
+/// A handoff destination row's byline origin: "from `<Provider>`", joined
 /// onto whatever the row already says — or the whole byline when it says
 /// nothing. `provider` is the source session's wire id; an id no
 /// registered provider answers to names no origin.

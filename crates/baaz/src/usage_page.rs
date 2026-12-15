@@ -11,10 +11,10 @@ use baaz_core::db::usage_daily::{By, Totals};
 use crate::dialogs::plural;
 use crate::providers::ProviderId;
 
-/// Days per range, in [`aui::screens::USAGE_RANGES`]' order.
+/// Days per range, in the order displayed on the Usage page.
 pub(crate) const RANGE_DAYS: [u32; 3] = [7, 30, 90];
 
-/// The split at `index`, in [`aui::screens::USAGE_SPLITS`]' order.
+/// The grouping at `index` in the Usage page's split menu.
 pub(crate) fn split_at(index: usize) -> By {
     match index {
         0 => By::Day,
@@ -76,7 +76,7 @@ pub(crate) fn cost_words(billed: f64, estimate: f64, unpriced: i64) -> String {
 }
 
 /// A model key as the table words it, named as the model menus name it: a
-/// turn on its provider's default model that named none reads "<Provider>
+/// turn on its provider's default model that named none reads "`<Provider>`
 /// default" (its own row).
 fn model_words(key: &str) -> String {
     if let Some(provider) = key.strip_suffix(baaz_core::db::usage_daily::DEFAULT_MODEL_SUFFIX) {

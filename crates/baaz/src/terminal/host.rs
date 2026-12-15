@@ -404,11 +404,9 @@ impl TerminalHost {
     /// captures replay the same bytes every run. Markers in `script` must
     /// carry `k=<nonce>`; anything else never becomes a block.
     ///
-    /// The bytes are [`aui_terminal::FakePty`]'s script shape,
-    /// replayed through a small `Send` backend rather than the fake itself:
-    /// the fake's clock is `Rc`, so it cannot cross into
-    /// [`TerminalSession`], which drives its backend on a reader thread and
-    /// requires `Send`.
+    /// [`ScriptBackend`] replays each [`aui_terminal::ScriptChunk`] on
+    /// the reader thread owned by [`TerminalSession`]. The backend must
+    /// therefore implement `Send`.
     #[allow(clippy::too_many_arguments)]
     pub fn open_fake(
         &mut self,
@@ -779,7 +777,7 @@ impl Default for TerminalHost {
 /// silence. Writes and resizes are accepted and ignored — a recording
 /// cannot answer.
 ///
-/// Unlike [`aui_terminal::FakePty`] it ignores each chunk's `at`, so a
+/// It ignores each chunk's `at` timestamp, so a
 /// replay runs as fast as [`TerminalSession`]'s reader thread polls.
 pub(crate) struct ScriptBackend {
     script: Vec<ScriptChunk>,

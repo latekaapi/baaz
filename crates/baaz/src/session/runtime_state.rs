@@ -627,8 +627,8 @@ impl SessionRuntime {
         self.reply_complete_in_fold()
     }
 
-    /// [`Self::reply_complete_for_running_turn`] off the fold itself, which
-    /// a lane event has just moved and the render cache has not seen yet.
+    /// Read reply completion directly from the fold after a lane event,
+    /// before the render cache has seen the change.
     fn reply_complete_in_fold(&self) -> bool {
         let Some(running) = self.turn.running.as_ref() else { return false };
         self.store
@@ -699,7 +699,7 @@ impl super::runtime_parts::TurnFlow {
 
     /// Remember the bubble text for a provider submit carrying
     /// `display_text`: it waits for the provider's echo of the submit, which
-    /// names the user turn it is then kept under (D-3, [`Self::display_override_for`]).
+    /// names the user turn it is then kept under ([`SessionRuntime::display_override_for`]).
     /// The adapter folds already substitute live; the kept text is what a
     /// replayed history folds against after a restart.
     pub(crate) fn remember_display_text(&mut self, full_text: String, display: String) {
@@ -728,7 +728,7 @@ impl super::runtime_parts::TurnFlow {
     /// headline stands in when the fold holds nothing — without this a
     /// Codex approval mid-turn read `Working` on the row.
     /// Whether `turn_id` names a turn that already ended: finished on the
-    /// lane, or re-delivered after finishing. What [`Self::row_pending`]
+    /// lane, or re-delivered after finishing. What [`SessionRuntime::row_pending`]
     /// reads so a turn that is over settles its cards for row purposes.
     pub(super) fn turn_over(&self, turn_id: &str) -> bool {
         self.completed_turns.contains(turn_id)

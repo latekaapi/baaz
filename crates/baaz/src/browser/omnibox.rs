@@ -624,7 +624,7 @@ impl BrowserView {
 
     /// Drop the address input without navigating: the resting view falls
     /// back to the page URL on the next frame. The window-free core of
-    /// [`Self::leave_browse_address`], for the project-adoption paths that
+    /// [`Harness::leave_browse_address`], for the project-adoption paths that
     /// own no window.
     pub(crate) fn drop_browse_address(&mut self, cx: &mut Context<Self>) {
         if self.address.browse_address.is_some() {

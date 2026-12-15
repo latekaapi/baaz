@@ -481,7 +481,7 @@ impl Harness {
     /// what ticks the counter: one replace plus a notify, once a second.
     /// The tick re-arms itself only while the run is still in flight
     /// under this epoch — settled, superseded and missing runs own no
-    /// timer (see [`crate::handoff::handoff_tick_wanted`]).
+    /// timer (see [`Self::handoff_tick`]).
     pub(crate) fn arm_handoff_tick(&mut self, source: String, epoch: u64, cx: &mut Context<Self>) {
         let task = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(1)).await;

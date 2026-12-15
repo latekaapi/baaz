@@ -308,7 +308,7 @@ pub struct LeadState {
     /// files.
     pub carried: Vec<String>,
     /// Paths left out, each with why (`ignored`, `over 1 MB`, `over the
-    /// 20 MB total`), at most [`SKIPPED_LISTED`] of them.
+    /// 20 MB total`), at most `SKIPPED_LISTED` of them.
     pub skipped: Vec<(String, String)>,
     /// How many more were left out than [`Self::skipped`] names.
     pub skipped_more: usize,
@@ -1307,7 +1307,7 @@ fn record_archived(state_dir: &Path, worktree: &Worktree, snapshot: &Snapshot) -
 }
 
 /// Archive a worktree: [`preserve`] its work under `key`
-/// (when it has any: a clean one keeps only its head, [`snapshot_of`]),
+/// (when it has any: a clean one keeps only its head, `snapshot_of`),
 /// record the snapshot on its row (committed first), then unlock and
 /// remove the folder. Its branch, port block and row stay, so [`restore`]
 /// brings it back. Already archived: `Ok` with the row as it is. Blocks.

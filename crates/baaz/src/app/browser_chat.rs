@@ -3,7 +3,7 @@
 //! provider and model, held by the window beside the centre's session.
 //!
 //! The chat's view is never the centre's: it lives in
-//! [`Harness::browser_chat`] (set only through
+//! [`super::registry::SessionRegistry::browser_chat`] (set only through
 //! [`Harness::set_browser_chat`], which subscribes it), which
 //! [`Harness::find_view`] also searches, so
 //! the provider open lands on it ([`Harness::land_provider_draft`]) exactly as

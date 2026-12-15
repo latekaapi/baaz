@@ -63,7 +63,7 @@ pub fn supports(provider: ProviderId) -> bool {
 ///
 /// Never reaches a real CLI under test or in a deterministic capture: a
 /// test that installs a client to reach the live lane path must not spend
-/// a real model call, so tests answer through [`set_test_completer`].
+/// a real model call, so tests answer through `set_test_completer`.
 ///
 /// `model` is the session's own model, used by Codex (see the module docs);
 /// Claude Code always runs [`CLAUDE_UTILITY_MODEL`].

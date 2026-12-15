@@ -3,7 +3,7 @@
 //! Baaz puts a `/bin/sh` script named `open` first on a session agent's
 //! `PATH`, and names it as `BROWSER` (`provider::open_shim`). With the
 //! session's variables set it runs this mode. One web page or html file
-//! ([`route`]) is sent to the session's Page over Baaz's socket ([`show`]);
+//! ([`crate::open::route`]) is sent to the session's Page over Baaz's socket ([`crate::open::show`]);
 //! everything else — flags, several targets, other files and schemes — and
 //! every failure to reach Baaz goes to `/usr/bin/open` with the arguments
 //! exactly as given. The shim fails open: the agent's `open` never does less

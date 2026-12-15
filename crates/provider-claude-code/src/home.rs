@@ -460,7 +460,7 @@ impl ClaudeCodeAdapter {
 
     /// Override the session workspace cwd for stored-history lookup
     /// (tests). Production sets this from `OpenSession.workspace` in
-    /// [`Self::spawn_launch`]; it is what [`crate::history::stored_transcript_path`]
+    /// `Self::spawn_launch`; it is what [`crate::history::stored_transcript_path`]
     /// resolves and slugs.
     pub fn with_workspace(self, workspace: PathBuf) -> Self {
         *self.workspace.lock_or_recover() = Some(workspace);

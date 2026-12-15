@@ -88,7 +88,7 @@ pub(crate) fn reset_io_count() {
 
 pub(crate) use crate::render_io::note_io;
 
-/// Count one cache-served directory toward [`cache_hit_count`] in test
+/// Count one cache-served directory toward `cache_hit_count` in test
 /// builds; nothing in production.
 fn note_cache_hit() {
     #[cfg(feature = "probe")]
@@ -96,7 +96,7 @@ fn note_cache_hit() {
     DIR_CACHE_HITS.with(|count| count.set(count.get() + 1));
 }
 
-/// Count one collected directory entry toward [`walk_collected_count`] in
+/// Count one collected directory entry toward `walk_collected_count` in
 /// test builds; nothing in production.
 /// Record how many entries one directory read holds at once (the most seen
 /// since the last reset): the bound the walk keeps however big the folder.
@@ -270,7 +270,7 @@ pub(crate) struct RightCache {
     /// A stamped listing distinguishes a missing root from an empty one.
     files: Option<Stamped<FolderListing>>,
     /// Directory ids standing open, per project root: the session's
-    /// expansion state. Refresh re-reads around it — [`apply_snapshot`]
+    /// expansion state. Refresh re-reads around it — [`RightCache::apply_snapshot`]
     /// leaves it alone — so a re-read never collapses the tree.
     pub expanded: HashMap<PathBuf, HashSet<String>>,
     /// The last selected file id per root: the tree's selected marker,
@@ -421,7 +421,7 @@ impl RightCache {
         }
     }
 
-    /// Land one [`read_snapshot`]: every slot takes the snapshot's root and
+    /// Land one [`read_snapshot_for_cached`]: every slot takes the snapshot's root and
     /// the landing instant. A snapshot for another root drops the directory
     /// listing cache: its stamped entries belong to the old tree.
     pub(crate) fn apply_snapshot(&mut self, snapshot: RightSnapshot, at: Instant) {
@@ -471,7 +471,7 @@ impl RightCache {
     }
 
     /// Land a background refresh's directory listing cache. A snapshot for
-    /// another root landing after this still drops it in [`apply_snapshot`].
+    /// another root landing after this still drops it in [`RightCache::apply_snapshot`].
     pub(crate) fn restore_dir_cache(&mut self, cache: DirListCache) {
         self.dir_lists = cache;
     }
@@ -485,7 +485,7 @@ enum FolderListing {
 
 /// One blocking re-read of everything the pane shows, run on a background
 /// thread and applied to [`RightCache`] with an update + notify. Never called
-/// from [`render`].
+/// from [`render_screen`].
 #[derive(Debug)]
 pub(crate) struct RightSnapshot {
     /// The root everything was read for.
@@ -518,11 +518,11 @@ pub(crate) fn read_snapshot_for(root: &Path, expanded: &HashSet<String>) -> Righ
     read_snapshot_for_cached(root, expanded, &mut cache)
 }
 
-/// [`read_snapshot_for`] through the [`RightCache`] directory listing cache:
-/// directories whose mtime stands still are replayed, never re-read. The
+/// Read the expanded tree through the [`RightCache`] directory listing cache.
+/// Directories with unchanged modification times reuse cached entries. The
 /// refresh path calls this off the render path and lands the listing (and
 /// the cache, owned by the caller) with [`RightCache::apply_snapshot`].
-/// Blocking, like [`read_snapshot`].
+/// This performs blocking I/O.
 pub(crate) fn read_snapshot_for_cached(
     root: &Path,
     expanded: &HashSet<String>,
@@ -538,7 +538,7 @@ pub(crate) fn read_snapshot_for_cached(
     RightSnapshot { root: root.to_path_buf(), git, files: FolderListing::Present(files, capped) }
 }
 
-/// What [`render`] needs for the Browser kind: the live page when one
+/// What [`render_screen`] needs for the Browser kind: the live page when one
 /// exists, and the window the pane's screens animate on.
 pub(crate) struct BrowserPane<'a> {
     /// The shown tab's live page; `None` draws the loading/closed states.
@@ -1290,7 +1290,7 @@ fn walk_root_expanded(
     walk_root_expanded_cached(root, cap, expanded, &mut cache)
 }
 
-/// [`walk_root_expanded`] through `dir_cache`: a directory whose mtime is
+/// Walk the expanded tree using `dir_cache`. A directory whose mtime is
 /// unchanged since its last read replays its cached entries instead of a
 /// `read_dir` (counted as a cache hit, not a read). A changed directory is
 /// re-read, bounded to `cap + 1` entries so a huge folder never fills a Vec

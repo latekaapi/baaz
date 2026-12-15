@@ -4,12 +4,12 @@
 //! bare session id: Baaz's facts about each session
 //! ([`crate::sessions::Overrides`]) and the provider record of each session
 //! Baaz opened or imported ([`crate::provider_sessions::ProviderSessionStore`]).
-//! Both are one `session` row each: [`load_front`] builds the maps from the
-//! rows, and [`save_meta`] / [`save_records`] write a snapshot of one map
+//! Both are one `session` row each: `load_front` builds the maps from the
+//! rows, and `save_meta` / `save_records` write a snapshot of one map
 //! back, only the rows that changed since the last snapshot, in one
-//! transaction ([`FrontState`] holds that last snapshot).
+//! transaction (`FrontState` holds that last snapshot).
 //!
-//! A bare id names one row for the window ([`FrontState::owned`]). The
+//! A bare id names one row for the window (`FrontState::owned`). The
 //! table can hold the same id under two providers (D-10); the window shows
 //! the row its provider record names, else the newest, and leaves the other
 //! untouched.

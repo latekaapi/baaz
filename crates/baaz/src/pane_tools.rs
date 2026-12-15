@@ -6,7 +6,7 @@
 //!
 //! * The calling session is the bridge's. Only the session on
 //!   screen changes what is on screen: a `pane_show` from a session in the
-//!   background is kept on the pane ([`RightPane::pending_shows`]) and
+//!   background is kept on the pane ([`crate::right_pane::RightPane::pending_shows`]) and
 //!   shown when the person opens that session.
 //! * Git reads run on a worker thread and answer the call from there.
 //! * What a read means is [`baaz_core::pane_tools`] (pure, tested on a

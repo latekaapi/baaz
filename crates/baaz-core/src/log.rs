@@ -94,7 +94,7 @@ impl log::Log for Forward {
     fn flush(&self) {}
 }
 
-/// Install [`Forward`]. Idempotent: a second call (or another logger
+/// Install `Forward`. Idempotent: a second call (or another logger
 /// already set) is ignored. Only `main` calls it.
 pub fn init_forward() {
     static FORWARD: Forward = Forward;

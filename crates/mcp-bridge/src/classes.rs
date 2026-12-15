@@ -3,9 +3,9 @@
 //! Each bridge tool is a `read`, an `act` or a `consent`, with two marks:
 //! `network` (a read that reaches a URL the agent names, D36) and
 //! `destructive` (an act that may not be undone). Everything a provider is
-//! told about Baaz's own tools is derived from [`TOOL_TABLE`]: the MCP
-//! annotations `tools/list` advertises ([`ToolEntry::annotations`]), and
-//! the answer each session mode gives a call ([`ToolEntry::answer`]) —
+//! told about Baaz's own tools is derived from [`crate::classes::TOOL_TABLE`]: the MCP
+//! annotations `tools/list` advertises ([`crate::classes::ToolEntry::annotations`]), and
+//! the answer each session mode gives a call ([`crate::classes::ToolEntry::answer`]) —
 //! Claude Code's allow and deny rules, the Codex pump's answer at the
 //! elicitation, the Muse/ACP host's answer — and the app's tool socket
 //! refuses, by the same answer, what the calling session's mode refuses.

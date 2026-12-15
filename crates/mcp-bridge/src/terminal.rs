@@ -5,7 +5,7 @@
 //! sends one `{id, session, token, tool, params}` line, and renders the
 //! `{id, ok, result | error}` reply as MCP content. When Baaz is not
 //! serving its socket — the app is closed, or this session was never
-//! registered — every tool answers with [`UNAVAILABLE`] rather than
+//! registered — every tool answers with [`crate::terminal::UNAVAILABLE`] rather than
 //! failing: the model can report that and move on.
 
 use std::io::{BufRead, BufReader, Write};

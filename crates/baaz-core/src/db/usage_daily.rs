@@ -16,7 +16,7 @@ pub fn day_of(ms: i64) -> String {
 
 /// The model key of a turn that ran on its provider's default model and
 /// named none (Muse on its default): `<provider>:default`, which the page
-/// words as "<Provider> default" (docs/90 9.5), never "Unknown".
+/// words as "`<Provider>` default", never "Unknown".
 pub const DEFAULT_MODEL_SUFFIX: &str = ":default";
 
 // The ledger freezes both billing and cost source on first write. An

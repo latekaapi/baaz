@@ -1,8 +1,8 @@
 //! The browser relay: Baaz's browser tools as MCP, forwarded to
 //! the app's unix socket beside the terminal tools.
 //!
-//! Same socket, same routing, same [`UNAVAILABLE`][super::terminal::UNAVAILABLE]
-//! rule as [`super::terminal`]: each `tools/call` sends one
+//! A missing socket returns [`crate::terminal::BROWSER_UNAVAILABLE`].
+//! As in [`crate::terminal`], each `tools/call` sends one
 //! `{id, session, tool, params}` line naming the calling session, and the
 //! service answers from that session's own webview — never another
 //! session's. The one shaping this module adds is `browser_screenshot`:

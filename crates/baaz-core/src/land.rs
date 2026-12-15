@@ -29,7 +29,7 @@
 //!   (history is never rewritten) and stops, naming the conflicted files or
 //!   the check's tail. Never resolved here.
 //! * **What the person saves while the check runs stays theirs**. The
-//!   commit is made of the replayed change itself ([`Landed`]), never of the
+//!   commit is made of the replayed change itself (`Landed`), never of the
 //!   files as they are by then, and putting back takes the worker's change out
 //!   from under a later edit, or leaves the file and names it.
 //! * After a clean land the branch is deleted (`-D`: it is never merged as

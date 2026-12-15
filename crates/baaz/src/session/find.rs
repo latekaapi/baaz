@@ -22,7 +22,7 @@
 //! longer one on the background executor, the latest query winning.
 //!
 //! **State** is its own entity, [`TranscriptFind`], held by
-//! [`Overlays`](crate::overlays::Overlays)' `transcript_find` — one bar per
+//! [`Overlays`]' `transcript_find` — one bar per
 //! window, naming the session it belongs to — never a field of
 //! [`SessionView`]. Every change is one write to that
 //! owner (`Entity::as_mut`, which notifies once); the transcript reads the
@@ -30,7 +30,7 @@
 //! bar is composed live by the application root above the cached column
 //! ([`SessionView::render_find_bar`]), so typing in it never rebuilds the
 //! transcript; the marks reach the transcript through
-//! [`Folds`](crate::transcript::Folds).
+//! [`Folds`].
 
 use super::*;
 use std::ops::Range;

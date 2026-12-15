@@ -138,7 +138,7 @@ fn claude_code_unavailable_modes(id: &str) -> Vec<aui_protocol::PermissionMode> 
     }
 }
 
-/// [`claude_code_unavailable_modes`] for every supplied alias that has
+/// `claude_code_unavailable_modes` for every supplied alias that has
 /// any, keyed like a folded catalog's limits.
 pub fn claude_code_mode_limits() -> std::collections::HashMap<String, Vec<aui_protocol::PermissionMode>> {
     claude_code_models()

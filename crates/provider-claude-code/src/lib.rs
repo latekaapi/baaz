@@ -248,7 +248,7 @@ impl ClaudeCodeAdapter {
     }
 
     /// The servers the person added in Baaz (docs/90 4.6): every spawn
-    /// after this carries them ([`Self::with_added_mcp`]).
+    /// after this carries them (`Self::with_added_mcp`).
     pub fn set_added_mcp(&self, added: provider::added_mcp::AddedMcp) {
         *self.added_mcp.lock_or_recover() = added;
     }

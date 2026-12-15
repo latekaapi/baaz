@@ -1,7 +1,6 @@
-//! [`SessionRuntime`](super::SessionRuntime)'s state owners (docs/95 5.1):
-//! its fields grouped by lifetime and reader, so the runtime holds a few
-//! owners instead of seventy-two fields. Each owner is a plain struct the
-//! runtime owns; behaviour that reads one owner alone lives on it.
+//! [`SessionRuntime`] groups fields by lifetime and reader.
+//! Each group lives in a plain struct that owns the state and the
+//! methods that operate on it alone.
 
 use super::runtime::{FolderSeen, UnreadSteer};
 use super::*;

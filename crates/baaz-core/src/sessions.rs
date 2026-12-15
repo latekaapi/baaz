@@ -156,7 +156,7 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_from: Option<String>,
     /// The source session's wire provider id: what the sidebar row's
-    /// "from <Provider>" byline reads without joining another record.
+    /// "from `<Provider>`" byline reads without joining another record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_from_provider: Option<String>,
     /// The chain's title, written on the destination at activation from the
@@ -366,7 +366,7 @@ fn remove_all(paths: &[std::path::PathBuf]) {
 }
 
 /// `sessions` were archived or hidden: what they keep only while they may
-/// run goes ([`running_files`], their memory marks). Everything Undo and a
+/// run goes (`running_files`, their memory marks). Everything Undo and a
 /// reopen need stays: the rows, the transcripts, the sent pictures, the
 /// hand-off snapshot, the note and the checkpoint refs. Blocking (a few
 /// file removals).

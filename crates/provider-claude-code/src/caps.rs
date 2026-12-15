@@ -17,7 +17,7 @@ use provider::{version_at_least, Capability, CapabilitySet, CapabilityState};
 /// `--strict-mcp-config`, `--permission-prompts` and `--session-id` are all
 /// present at the probed 2.1.276 and none was probed below it.
 ///
-/// Compared with [`version_at_least`](provider::version_at_least), never an
+/// Compared with [`version_at_least`], never an
 /// exact pin: pinning a CLI version by string equality once made half the
 /// features fail closed after a routine upgrade. `claude --version` prints
 /// `2.1.276 (Claude Code)`; the shared parser already tolerates that

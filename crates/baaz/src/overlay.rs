@@ -172,7 +172,7 @@ const DOWNLOADS_MAX_H: f32 = 420.0;
 /// 4 px enter slide).
 pub(crate) const SHADOW_PAD: f32 = scale::SP_2 + scale::SP_1;
 
-/// Whether Baaz is the frontmost app, for [`Harness::sync_overlay`]. A
+/// Whether Baaz is the frontmost app, for [`crate::app::Harness::sync_floats`]. A
 /// capture draws at rest with no focus and tests have no front app: both
 /// count as active, so floats still open there.
 fn overlay_app_active() -> bool {

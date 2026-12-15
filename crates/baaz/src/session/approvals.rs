@@ -491,7 +491,7 @@ impl SessionRuntime {
     /// or its child is gone), so no notification will ever settle it. It
     /// leaves here too — the parked tap, a field open on it, and the
     /// inline card, which settles the way muse's `approvalNotFound` does:
-    /// `Cancelled` ("Not run — <Provider> withdrew it"), never `Denied`,
+    /// `Cancelled` ("Not run — `<Provider>` withdrew it"), never `Denied`,
     /// which would tell the person they refused it — so it can never hold
     /// a key again.
     pub(super) fn drop_gone_approval(&mut self, approval_id: &str, cx: &mut Context<Self>) {

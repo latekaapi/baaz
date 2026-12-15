@@ -5,7 +5,7 @@
 //! * **A goal starts only from an explicit form** ([`detect`], docs/90 3.1):
 //!   "keep going until …", "keep working until …", "don't / do not stop
 //!   until …" followed by a clause (and `/goal <condition>`, typed). Only
-//!   the person's own words count ([`own_words`], docs/90 12.4): not quoted
+//!   the person's own words count (`own_words`): not quoted
 //!   text, code or blockquotes (attachments, folded pastes and quotes never
 //!   reach it). The phrase must open the message or a sentence, or follow
 //!   the sentence's own instruction ("Fix the parser and …"); a less

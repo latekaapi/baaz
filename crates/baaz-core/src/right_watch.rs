@@ -96,7 +96,7 @@ const PAGE_ASSETS: &[&str] = &[
 ];
 
 /// Whether a change at `path` can change the page at `file`: the file
-/// itself, or a page asset under its folder outside [`NOISY`] folders.
+/// itself, or a page asset under its folder outside `NOISY` folders.
 pub fn page_change_matters(file: &Path, path: &Path) -> bool {
     if path == file {
         return true;
@@ -177,7 +177,7 @@ fn normal(path: &Path) -> PathBuf {
 const NOISY: &[&str] = &["target", "node_modules", ".next", "dist", "build", ".venv", "__pycache__"];
 
 /// Whether a change at `path` under `root` can change the pane: anything in
-/// the worktree outside [`NOISY`] folders, and in `.git` only what moves the
+/// the worktree outside `NOISY` folders, and in `.git` only what moves the
 /// status (the index, HEAD, refs).
 pub fn matters(root: &Path, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else { return true };

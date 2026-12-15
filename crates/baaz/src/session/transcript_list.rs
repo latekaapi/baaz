@@ -121,8 +121,8 @@ pub(super) struct TranscriptList {
     /// rows tick from the run's first member start. An `Rc` the frame's
     /// `Folds` shares; written only when a call is new or gone.
     pub(super) tool_first_seen: Rc<HashMap<String, u64>>,
-    /// [`SessionRuntime::sent_items`] paired with the transcript's user turns, by turn
-    /// id: refreshed with the render cache.
+    /// Sent items paired with the transcript's user turns by turn id.
+    /// Refreshed with the render cache.
     pub(super) sent_pairs: Rc<HashMap<String, crate::sent::SentItem>>,
     /// `pair_from`'s item cursor before each cached turn, and the
     /// `sent_items` length it was paired against: a streaming refresh

@@ -2,7 +2,7 @@
 //!
 //! `item/agentMessage/delta` grows the message as it is written.
 //! `item/completed` replaces that block's text in place. Both events
-//! address the same block, keyed by the item id ([`message_key`]).
+//! address the same block, keyed by the item id (`message_key`).
 //!
 //! What a message without a completion leaves:
 //!
@@ -1159,7 +1159,7 @@ impl CodexFold {
 
     /// Fold one resumed history turn's items plus its completion into
     /// render-ready deltas. Each history turn renders exactly like its
-    /// live twin: every item through the same [`Self::apply_item`] lane
+    /// live twin: every item through the same `Self::apply_item` lane
     /// an `item/completed` notification takes, then one [`Delta`] finish
     /// with the adapter's model in its footer (history turns carry no
     /// per-turn usage). A turn id already resumed folds to nothing, so
@@ -1216,7 +1216,7 @@ impl CodexFold {
         self.builder.take()
     }
 
-    /// Fold one server request (see [`Self::request`]) into its deltas.
+    /// Fold one server request (see `Self::request`) into its deltas.
     pub fn apply_request(&mut self, method: &str, params: &Value, id: &Value) -> Vec<Delta> {
         self.request(method, params, id);
         self.builder.take()

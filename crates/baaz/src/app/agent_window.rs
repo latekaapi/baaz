@@ -35,7 +35,7 @@ pub(crate) enum CardUi {
 /// The agent window's own state: where the card stands, its
 /// "This page" chip and float window, the driving bar's input, and what
 /// each browser chat used and was handed off to. One field of the Browse
-/// view it floats over ([`crate::browser::BrowserView::agent_window`]).
+/// view it floats over (`AgentBridge::agent_window`).
 pub(crate) struct AgentWindowState {
     /// Where the agent card stands: closed, floating, or docked.
     pub(crate) card_ui: CardUi,

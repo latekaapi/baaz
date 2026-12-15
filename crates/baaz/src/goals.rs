@@ -276,7 +276,7 @@ impl Harness {
     }
 
     /// 15.7: every ten goal turns, and when it pauses, one project note
-    /// "Goal progress · <goal>", replaced each time (its file is the
+    /// "Goal progress · `<goal>`", replaced each time (its file is the
     /// title's slug); the count starts over.
     fn note_goal_progress(&mut self, runtime: &Entity<SessionRuntime>, reply: &str, workspace: &str, cx: &mut Context<Self>) {
         let Some(goal) = runtime.read(cx).delegation.goal.clone().filter(Goal::note_due) else { return };

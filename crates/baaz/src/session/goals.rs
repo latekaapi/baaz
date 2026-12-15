@@ -426,7 +426,7 @@ impl SessionRuntime {
         });
     }
 
-    /// The transcript's one-line row: "Goal stopped · <condition>"
+    /// The transcript's one-line row: "Goal stopped · `<condition>`"
     /// (what Baaz did is drawn as a row, never a bubble).
     fn note_goal_stopped(&mut self, condition: &str, cx: &mut Context<Self>) {
         let id = format!("goal-stopped-{}", now());

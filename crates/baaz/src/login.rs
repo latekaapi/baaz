@@ -475,12 +475,6 @@ impl Harness {
         .detach();
     }
 
-    /// Sign out over the wire: `account/logout` in the background, and its
-    /// result — an [`AccountState`] — applied like `account/changed`, except
-    /// a deliberate sign-out never raises the "removed outside the app"
-    /// dialog. An `envKey` lane survives this (the environment still holds
-    /// the key), so that case keeps the shell and explains itself in a toast
-    /// (D28).
     /// A Muse sign-out takes Muse's rows with it — and the open session
     /// only when it is a Muse one. Claude Code and Codex rows are not
     /// Muse's to clear (docs/50 P1).

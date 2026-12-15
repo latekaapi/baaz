@@ -13,7 +13,7 @@ use provider::{version_at_least, Capability, CapabilitySet, CapabilityState};
 
 /// The oldest CLI this seam supports: 0.144.6, the version every frame in
 /// `fixtures/codex/` was captured from. Compared with
-/// [`version_at_least`](provider::version_at_least), never an exact pin.
+/// [`version_at_least`], never an exact pin.
 ///
 /// `codex --version` prints `codex-cli 0.144.6`. The shared parser fails
 /// closed on that prefix (it would read the major as `codex-cli 0` and refuse

@@ -3042,7 +3042,7 @@ fn choices_for(request: &ApprovalRequest) -> Vec<aui_protocol::ApprovalChoice> {
 /// session and Always here are absent: the CLI's `permission_suggestions`
 /// would carry them back as `updatedPermissions`, but no answer of that
 /// shape was ever probed, and a card never offers what the wire was not
-/// seen to carry (a push's card is the exception: [`choices_for`]).
+/// seen to carry (a push's card is the exception: `choices_for`).
 pub fn approval_choices() -> Vec<aui_protocol::ApprovalChoice> {
     let mut deny = provider::ApprovalAnswer::Deny.choice("deny");
     deny.accepts_feedback = true;

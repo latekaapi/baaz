@@ -1,4 +1,4 @@
-//! Settings › Providers › <provider>: the card's Details as the library
+//! Settings › Providers › `<provider>`: the card's Details as the library
 //! draws them (D5 B4, docs/66 §3) — the rows and the API-key notice. The
 //! override, the "Found" words and "Copy diagnostics" are
 //! [`baaz_core::details`], re-exported here so `crate::details::…` names

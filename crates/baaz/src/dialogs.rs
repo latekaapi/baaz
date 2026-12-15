@@ -172,7 +172,7 @@ impl RenderOnce for HeaderSessionMenu {
 /// focus, its buttons. The root opens it ([`Harness::set_dialog`]), pushes
 /// what it reads from the root each frame ([`DialogFacts`]), and maps its
 /// buttons ([`DialogEvent`]) onto the root's own work; Escape, the scrim and
-/// ✕ dismiss it through the overlay stack ([`DismissEvent`]).
+/// ✕ dismiss it through the overlay stack ([`gpui::DismissEvent`]).
 pub(crate) struct DialogView {
     dialog: Dialog,
     /// What the root pushed this frame.

@@ -683,7 +683,7 @@ impl ControlHub {
     }
 
     /// The current child's stdout ended (`epoch` is the one
-    /// [`Self::begin_child`] gave it; a retired or replaced child's end is
+    /// `Self::begin_child` gave it; a retired or replaced child's end is
     /// ignored): whatever turn it was running can never finish, so close it with an error card naming
     /// `reason` (see [`ClaudeFold::abandon_live_turns`]), forget every
     /// control request it will never answer, then report the lost

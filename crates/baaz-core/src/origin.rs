@@ -35,7 +35,7 @@ impl Origin {
         }
     }
 
-    /// The row's label: "From Baaz", "From your lead", "Message from <title>".
+    /// The row's label: "From Baaz", "From your lead", "Message from `<title>`".
     pub fn label(&self) -> String {
         match self {
             Origin::Baaz => "From Baaz".to_owned(),

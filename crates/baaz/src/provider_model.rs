@@ -2,7 +2,7 @@
 //! provider, owned once and read by every surface that shows it.
 //!
 //! The status service (`provider_status.rs`) probes in the background and
-//! writes its cache; [`ProviderStatusModel`] follows it ([`Self::sync`],
+//! writes its cache; [`ProviderStatusModel`] follows it ([`ProviderStatusModel::sync`],
 //! one cheap stamp compare per frame) and holds what the window derives
 //! from it: the statuses the connect screen, the setup sheet, the
 //! sidebar's footer, Settings › Providers and the import offer read; the

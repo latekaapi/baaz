@@ -74,7 +74,7 @@ const RECENT_WORKSPACES: usize = 12;
 pub(crate) enum PaletteRows {
     /// ⌘K: every command the open session's provider offers (every command
     /// with no session open), then the sessions (id `s:<id>`, title, detail)
-    /// whose title holds the query, then "Search sessions for '<query>'"
+    /// whose title holds the query, then "Search sessions for '`<query>`'"
     /// (docs/90 8.5) — all narrowed by the query field.
     Commands(Vec<Command>, Vec<(SharedString, SharedString, SharedString)>),
     /// `/resume` and `/fork`: id, label, detail — no query.

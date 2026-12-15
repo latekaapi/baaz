@@ -400,7 +400,7 @@ pub enum Runs {
 /// The answer to a [`TerminalAsk`]: type it, or tell the agent why not.
 pub type AskReply = Box<dyn FnOnce(Result<(), String>) + Send>;
 
-/// What the harness does for a [`TerminalAsk`] (deferred, like [`BrowserOpenHook`]).
+/// What the harness does for a [`TerminalAsk`] (deferred, like `BrowserOpenHook`).
 type AskHook = Box<dyn Fn(&mut App, TerminalAsk) + Send + Sync>;
 
 /// A `terminal_run` with `wait: exit` still in flight: the command is
@@ -436,7 +436,7 @@ impl PaneCall {
     }
 }
 
-/// What the harness runs for a pane tool (deferred, like [`BrowserOpenHook`]).
+/// What the harness runs for a pane tool (deferred, like `BrowserOpenHook`).
 type PaneHook = Box<dyn Fn(&mut App, PaneCall) + Send + Sync>;
 
 /// Where a live session's turns go: `None` when no runtime holds it.

@@ -44,10 +44,10 @@
 //! * While the page stands open, pane/terminal toggles and pane-kind
 //!   commands are IGNORED with no state change (never "close Settings,
 //!   then act"): [`Harness::toggle_right`](crate::app::Harness::toggle_right),
-//!   [`show_right`](crate::app::Harness::show_right),
+//!   `show_right`,
 //!   [`toggle_terminal`](crate::app::Harness::toggle_terminal),
 //!   [`new_terminal`](crate::app::Harness::new_terminal),
-//!   [`open_terminal_tab`](crate::app::Harness::open_terminal_tab), the
+//!   `open_terminal_tab`, the
 //!   matching palette actions and the `right:*` / `terminal-dock` /
 //!   `files-select` step verbs all return early. The page hides the pane
 //!   and dock without writing their state, so an ignored toggle keeps the
@@ -358,7 +358,7 @@ pub(crate) fn settings_crumb_target(section: &str, index: usize) -> Option<&'sta
 /// Every former setting's exactly-one home page: the row id → page id.
 /// Table-driven so the coverage test enumerates it. Both spellings count:
 /// the `shortcut:<action>` deep-link id and the rendered row id the page
-/// actually carries ([`shortcut_row_id`]); both live on Shortcuts.
+/// actually carries ([`shortcuts::shortcut_row_id`]); both live on Shortcuts.
 pub(crate) fn setting_home(id: &str) -> Option<&'static str> {
     match id {
         "check_updates" | "auto_title" | "auto_summary" | "handoff_model_summary" | "fold_finished_turns" | "open_in" => Some("general"),

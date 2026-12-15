@@ -107,7 +107,7 @@ fn centred(content: impl IntoElement) -> AnyElement {
 /// Whether one assistant turn's reply has fully arrived: at least one text
 /// block, none of them still streaming, and no tool call still running.
 ///
-/// What [`SessionRuntime::reply_complete_for_running_turn`] reads for the
+/// What [`SessionRuntime::reply_complete_in_fold`] reads for the
 /// running turn: a complete reply with the turn still open — once a token
 /// reading says the model call that wrote it ended — means Muse is on the
 /// `reminderChild` tail, and the turn reads finished.
@@ -1067,7 +1067,7 @@ pub struct SessionView {
     /// ([`SessionRuntime`]). The registry holds it too, so it outlives a
     /// dropped view.
     runtime: Entity<SessionRuntime>,
-    /// The session's project display name for the empty state ("<provider>
+    /// The session's project display name for the empty state ("`<provider>`
     /// runs in …"): a rename changes it without touching the folder, so the
     /// folder name alone is not it. The window syncs it on every activation.
     project_name: Option<String>,

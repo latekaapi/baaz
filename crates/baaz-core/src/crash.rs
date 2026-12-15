@@ -103,7 +103,7 @@ fn report_bundle_id(path: &Path) -> Option<String> {
 }
 
 /// The launch's crash check: copy a system report
-/// only when this state has launched before ([`LAST_LAUNCH`]), and only one
+/// only when this state has launched before (`LAST_LAUNCH`), and only one
 /// newer than that launch and at most [`MAX_AGE_DAYS`] old
 /// ([`collect_system_reports`]); then stamp this launch. With no marker —
 /// the first launch on this state — nothing is copied: the stamp alone

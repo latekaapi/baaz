@@ -13,7 +13,7 @@
 //! with it.
 //!
 //! A picked session whose view is not loaded keeps its parcel here
-//! ([`BrowserView::parcels`]) until its view lands (`Harness::activate`); a
+//! ([`super::view_parts::AgentBridge::parcels`]) until its view lands (`Harness::activate`); a
 //! new session's parcel waits untargeted until its open names the id (the
 //! keying the old Ask draft used, B2a-H4d).
 

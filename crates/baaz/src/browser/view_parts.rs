@@ -17,7 +17,7 @@ pub(crate) struct PageLifecycle {
     /// One live state per tab. Hidden tabs can release their pages and
     /// rebuild them at their saved URLs when shown.
     pub states: HashMap<TabId, Entity<WebviewState>>,
-    /// One observation per live page ([`Self::adopt_page`]): a page's change
+    /// One observation per live page ([`super::BrowserView::adopt_page`]): a page's change
     /// runs the page reconcile. Pruned with the pages.
     pub(super) page_watch: HashMap<TabId, Subscription>,
     /// The sign-ins each live page was built in ([`super::signins`]): a page
@@ -35,10 +35,10 @@ pub(crate) struct PageLifecycle {
     /// The page reconcile's wake-ups (dwell, ad-box second pass, answers
     /// still out on a hidden page), owned here so they die with the view.
     pub(super) reconcile_timer: Option<(std::time::Instant, gpui::Task<()>)>,
-    /// A reconcile is queued for the next turn ([`Self::adopt_page`]).
+    /// A reconcile is queued for the next turn ([`super::BrowserView::adopt_page`]).
     pub(super) reconcile_queued: bool,
     /// The discard sweep's timer: hidden pages idle past the timeout are
-    /// dropped though no page changes ([`BrowserEvent::DiscardDue`]).
+    /// dropped though no page changes ([`super::BrowserEvent::DiscardDue`]).
     pub(super) discard_timer: Option<gpui::Task<()>>,
     /// How many webviews the open actions built (B7fix2): the spy the
     /// render-must-not-construct test reads. Incremented wherever a
@@ -119,7 +119,7 @@ pub(crate) struct AddressInput {
     /// persists.
     pub(crate) browse_omnibox_moved: bool,
     /// Whether the Browse centre's page held the keyboard on the last
-    /// frame's occlusion ([`Self::occlude`], B2a-H4 7b): the rising edge ends address editing,
+    /// frame's occlusion ([`super::BrowserView::occlude`]): the rising edge ends address editing,
     /// since a click into a Chromium page moves no gpui focus and the input
     /// never blurs. Never persists.
     pub(crate) browse_last_holds: bool,
@@ -153,7 +153,7 @@ pub(crate) struct AddressInput {
 pub(crate) struct PeekSplitState {
     /// R4: the open Peek, if any.
     pub peek: Option<peek_split::Peek>,
-    /// The open Peek's page, observed like a tab's ([`Self::adopt_peek`]):
+    /// The open Peek's page, observed like a tab's ([`super::BrowserView::adopt_peek`]):
     /// a link gesture inside it drains on its change.
     pub(super) peek_watch: Option<Subscription>,
     /// R4: the open Split, if any.
@@ -165,7 +165,7 @@ pub(crate) struct PeekSplitState {
     /// Whether the Split partner held the keyboard last frame.
     pub partner_held: bool,
     /// A closed Peek's keyboard: what held it before the Peek took it, left
-    /// here by [`BrowserView::close_peek`] (which has no window) for the
+    /// here by [`super::BrowserView::close_peek`] (which has no window) for the
     /// root's settle to give back through the overlay rule (docs/95 5.8).
     pub focus_back: Option<gpui::FocusHandle>,
 }
@@ -182,11 +182,11 @@ pub(crate) struct DownloadsState {
     /// scripted download's first frame never closes its own capture.
     pub downloads_rendered: bool,
     /// When each live download started arriving, as ms since the epoch
-    /// ([`tabs::now_ms`]): the popover's "6 s left" estimates read this.
+    /// ([`baaz_core::clock::now_ms`]): the popover's "6 s left" estimates read this.
     /// Stamped on first sight, pruned when the download ends.
     pub download_started: HashMap<(TabId, u32), u64>,
     /// Downloads in a session's page already reported to the session
-    /// (docs/90 8.9, [`Self::take_session_download_ends`]).
+    /// ([`super::BrowserView::take_session_download_ends`]).
     pub download_reported: std::collections::HashSet<(TabId, u32)>,
 }
 
@@ -203,7 +203,7 @@ pub(crate) struct DefaultBrowser {
     /// first read, then the lookup result (`None` inside when the lookup
     /// fails, e.g. off macOS). The Settings page renders this cache
     /// only — never a live LaunchServices lookup — and
-    /// [`Self::refresh_default_browser_cache`] refreshes it at launch, on
+    /// [`super::BrowserView::refresh_default_browser_cache`] refreshes it at launch, on
     /// focus-regain (the root's window-activation observer) and when the
     /// Make-default re-read comes due. Never persists.
     pub(crate) default_browser_cache: Option<Option<String>>,
@@ -263,7 +263,7 @@ pub(crate) struct AgentBridge {
     pub(crate) task_seen_working: std::collections::HashSet<String>,
     pub(crate) task_done_at: std::collections::HashMap<String, u64>,
     /// Wakes the done task folders' sweep when the next is due to close
-    /// ([`BrowserEvent::DoneTasksDue`]).
+    /// ([`super::BrowserEvent::DoneTasksDue`]).
     pub(crate) task_done_timer: Option<gpui::Task<()>>,
 }
 

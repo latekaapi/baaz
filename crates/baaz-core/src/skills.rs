@@ -196,7 +196,7 @@ impl Skill {
 
     /// The row's SKILL.md on disk, when it has one: project paths resolve
     /// against `root`, absolute paths stand alone, virtual paths answer
-    /// `None` (read those through [`inspect_body`]).
+    /// `None` (read those through [`inspect_preview`]).
     pub fn disk_path(&self, root: &str) -> Option<std::path::PathBuf> {
         let path = self.path.as_deref()?;
         if self.is_virtual() {

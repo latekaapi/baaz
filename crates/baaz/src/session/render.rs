@@ -321,7 +321,7 @@ impl SessionView {
     ///
     /// The split is the whole point (finding `app-core-11`). Everything that
     /// writes happens in [`Self::sync_render_cache`] and
-    /// [`Self::sync_virtual_list`]; everything below them reads
+    /// [`super::TranscriptList::sync_virtual_list`]; everything below them reads
     /// `cached_turns` / `cached_full_output` and never the live fold, so one
     /// frame draws one consistent snapshot rather than whatever the wire
     /// happened to have folded by the time a given row was built.
