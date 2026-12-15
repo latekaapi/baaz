@@ -70,6 +70,17 @@ jit="$stage/jit.plist"
 plutil -create xml1 "$jit"
 plutil -insert com\\.apple\\.security\\.cs\\.allow-jit -bool true "$jit"
 
+# Ad hoc code has no team ID. dyld refuses to map the bundled CEF in
+# any process that loads it, even when all signatures verify. Only the
+# local check host and CEF helpers need this exception. Never ship it.
+plain="$stage/helper.plist"
+plutil -create xml1 "$plain"
+if [[ $id == - ]]; then
+    for grants in "$media" "$jit" "$plain"; do
+        plutil -insert 'com\.apple\.security\.cs\.disable-library-validation' -bool true "$grants"
+    done
+fi
+
 sign() {
     codesign --force --options runtime "$timestamp" --sign "$id" "$@"
 }
@@ -81,7 +92,7 @@ for role in "" " (Alerts)" " (Plugin)" " (GPU)" " (Renderer)"; do
     helper="$fw/Baaz Helper$role.app"
     case $role in
         " (Renderer)"|" (GPU)") sign --entitlements "$jit" "$helper" ;;
-        *) sign "$helper" ;;
+        *) sign --entitlements "$plain" "$helper" ;;
     esac
 done
 sign "$contents/MacOS/mcp-bridge"
@@ -98,6 +109,9 @@ while IFS= read -r -d '' binary; do
     details=$(codesign --display --verbose=4 "$binary" 2>&1)
     [[ $details == *"flags="*"runtime)"* ]] || fail "missing runtime in ${binary#"$app/"}"
     if [[ $id != - ]]; then
+        grants=$(codesign --display --entitlements - --xml "$binary" 2>/dev/null)
+        [[ $grants != *com.apple.security.cs.disable-library-validation* ]] ||
+            fail "local-only library exception in distribution image"
         [[ $details == *"Authority=Developer ID Application:"* && $details == *"Timestamp="* ]] ||
             fail "missing timestamped Developer ID signature in ${binary#"$app/"}"
     fi

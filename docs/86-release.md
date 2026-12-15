@@ -58,6 +58,8 @@ updating dependencies. Cargo can supply standard terms when a package lacks its 
 1. Run `scripts/test-release.sh`. The test damages a signed renderer in staging and requires rejection before DMG creation.
 2. Run `scripts/release.sh --dry-run`. This rehearses the build, hardened signing and verification locally.
    The resulting `*-dry-run.dmg` uses the check identifier and an ad hoc signature. Keep it local.
+   Ad hoc signatures have no Team ID, so only the local browser host and helpers get a library
+   validation exception to load CEF. Distribution checks every signature for its absence.
    Both modes remap source paths and scan every signed Mach-O for `/Users/`. A failed scan
    stops the release. A rejected rehearsal in `target/check/rejected.*` is for diagnosis only.
 3. For distribution, install one valid Developer ID Application identity with its private key and
