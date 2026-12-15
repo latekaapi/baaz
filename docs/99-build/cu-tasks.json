@@ -121,10 +121,10 @@
    "behaviour": "Act results are diffs within budget",
    "test_first": "desktop-core tests: 400-node tree diff after one change <=2000 chars; read page <=6000 chars with next_cursor; refs invalidated on new snapshot",
    "check": "none",
-   "status": "TODO",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "cargo test -p desktop-core tree: one_change_in_a_400_node_tree_is_a_short_diff, a_huge_diff_is_capped_and_says_so, added_and_removed_elements_are_marked, a_read_page_fits_and_the_cursor_walks_the_whole_tree, one_overlong_line_still_makes_progress, refs_resolve_only_into_the_current_snapshot, a_line_is_index_role_title_and_value, render_indents_by_depth_and_a_query_keeps_ancestors (24 passed in the crate); clippy/doc -D warnings clean; check: none",
+   "notes": "red: all 8 tree tests failed against stubs (empty line/render/page/diff, resolve -> Ok(0)), e.g. 'panicked at crates/desktop-core/src/tree.rs:147:9' (400-node diff). One fix after green-attempt was test data (the builder made 401 nodes). Diff identity = role+title chain of the element and its ancestors plus sibling occurrence, not the index (indices shift); '~' when value, enabled or frame changed. App text is flattened to one line with quotes escaped so a window title cannot forge tree lines. A query keeps matches plus ancestors and shows frames. The 6,000 page and 2,000 diff budgets are asserted on 400-node trees; an over-budget diff ends with '… and N more changes'.",
    "owner_gate": ""
   },
   {
