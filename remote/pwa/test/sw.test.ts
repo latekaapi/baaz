@@ -109,6 +109,22 @@ describe("sw_handlers", () => {
     expect(sw.opened).toEqual(["/s/pair-1/s-1"]);
   });
 
+  it("notification_approve_is_once", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const sw = fakeSelf({ fetch: relayAnswering((cmd) => (sent.push(cmd), { t: "ack", cmd_id: cmd.cmd_id, ok: true, result: null }), []) });
+    // A notification offers Approve, Deny or Open, never a wider answer.
+    await sw.push(payload("cargo test"));
+    for (const n of sw.shown) for (const a of n.options!.actions!) expect(["approve", "deny", "open"]).toContain(a.action);
+    // Approve sends exactly the Once choice; Deny the deny choice.
+    await sw.click(payload("cargo test"), "approve");
+    await sw.click(payload("cargo test"), "deny");
+    expect(sent.map((c) => c.choice)).toEqual(["allow_once", "deny"]);
+    // Any other action, however named, sends nothing and opens the session.
+    for (const action of ["always", "session", "allow_always", "allow_session", "approve_always", ""]) await sw.click(payload("cargo test"), action);
+    expect(sent).toHaveLength(2);
+    expect(sw.opened).toHaveLength(6);
+  });
+
   it("a settled notification does not send again", async () => {
     const sent: { url: string; init: RequestInit }[] = [];
     const sw = fakeSelf({ fetch: relayAnswering((cmd) => ({ t: "ack", cmd_id: cmd.cmd_id, ok: true, result: null }), sent) });

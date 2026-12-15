@@ -63,11 +63,29 @@ pub fn local_addr(url: &str) -> Result<String, String> {
 
 type Socket = WebSocket<TcpStream>;
 
+/// With `BAAZ_SIM_TAP=<file>`, every frame the sim sends or receives is
+/// appended to that file, one per line: the security tests read every
+/// byte the relay handled from it.
+fn tap(text: &str) {
+    use std::io::Write;
+    static FILE: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> = std::sync::OnceLock::new();
+    let file = FILE.get_or_init(|| {
+        let path = std::env::var_os("BAAZ_SIM_TAP")?;
+        std::fs::OpenOptions::new().create(true).append(true).open(path).ok().map(std::sync::Mutex::new)
+    });
+    if let Some(Ok(mut f)) = file.as_ref().map(|m| m.lock()) {
+        let _ = writeln!(f, "{text}");
+    }
+}
+
 /// The next frame, or `None` when nothing arrived within [`TICK`].
 fn read_once(socket: &mut Socket) -> Result<Option<RelayMsg>, String> {
     loop {
         match socket.read() {
-            Ok(Message::Text(text)) => return Ok(Some(parse(text.as_str()))),
+            Ok(Message::Text(text)) => {
+                tap(text.as_str());
+                return Ok(Some(parse(text.as_str())));
+            }
             Ok(Message::Close(frame)) => {
                 return Err(match frame {
                     Some(f) => format!("relay closed the socket: {} {}", u16::from(f.code), f.reason),
@@ -93,6 +111,7 @@ fn read(socket: &mut Socket) -> Result<RelayMsg, String> {
 }
 
 fn send(socket: &mut Socket, text: String) -> Result<(), String> {
+    tap(&text);
     socket.send(Message::text(text)).map_err(|e| format!("relay socket: {e}"))
 }
 
@@ -263,6 +282,7 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
                         k_pair: hex(&side.k_pair),
                         token_hash: token_hash(&bearer(&side.relay_token)),
                         device_name: side.device_name.clone(),
+                        window: ReplayWindow::default(),
                     });
                     upload_allow(socket, state, dir, opts)?;
                     send(socket, close_slot_frame())?;
@@ -276,7 +296,7 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
                 }
             }
             RelayMsg::Sealed(frame) => {
-                let Some((conn, msg)) = from_phone(&mut phones, &mut next_conn, state, &frame) else { continue };
+                let Some((conn, msg)) = from_phone(&mut phones, &mut next_conn, state, dir, &frame) else { continue };
                 for (to, reply) in mac.handle(conn, msg, now()) {
                     let Some(target) = phones.values_mut().find(|p| p.conn == to) else { continue };
                     send(socket, target.seal(epoch, &reply)?)?;
@@ -284,7 +304,11 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
             }
             RelayMsg::CmdHttp { req, pair_id, frame } => {
                 // A notification action: the reply to it goes back on the HTTP request.
-                let Some((_, msg)) = from_phone(&mut phones, &mut next_conn, state, &frame) else { continue };
+                // A frame from another phone than the request names is dropped.
+                if peek_pair(&frame).as_deref() != Some(pair_id.as_str()) {
+                    continue;
+                }
+                let Some((_, msg)) = from_phone(&mut phones, &mut next_conn, state, dir, &frame) else { continue };
                 let mut answered = false;
                 for (to, reply) in mac.handle(HTTP_CONN, msg, now()) {
                     if to == HTTP_CONN {
@@ -319,16 +343,34 @@ const HTTP_CONN: ConnId = ConnId::MAX;
 
 /// Opens a frame from a paired phone: its connection and message, or
 /// `None` for a forged, misdirected, replayed or unreadable frame (dropped).
-fn from_phone(phones: &mut HashMap<String, Phone>, next_conn: &mut ConnId, state: &SimState, frame: &str) -> Option<(ConnId, PhoneMsg)> {
+///
+/// The replay window is kept in the state file and written before the
+/// frame is used, as the Mac keeps it in `remote.json`: a restart cannot be
+/// replayed into.
+fn from_phone(
+    phones: &mut HashMap<String, Phone>,
+    next_conn: &mut ConnId,
+    state: &mut SimState,
+    dir: &Path,
+    frame: &str,
+) -> Option<(ConnId, PhoneMsg)> {
     let pair_id = peek_pair(frame)?;
     if !phones.contains_key(&pair_id) {
-        let key = state.pairs.iter().find(|p| p.pair_id == pair_id).and_then(|p| p.key())?;
-        phones.insert(pair_id.clone(), Phone { keys: FrameKeys::derive(&key, &pair_id), conn: *next_conn, window: ReplayWindow::default(), ctr: 0 });
+        let pair = state.pairs.iter().find(|p| p.pair_id == pair_id)?;
+        let key = pair.key()?;
+        let window = pair.window.clone();
+        phones.insert(pair_id.clone(), Phone { keys: FrameKeys::derive(&key, &pair_id), conn: *next_conn, window, ctr: 0 });
         *next_conn += 1;
     }
     let phone = phones.get_mut(&pair_id)?;
     let (header, plain) = phone.keys.open(Dir::P2m, frame).ok()?;
-    phone.window.accept(header.epoch()?, header.c, now()).ok()?;
+    let mut window = phone.window.clone();
+    window.accept(header.epoch()?, header.c, now()).ok()?;
+    let kept = state.pairs.iter_mut().find(|p| p.pair_id == pair_id)?;
+    kept.window = window.clone();
+    // Unwritten means unused: a frame the next run could take again is dropped.
+    state.save(dir).ok()?;
+    phone.window = window;
     let msg = serde_json::from_slice::<PhoneMsg>(&plain).ok()?;
     Some((phone.conn, msg))
 }

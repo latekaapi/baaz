@@ -16,6 +16,10 @@ export interface SimOptions {
   pair?: "match" | "mismatch";
   /** Reuse a state dir (the same Mac again). */
   state?: string;
+  /** Serve the demo sessions from this fixtures folder. */
+  fixtures?: string;
+  /** Write every frame the sim sends or receives to this file, one per line. */
+  tap?: string;
 }
 
 export class Sim {
@@ -30,8 +34,9 @@ export class Sim {
     this.state = opts.state ?? mkdtempSync(join(tmpdir(), "baaz-e2e-mac-"));
     const args = ["--state", this.state, "--name", opts.name ?? "Sim Mac", "--relay", RELAY];
     if (opts.pair) args.push("--pair", APP, "--pair-answer", opts.pair);
+    if (opts.fixtures) args.push("--fixtures", opts.fixtures);
     this.child = spawn(process.env.BAAZ_SIM_BIN!, args, {
-      env: { ...process.env, BAAZ_RELAY_ENROLL: process.env.BAAZ_RELAY_ENROLL },
+      env: { ...process.env, BAAZ_RELAY_ENROLL: process.env.BAAZ_RELAY_ENROLL, ...(opts.tap ? { BAAZ_SIM_TAP: opts.tap } : {}) },
       stdio: ["ignore", "pipe", "inherit"],
     });
     createInterface({ input: this.child.stdout! }).on("line", (line) => {

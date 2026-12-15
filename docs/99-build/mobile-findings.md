@@ -27,3 +27,30 @@ New problems and decisions found while building (contract §5.7). One or two sen
 - **M1 review, declined: the pairing secret accessor.** `MacPairing::shared_secret_for_vectors` (doc-hidden) returns
   the X25519 secret only while confirming; it exposes nothing beyond `MacSide::k_pair`, which callers already
   hold, and the TS vectors need it. Phone↔Mac X25519 agreement is covered live by MB21's pairing journey.
+- **MB21, scanning is opening a link.** The PWA has no camera scanner: the phone's camera app reads the QR and opens
+  the `/pair#v1.…` link in the installed app. The link is read on load and on `hashchange`, then removed from the URL.
+- **MB22, a killed Mac.** A Mac process that dies without a closing handshake reaches the relay as `webSocketError`,
+  not `webSocketClose`; both now end in one `gone()`, so phones see "asleep" at once.
+- **MB22, held frames before pong.** The relay hands a reconnecting Mac the frames phones sent while it was away
+  right after `authed`, before its allow-list and pong; the sim (and the bridge to come) keeps them as a backlog and
+  answers them once its socket is up.
+- **MB23, inline approve.** Approving from the Inbox subscribes to that session first (the Mac answers a decide only
+  for an ask it has sent), then unsubscribes.
+- **MB24, the sim's diff.** The sim lists one `file_changes` entry per edit, so one path can appear twice; the phone
+  merges them by path. The bridge should send one entry per path.
+- **MB26, CORS on /cmd.** The service worker posts from the app's origin to the relay's, so `/v1/vapid` and `/cmd`
+  answer CORS preflights (any origin: the bearer is the credential). The socket routes do not.
+- **MB26, `ask.detail` in the push payload.** Spec §2.6's payload has no field for the command text; the worker needs
+  the whole detail to judge "fits one line of ≤ 120 characters", so `ask.detail` is added (MB39 fills it).
+- **MB28, New session opened cold.** Opened directly, New session rendered before the pairings loaded and never
+  picked the only Mac; it now waits for them.
+- **MB28a, one phone socket per pairing.** The relay replaces an older phone socket with a newer one (4409); a test
+  that stands in for the phone must take the app off the page first.
+- **MB28a, sim replay window.** The sim kept its replay window in memory, so a frame from before a restart was
+  applied again; it now keeps the window per pairing in its state file and writes it before using a frame, as the
+  Mac does in `remote.json`.
+- **MB28a, misdirected cmd_http.** The sim opened a `cmd_http` frame by the frame's own `pair_id` but sealed its
+  answer for the pairing the relay named; it now drops a frame whose `pair_id` is not the request's.
+- **MB28a, hide details.** §7.2.7's "with hide details the plaintext carries no title" needs the Mac's payload
+  builder and setting (MB39, post-merge); Phase A covers the relay holding no decrypt key and only the subscription's
+  key opening the body. MB41a carries the rest.

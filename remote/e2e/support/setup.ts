@@ -19,6 +19,8 @@ export default function setup(): void {
     .find((m) => m.reason === "compiler-artifact" && m.target?.name === "baaz-remote-sim" && m.target.kind?.includes("bin"))?.executable;
   if (!bin) throw new Error("cargo did not report the baaz-remote-sim binary");
   process.env.BAAZ_SIM_BIN = bin;
+  // The fixtures the sim serves by default, for tests that copy and change them.
+  process.env.BAAZ_FIXTURES = `${remote}/../fixtures/claude-code`;
   const vars = readFileSync(`${remote}/relay/.dev.vars`, "utf8");
   process.env.BAAZ_RELAY_ENROLL = /^RELAY_ENROLL_SECRET=(.*)$/m.exec(vars)?.[1] ?? "";
 }

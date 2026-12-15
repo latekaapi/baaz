@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use baaz_remote::pairing::Identity;
+use baaz_remote::replay::ReplayWindow;
 use serde::{Deserialize, Serialize};
 
 /// What a sim Mac keeps between runs.
@@ -32,6 +33,8 @@ pub struct SimPair {
     /// Hex SHA-256 of the phone's bearer text.
     pub token_hash: String,
     pub device_name: String,
+    /// The frames taken from this phone so far (the replay window).
+    pub window: ReplayWindow,
 }
 
 impl SimPair {

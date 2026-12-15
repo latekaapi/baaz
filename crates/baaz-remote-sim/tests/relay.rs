@@ -289,3 +289,121 @@ fn sim_answers_a_notification_action_on_its_http_request() {
     child.wait().ok();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// base64url without padding, for rewriting frames by hand.
+mod b64 {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+    pub fn encode(bytes: &[u8]) -> String {
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+            for i in 0..=chunk.len() {
+                out.push(ABC[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            }
+        }
+        out
+    }
+
+    pub fn decode(text: &str) -> Vec<u8> {
+        let vals: Vec<u32> = text.bytes().map(|c| ABC.iter().position(|a| *a == c).unwrap() as u32).collect();
+        let mut out = Vec::new();
+        for chunk in vals.chunks(4) {
+            let n = chunk.iter().enumerate().fold(0u32, |n, (i, v)| n | (v << (18 - 6 * i)));
+            for i in 0..chunk.len() - 1 {
+                out.push((n >> (16 - 8 * i)) as u8);
+            }
+        }
+        out
+    }
+}
+
+/// Pairs one more phone with the sim Mac in `dir` and leaves that sim running.
+fn pair_another(dir: &std::path::Path) -> (std::process::Child, fake::Ws, baaz_remote::pairing::PhoneSide) {
+    let (listener, url) = fake::listen();
+    let mut child = sim(&url, dir, "match");
+    let (mut ws, _) = fake::admit(&listener);
+    assert_eq!(fake::next(&mut ws)["t"], "open_slot");
+    let (link, _lines) = first_link(&mut child);
+    let (side, _) = fake::pair_with(&mut ws, &link, true).expect("pairing completes");
+    (child, ws, side)
+}
+
+/// The answers (sealed frames opened with `side`'s keys, and cmd_http
+/// replies) the sim sends within `quiet` of the last one, by kind.
+fn answers(ws: &mut fake::Ws, side: &baaz_remote::pairing::PhoneSide, quiet: std::time::Duration) -> Vec<String> {
+    use baaz_remote::seal::{Dir, FrameKeys};
+    use tungstenite::Message;
+    let keys = FrameKeys::derive(&side.k_pair, &side.pair_id);
+    ws.get_mut().set_read_timeout(Some(quiet)).unwrap();
+    let mut out = Vec::new();
+    while let Ok(msg) = ws.read() {
+        let Message::Text(t) = msg else { continue };
+        let v: serde_json::Value = serde_json::from_str(t.as_str()).unwrap_or_default();
+        if v["t"] == "cmd_http_reply" {
+            out.push("cmd_http_reply".into());
+        } else if v.get("s").is_some() {
+            let kind = keys.open(Dir::M2p, t.as_str()).ok().and_then(|(_, plain)| {
+                serde_json::from_slice::<serde_json::Value>(&plain).ok().and_then(|m| m["t"].as_str().map(str::to_owned))
+            });
+            out.push(kind.unwrap_or_else(|| "sealed for another phone".into()));
+        }
+    }
+    out
+}
+
+#[test]
+fn tampered_frames_dropped() {
+    use tungstenite::Message;
+    let dir = std::env::temp_dir().join(format!("baaz-sim-tamper-{}", std::process::id()));
+    // Two phones: A paired first, then B on the same Mac.
+    let (mut first, _, a) = pair_another(&dir);
+    first.kill().ok();
+    first.wait().ok();
+    let (mut child, mut ws, b) = pair_another(&dir);
+    let epoch = fake::epoch_now();
+    let mut ctr = 0;
+    let mut next = || {
+        ctr += 1;
+        ctr
+    };
+
+    // Any bit flipped in the header, the nonce or the ciphertext: dropped.
+    let mut sent = 0;
+    let parts = |frame: &str| -> Vec<Vec<u8>> {
+        let v: serde_json::Value = serde_json::from_str(frame).unwrap();
+        v["s"].as_str().unwrap().split('.').map(b64::decode).collect()
+    };
+    let join = |p: &[Vec<u8>]| serde_json::json!({ "s": p.iter().map(|x| b64::encode(x)).collect::<Vec<_>>().join(".") }).to_string();
+    for part in 0..3 {
+        let len = parts(&fake::hello_frame(&a, epoch, 1))[part].len();
+        for byte in 0..len {
+            // Every bit of the header and nonce; one bit a byte of the ciphertext.
+            let bits: Vec<u8> = if part < 2 { (0..8).collect() } else { vec![(byte % 8) as u8] };
+            for bit in bits {
+                let mut p = parts(&fake::hello_frame(&a, epoch, next()));
+                p[part][byte] ^= 1 << bit;
+                ws.send(Message::text(join(&p))).unwrap();
+                sent += 1;
+            }
+        }
+    }
+    assert!(sent > 500, "{sent} tampered frames");
+    // A frame naming another phone (B) while sealed with A's key: dropped.
+    let mut p = parts(&fake::hello_frame(&a, epoch, next()));
+    let header = String::from_utf8(p[0].clone()).unwrap().replace(&a.pair_id, &b.pair_id);
+    p[0] = header.into_bytes();
+    ws.send(Message::text(join(&p))).unwrap();
+    // A relay handing B's frame over as if from A: dropped, no answer for either.
+    let b_frame = fake::hello_frame(&b, fake::epoch_now(), 1);
+    let ask = serde_json::json!({ "t": "cmd_http", "req": "r-x", "pair_id": a.pair_id, "frame": b_frame });
+    ws.send(Message::text(ask.to_string())).unwrap();
+    // Then one good frame: its hello and list are the only answers.
+    ws.send(Message::text(fake::hello_frame(&a, epoch, next()))).unwrap();
+    let got = answers(&mut ws, &a, std::time::Duration::from_millis(1500));
+    assert_eq!(got.iter().filter(|k| *k == "hello").count(), 1, "only the good frame is answered: {got:?}");
+    assert!(!got.iter().any(|k| k == "cmd_http_reply" || k == "sealed for another phone"), "{got:?}");
+    child.kill().ok();
+    child.wait().ok();
+    std::fs::remove_dir_all(&dir).ok();
+}
