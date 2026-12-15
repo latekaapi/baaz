@@ -14,3 +14,10 @@
 - **2026-12-15 · `tool_words` red from CU1.4 to CU1.7 (owner-approved).** Adding the eight `desktop_*` rows to
   `TOOL_TABLE` makes `crates/baaz/src/tool_words.rs` `every_tool_baaz_gives_an_agent_has_words` fail until CU1.7
   gives them transcript words (crates/baaz is out of bounds in Phase A). `gate.sh cu pre` does not run it.
+- **2026-12-15 · Codex computer use with "use my own MCP servers" on — needs an owner decision.**
+  `CodexAdapter::spawn_args_for` (`crates/provider-codex/src/lib.rs`, the `if !use_own` branch) skips every
+  disable when the person turns on their own MCP servers, so Codex's bundled `computer-use` and `cua_repl`
+  would run beside Baaz's `desktop_*` tools, outside Baaz's per-app grants and hard refusals. CU1.6 tests the
+  default path (both disabled, relay or not). Changing the opt-in path is provider code, outside Phase A.
+  Proposal for Phase B: keep `computer-use` and `cua_repl` disabled even with the switch on, once desktop
+  tools ship (the switch is about the person's own servers; these are Codex's).
