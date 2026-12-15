@@ -45,7 +45,14 @@ Until authenticated, any other frame closes the socket with 4401.
   `"<pair_id> <token_hash>\n"` per entry, sorted by pair id. A phone whose
   entry goes away or changes is closed with 4401 and its queue dropped.
 - `{"t":"pair","slot":<slot_id>,"m":<text>}`: to the pairing phone.
-- `{"t":"push",…}`: spec §2.6.
+- `{"t":"push","id":…?,"pair_id":…,"endpoint":…,"ttl":s,"urgency":"high","topic":…?,"body":<RFC 8291 body>}`:
+  the relay adds a VAPID JWT (ES256, `aud` = the endpoint's origin, 12 h)
+  and posts the body unchanged, only to `fcm.googleapis.com`,
+  `*.push.services.mozilla.com`, `web.push.apple.com` or
+  `*.notify.windows.com` over https; `ttl` is capped at 600, the body at
+  4096 bytes. Answer: `{"t":"push_result","id":…,"status":<HTTP status>}`,
+  or `status` 0 with `error` `endpoint_not_allowed`, `bad_push` or
+  `unreachable`. 404/410 mean the subscription is gone.
 - `{"t":"ping"}` → `{"t":"pong"}`: a barrier; the relay has applied every
   frame sent before it.
 

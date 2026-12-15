@@ -88,3 +88,29 @@ fn refuses_bad_subscriptions_and_oversized_messages() {
     assert_eq!(encrypt(&sub, &vec![b'a'; MAX_PLAINTEXT + 1]), Err(PushError::TooLarge));
     assert!(encrypt(&sub, &vec![b'a'; MAX_PLAINTEXT]).is_ok());
 }
+
+// The RFC's user agent private key: published test material, used only by
+// the relay's mock push service to decrypt what this crate encrypted.
+const UA_PRIVATE: &str = "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94";
+
+#[test]
+fn push_vectors_hold() {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../remote/protocol/vectors/push.json");
+    let plaintext = r#"{"mac_id":"wyxim75c6m5p4ywv22ywilqweh","sid":"s-1","title":"Waiting for your approval","tag":"s-1"}"#;
+    if std::env::var("BAAZ_REMOTE_WRITE_VECTORS").as_deref() == Ok("1") {
+        // A real encryption by this crate, to the RFC's user agent key.
+        let sub = Subscription { p256dh: b(UA_PUBLIC), auth: b(AUTH) };
+        let body = encrypt(&sub, plaintext.as_bytes()).unwrap();
+        let vectors = serde_json::json!({
+            "ua_public": UA_PUBLIC, "ua_private": UA_PRIVATE, "auth": AUTH,
+            "plaintext": plaintext, "body": B64.encode(&body),
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&vectors).unwrap() + "\n").unwrap();
+    }
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing vectors: {}", path.display()));
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((v["ua_public"].as_str(), v["auth"].as_str(), v["plaintext"].as_str()), (Some(UA_PUBLIC), Some(AUTH), Some(plaintext)));
+    let body = b(v["body"].as_str().unwrap());
+    assert_eq!(body.len(), baaz_remote::push::HEADER_LEN + plaintext.len() + 1 + 16);
+    assert_eq!(&body[16..21], &[0, 0, 16, 0, 65], "record size 4096, a 65-byte key id");
+}

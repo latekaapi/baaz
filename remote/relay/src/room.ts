@@ -6,6 +6,7 @@
 // ids, sizes and close codes only.
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./index";
+import { readPush, send as sendPush } from "./push";
 import { allowMessage, b64url, fromB64url, macIdOf, MAC_ID, PAIR_ID, sameHash, tokenHash } from "./ids";
 
 /** What a socket is, kept across hibernation. */
@@ -288,6 +289,13 @@ export class MacRoom extends DurableObject<Env> {
         return;
       case "set_allow":
         return this.setAllow(at.mac_id, msg, error);
+      case "push": {
+        const id = typeof msg.id === "string" ? msg.id : null;
+        const push = readPush(msg);
+        const outcome = push ? await sendPush(this.env, push) : { status: 0, error: "bad_push" };
+        send(ws, JSON.stringify({ t: "push_result", id, ...outcome }));
+        return;
+      }
       case "pair": {
         if (typeof msg.slot !== "string" || typeof msg.m !== "string") return error("bad_pair");
         for (const phone of this.ctx.getWebSockets(`slot:${msg.slot}`)) send(phone, msg.m);
