@@ -274,6 +274,7 @@
 //! | `terminal-dock:<title>` | capture aid: show the terminal where it sits (the dock, or the pane per `terminal-place:`) over a FakePty-backed tab titled `<title>` (empty is "terminal") and drain its script at once, so two runs render the same bytes, free |
 //! | `space-new:<name>` | add a browser space named `<name>` and make it current, free |
 //! | `wait:<ms>` | let the wire catch up before the next step |
+//! | `wait-session:<provider>:<path>` | wait up to 10 seconds for a ready provider lane in this exact workspace, fail before the next step if absent, free |
 //! | `wait-idle:<ms>` | wait until a new agent answer has landed in the open session and nothing is sending, at most `<ms>` (the bench); no finished answer by the bound fails the step, free |
 
 use gpui::{Context, Window};
@@ -603,6 +604,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "remove-project", run: |this, rest, _, cx| this.step_remove_project(rest, cx) },
     WindowVerb { verb: "remove-confirm", run: |this, _, _, cx| this.step_remove_confirm(cx) },
     WindowVerb { verb: "new", run: |this, rest, window, cx| this.step_new(rest, window, cx) },
+    WindowVerb { verb: "wait-session", run: |this, rest, _, cx| this.step_session_ready(rest, cx) },
     WindowVerb { verb: "new-in", run: |this, rest, window, cx| this.step_new_in(rest, window, cx) },
     WindowVerb { verb: "worktree", run: |this, rest, _, cx| this.step_worktree(rest, cx) },
     WindowVerb { verb: "worktree-default", run: |this, rest, _, cx| this.step_worktree_default(rest, cx) },
@@ -1530,6 +1532,16 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
                     return;
                 }
                 continue;
+            }
+            // A view can be on screen before its lane attaches. Recheck
+            // in the verb itself so expiry fails the script before a send.
+            if let Some(target) = step.strip_prefix("wait-session:") {
+                for _ in 0..SWITCH_WAIT_POLLS {
+                    if this.read_with(cx, |this, cx| this.step_session_ready(target, cx).is_ok()).unwrap_or(false) {
+                        break;
+                    }
+                    cx.background_executor().timer(SWITCH_POLL).await;
+                }
             }
             // `run-wait-preview[:<s>]`: the step checks the
             // Page opened; the wait for the port to answer is the runner's,
