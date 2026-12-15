@@ -1,0 +1,18 @@
+[package]
+name = "baaz-remote-sim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "A headless Mac for the phone companion: serves recorded sessions over baaz-remote/1 and applies commands to a scripted model. Never a baaz dependency; never runs a turn."
+publish = false
+
+[dependencies]
+baaz-remote = { path = "../baaz-remote" }
+aui-protocol.workspace = true
+baaz-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

@@ -971,6 +971,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "baaz-remote-sim"
+version = "0.1.0"
+dependencies = [
+ "aui-protocol",
+ "baaz-core",
+ "baaz-remote",
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "backtrace"
 version = "0.3.76"
 source = "registry+https://github.com/rust-lang/crates.io-index"
