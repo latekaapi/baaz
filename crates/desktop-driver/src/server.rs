@@ -50,11 +50,18 @@ pub struct Server<B: Backend> {
     sessions: HashMap<String, Session>,
     /// Baaz's pid (the driver's parent) and the driver's own: never driven.
     own_pids: Vec<i32>,
+    /// Writes `timing <id> <tool> <ms>` to stderr after each call.
+    timings: bool,
 }
 
 impl<B: Backend> Server<B> {
     pub fn new(backend: B, runs: PathBuf, own_pids: Vec<i32>) -> Server<B> {
-        Server { backend, runs, sessions: HashMap::new(), own_pids }
+        Server { backend, runs, sessions: HashMap::new(), own_pids, timings: false }
+    }
+
+    pub fn with_timings(mut self, on: bool) -> Server<B> {
+        self.timings = on;
+        self
     }
 
     /// Answers requests from `input` until it closes.
@@ -64,8 +71,15 @@ impl<B: Backend> Server<B> {
             if line.trim().is_empty() {
                 continue;
             }
+            let started = std::time::Instant::now();
             let response = match serde_json::from_str::<Request>(&line) {
-                Ok(request) => Response::from_result(request.id, self.handle(&request)),
+                Ok(request) => {
+                    let result = self.handle(&request);
+                    if self.timings {
+                        eprintln!("timing {} {} {}", request.id, request.tool, started.elapsed().as_millis());
+                    }
+                    Response::from_result(request.id, result)
+                }
                 Err(e) => Response::from_result(0, Err(format!("bad request: {e}"))),
             };
             let mut text = serde_json::to_string(&response).unwrap_or_else(|_| "{\"id\":0,\"err\":\"encode\"}".into());

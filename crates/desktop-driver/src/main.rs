@@ -1,7 +1,7 @@
 //! `baaz-desktop`: reads and drives other apps' windows for Baaz.
 //!
 //! ```text
-//! baaz-desktop serve [--scripted] [--runs <dir>]
+//! baaz-desktop serve [--scripted] [--runs <dir>] [--timings]
 //! baaz-desktop permissions
 //! ```
 //!
@@ -10,7 +10,8 @@
 //! asks Baaz, not this binary, for Accessibility and Screen Recording.
 //! `--scripted` serves an in-memory fixture app instead of the real Mac
 //! (tests and captures; needs no permission). Screenshots are kept under
-//! `--runs` (default: a folder in the temp dir).
+//! `--runs` (default: a folder in the temp dir). `--timings` writes how
+//! long each call took to stderr.
 //!
 //! `permissions` prints whether this process may use Accessibility and
 //! Screen Recording. It only asks macOS, never prompts. Run from a shell,
@@ -45,13 +46,14 @@ fn main() {
                 .and_then(|i| args.get(i + 1))
                 .map(PathBuf::from)
                 .unwrap_or_else(|| std::env::temp_dir().join("baaz-desktop-runs"));
+            let timings = args.iter().any(|a| a == "--timings");
             let own = vec![std::process::id() as i32, parent_pid()];
             let input = BufReader::new(stdin().lock());
             let result = if scripted {
-                server::Server::new(scripted::Scripted::default(), runs, own).serve(input, stdout().lock())
+                server::Server::new(scripted::Scripted::default(), runs, own).with_timings(timings).serve(input, stdout().lock())
             } else {
                 match native::Native::start() {
-                    Ok(backend) => server::Server::new(backend, runs, own).serve(input, stdout().lock()),
+                    Ok(backend) => server::Server::new(backend, runs, own).with_timings(timings).serve(input, stdout().lock()),
                     Err(e) => {
                         eprintln!("baaz-desktop: {e}");
                         std::process::exit(1);
@@ -64,7 +66,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: baaz-desktop serve [--scripted] [--runs <dir>] | baaz-desktop permissions");
+            eprintln!("usage: baaz-desktop serve [--scripted] [--runs <dir>] [--timings] | baaz-desktop permissions");
             std::process::exit(2);
         }
     }

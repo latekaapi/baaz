@@ -190,3 +190,28 @@ fn end_session_drops_the_sessions_snapshots() {
     let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "click", "ref": inc}]})).unwrap();
     assert_eq!(act["done"], 0, "the old ref is gone with the session: {act}");
 }
+
+#[test]
+fn timings_go_to_stderr_one_line_per_call() {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_baaz-desktop"))
+        .args(["serve", "--scripted", "--timings"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn baaz-desktop");
+    let mut stdin = child.stdin.take().unwrap();
+    for id in 1..=3 {
+        let request = Request { id, session: "s".into(), tool: "desktop_read".into(), params: json!({"app": FIXTURE}) };
+        write_request(&mut stdin, &request).unwrap();
+    }
+    stdin.flush().unwrap();
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = err.lines().filter(|l| l.starts_with("timing ")).collect();
+    assert_eq!(lines.len(), 3, "{err}");
+    assert!(lines[0].starts_with("timing 1 desktop_read "), "{err}");
+    assert!(lines[2].rsplit(' ').next().unwrap().parse::<u64>().is_ok(), "{err}");
+}
