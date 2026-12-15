@@ -64,6 +64,9 @@ impl Native {
         }
         if self.trace {
             eprintln!("cua {tool} {} ms {} bytes", started.elapsed().as_millis(), result.structured_json.as_deref().map_or(0, str::len));
+            if !matches!(tool, "list_apps" | "list_windows" | "get_window_state") {
+                eprintln!("cua {tool} answer {}", result.structured_json.as_deref().unwrap_or_default());
+            }
         }
         let structured = result.structured_json.as_deref().and_then(|s| serde_json::from_str(s).ok()).unwrap_or(Value::Null);
         let delivery = match result.action.as_ref().and_then(|a| a.delivery.as_ref()) {

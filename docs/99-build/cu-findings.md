@@ -66,3 +66,19 @@ Not done in Phase A, for the rows that own them:
   yet") instead of being dropped silently. Cropping needs cua's element frames in capture pixels.
 - **Launch outside the project root (CU2.1).** The spec's "asks" for a launch outside the session's project
   root is a Baaz card (Phase B, CU2.1 path); the driver does not know the project root.
+
+## Shared-Mac interference in the CU0.4 runs (2026-12-16)
+
+Two of the first twenty `spike_background_input` runs (02:04:02 and 02:04:26) failed on "the pointer moved":
+the pointer ended at (1511.98, 981.98). That is p98's `winhelp park` (`CGWarpMouseCursorPosition(1700, 1000)`,
+clamped to this 1512×982 display), which p98's `bin/screen` runs before each Tier V capture batch; p98 batches
+started at 02:02:09 and 02:04:06–07. Both lanes wait for the same idle window, so they start together, and a
+warp is not HID input, so `owner-gate` stays clear. Not a driver fault: the clicks and typing reached the fixture
+in the background in those runs too. The lane's run loop now waits until no p98 `bin/screen`, `bin/visual` or
+`relay_visual` process is alive, and marks a run CONTAMINATED (not counted, repeated) when one is alive at the
+run's start or end, decided from the process list and never from the run's result. Raw runs, both rounds:
+`evidence/CU0.4/`.
+
+The live runs also found three driver faults that the scripted tests could not: launchd counted as Baaz
+(1493cde9), cua's `elements` left out unless `tree_format` is `elements`, with labels only in `observations`
+(73f26bc5), and `open --stdout` appending to the tests' output files (9685ca20).

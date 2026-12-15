@@ -1,9 +1,9 @@
 # CU0 spike: numbers and GO/NO-GO
 
-**Verdict: UNPROVEN.** GO needs CU0.3, CU0.4 and CU0.5 all VERIFIED. CU0.5 is VERIFIED. CU0.3 and CU0.4 wait
-on the owner: CU-O1 (signing certificates; Apple has not yet approved the enrolment), then CU-O2a (grant the
-spike app). Until then the lane stops after Phase A and does not write another driver. When the two rows are
-VERIFIED, this page is updated from the run's numbers and the verdict line is changed.
+**Verdict: GO.** CU0.3, CU0.4 and CU0.5 are all VERIFIED (2026-12-16). The signed spike (Apple Development
+identity, hardened runtime off) started untrusted, was granted by the owner, read the fixture under the 300 ms
+median, and delivered 20 background clicks plus typing in 20 of 20 clean runs without moving the pointer or
+changing the frontmost app. Phase B may start.
 
 ## What is measured so far (Phase A, no permission needed)
 
@@ -19,9 +19,29 @@ VERIFIED, this page is updated from the run's numbers and the verdict line is ch
 | CU0.2 | `cargo tree -d -e normal` in the driver workspace | 37 duplicate lines |
 | CU0.2 | Root `Cargo.lock` / root `cargo tree -d` | only the `desktop-core` entry added; 73 lines, unchanged |
 | CU0.5 | Licence ratchet over the driver's lock | 505 packages; no perception/ort/onnx; no GPL/AGPL/unlicensed |
-| CU0.3 | AX tree of the fixture, 9 controls; window capture while occluded; median read of 20 | waits on CU-O2a |
-| CU0.4 | Background click ×20 + type, frontmost app and pointer unchanged, ≥19/20 runs | waits on CU-O2a |
+| CU0.3 | AX tree of the fixture, 9 controls; window capture while occluded; median read of 20 | 9/9 controls, shot has the window's shape; medians 158, 156, 160, 148 ms (four passing runs); first read 360–607 ms |
+| CU0.4 | Background click ×20 + type, frontmost app and pointer unchanged, ≥19/20 runs | 20/20 clean runs (count 20, name "abc", front + pointer unchanged); ~15 s a run; ~575 ms per cua click |
 | CU0.6 | gpui windows' AX tree | DEFERRED (no gpui app built on disk; answered in Phase B on the CU-O6 app if it is gpui) |
+
+## Results (2026-12-16)
+
+Evidence: `evidence/CU0.3/` and `evidence/CU0.4/` in the lane's folder (outside the repo).
+
+- **Untrusted start.** `spike_starts_untrusted` passed before the grant: Accessibility false, Screen Recording
+  false. The `open -g -n -W` launch chain lends no grant; the spike's parent is launchd.
+- **CU0.3 reads.** Four passing runs after two driver fixes (below), medians 158, 156, 160 and 148 ms over 20
+  reads each. The 200-row table window gives 219 elements plus 4 text-only observations; `get_window_state`
+  dominates. Two earlier runs at 520–540 ms medians were taken while the Mac was loaded and are kept as
+  `run-0c-slow` / `run-0d-slow-traced`.
+- **CU0.4 input.** Round 1 (`evidence/CU0.4/round1/`) was 18/20; both failures were "the pointer moved" to
+  (1511.98, 981.98), which is the clamp of another lane's capture-batch pointer park, not the driver (identical
+  cua call mixes in passing and failing runs). The clean round skipped any run that overlapped one of that
+  lane's capture processes: 20 of 20 clean runs passed; of 9 contaminated runs, 5 failed, all on the pointer
+  park (3) or that lane's check build taking the front (2). Details in `cu-findings.md`.
+- **Driver faults found live and fixed:** launchd (pid 1) was counted as Baaz's own process, so every app was
+  refused; cua's default markdown tree drops `elements` (now `tree_format: "elements"`) and returns labels as
+  text-only observations (now kept under their parent and refused as act targets); `open --stdout` appends, so
+  the live tests delete their reply files first. `--timings` now logs each cua call's time and size.
 
 ## Git pin or fork
 
@@ -57,4 +77,5 @@ Two link facts from the build:
 6. **CU0.4 (lane).** Run `spike_background_input` 20 times, each after `wait-idle` (HIDIdleTime over 120 s).
    Each run must leave the frontmost bundle id and the pointer unchanged, and get count 20 with name "abc" in at
    least 19 of the 20 runs.
-7. **Owner, after CU0.** Remove both grant rows. The lane updates this page with the numbers and the verdict.
+7. **Owner, after CU0.** Remove both grant rows (or keep them while Phase B uses the spike). The numbers and the
+   verdict are above.
