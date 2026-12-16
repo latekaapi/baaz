@@ -78,3 +78,4 @@ New problems and decisions found while building (contract §5.7). One or two sen
   assertion, so a phone running altered app code could skip the check. That is the same trust as MB43's build hash.
   Making the Mac verify would mean registering the credential's public key at pairing; that is left for later.
   WebAuthn refuses an IP address as the site, so the e2e runs the app at `localhost`.
+- **1ec5cbbd does not build** (short_build missing; fixed in the next commit). A python edit failed partway and the commit ran in the same chain. Since then each commit waits on a passing build.
