@@ -7,7 +7,7 @@ import type { MacLink, Outcome } from "../conn";
 import { links, navigate } from "../model";
 import type { Ask, AskOption } from "../proto/wire";
 import { presenceText } from "../time";
-import { decide } from "../unlock";
+import { answerPlan, decide } from "../unlock";
 import { Turn } from "./blocks";
 
 const ANSWER: Record<string, string> = {
@@ -106,7 +106,7 @@ function AskCard({ link, sid, ask, readOnly, said, tell }: { link: MacLink; sid:
       {ask.kind === "plan" && (
         <div class="actions">
           <button class="btn" type="button" disabled={off} onClick={() => run({ op: "plan", sid, ask_id: ask.id, action: "reject" })}>Reject</button>
-          <button class="btn btn-primary" type="button" disabled={off} onClick={() => run({ op: "plan", sid, ask_id: ask.id, action: "accept" })}>Accept</button>
+          <button class="btn btn-primary" type="button" disabled={off} onClick={() => run(() => answerPlan(link, { op: "plan", sid, ask_id: ask.id, action: "accept" }))}>Accept</button>
         </div>
       )}
       {ask.kind === "other" && <p class="muted">Answer this one on your Mac.</p>}

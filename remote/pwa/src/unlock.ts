@@ -1,5 +1,5 @@
 // "Require unlock to approve" (MB44 setting, off by default; spec §8): an
-// approval is sent only after this phone's screen lock confirms the
+// approval (or a plan's Accept) is sent only after this phone's screen lock confirms the
 // person (WebAuthn, platform authenticator, user verification required),
 // and notifications offer no Approve or Deny. Deny never needs it.
 //
@@ -64,5 +64,11 @@ export const NOT_UNLOCKED: Outcome = { ok: false, code: "unlock", message: "Unlo
 /** Sends a decide; an answer other than Deny waits for the screen lock when the setting is on. */
 export async function decide(link: MacLink, op: Extract<Op, { op: "decide" }>, answer: string): Promise<Outcome> {
   if (answer !== "deny" && !(await confirmUnlock())) return NOT_UNLOCKED;
+  return link.command(op);
+}
+
+/** Sends a plan answer; accepting lets the agent act, so it waits for the screen lock like an approval. */
+export async function answerPlan(link: MacLink, op: Extract<Op, { op: "plan" }>): Promise<Outcome> {
+  if (op.action === "accept" && !(await confirmUnlock())) return NOT_UNLOCKED;
   return link.command(op);
 }

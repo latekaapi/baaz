@@ -93,3 +93,56 @@ test("refused_setup_leaves_the_switch_off", async ({ page }) => {
     await sim.dispose();
   }
 });
+
+test("accepting_a_plan_needs_the_screen_lock_too", async ({ page }) => {
+  // Accepting a plan lets the agent act: it is an approval.
+  const lock = await screenLock(page);
+  const sim = new Sim({ name: "Studio Mac", pair: "match" });
+  try {
+    const pairId = await pairAtLocalhost(page, sim);
+    await page.goto("http://localhost:4173/macs");
+    const setting = page.getByRole("switch", { name: "Require unlock to approve" });
+    await setting.check();
+    await expect(setting).toBeEnabled();
+    await lock.verified(false);
+    await page.goto(`http://localhost:4173/s/${pairId}/sim-plan`);
+    const card = page.locator("section.ask[data-kind=plan]");
+    await card.getByRole("button", { name: "Accept" }).click();
+    await expect(card.getByRole("alert")).toHaveText("Unlock wasn't confirmed; nothing was sent.");
+    await expect(card).toHaveCount(1);
+    await lock.verified(true);
+    await card.getByRole("button", { name: "Accept" }).click();
+    await expect(card).toHaveCount(0);
+  } finally {
+    await sim.dispose();
+  }
+});
+
+test("inbox_approve_needs_the_screen_lock_and_off_means_off", async ({ page }) => {
+  const lock = await screenLock(page);
+  const sim = new Sim({ name: "Studio Mac", pair: "match" });
+  try {
+    await pairAtLocalhost(page, sim);
+    await page.goto("http://localhost:4173/macs");
+    const setting = page.getByRole("switch", { name: "Require unlock to approve" });
+    await setting.check();
+    await expect(setting).toBeEnabled();
+    await lock.verified(false);
+    // On: the inline Approve asks the lock, which says no.
+    await page.goto("http://localhost:4173/");
+    const approve = page.getByRole("button", { name: "Approve once: Ping the bridge tool" });
+    await approve.click();
+    await expect(page.getByRole("alert")).toHaveText("Unlock wasn't confirmed; nothing was sent.");
+    await expect(approve).toHaveCount(1);
+    // Off: the same Approve goes without asking (the lock would still say no).
+    await page.goto("http://localhost:4173/macs");
+    await setting.uncheck();
+    await expect(setting).toBeEnabled();
+    await expect(setting).not.toBeChecked();
+    await page.goto("http://localhost:4173/");
+    await approve.click();
+    await expect(approve).toHaveCount(0);
+  } finally {
+    await sim.dispose();
+  }
+});
