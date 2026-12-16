@@ -255,9 +255,10 @@ impl RemoteStore {
         self.secrets.set(&format!("pair:{pair_id}"), &serde_json::to_string(&secret).map_err(|e| e.to_string())?)
     }
 
-    /// Keeps the build hash a phone's hello named.
+    /// Keeps the build hash a phone's hello named. A hello that names none
+    /// (the phone had not worked it out in time) keeps the one kept.
     pub(crate) fn set_build(&self, pair_id: &str, build: &str) -> Result<(), String> {
-        if self.file().pairs.iter().any(|p| p.pair_id == pair_id && p.build == build) {
+        if build.is_empty() || self.file().pairs.iter().any(|p| p.pair_id == pair_id && p.build == build) {
             return Ok(());
         }
         self.edit(|f| f.pairs.iter_mut().filter(|p| p.pair_id == pair_id).for_each(|p| p.build = build.to_owned())).map(|_| ())

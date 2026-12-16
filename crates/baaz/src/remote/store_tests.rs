@@ -76,3 +76,16 @@ fn mute_and_hide_details_are_kept() {
     let again = RemoteStore::new(secrets, &dir).file();
     assert!(again.hide_details && again.pairs[0].muted);
 }
+
+/// A hello sent before the phone had its build hash names none: the hash
+/// the Mac kept from before stays.
+#[test]
+fn a_hello_without_a_build_keeps_the_one_kept() {
+    let (store, _, _dir) = store();
+    store.add_pair(&side("p1"), NOW).unwrap();
+    store.set_build("p1", "4f9a0c21").unwrap();
+    store.set_build("p1", "").unwrap();
+    assert_eq!(store.file().pairs[0].build, "4f9a0c21");
+    store.set_build("p1", "77aa").unwrap();
+    assert_eq!(store.file().pairs[0].build, "77aa");
+}
