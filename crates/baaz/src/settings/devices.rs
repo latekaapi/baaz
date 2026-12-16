@@ -33,7 +33,7 @@ impl SettingsPage {
                 bridge.update(cx, |b, cx| {
                     let Some(origin) = b.app_origin() else { return };
                     if let Err(error) = b.start_pairing(&origin, cx) {
-                        log::warn!("remote: {error}");
+                        crate::baaz_log!("remote: {error}");
                     }
                 });
             }

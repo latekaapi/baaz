@@ -33,7 +33,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use super::live;
 use super::push;
 use super::store::{FrameRefused, RemoteStore};
-use super::transport::{Event, RelayConfig, Transport};
+use super::transport::{Event, LogSink, RelayConfig, Transport};
 use crate::session::runtime::{RuntimeEvent, SessionRuntime};
 use crate::session_list::SessionList;
 use crate::sidebar::SessionState;
@@ -99,6 +99,9 @@ type ActionHook = Rc<dyn Fn(RemoteAction, &mut App)>;
 
 pub(crate) struct RemoteBridge {
     store: RemoteStore,
+    /// Where the bridge's lines go: the app's log, or a test's list. A line
+    /// names an op and a pairing id, never content, a key or a token.
+    log: LogSink,
     /// `remote.json` as last read: what Settings › Devices draws (never a
     /// file read per frame).
     file: super::store::RemoteFile,
@@ -132,6 +135,7 @@ fn now() -> u64 {
 impl RemoteBridge {
     pub(crate) fn new(store: RemoteStore) -> Self {
         Self {
+            log: app_log(),
             file: store.file(),
             store,
             transport: None,
@@ -153,6 +157,17 @@ impl RemoteBridge {
             on_action: None,
             flush: None,
         }
+    }
+
+    /// Send the bridge's lines (and its relay thread's) to `log` instead.
+    #[cfg(test)]
+    pub(crate) fn with_log(mut self, log: LogSink) -> Self {
+        self.log = log;
+        self
+    }
+
+    fn say(&self, line: &str) {
+        (self.log)(line);
     }
 
     /// The bridge of this app, when one was installed.
@@ -245,11 +260,11 @@ impl RemoteBridge {
         let identity = match self.store.identity() {
             Ok(identity) => identity,
             Err(error) => {
-                log::warn!("remote: no identity: {error}");
+                self.say(&format!("no identity: {error}"));
                 return cx.notify();
             }
         };
-        match Transport::start(RelayConfig::new(url, identity.seed(), self.store.enroll())) {
+        match Transport::start_logging(RelayConfig::new(url, identity.seed(), self.store.enroll()), self.log.clone()) {
             Ok(transport) => {
                 self.transport = Some(transport);
                 self.status = RelayStatus::Connecting;
@@ -260,7 +275,7 @@ impl RemoteBridge {
                     }
                 }));
             }
-            Err(error) => log::warn!("remote: {error}"),
+            Err(error) => self.say(&error),
         }
         cx.notify();
     }
@@ -334,7 +349,7 @@ impl RemoteBridge {
                 let replies = self.handle(&pair_id, HTTP_CONN, msg, cx);
                 self.deliver(replies, Some((&pair_id, &req)));
             }
-            RelayMsg::RelayError { code } => log::warn!("remote: relay error {code}"),
+            RelayMsg::RelayError { code } => self.say(&format!("relay error {code}")),
             _ => {}
         }
     }
@@ -366,7 +381,7 @@ impl RemoteBridge {
         match &msg {
             PhoneMsg::PushSub(sub) => {
                 if let Err(error) = self.store.set_push_sub(pair_id, sub.clone()) {
-                    log::warn!("remote: push subscription not kept: {error}");
+                    self.say(&format!("push subscription not kept: {error}"));
                 }
                 return Vec::new();
             }
@@ -376,7 +391,7 @@ impl RemoteBridge {
             }
             PhoneMsg::Hello(hello) => {
                 if let Err(error) = self.store.set_build(pair_id, &hello.device.build) {
-                    log::warn!("remote: build not kept: {error}");
+                    self.say(&format!("build not kept: {error}"));
                 }
                 self.reload(cx);
             }
@@ -393,7 +408,7 @@ impl RemoteBridge {
         };
         if let Some(op) = action.filter(|_| self.endpoint.applied.len() > applied) {
             // No content: the op and the phone, never the words.
-            log::info!("remote: {op} from {pair_id}");
+            self.say(&format!("{op} from {pair_id}"));
             let device = self.file.pairs.iter().find(|p| p.pair_id == pair_id).map(|p| p.device_name.clone()).unwrap_or_default();
             if let Some(hook) = self.on_action.clone() {
                 hook(RemoteAction { op, device }, cx);
@@ -427,7 +442,7 @@ impl RemoteBridge {
         let Ok(identity) = self.store.identity() else { return };
         match self.store.next_allow() {
             Ok((version, entries)) => self.outbox.push(allow_frame(&identity, version, &entries)),
-            Err(error) => log::warn!("remote: allow-list not sent: {error}"),
+            Err(error) => self.say(&format!("allow-list not sent: {error}")),
         }
         self.send_outbox();
     }
@@ -502,10 +517,10 @@ impl RemoteBridge {
     fn finish_if_done(&mut self, cx: &mut Context<Self>) {
         let Some(side) = self.pairing.as_ref().and_then(|p| p.machine.finished()).cloned() else { return };
         if let Err(error) = self.store.add_pair(&side, now()) {
-            log::warn!("remote: pairing not kept: {error}");
+            self.say(&format!("pairing not kept: {error}"));
             return self.end_pairing(Abort::OutOfOrder, cx);
         }
-        log::info!("remote: paired {}", side.pair_id);
+        self.say(&format!("paired {}", side.pair_id));
         self.reload(cx);
         self.upload_allow();
         self.outbox.push(close_slot_frame());
@@ -516,9 +531,9 @@ impl RemoteBridge {
 
     fn end_pairing(&mut self, why: Abort, cx: &mut Context<Self>) {
         if let Some(pairing) = self.pairing.as_mut() {
-            log::info!("remote: pairing ended: {}", format!("{why:?}").to_lowercase());
             pairing.shown = PairingShown::Failed;
             self.outbox.push(close_slot_frame());
+            self.say(&format!("pairing ended: {}", format!("{why:?}").to_lowercase()));
         }
         cx.notify();
     }
@@ -526,7 +541,7 @@ impl RemoteBridge {
     /// Forget a phone: it leaves the allow-list at once and its key is gone.
     pub(crate) fn remove_phone(&mut self, pair_id: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.store.remove_pair(pair_id) {
-            log::warn!("remote: phone not removed: {error}");
+            self.say(&format!("phone not removed: {error}"));
         }
         self.reload(cx);
         if let Some(phone) = self.phones.remove(pair_id) {
@@ -657,6 +672,11 @@ impl RemoteBridge {
     pub(crate) fn take_outbox(&mut self) -> Vec<String> {
         std::mem::take(&mut self.outbox)
     }
+}
+
+/// The app's log, each line marked as the phone companion's.
+fn app_log() -> LogSink {
+    std::sync::Arc::new(|line| crate::baaz_log!("remote: {line}"))
 }
 
 /// The connection a notification action's reply goes back on.

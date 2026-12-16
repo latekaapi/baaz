@@ -18,11 +18,22 @@ fn now() -> u64 {
 }
 
 fn bridge(cx: &mut TestAppContext) -> (Entity<RemoteBridge>, std::path::PathBuf) {
+    let (bridge, dir, _) = bridge_logging(cx);
+    (bridge, dir)
+}
+
+type Lines = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+/// A bridge whose lines land in the returned list.
+fn bridge_logging(cx: &mut TestAppContext) -> (Entity<RemoteBridge>, std::path::PathBuf, Lines) {
     let secrets: &'static MemorySecrets = Box::leak(Box::default());
     let dir = std::env::temp_dir().join(format!("baaz-remote-bridge-{}", uuid::Uuid::new_v4()));
     let store = RemoteStore::new(secrets, &dir);
     store.set_relay(Some("wss://relay.test".into()), None).expect("kept");
-    (cx.new(|_| RemoteBridge::new(store)), dir)
+    let lines: Lines = Default::default();
+    let sink = lines.clone();
+    let log: crate::remote::transport::LogSink = std::sync::Arc::new(move |line: &str| sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(line.to_owned()));
+    (cx.new(|_| RemoteBridge::new(store).with_log(log)), dir, lines)
 }
 
 fn feed(cx: &mut TestAppContext, bridge: &Entity<RemoteBridge>, msg: RelayMsg) -> Vec<String> {
@@ -99,13 +110,16 @@ fn a_phone_pairs_then_its_sealed_hello_is_answered_once(cx: &mut TestAppContext)
     // Sealed for another phone's id: dropped.
     let other = FrameKeys::derive(&[1; 32], &side.pair_id).seal(Dir::P2m, epoch, 2, &serde_json::to_vec(&hello()).expect("encodes"));
     assert!(feed(cx, &bridge, RelayMsg::Sealed(other)).is_empty(), "a frame under another key is dropped");
+    // A notification action the relay says is from another phone: dropped.
+    let action = keys.seal(Dir::P2m, epoch, 3, &serde_json::to_vec(&hello()).expect("encodes"));
+    assert!(feed(cx, &bridge, RelayMsg::CmdHttp { req: "r-1".into(), pair_id: "someone-else".into(), frame: action }).is_empty(), "a misdirected action is dropped");
     // Removed: its next frame is not read, and the allow-list goes out without it.
     let out = bridge.update(cx, |b, cx| {
         b.remove_phone(&side.pair_id, cx);
         b.take_outbox()
     });
     assert_eq!(kinds(&out), ["set_allow"]);
-    let after = keys.seal(Dir::P2m, epoch, 3, &serde_json::to_vec(&hello()).expect("encodes"));
+    let after = keys.seal(Dir::P2m, epoch, 4, &serde_json::to_vec(&hello()).expect("encodes"));
     assert!(feed(cx, &bridge, RelayMsg::Sealed(after)).is_empty(), "a removed phone is not answered");
     std::fs::remove_dir_all(dir).ok();
 }
@@ -185,6 +199,59 @@ fn a_session_that_comes_to_need_you_is_pushed_to_the_phone(cx: &mut TestAppConte
         cx.notify();
     });
     assert!(pushes(cx).is_empty(), "a muted phone gets nothing");
+    std::fs::remove_dir_all(dir).ok();
+    crate::test_support::restore_state(state);
+}
+
+/// Spec §7.2 item 8 on the real bridge: through a pairing, a phone's
+/// hello, a command that runs on a session and the phone's goodbye, the
+/// bridge's lines name ops and pairing ids only — no key, token, push
+/// secret, frame or word of the session.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn no_key_token_or_content_reaches_the_log(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    let state = crate::test_support::hermetic_state("remote-log");
+    let (bridge, dir, lines) = bridge_logging(cx);
+    let side = pair(cx, &bridge);
+    let keys = FrameKeys::derive(&side.k_pair, &side.pair_id);
+    let epoch = (now() << 16) | 9;
+    let mut ctr = 0;
+    let mut send = |cx: &mut TestAppContext, msg: PhoneMsg| {
+        ctr += 1;
+        feed(cx, &bridge, RelayMsg::Sealed(keys.seal(Dir::P2m, epoch, ctr, &serde_json::to_vec(&msg).expect("encodes"))))
+    };
+    let frames = send(cx, hello());
+    let push = PushSub { endpoint: "https://push.example/secret-path".into(), p256dh: "BPushKeyMaterialThatMustStayOut".into(), auth: "AuthSecretStaysOut".into() };
+    send(cx, PhoneMsg::PushSub(push.clone()));
+    // A live session, and the phone sends it words.
+    let vc = cx.add_empty_window();
+    let (view, _tx) = crate::test_support::open_lane_view(vc, "s-1");
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| bridge.update(cx, |b, cx| b.sync_runtimes(std::slice::from_ref(&runtime), cx)));
+    let words = "deploy the private branch now";
+    let cmd = Cmd { cmd_id: "c-1".into(), issued_at: now(), op: Op::Send { sid: "s-1".into(), text: words.into() } };
+    let acked = send(vc, PhoneMsg::Cmd(cmd));
+    assert!(!acked.is_empty(), "the command is answered");
+    send(vc, PhoneMsg::Bye(Bye::default()));
+    let lines = lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    assert!(lines.iter().any(|l| l == &format!("send from {}", side.pair_id)), "the op is logged: {lines:?}");
+    let k_pair_hex: String = side.k_pair.iter().map(|b| format!("{b:02x}")).collect();
+    let secrets = [
+        k_pair_hex,
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&side.relay_token),
+        base64::engine::general_purpose::STANDARD.encode(&side.relay_token),
+        push.p256dh.clone(),
+        push.auth.clone(),
+        push.endpoint.clone(),
+        words.to_owned(),
+        frames[0].clone(),
+    ];
+    for line in &lines {
+        for secret in &secrets {
+            assert!(!line.contains(secret.as_str()), "a log line carries a secret or content: {line:?}");
+        }
+    }
     std::fs::remove_dir_all(dir).ok();
     crate::test_support::restore_state(state);
 }
