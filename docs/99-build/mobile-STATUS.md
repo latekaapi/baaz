@@ -53,3 +53,8 @@
 - 2026-12-17 MB34 VERIFIED 06f8c867: phone commands map to the runtime's verbs
 - 2026-12-17 MB39 VERIFIED b2015750: the bridge pushes moves to subscribed, unmuted phones when the person is away
 - 2026-12-17 MB41a VERIFIED 566a9cf7: security items 2 and 8 run on the real bridge, each red on a plant
+- 2026-12-17 MB30 VERIFIED 4305f086: window boots the bridge; plants red
+- 2026-12-17 MB32 VERIFIED 4305f086: forgotten row + re-key tests; plants red
+- 2026-12-17 MB35 VERIFIED 4305f086: endpoint + app tests; plants red
+- 2026-12-17 MB36 VERIFIED 4305f086: app test; plant red
+- 2026-12-17 MB38 VERIFIED 4305f086: app test; plant red

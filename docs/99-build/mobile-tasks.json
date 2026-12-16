@@ -429,10 +429,10 @@
    "behaviour": "RemoteBridge entity in a Global + app/remote_boot.rs; no Harness field; runtime seam remote_relay() None in captures/tests",
    "test_first": "unit: capture_runtime_has_no_relay; check-architecture fields.Harness stays 26",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "rule 9",
+   "status": "VERIFIED",
+   "commit": "4305f086",
+   "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB30/",
+   "notes": "Wired from window_sync (app/remote_boot.rs), no Harness field; test build never reaches a relay",
    "owner_gate": ""
   },
   {
@@ -457,10 +457,10 @@
    "behaviour": "sync_runtimes after resubscribe; list stream from session_list; forget + id re-key handled; the hidden/side row filter is one function in baaz-core used by both attention and the bridge",
    "test_first": "unit: forgotten_session_emits_row_removed; alias_rekeys_stream",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "rule 10: list holders/enumerators in commit",
+   "status": "VERIFIED",
+   "commit": "4305f086",
+   "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB32/",
+   "notes": "SessionEntry::shown is the one rule; forget/rekey reach the phone",
    "owner_gate": ""
   },
   {
@@ -499,10 +499,10 @@
    "behaviour": "Background resume for send to a non-live session, never activating it (modelled on open_worker)",
    "test_first": "gpui test: remote_send_keeps_centre",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "4305f086",
+   "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB35/",
+   "notes": "Endpoint answers later on the asking connection; Send to a non-live session reopens in background",
    "owner_gate": ""
   },
   {
@@ -513,10 +513,10 @@
    "behaviour": "new_session via background open + send; row appears; centre unchanged",
    "test_first": "gpui test: remote_new_session_parks_live",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "4305f086",
+   "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB36/",
+   "notes": "New session from the phone opens in background, centre kept",
    "owner_gate": ""
   },
   {
@@ -541,10 +541,10 @@
    "behaviour": "Toast + log line for each remote action (no content)",
    "test_first": "gpui test: remote_decide_toasts_device_name",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "4305f086",
+   "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB38/",
+   "notes": "Toast names the device",
    "owner_gate": ""
   },
   {
