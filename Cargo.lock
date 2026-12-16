@@ -880,6 +880,7 @@ dependencies = [
  "aui-webview",
  "baaz-browser-core",
  "baaz-core",
+ "baaz-remote",
  "base64 0.22.1",
  "block2 0.6.2",
  "chrono",
@@ -903,11 +904,14 @@ dependencies = [
  "provider-muse",
  "raw-window-handle",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "session-store",
  "transcript-core",
+ "tungstenite",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]

@@ -49,6 +49,9 @@ macro_rules! eprintln {
 mod account_usage;
 mod app;
 mod relaunch;
+// Not yet reached from the app: the bridge that starts it comes next, and removes this allowance.
+#[allow(dead_code)]
+mod remote;
 mod attention;
 use baaz_core::attachments;
 use baaz_core::auth;

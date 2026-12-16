@@ -89,12 +89,12 @@ pub fn pair_frame(slot: &str, message: &str) -> String {
     json!({ "t": "pair", "slot": slot, "m": message }).to_string()
 }
 
-/// `ping`: answered `pong` once the relay has applied every earlier frame.
 /// The Mac's sealed reply to a [`RelayMsg::CmdHttp`].
 pub fn cmd_http_reply_frame(req: &str, frame: &str) -> String {
     json!({ "t": "cmd_http_reply", "req": req, "frame": frame }).to_string()
 }
 
+/// `ping`: answered `pong` once the relay has applied every earlier frame.
 pub fn ping_frame() -> String {
     json!({ "t": "ping" }).to_string()
 }

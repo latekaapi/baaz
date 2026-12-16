@@ -76,6 +76,13 @@ ignore.workspace = true
 # Signals, pids and sockets: quit signals, the single-instance check, the
 # stall watchdog and the terminal service.
 libc.workspace = true
+# The phone companion: its pure core (wire, sealing, pairing) and the
+# relay socket (blocking tungstenite on its own thread, TLS by rustls with
+# the ring provider and webpki roots; no async runtime).
+baaz-remote = { path = "../baaz-remote" }
+tungstenite = { version = "0.28.0", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "1"
 
 # AppKit calls made in-process: notification permission (`attention.rs`),
 # the window's traffic lights (`native_lights.rs`), the single-instance
