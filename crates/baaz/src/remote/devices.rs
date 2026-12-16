@@ -34,7 +34,8 @@ const CAPTURE_NOW: u64 = 1_796_119_200_000;
 /// capture shows. `relay` sets a relay; `link` shows a pairing code (a
 /// fixed link, two minutes in); `emoji` the four emoji; `phones` two
 /// paired phones (one seen yesterday); `awake-off` answers the keep-awake
-/// offer. Each returns `Err` when it changed nothing.
+/// offer; `arm` presses the first phone's Remove once. Each returns `Err`
+/// when it changed nothing.
 #[cfg(feature = "probe")]
 pub(crate) fn step_devices(rest: &str, cx: &mut gpui::App) -> crate::steps::StepResult {
     use super::bridge::{PairingShown, RemoteBridge};
@@ -56,7 +57,12 @@ pub(crate) fn step_devices(rest: &str, cx: &mut gpui::App) -> crate::steps::Step
             bridge.update(cx, |b, cx| b.add_capture_phones(&phones, cx))?;
         }
         "awake-off" => bridge.update(cx, |b, cx| b.set_keep_awake(false, cx)),
-        other => return Err(format!("devices: `{other}` is not relay, link, emoji, phones or awake-off")),
+        "arm" => {
+            let first = bridge.read(cx).file().pairs.first().map(|p| p.pair_id.clone()).ok_or("devices:arm needs a paired phone")?;
+            bridge.update(cx, |b, cx| b.edit_form(|form| form.remove_armed = Some(first), cx));
+            return Ok(());
+        }
+        other => return Err(format!("devices: `{other}` is not relay, link, emoji, phones, awake-off or arm")),
     }
     let after = (bridge.read(cx).file().clone(), bridge.read(cx).pairing().cloned());
     if before == after {

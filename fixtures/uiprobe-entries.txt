@@ -208,6 +208,13 @@ settings-data
 settings-data-crash
 settings-data-kept
 settings-default-menu
+settings-devices
+settings-devices-emoji
+settings-devices-keep-awake-offer
+settings-devices-light
+settings-devices-list
+settings-devices-qr
+settings-devices-remove-confirm
 settings-general
 settings-general-light
 settings-git

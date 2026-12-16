@@ -21,6 +21,7 @@ impl SettingsPage {
         let p = cx.aui().colors;
         let shown = bridge.read(cx).pairing().cloned();
         let connected = *bridge.read(cx).status() == RelayStatus::Connected;
+        let relay_set = bridge.read(cx).file().relay_url.is_some();
         let origin = bridge.read(cx).app_origin();
         let start = {
             let bridge = bridge.clone();
@@ -39,11 +40,7 @@ impl SettingsPage {
         };
         let row = match shown {
             None => settings_row("Pair a phone")
-                .description(if connected {
-                    "Scan the code with the phone's camera, then check that both screens show the same four emoji."
-                } else {
-                    "Set a relay below first: your phone reaches this Mac through it."
-                })
+                .description(pair_words(connected, relay_set))
                 .control(
                     button("devices-pair", "Pair a phone")
                         .accessibility_label("Pair a phone")
@@ -52,7 +49,7 @@ impl SettingsPage {
                 )
                 .into_any_element(),
             Some(PairingShown::Link { url, expires }) => {
-                let code = qr_modules(&url).map(|(width, dark)| qr_grid(width, &dark, cx));
+                let code = qr_modules(&url).map(|(width, dark)| qr_grid(width, &dark));
                 let copy = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
                 v_flex()
                     .gap(px(scale::SP_3))
@@ -144,7 +141,7 @@ impl SettingsPage {
                     });
                 };
                 let description = if armed {
-                    "Press Remove again: it stops reaching this Mac at once.".to_owned()
+                    "Press Remove now: it stops reaching this Mac at once.".to_owned()
                 } else {
                     let build = if phone.build.is_empty() { String::new() } else { format!(" · App build {}", short_build(&phone.build)) };
                     format!("{} · {}{build}", paired_on(phone.paired_at), last_seen(phone.last_seen, now))
@@ -331,9 +328,24 @@ fn relay_words_ok(relay: &str, app: &str) -> Result<(), String> {
 
 /// The QR code as a grid of squares in the page's own colours: ink on the
 /// page, with the quiet zone the code needs around it.
-fn qr_grid(width: usize, dark: &[bool], cx: &App) -> AnyElement {
-    let p = cx.aui().colors;
-    let module = px(scale::SP_1);
+/// What the Pair row says: how to pair, or what pairing waits for.
+fn pair_words(connected: bool, relay_set: bool) -> &'static str {
+    match (connected, relay_set) {
+        (true, _) => "Scan the code with the phone's camera, then check that both screens show the same four emoji.",
+        (false, true) => "Pairing waits for the relay to connect (see Relay below).",
+        (false, false) => "Set a relay below first: your phone reaches this Mac through it.",
+    }
+}
+
+/// One module of the pairing code: big enough for a phone's camera across
+/// a desk (a version-4 code comes out about 200 points wide).
+const QR_MODULE: f32 = scale::SP_1 * 3.0;
+
+/// The pairing code, dark on light in either theme: many phone cameras do
+/// not read a code drawn light on dark. Its margin is the code's quiet zone.
+fn qr_grid(width: usize, dark: &[bool]) -> AnyElement {
+    let p = aui_tokens::Palette::for_kind(aui_tokens::ThemeKind::Light);
+    let module = px(QR_MODULE);
     let rows = (0..width).map(|y| {
         h_flex().children((0..width).map(|x| {
             let on = dark.get(y * width + x).copied().unwrap_or(false);
@@ -343,7 +355,8 @@ fn qr_grid(width: usize, dark: &[bool], cx: &App) -> AnyElement {
     div()
         .id("devices-qr")
         .flex_none()
-        .p(px(scale::SP_4))
+        .self_start()
+        .p(px(QR_MODULE * 4.0))
         .bg(p.bg)
         .role(gpui::Role::Image)
         .aria_label("QR code for pairing a phone")
@@ -399,4 +412,16 @@ fn devices_awake_section(bridge: &Entity<RemoteBridge>, cx: &mut Context<Setting
         )
         .into_any_element();
     Some(section("Away from this Mac").rows(vec![row, details]).into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    /// A relay that is set but not connected is not "not set": the Pair
+    /// row says what pairing waits for.
+    #[test]
+    fn pair_row_names_what_pairing_waits_for() {
+        assert!(super::pair_words(false, false).starts_with("Set a relay"));
+        assert!(super::pair_words(false, true).contains("waits for the relay"));
+        assert!(super::pair_words(true, true).starts_with("Scan the code"));
+    }
 }
