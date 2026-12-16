@@ -20,6 +20,8 @@ export interface SimOptions {
   fixtures?: string;
   /** Write every frame the sim sends or receives to this file, one per line. */
   tap?: string;
+  /** The demo Mac: canned replies, a new pairing offered after each one. */
+  demo?: boolean;
 }
 
 export class Sim {
@@ -32,8 +34,10 @@ export class Sim {
   constructor(opts: SimOptions = {}) {
     this.owned = !opts.state;
     this.state = opts.state ?? mkdtempSync(join(tmpdir(), "baaz-e2e-mac-"));
-    const args = ["--state", this.state, "--name", opts.name ?? "Sim Mac", "--relay", RELAY];
-    if (opts.pair) args.push("--pair", APP, "--pair-answer", opts.pair);
+    const args = opts.demo
+      ? ["--demo", "--state", this.state, "--relay", RELAY, "--pair", APP]
+      : ["--state", this.state, "--name", opts.name ?? "Sim Mac", "--relay", RELAY];
+    if (opts.pair && !opts.demo) args.push("--pair", APP, "--pair-answer", opts.pair);
     if (opts.fixtures) args.push("--fixtures", opts.fixtures);
     this.child = spawn(process.env.BAAZ_SIM_BIN!, args, {
       env: { ...process.env, BAAZ_RELAY_ENROLL: process.env.BAAZ_RELAY_ENROLL, ...(opts.tap ? { BAAZ_SIM_TAP: opts.tap } : {}) },

@@ -188,6 +188,8 @@ pub struct PairOffer {
     /// The phone app's origin the link points at.
     pub origin: String,
     pub answer: PairAnswer,
+    /// Offer another pairing after each one ends (the demo Mac: any phone may pair).
+    pub again: bool,
 }
 
 struct Offer {
@@ -229,15 +231,18 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
     let mut next_conn: ConnId = 1;
     let mut pending: Option<Offer> = None;
     let answer = offer.as_ref().map(|o| o.answer);
-    if let Some(offer) = &offer {
-        let (machine, link) = MacPairing::open(&state.identity(), &opts.url, now());
-        let machine = machine.with_name(&state.name);
-        send(socket, open_slot_frame(&link.s, &link.t, link.e))?;
-        println!("pair {}", link.to_url(&offer.origin));
-        pending = Some(Offer { machine, slot: link.s.clone(), answered: false });
-    }
+    let mut offered = false;
     let mut last_ping = Instant::now();
     loop {
+        // The first offer, and with `again` a fresh one after each pairing ends.
+        if let Some(offer) = offer.as_ref().filter(|o| pending.is_none() && (!offered || o.again)) {
+            let (machine, link) = MacPairing::open(&state.identity(), &opts.url, now());
+            let machine = machine.with_name(&state.name);
+            send(socket, open_slot_frame(&link.s, &link.t, link.e))?;
+            println!("pair {}", link.to_url(&offer.origin));
+            pending = Some(Offer { machine, slot: link.s.clone(), answered: false });
+            offered = true;
+        }
         if last_ping.elapsed() >= KEEPALIVE {
             socket.send(Message::text("ping")).map_err(|e| format!("keepalive: {e}"))?;
             last_ping = Instant::now();

@@ -407,3 +407,67 @@ fn tampered_frames_dropped() {
     child.wait().ok();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The demo Mac pairs any phone, answers every command with canned
+/// replies, offers the next pairing, and never starts a provider: every
+/// CLI it could reach on PATH is a stub that would leave a mark.
+#[test]
+fn demo_mode_never_runs_a_turn() {
+    use baaz_remote::seal::{Dir, FrameKeys};
+    use std::io::BufRead;
+    use std::os::unix::fs::PermissionsExt;
+    use tungstenite::Message;
+    let root = std::env::temp_dir().join(format!("baaz-sim-demo-{}", std::process::id()));
+    let (dir, bin, mark) = (root.join("state"), root.join("bin"), root.join("ran"));
+    std::fs::create_dir_all(&bin).unwrap();
+    for cli in ["claude", "codex", "muse", "agy", "gemini", "node", "npx", "sh", "bash", "zsh"] {
+        let path = bin.join(cli);
+        std::fs::write(&path, format!("#!/bin/sh\necho {cli} >> '{}'\n", mark.display())).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (listener, url) = fake::listen();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_baaz-remote-sim"))
+        .args(["--demo", "--state", dir.to_str().unwrap(), "--relay", &url, "--pair", "https://phone.test"])
+        .env("PATH", &bin)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (mut ws, _) = fake::admit(&listener);
+    assert_eq!(fake::next(&mut ws)["t"], "open_slot");
+    let (link, mut lines) = first_link(&mut child);
+    let (side, _) = fake::pair_with(&mut ws, &link, true).expect("the demo Mac takes the emoji as matching");
+    assert_eq!(side.mac_name, "Demo Mac");
+    // The next phone may pair at once.
+    assert_eq!(fake::next(&mut ws)["t"], "open_slot");
+    assert!(lines.by_ref().map_while(Result::ok).any(|l| l.starts_with("pair https://phone.test/pair#v1.")), "a second link");
+
+    let keys = FrameKeys::derive(&side.k_pair, &side.pair_id);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    let epoch = fake::epoch_now();
+    let commands = [
+        serde_json::json!({ "t": "cmd", "cmd_id": "c-1", "issued_at": now, "op": "send", "sid": "sim-edit", "text": "run the tests" }),
+        serde_json::json!({ "t": "cmd", "cmd_id": "c-2", "issued_at": now, "op": "new_session", "project_id": "p-demo", "provider": "codex", "prompt": "list the files" }),
+        serde_json::json!({ "t": "cmd", "cmd_id": "c-3", "issued_at": now, "op": "stop", "sid": "sim-todo" }),
+    ];
+    let mut acks = Vec::new();
+    for (ctr, cmd) in commands.iter().enumerate() {
+        ws.send(Message::text(keys.seal(Dir::P2m, epoch, ctr as u64 + 1, cmd.to_string().as_bytes()))).unwrap();
+    }
+    ws.get_mut().set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+    while let Ok(msg) = ws.read() {
+        let Message::Text(t) = msg else { continue };
+        let Ok((_, plain)) = keys.open(Dir::M2p, t.as_str()) else { continue };
+        let v: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        if v["t"] == "ack" {
+            acks.push((v["cmd_id"].as_str().unwrap().to_owned(), v["ok"].as_bool().unwrap()));
+        }
+        if acks.len() == commands.len() {
+            break;
+        }
+    }
+    child.kill().ok();
+    child.wait().ok();
+    assert_eq!(acks, [("c-1".into(), true), ("c-2".into(), true), ("c-3".into(), true)]);
+    assert!(!mark.exists(), "a CLI ran: {:?}", std::fs::read_to_string(&mark));
+    std::fs::remove_dir_all(&root).ok();
+}

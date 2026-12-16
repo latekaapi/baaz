@@ -1,5 +1,6 @@
 //! `baaz-remote-sim --state <dir> [--name <mac name>] [--fixtures <dir>] [--list] [--relay ws://127.0.0.1:<port>
 //! [--pair <phone app origin> [--pair-answer match|mismatch]]]`
+//! `baaz-remote-sim --demo --state <dir> --relay ws://127.0.0.1:<port> --pair <phone app origin>`
 //!
 //! A headless Mac. `--state` keeps who it is in a JSON file, so two state
 //! dirs are two Macs. `--list` prints the Mac's list snapshot as the phone
@@ -10,6 +11,11 @@
 //! `pair <link>`, `sas <the four emoji>`, then `paired <pair_id>` or
 //! `pair_failed <why>`; `--pair-answer` is what the owner taps on the Mac.
 //! It never starts a provider CLI.
+//!
+//! `--demo` is a Mac to show the phone with: it is named "Demo Mac", offers
+//! a new pairing after each one ends (so any phone may pair), takes the
+//! emoji as matching, and answers every command from its scripted model
+//! with canned replies — no turn ever runs.
 
 use std::path::PathBuf;
 
@@ -25,12 +31,14 @@ struct Args {
     list: bool,
     relay: Option<String>,
     pair: Option<PairOffer>,
+    demo: bool,
 }
 
 fn parse() -> Result<Args, String> {
     let mut args = std::env::args().skip(1);
     let mut state = None;
-    let mut name = "Sim Mac".to_owned();
+    let mut name = None;
+    let mut demo = false;
     let mut fixtures = fixtures_dir();
     let mut list = false;
     let mut relay = None;
@@ -39,11 +47,14 @@ fn parse() -> Result<Args, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--state" => state = args.next().map(PathBuf::from),
-            "--name" => name = args.next().ok_or("--name needs a value")?,
+            "--name" => name = Some(args.next().ok_or("--name needs a value")?),
+            "--demo" => demo = true,
             "--fixtures" => fixtures = args.next().map(PathBuf::from).ok_or("--fixtures needs a dir")?,
             "--list" => list = true,
             "--relay" => relay = Some(args.next().ok_or("--relay needs a ws:// URL")?),
-            "--pair" => pair = Some(PairOffer { origin: args.next().ok_or("--pair needs the phone app's origin")?, answer: PairAnswer::Match }),
+            "--pair" => {
+                pair = Some(PairOffer { origin: args.next().ok_or("--pair needs the phone app's origin")?, answer: PairAnswer::Match, again: false })
+            }
             "--pair-answer" => {
                 answer = match args.next().as_deref() {
                     Some("match") => PairAnswer::Match,
@@ -56,8 +67,13 @@ fn parse() -> Result<Args, String> {
     }
     if let Some(offer) = pair.as_mut() {
         offer.answer = answer;
+        offer.again = demo;
     }
-    Ok(Args { state: state.ok_or("--state <dir> is required")?, name, fixtures, list, relay, pair })
+    if demo && (relay.is_none() || pair.is_none()) {
+        return Err("--demo needs --relay and --pair".into());
+    }
+    let name = name.unwrap_or_else(|| if demo { "Demo Mac" } else { "Sim Mac" }.to_owned());
+    Ok(Args { state: state.ok_or("--state <dir> is required")?, name, fixtures, list, relay, pair, demo })
 }
 
 fn now() -> u64 {
@@ -101,6 +117,9 @@ fn main() {
         };
         let result = connect(&mut state, &args.state, &opts).and_then(|connected| {
             println!("online {} {}", state.identity().mac_id(), state.name);
+            if args.demo {
+                println!("demo: replies are canned; no turn ever runs");
+            }
             serve(connected, Served { state: &mut state, dir: &args.state, opts: &opts, mac: &mut mac, offer: args.pair })
         });
         if let Err(error) = result {
