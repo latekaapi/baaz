@@ -11,7 +11,7 @@ use cua_driver_sdk::{CuaDriver, DriverHostOptions};
 use desktop_core::tools::{Delivery, LaunchParams, LaunchResult, Step, StepAction, WindowRow};
 use desktop_core::tree::Node;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::process::Command;
 use std::sync::Arc;
 
@@ -119,19 +119,77 @@ fn bundle_claims_http(app_path: &str) -> bool {
 }
 
 /// cua's actionable `elements` (each with a token) and its text-only
-/// `observations` (no token), as one list in reading order: a text row
-/// follows the element it sits under.
+/// `observations` (no token), as one list in reading order. cua gives a
+/// text row the nearest indexed ancestor as parent, so a row without a
+/// frame follows that parent, and a row with one waits until the first later
+/// control of the parent's subtree that it reads before (above it, or left of
+/// it on the same line). Rows still waiting when the subtree ends close it.
 fn elements_of(structured: &Value) -> Vec<Element> {
-    let observations: Vec<&Value> = structured["observations"].as_array().into_iter().flatten().collect();
-    let under = |parent: Option<u64>| observations.iter().filter(move |o| o["parent_index"].as_u64() == parent).map(|o| element(o, ""));
-    let mut out: Vec<Element> = under(None).collect();
+    let mut under: HashMap<Option<u64>, VecDeque<&Value>> = HashMap::new();
+    for o in structured["observations"].as_array().into_iter().flatten() {
+        under.entry(o["parent_index"].as_u64()).or_default().push_back(o);
+    }
+    let mut out = Vec::new();
+    // (depth of the parent, its framed rows not yet placed); the window's
+    // own rows sit at depth -1.
+    let mut open: Vec<(i64, VecDeque<&Value>)> = Vec::new();
+    fn enter<'a>(
+        under: &mut HashMap<Option<u64>, VecDeque<&'a Value>>,
+        out: &mut Vec<Element>,
+        open: &mut Vec<(i64, VecDeque<&'a Value>)>,
+        depth: i64,
+        parent: Option<u64>,
+    ) {
+        let rows = under.remove(&parent).unwrap_or_default();
+        let (framed, bare): (VecDeque<&Value>, VecDeque<&Value>) = rows.into_iter().partition(|o| frame_of(o).is_some());
+        out.extend(bare.into_iter().map(observation));
+        open.push((depth, framed));
+    }
+    enter(&mut under, &mut out, &mut open, -1, None);
     for e in structured["elements"].as_array().into_iter().flatten() {
-        out.push(element(e, e["element_token"].as_str().unwrap_or_default()));
-        if let Some(index) = e["element_index"].as_u64() {
-            out.extend(under(Some(index)));
+        let depth = e["depth"].as_i64().unwrap_or(0);
+        while open.len() > 1 && open.last().is_some_and(|(d, _)| *d >= depth) {
+            out.extend(open.pop().into_iter().flat_map(|(_, rows)| rows).map(observation));
         }
+        if let Some(at) = frame_of(e) {
+            for (_, rows) in open.iter_mut() {
+                while rows.front().and_then(|o| frame_of(o)).is_some_and(|f| reads_before(f, at)) {
+                    out.extend(rows.pop_front().map(observation));
+                }
+            }
+        }
+        out.push(element(e, e["element_token"].as_str().unwrap_or_default()));
+        enter(&mut under, &mut out, &mut open, depth, e["element_index"].as_u64());
+    }
+    while let Some((_, rows)) = open.pop() {
+        out.extend(rows.into_iter().map(observation));
     }
     out
+}
+
+fn frame_of(e: &Value) -> Option<[f64; 4]> {
+    let f = &e["frame"];
+    Some([f["x"].as_f64()?, f["y"].as_f64()?, f["w"].as_f64()?, f["h"].as_f64()?])
+}
+
+/// `a` is read before `b`: its middle is above `b`'s top, or it is on
+/// `b`'s line and ends left of `b`.
+fn reads_before([ax, ay, aw, ah]: [f64; 4], [bx, by, _, bh]: [f64; 4]) -> bool {
+    let middle = ay + ah / 2.0;
+    middle < by || (middle <= by + bh && ax + aw <= bx + 1.0)
+}
+
+/// A text-only row. An unindexed text field may be a secure one cua could not
+/// mark, and cua's label falls back to the value, so neither is kept.
+fn observation(o: &Value) -> Element {
+    let mut row = element(o, "");
+    if matches!(o["role"].as_str(), Some("AXTextField" | "AXTextArea" | "AXComboBox" | "AXSecureTextField")) {
+        if o["label"] == o["value"] {
+            row.node.title.clear();
+        }
+        row.node.value = None;
+    }
+    row
 }
 
 fn element(e: &Value, token: &str) -> Element {
@@ -371,6 +429,31 @@ mod tests {
         assert_eq!(tree[1].node.value.as_deref(), Some("Count: 0"));
         assert_eq!(tree[2].node.frame, Some([10.0, 20.0, 80.0, 24.0]));
         assert_eq!(tree[3].node.value, None, "a password's value never reaches the tree");
+    }
+
+    #[test]
+    fn text_rows_sit_before_the_controls_they_label() {
+        // cua gives both labels the window as parent: they sit in an
+        // unindexed group beside their fields.
+        let frame = |y: f64, x: f64| json!({"x": x, "y": y, "w": 60.0, "h": 20.0});
+        let structured = json!({
+            "elements": [
+                {"element_index": 0, "element_token": "7:0", "role": "AXWindow", "depth": 0, "label": "Form",
+                 "frame": {"x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0}},
+                {"element_index": 1, "element_token": "7:1", "role": "AXTextField", "depth": 2, "label": "", "frame": frame(10.0, 80.0)},
+                {"element_index": 2, "element_token": "7:2", "role": "AXTextField", "depth": 2, "label": "", "frame": frame(40.0, 80.0)},
+                {"element_index": 3, "element_token": "7:3", "role": "AXButton", "depth": 1, "label": "Send", "frame": frame(70.0, 10.0)}
+            ],
+            "observations": [
+                {"role": "AXStaticText", "depth": 2, "label": "Name:", "parent_index": 0, "frame": frame(10.0, 10.0)},
+                {"role": "AXStaticText", "depth": 2, "label": "Email:", "parent_index": 0, "frame": frame(40.0, 10.0)},
+                {"role": "AXStaticText", "depth": 1, "label": "Footer", "parent_index": 0, "frame": frame(200.0, 10.0)},
+                {"role": "AXTextField", "depth": 2, "label": "s3cret", "value": "s3cret", "parent_index": 0}
+            ]
+        });
+        let titles: Vec<String> =
+            elements_of(&structured).iter().map(|e| format!("{}:{}", e.node.title, e.node.value.as_deref().unwrap_or("-"))).collect();
+        assert_eq!(titles, ["Form:-", ":-", "Name::-", ":-", "Email::-", ":-", "Send:-", "Footer:-"]);
     }
 
     #[test]

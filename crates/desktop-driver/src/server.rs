@@ -295,6 +295,11 @@ impl<B: Backend> Server<B> {
         let mut aimed: Option<(String, String)> = None;
         for step in &p.steps {
             let target = self.target_index(session, app.pid, window, step);
+            if let Ok(Some(i)) = target {
+                if self.view(session, app.pid, window).elements[i].token.is_empty() {
+                    return Err("that row is text only; act on the control it labels".into());
+                }
+            }
             let named = target.as_ref().ok().copied().flatten().map(|i| {
                 let node = &self.view(session, app.pid, window).elements[i].node;
                 (node.role.clone(), node.title.clone())
@@ -391,9 +396,6 @@ impl<B: Backend> Server<B> {
         }
         let view = self.view(session, pid, window);
         let element = index.map(|i| view.elements[i].clone());
-        if element.as_ref().is_some_and(|e| e.token.is_empty()) {
-            return Err("that row is text only; act on the control it labels".into());
-        }
         let scale = view.last_shot.map(|(w, h, sw, sh)| (sw as f64 / w.max(1) as f64, sh as f64 / h.max(1) as f64));
         let target = match (&element, step.x, step.y, scale) {
             (Some(e), _, _, _) => Target::Element(e),
@@ -520,9 +522,13 @@ mod tests {
         let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Count\"")).unwrap().to_owned();
         let index = line.trim_start().trim_start_matches('[').split(']').next().unwrap().to_owned();
         let reference = format!("{}:{index}", read["snapshot"].as_str().unwrap());
-        let act = call(&mut s, "desktop_act", json!({"app": FIXTURE_PID, "steps": [{"action": "click", "ref": reference}]})).unwrap();
-        assert_eq!(act["done"], 0, "{act}");
-        assert!(act["stopped"]["reason"].as_str().unwrap().contains("text only"), "{act}");
+        let increment = read["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Increment\"")).unwrap().to_owned();
+        let increment = format!("{}:{}", read["snapshot"].as_str().unwrap(), increment.trim_start().trim_start_matches('[').split(']').next().unwrap());
+        // Refused before any step runs, even when it is not the first step.
+        let steps = json!([{"action": "click", "ref": increment}, {"action": "click", "ref": reference}]);
+        let err = call(&mut s, "desktop_act", json!({"app": FIXTURE_PID, "steps": steps})).unwrap_err();
+        assert!(err.contains("text only"), "{err}");
+        assert_eq!(s.backend.state.count, 0, "no step ran");
     }
 
     #[test]
