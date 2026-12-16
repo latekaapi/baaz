@@ -527,6 +527,13 @@ mod tests {
         assert!(!Runtime::from_env(true).allows_relay(), "a capture");
         assert!(!Runtime::new(Lanes::Scripted, false, true).allows_relay(), "scripted lanes");
         assert!(Runtime::from_env(false).allows_relay(), "a plain run");
+        // Each fact alone refuses, whatever the lanes.
+        let mut capture = Runtime::from_env(true);
+        (capture.provider_factory.lanes, capture.provider_factory.scripted) = (Lanes::Spawn, false);
+        assert!(!capture.allows_relay(), "a capture with spawned lanes");
+        let mut isolated = Runtime::from_env(false);
+        isolated.state_dir.isolated = true;
+        assert!(!isolated.allows_relay(), "an isolated store");
     }
 
     /// The scheduling loops in `shot` all start from this: a step list that
