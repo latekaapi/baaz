@@ -58,6 +58,9 @@ pub(crate) struct PairMeta {
     pub token_hash: String,
     /// The frames taken from it so far.
     pub window: ReplayWindow,
+    /// The phone app's build hash, as its last hello said: an app served
+    /// altered shows a hash the person does not expect.
+    pub build: String,
 }
 
 /// What a pairing keeps in the secret store.
@@ -214,6 +217,14 @@ impl RemoteStore {
         let mut secret = self.secret(pair_id).ok_or("not paired")?;
         secret.push = Some(sub);
         self.secrets.set(&format!("pair:{pair_id}"), &serde_json::to_string(&secret).map_err(|e| e.to_string())?)
+    }
+
+    /// Keeps the build hash a phone's hello named.
+    pub(crate) fn set_build(&self, pair_id: &str, build: &str) -> Result<(), String> {
+        if self.file().pairs.iter().any(|p| p.pair_id == pair_id && p.build == build) {
+            return Ok(());
+        }
+        self.edit(|f| f.pairs.iter_mut().filter(|p| p.pair_id == pair_id).for_each(|p| p.build = build.to_owned())).map(|_| ())
     }
 
     /// Turns "hide details on the lock screen" on or off.

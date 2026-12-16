@@ -86,4 +86,12 @@ mod tests {
         assert_eq!(last_seen(1_000, 61_000), "Last seen 1 min ago");
         assert_eq!(last_seen(1, 90_000_000), "Last seen yesterday");
     }
+
+    /// The Mac shows a phone's build as the phone's own screen does
+    /// (`shortHash` in the phone app), so the two read the same.
+    #[test]
+    fn a_build_reads_as_on_the_phone() {
+        assert_eq!(crate::settings::short_build("4f9a0c21b7e3d5aa99"), "4f9a 0c21 b7e3 d5aa");
+        assert_eq!(crate::settings::short_build("abc"), "abc");
+    }
 }

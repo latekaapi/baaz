@@ -6,6 +6,13 @@ use super::*;
 use crate::remote::bridge::{PairingShown, RelayStatus, RemoteBridge};
 use crate::remote::devices::{expires_in, last_seen, paired_on, qr_modules, RelayEdit};
 
+/// A build hash as the phone's own screen shows it: the first 16
+/// characters in groups of four.
+pub(crate) fn short_build(hash: &str) -> String {
+    let head: Vec<char> = hash.chars().take(16).collect();
+    head.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join(" ")
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -173,7 +180,8 @@ impl SettingsPage {
                 let description = if armed {
                     "Press Remove again: it stops reaching this Mac at once.".to_owned()
                 } else {
-                    format!("{} · {}", paired_on(phone.paired_at), last_seen(phone.last_seen, now))
+                    let build = (!phone.build.is_empty()).then(|| format!(" · App build {}", short_build(&phone.build))).unwrap_or_default();
+                    format!("{} · {}{build}", paired_on(phone.paired_at), last_seen(phone.last_seen, now))
                 };
                 let label = if armed { "Remove now" } else { "Remove" };
                 let mut control = button(SharedString::from(format!("devices-remove-{}", phone.pair_id)), label)

@@ -374,6 +374,12 @@ impl RemoteBridge {
                 self.remove_phone(pair_id, cx);
                 return Vec::new();
             }
+            PhoneMsg::Hello(hello) => {
+                if let Err(error) = self.store.set_build(pair_id, &hello.device.build) {
+                    log::warn!("remote: build not kept: {error}");
+                }
+                self.reload(cx);
+            }
             _ => {}
         }
         let action = match &msg {

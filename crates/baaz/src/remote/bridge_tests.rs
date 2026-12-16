@@ -72,7 +72,8 @@ fn pair(cx: &mut TestAppContext, bridge: &Entity<RemoteBridge>) -> PhoneSide {
 }
 
 fn hello() -> PhoneMsg {
-    PhoneMsg::Hello(PhoneHello { proto: PROTO.into(), min: MIN_VERSION, max: MAX_VERSION, device: DeviceInfo::default(), have: HaveList::default() })
+    let device = DeviceInfo { build: "4f9a0c21b7e3d5aa".into(), ..DeviceInfo::default() };
+    PhoneMsg::Hello(PhoneHello { proto: PROTO.into(), min: MIN_VERSION, max: MAX_VERSION, device, have: HaveList::default() })
 }
 
 #[gpui::test]
@@ -91,6 +92,8 @@ fn a_phone_pairs_then_its_sealed_hello_is_answered_once(cx: &mut TestAppContext)
         })
         .collect();
     assert!(matches!(&answers[..], [MacMsg::Hello(h), MacMsg::ListSnapshot(_)] if h.mac.name == "Studio Mac"), "{answers:?}");
+    let build = bridge.read_with(cx, |b, _| b.file().pairs[0].build.clone());
+    assert_eq!(build, "4f9a0c21b7e3d5aa", "the Devices page shows the phone app's build");
     // The relay replays the same frame: dropped, nothing answers.
     assert!(feed(cx, &bridge, RelayMsg::Sealed(frame)).is_empty(), "a replayed frame is dropped");
     // Sealed for another phone's id: dropped.

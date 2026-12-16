@@ -74,6 +74,7 @@
 
 mod git;
 mod devices;
+pub(crate) use devices::short_build;
 mod general;
 mod appearance;
 mod browser;
