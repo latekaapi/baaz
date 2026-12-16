@@ -65,12 +65,19 @@ pub fn report(id: ProviderId, mode: Option<BillingMode>) {
     });
 }
 
+fn reported_mode(id: ProviderId) -> Option<BillingMode> {
+    with_state(|state| state.reported.get(&id).copied())
+}
+
 /// How `id`'s login pays for turns now.
 pub fn mode(id: ProviderId) -> BillingMode {
-    if let Some(mode) = with_state(|state| state.reported.get(&id).copied()) {
-        return mode;
-    }
-    crate::provider_status::live_auth(id).billing_mode()
+    reported_mode(id).unwrap_or_else(|| crate::provider_status::live_auth(id).billing_mode())
+}
+
+/// Apply the same tier precedence to the status shown in the window.
+/// With neither a tier nor a status, the catalog has no billing entry.
+pub fn mode_from_status(id: ProviderId, status: Option<&crate::provider_status::ProviderStatus>) -> Option<BillingMode> {
+    reported_mode(id).or_else(|| status.filter(|s| s.provider == id).map(|s| s.auth.billing_mode()))
 }
 
 /// The account a send is remembered under: provider and email (empty when

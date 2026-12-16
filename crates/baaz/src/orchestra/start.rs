@@ -316,7 +316,7 @@ impl Harness {
                 let status = statuses.iter().find(|s| s.provider == id);
                 let installed = status.is_some_and(|s| matches!(s.installed, Installed::Yes { .. }));
                 let signed_in = status.is_some_and(|s| matches!(s.auth, Auth::SignedIn { .. }));
-                let billing = status.map(|s| s.auth.billing_mode());
+                let billing = baaz_core::billing::mode_from_status(id, status);
                 let enabled = baaz_core::provider_status::provider_enabled(id);
                 let models = self.models_for(id, cx);
                 let efforts = self.efforts_for(id, cx);
@@ -405,7 +405,8 @@ impl Harness {
             minutes: params.pointer("/budget/minutes").and_then(Value::as_u64).map(|m| u32::try_from(m).unwrap_or(u32::MAX)).unwrap_or(Budget::default().minutes),
         };
         // docs/90 12.3: at most a goal's own ceiling on that billing.
-        let billing = self.provider_statuses(cx).iter().find(|status| status.provider == provider_id).map(|status| status.auth.billing_mode()).unwrap_or_default();
+        let status = self.provider_statuses(cx).iter().find(|s| s.provider == provider_id);
+        let billing = baaz_core::billing::mode_from_status(provider_id, status).unwrap_or_default();
         let budget = asked.within(baaz_core::goals::limits_for(billing));
         let caller = call.session.clone();
         let root = call.root.to_string_lossy().into_owned();
