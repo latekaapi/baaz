@@ -64,6 +64,9 @@ pub(crate) fn step_devices(rest: &str, cx: &mut gpui::App) -> crate::steps::Step
             return Err("devices:confirm needs the four emoji shown".into());
         }
         bridge.update(cx, |b, cx| b.confirm_pairing(true, cx));
+        if matches!(bridge.read(cx).pairing(), Some(PairingShown::Compare(_))) {
+            return Err("devices:confirm changed nothing".into());
+        }
         return Ok(());
     }
     match rest {
@@ -83,6 +86,9 @@ pub(crate) fn step_devices(rest: &str, cx: &mut gpui::App) -> crate::steps::Step
         "awake-off" => bridge.update(cx, |b, cx| b.set_keep_awake(false, cx)),
         "arm" => {
             let first = bridge.read(cx).file().pairs.first().map(|p| p.pair_id.clone()).ok_or("devices:arm needs a paired phone")?;
+            if bridge.read(cx).form.remove_armed.as_ref() == Some(&first) {
+                return Err("devices:arm changed nothing: its Remove is armed already".into());
+            }
             bridge.update(cx, |b, cx| b.edit_form(|form| form.remove_armed = Some(first), cx));
             return Ok(());
         }

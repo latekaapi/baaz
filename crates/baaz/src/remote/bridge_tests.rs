@@ -471,3 +471,19 @@ fn a_session_not_open_on_the_mac_is_served_from_its_kept_turns(cx: &mut TestAppC
     assert!(!snapshot.header.busy);
     crate::test_support::restore_state(state);
 }
+
+/// The capture verbs say when they did nothing (spec §5.3): arming a
+/// Remove already armed is refused.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_devices_verb_that_changes_nothing_says_so(cx: &mut TestAppContext) {
+    let state = crate::test_support::hermetic_state("remote-verbs");
+    cx.update(|cx| {
+        assert!(crate::remote::devices::step_devices("arm", cx).is_err(), "no phone to arm");
+        crate::remote::devices::step_devices("phones", cx).expect("two phones");
+        crate::remote::devices::step_devices("arm", cx).expect("armed");
+        assert!(crate::remote::devices::step_devices("arm", cx).is_err(), "armed already");
+        assert!(crate::remote::devices::step_devices("confirm", cx).is_err(), "no emoji shown");
+    });
+    crate::test_support::restore_state(state);
+}
