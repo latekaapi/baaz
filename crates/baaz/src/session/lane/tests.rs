@@ -2586,6 +2586,76 @@ fn claude_code_question_cards_answer_on_the_lane(cx: &mut gpui::TestAppContext) 
     });
 }
 
+/// A phone answers with no view open: the runtime takes the options
+/// picked and sends the same AnswerQuestion the card's Continue does.
+#[gpui::test]
+fn a_question_answers_through_the_runtime_alone(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: question_deltas() }).expect("open");
+    vc.run_until_parked();
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    drop(view);
+    vc.run_until_parked();
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.answer_question("q-1", Vec::new(), cx)));
+    vc.run_until_parked();
+    assert!(handle.question_commands().is_empty(), "nothing picked, nothing sent");
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.answer_question("q-1", vec![1], cx)));
+    vc.run_until_parked();
+    let sent = handle.question_commands();
+    let [provider::Command::AnswerQuestion { question, answers, .. }] = &sent[..] else { panic!("one answer, drew {sent:?}") };
+    assert_eq!(question, "q-1");
+    assert_eq!(answers[0].selected_label.as_deref(), Some("safe"));
+}
+
+/// A phone accepts a plan with no view open: the card settles, plan mode
+/// ends and the plan is asked for, as the card's Accept does.
+#[gpui::test]
+fn a_plan_is_accepted_through_the_runtime_alone(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, PlanState, Turn, TurnMeta};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "muse", adapter);
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    let deltas = vec![
+        Delta::TurnStarted { turn: Turn::User { id: "u1".into(), text: "plan it".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } },
+        Delta::TurnStarted { turn: Turn::Assistant { id: "a1".into(), blocks: vec![Block::text("1. Read the README\n2. Add the section")], meta: TurnMeta::default(), timestamp: None } },
+    ];
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".into()), deltas }).expect("open");
+    vc.run_until_parked();
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        rt.set_plan(true, cx);
+        rt.plan_mode.plan_turns.insert("a1".to_owned());
+        rt.on_provider_event(provider::ProviderEvent::TurnSettled { session_id: "s-1".into(), turn_id: "a1".into(), outcome: provider::facts::TurnOutcome::Completed }, cx);
+    }));
+    vc.run_until_parked();
+    let plan_id = vc.update(|_, cx| {
+        let rt = runtime.read(cx);
+        rt.store.session().and_then(|s| s.turns.iter().find_map(|t| match t {
+            Turn::Assistant { id, blocks, .. } if matches!(blocks.first(), Some(Block::Plan { .. })) => Some(id.clone()),
+            _ => None,
+        }))
+    });
+    let plan_id = plan_id.expect("the finished plan turn proposes a plan card");
+    drop(view);
+    vc.run_until_parked();
+    let sent_before = handle.commands_of("submit-input").len();
+    let redrawn = vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.plan_action(&plan_id, crate::transcript::PlanAction::Accept, cx)));
+    vc.run_until_parked();
+    assert!(redrawn, "Baaz's own plan card settles here");
+    vc.update(|_, cx| {
+        let rt = runtime.read(cx);
+        assert!(matches!(rt.plan_block(&plan_id), Some(Block::Plan { state: PlanState::Accepted, .. })), "{:?}", rt.plan_block(&plan_id));
+        assert!(!rt.plan_mode.plan, "plan mode ends");
+    });
+    let submits = handle.commands_of("submit-input");
+    assert_eq!(submits.len(), sent_before + 1, "the plan is asked for: {submits:?}");
+    assert!(matches!(submits.last(), Some(provider::Command::SubmitInput { parts, .. }) if parts.iter().any(|p| matches!(p, provider::SubmissionPart::Text(t) if t.contains(baaz_core::plan::ACCEPT_PROMPT)))), "{submits:?}");
+}
+
 #[gpui::test]
 fn shell_escape_is_not_offered_where_no_clean_run_is_on_record(cx: &mut gpui::TestAppContext) {
     // no provider's table offers the out-of-turn shell

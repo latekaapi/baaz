@@ -1557,54 +1557,65 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-    /// Accept / Refine / Reject on a plan card (spec §3.1).
+    /// Accept / Refine / Reject on a plan card (spec §3.1): the runtime acts
+    /// ([`SessionRuntime::plan_action`]); the view follows a card it redrew,
+    /// and Refine puts the keyboard in the composer.
     pub(super) fn plan_action(&mut self, id: &str, action: PlanAction, window: &mut Window, cx: &mut Context<Self>) {
-        // docs/90 7.5: a provider's own plan approval drawn as this
-        // card (Claude Code's `ExitPlanMode`; the card's id is the ask's).
-        // Accept allows it, and the provider leaves plan mode and runs the
-        // plan itself; Refine and Reject deny it with a note saying which.
-        // The provider's answer settles the card; nothing is sent besides.
-        if self.runtime.read(cx).asks.provider_plan_pending(id) {
-            let (choice, note) = match action {
-                PlanAction::Accept => ("allow", None),
-                PlanAction::Refine => ("deny", Some(provider::plan::REFINE_NOTE)),
-                PlanAction::Reject => ("deny", Some(provider::plan::REJECT_NOTE)),
-            };
-            let (approval, note) = (id.to_owned(), note.map(str::to_owned));
-            self.runtime.update(cx, |rt, cx| rt.decide(approval, choice.to_owned(), note, cx));
-            // The provider's answer redraws the card; nothing here to draw.
-            if action == PlanAction::Refine {
-                self.focus_composer(window, cx);
-            }
-            return;
+        if self.runtime.update(cx, |rt, cx| rt.plan_action(id, action, cx)) {
+            self.list.follow = true;
         }
-        let state = match action {
-            PlanAction::Accept => PlanState::Accepted,
-            PlanAction::Reject => PlanState::Rejected,
-            PlanAction::Refine => PlanState::Proposed,
-        };
-        if action != PlanAction::Refine {
-            if let Some(block) = self.runtime.read(cx).plan_block(id) {
-                let Block::Plan { items, sections, .. } = &block else { return };
-                let replaced =
-                    Block::Plan { id: id.to_owned(), items: items.clone(), sections: sections.clone(), state };
-                self.runtime.as_mut(cx).replace_client_block(id, replaced);
-                self.list.follow = true;
-            }
-        }
-        match action {
-            PlanAction::Accept => {
-                self.runtime.update(cx, |rt, cx| rt.set_plan(false, cx));
-                self.runtime.update(cx, |rt, cx| rt.submit(plan::ACCEPT_PROMPT.to_owned(), cx));
-            }
-            PlanAction::Reject => self.runtime.update(cx, |rt, cx| rt.set_plan(false, cx)),
-            PlanAction::Refine => self.focus_composer(window, cx),
+        if action == PlanAction::Refine {
+            self.focus_composer(window, cx);
         }
         cx.notify();
     }
 }
 
 impl SessionRuntime {
+    /// Accept / Refine / Reject on a plan card, with or without a view (a
+    /// phone answers through this too). True when the card was redrawn
+    /// here, a plan of Baaz's own settling.
+    pub(crate) fn plan_action(&mut self, id: &str, action: PlanAction, cx: &mut Context<Self>) -> bool {
+        // docs/90 7.5: a provider's own plan approval drawn as this
+        // card (Claude Code's `ExitPlanMode`; the card's id is the ask's).
+        // Accept allows it, and the provider leaves plan mode and runs the
+        // plan itself; Refine and Reject deny it with a note saying which.
+        // The provider's answer settles the card; nothing is sent besides.
+        if self.asks.provider_plan_pending(id) {
+            let (choice, note) = match action {
+                PlanAction::Accept => ("allow", None),
+                PlanAction::Refine => ("deny", Some(provider::plan::REFINE_NOTE)),
+                PlanAction::Reject => ("deny", Some(provider::plan::REJECT_NOTE)),
+            };
+            self.decide(id.to_owned(), choice.to_owned(), note.map(str::to_owned), cx);
+            return false;
+        }
+        let state = match action {
+            PlanAction::Accept => PlanState::Accepted,
+            PlanAction::Reject => PlanState::Rejected,
+            PlanAction::Refine => PlanState::Proposed,
+        };
+        let mut redrawn = false;
+        if action != PlanAction::Refine {
+            if let Some(block) = self.plan_block(id) {
+                let Block::Plan { items, sections, .. } = &block else { return false };
+                let replaced =
+                    Block::Plan { id: id.to_owned(), items: items.clone(), sections: sections.clone(), state };
+                self.replace_client_block(id, replaced);
+                redrawn = true;
+            }
+        }
+        match action {
+            PlanAction::Accept => {
+                self.set_plan(false, cx);
+                self.submit(plan::ACCEPT_PROMPT.to_owned(), cx);
+            }
+            PlanAction::Reject => self.set_plan(false, cx),
+            PlanAction::Refine => {}
+        }
+        redrawn
+    }
+
     pub(super) fn plan_block(&self, id: &str) -> Option<Block> {
         let session = self.session()?;
         session.turns.iter().find_map(|turn| match turn {
