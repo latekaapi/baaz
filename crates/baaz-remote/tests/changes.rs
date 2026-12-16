@@ -152,3 +152,27 @@ fn a_renamed_turn_leaves_on_a_quick_tick() {
     assert!(ops.iter().any(|op| matches!(op, SessOp::TurnRemoved { id } if id == "local-1")), "{ops:?}");
     assert_eq!(upserted(&ops), ["u-provider"]);
 }
+
+/// A session started from the phone: its prompt is renamed after the reply
+/// began. The phone appends ids it has not seen, so everything from the
+/// renamed turn on is sent again, in order, after it is taken away.
+#[test]
+fn a_renamed_turn_keeps_its_place() {
+    let mut session = stress(2);
+    session.turns.insert(0, Turn::User { id: "local-1".into(), text: "Make a file".into(), attachments: vec![], mentions: vec![], timestamp: Some(0) });
+    let mut tracker = TurnTracker::default();
+    tracker.tick(&session, true);
+    if let Some(Turn::User { id, .. }) = session.turns.first_mut() {
+        *id = "u-provider".into();
+    }
+    let ops = tracker.tick(&session, false);
+    let order: Vec<String> = ops
+        .iter()
+        .map(|op| match op {
+            SessOp::TurnRemoved { id } => format!("-{id}"),
+            SessOp::TurnUpsert { turn } => format!("+{}", turn.id),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(order, ["-local-1", "-u0", "-a1", "+u-provider", "+u0", "+a1"]);
+}

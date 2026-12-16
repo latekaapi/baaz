@@ -67,8 +67,8 @@ impl TurnTracker {
 
     /// The changes since the last look, as session ops.
     pub fn tick(&mut self, session: &Session, full: bool) -> Vec<SessOp> {
+        let mut ops = self.gone(session, full);
         let tail_from = session.turns.len().saturating_sub(QUICK_TAIL);
-        let mut ops = Vec::new();
         for (index, turn) in session.turns.iter().enumerate() {
             let id = turn.id();
             let due = full || index >= tail_from || !self.hashes.contains_key(id) || self.watched.contains(id);
@@ -80,20 +80,34 @@ impl TurnTracker {
                 ops.push(SessOp::TurnUpsert { turn: wire });
             }
         }
-        // Gone turns on every tick, not only a full one: a sent message is
-        // drawn first under the Mac's own id, then under the provider's,
-        // and the phone must hear the first one left. More turns tracked
-        // than the session holds is the sign one went.
-        if full || self.hashes.len() > session.turns.len() {
-            let present: HashSet<&str> = session.turns.iter().map(Turn::id).collect();
-            let mut gone: Vec<String> = self.hashes.keys().filter(|id| !present.contains(id.as_str())).cloned().collect();
-            gone.sort();
-            for id in gone {
+        ops
+    }
+
+    /// Turns that left, on every tick and not only a full one: a sent
+    /// message is drawn first under the Mac's own id, then under the
+    /// provider's, and the phone must hear the first one left. The phone
+    /// appends a turn it has not seen, so every turn from the first new one
+    /// on leaves too, and the upserts after put them back in order.
+    fn gone(&mut self, session: &Session, full: bool) -> Vec<SessOp> {
+        let tracked = session.turns.iter().filter(|turn| self.hashes.contains_key(turn.id())).count();
+        if !full && self.hashes.len() == tracked {
+            return Vec::new();
+        }
+        let present: HashSet<&str> = session.turns.iter().map(Turn::id).collect();
+        let mut gone: Vec<String> = self.hashes.keys().filter(|id| !present.contains(id.as_str())).cloned().collect();
+        if gone.is_empty() {
+            return Vec::new();
+        }
+        gone.sort();
+        if let Some(first_new) = session.turns.iter().position(|turn| !self.hashes.contains_key(turn.id())) {
+            gone.extend(session.turns[first_new..].iter().map(Turn::id).filter(|id| self.hashes.contains_key(*id)).map(str::to_owned));
+        }
+        gone.into_iter()
+            .map(|id| {
                 self.hashes.remove(&id);
                 self.watched.remove(&id);
-                ops.push(SessOp::TurnRemoved { id });
-            }
-        }
-        ops
+                SessOp::TurnRemoved { id }
+            })
+            .collect()
     }
 }
