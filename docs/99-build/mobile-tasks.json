@@ -583,10 +583,10 @@
    "behaviour": "Live journeys L1–L4 (§7.3) on the check build, local relay, Playwright phone",
    "test_first": "—",
    "check": "evidence: screenshots + run.log, ≤10 Codex turns",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "ccbda9dc,2148feb0,12ee4eb9,1b5ec963",
+   "evidence": "evidence/MB41/README.txt+run3+run6",
+   "notes": "L1-L4 live on Codex (9 turns); 4 defects found live and fixed; prompt order fix verified by unit test only (budget spent)",
    "owner_gate": ""
   },
   {

@@ -9,7 +9,7 @@
 - Found while building M2: the sim's replay window was in memory and it answered a misdirected cmd_http (both fixed
   in 3a49fe7e); push_sub, the 4401 screen and clock skew had no row (built in 9989741d). See mobile-findings.md.
 - Kit commit: 6ff3cc4b · code HEAD: 9989741d · based on main: 173bfcd9
-- Real turns used: Codex 0 · Claude Code 0 · Muse 0
+- Real turns used: Codex 9 (MB41 live journeys) · Claude Code 0 · Muse 0
 - Build: PATH=~/Projects/c91-wt/bin:$PATH (target in ~/.cache/c91-p99m). Helper: scratchpad rec.py sets row status/commit/evidence/notes + a log line.
   Plant runners (scratchpad plants.py, plants-review.py) touch restored files so cargo rebuilds.
 
@@ -62,3 +62,5 @@
 - 2026-12-17 MB40 VERIFIED 4279aba2: Tier V keep-awake-offer looked at
 - 2026-12-17 MB43 VERIFIED 64975cca: screenshot opened
 - 2026-12-17 MB33 VERIFIED cd66f64c: Tier V identical to baseline
+- 2026-12-17 MB41 VERIFIED ccbda9dc,2148feb0,12ee4eb9,1b5ec963: live journeys L1-L4, 9 Codex turns
+- 2026-12-17 MB44 VERIFIED : MB44 e2e found flaky in Phase B (switch shown on before the setting was kept); fixed 084e7e4d
