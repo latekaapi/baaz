@@ -176,3 +176,23 @@ fn a_renamed_turn_keeps_its_place() {
         .collect();
     assert_eq!(order, ["-local-1", "-u0", "-a1", "+u-provider", "+u0", "+a1"]);
 }
+
+/// A turn drawn ahead of turns the phone already has (nothing left): it is
+/// sent in its place, not appended after them.
+#[test]
+fn an_inserted_turn_keeps_its_place() {
+    let mut session = stress(2);
+    let mut tracker = TurnTracker::default();
+    tracker.tick(&session, true);
+    session.turns.insert(1, Turn::User { id: "x".into(), text: "Drawn between".into(), attachments: vec![], mentions: vec![], timestamp: Some(0) });
+    let ops = tracker.tick(&session, false);
+    let order: Vec<String> = ops
+        .iter()
+        .map(|op| match op {
+            SessOp::TurnRemoved { id } => format!("-{id}"),
+            SessOp::TurnUpsert { turn } => format!("+{}", turn.id),
+            other => format!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(order, ["-a1", "+x", "+a1"]);
+}
