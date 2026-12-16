@@ -485,10 +485,10 @@
    "behaviour": "Commands map to verbs (§1.1 table); ask_settled when answered on Mac first",
    "test_first": "gpui tests with scripted lanes per op",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "06f8c867",
+   "evidence": "lane tests phone_decide_is_the_cards_decision_and_a_settled_card_refuses, phone_send_stop_and_answer_are_the_sessions_own_verbs; evidence/MB34/first-red.txt, plants.txt",
+   "notes": "Ops map to the runtime verbs (remote::live); ask_settled comes from the gate over live facts (transcript cards + provider-raised approvals). new_session and diffs are the bridge's (MB36 / Model). Wired to the relay by MB30's bridge.",
    "owner_gate": ""
   },
   {

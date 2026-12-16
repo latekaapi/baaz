@@ -50,3 +50,4 @@
 - 2026-12-17 MB31 VERIFIED 794db07e: transport thread + keys in Keychain
 - 2026-12-17 MB42 VERIFIED 2c18dc1a: demo Mac
 - 2026-12-17 MB44 VERIFIED cde284de: require unlock to approve
+- 2026-12-17 MB34 VERIFIED 06f8c867: phone commands map to the runtime's verbs
