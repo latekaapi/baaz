@@ -124,6 +124,6 @@ fn they_dont_match_keeps_nothing(cx: &mut TestAppContext) {
     });
     assert_eq!(kinds(&out), ["close_slot"]);
     assert_eq!(bridge.read_with(cx, |b, _| b.pairing().cloned()), Some(PairingShown::Failed));
-    assert!(bridge.read_with(cx, |b, _| b.store().file().pairs.is_empty()), "nothing kept");
+    assert!(bridge.read_with(cx, |b, _| b.file().pairs.is_empty()), "nothing kept");
     std::fs::remove_dir_all(dir).ok();
 }

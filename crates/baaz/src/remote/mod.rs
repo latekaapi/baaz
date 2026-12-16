@@ -4,6 +4,7 @@
 //! The bridge that serves sessions to paired phones builds on it.
 
 pub(crate) mod bridge;
+pub(crate) mod devices;
 pub(crate) mod live;
 pub(crate) mod push;
 pub(crate) mod store;

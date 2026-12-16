@@ -83,6 +83,7 @@ baaz-remote = { path = "../baaz-remote" }
 tungstenite = { version = "0.28.0", default-features = false, features = ["handshake"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 webpki-roots = "1"
+qrcode = { version = "0.15.0", default-features = false }
 
 # AppKit calls made in-process: notification permission (`attention.rs`),
 # the window's traffic lights (`native_lights.rs`), the single-instance

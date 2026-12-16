@@ -28,7 +28,7 @@ use baaz_remote::rows::{project_row, with_asks};
 use baaz_remote::seal::{peek_pair, Dir, FrameKeys};
 use baaz_remote::stream::fresh_epoch;
 use baaz_remote::wire::*;
-use gpui::{App, Context, Entity, Global, Subscription, Task};
+use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 
 use super::live;
 use super::push;
@@ -99,6 +99,9 @@ type ActionHook = Rc<dyn Fn(RemoteAction, &mut App)>;
 
 pub(crate) struct RemoteBridge {
     store: RemoteStore,
+    /// `remote.json` as last read: what Settings › Devices draws (never a
+    /// file read per frame).
+    file: super::store::RemoteFile,
     transport: Option<Transport>,
     pump: Option<Task<()>>,
     status: RelayStatus,
@@ -129,6 +132,7 @@ fn now() -> u64 {
 impl RemoteBridge {
     pub(crate) fn new(store: RemoteStore) -> Self {
         Self {
+            file: store.file(),
             store,
             transport: None,
             pump: None,
@@ -156,8 +160,55 @@ impl RemoteBridge {
         cx.try_global::<RemoteGlobal>().map(|g| g.0.clone())
     }
 
+    /// The bridge of this app, made on first use over this run's state
+    /// folder. Made is not connected: see [`Self::connect`].
+    pub(crate) fn ensure(cx: &mut App) -> Entity<RemoteBridge> {
+        if let Some(bridge) = Self::global(cx) {
+            return bridge;
+        }
+        let store = RemoteStore::new(super::store::secrets(), &crate::store::support_dir());
+        let bridge = cx.new(|_| RemoteBridge::new(store));
+        cx.set_global(RemoteGlobal(bridge.clone()));
+        bridge
+    }
+
     pub(crate) fn store(&self) -> &RemoteStore {
         &self.store
+    }
+
+    /// `remote.json` as last read.
+    pub(crate) fn file(&self) -> &super::store::RemoteFile {
+        &self.file
+    }
+
+    /// Read `remote.json` again after a write.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let file = self.store.file();
+        if file != self.file {
+            self.file = file;
+            cx.notify();
+        }
+    }
+
+    /// Keep the relay's address, the phone app's and (when typed) the
+    /// enrollment secret, then connect as this run allows.
+    pub(crate) fn set_relay(&mut self, relay: Option<String>, app: Option<String>, enroll: Option<&str>, cx: &mut Context<Self>) -> Result<(), String> {
+        self.store.set_relay(relay.clone(), enroll)?;
+        self.store.set_app_url(app)?;
+        self.reload(cx);
+        self.connect(crate::runtime::remote_relay(relay), cx);
+        Ok(())
+    }
+
+    /// The phone app's origin a pairing link opens: the one set, else the
+    /// relay's host over https.
+    pub(crate) fn app_origin(&self) -> Option<String> {
+        if let Some(app) = self.file.app_url.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            return Some(app.trim_end_matches('/').to_owned());
+        }
+        let relay = self.file.relay_url.as_deref()?;
+        let host = relay.strip_prefix("wss://").or_else(|| relay.strip_prefix("ws://"))?;
+        Some(format!("https://{}", host.split('/').next()?))
     }
 
     pub(crate) fn status(&self) -> &RelayStatus {
@@ -305,6 +356,7 @@ impl RemoteBridge {
             Err(FrameRefused::Replayed(_) | FrameRefused::Unknown | FrameRefused::Unsaved) => return None,
         }
         let msg = serde_json::from_slice::<PhoneMsg>(&plain).ok()?;
+        self.file = self.store.file();
         Some((pair_id, msg))
     }
 
@@ -336,7 +388,7 @@ impl RemoteBridge {
         if let Some(op) = action.filter(|_| self.endpoint.applied.len() > applied) {
             // No content: the op and the phone, never the words.
             log::info!("remote: {op} from {pair_id}");
-            let device = self.store.file().pairs.iter().find(|p| p.pair_id == pair_id).map(|p| p.device_name.clone()).unwrap_or_default();
+            let device = self.file.pairs.iter().find(|p| p.pair_id == pair_id).map(|p| p.device_name.clone()).unwrap_or_default();
             if let Some(hook) = self.on_action.clone() {
                 hook(RemoteAction { op, device }, cx);
             }
@@ -379,7 +431,7 @@ impl RemoteBridge {
     /// Open a pairing slot: the link for the QR code (the phone app at
     /// `origin`). Needs the relay connected.
     pub(crate) fn start_pairing(&mut self, origin: &str, cx: &mut Context<Self>) -> Result<(), String> {
-        let relay = self.store.file().relay_url.ok_or("Set the relay first")?;
+        let relay = self.file.relay_url.clone().ok_or("Set the relay first")?;
         let identity = self.store.identity()?;
         let (machine, link) = MacPairing::open(&identity, &relay, now());
         let machine = machine.with_name(&mac_name());
@@ -448,6 +500,7 @@ impl RemoteBridge {
             return self.end_pairing(Abort::OutOfOrder, cx);
         }
         log::info!("remote: paired {}", side.pair_id);
+        self.reload(cx);
         self.upload_allow();
         self.outbox.push(close_slot_frame());
         if let Some(pairing) = self.pairing.as_mut() {
@@ -469,6 +522,7 @@ impl RemoteBridge {
         if let Err(error) = self.store.remove_pair(pair_id) {
             log::warn!("remote: phone not removed: {error}");
         }
+        self.reload(cx);
         if let Some(phone) = self.phones.remove(pair_id) {
             self.endpoint.disconnect(phone.conn);
         }
@@ -571,7 +625,7 @@ impl RemoteBridge {
 
     fn push_moves(&mut self, cx: &mut Context<Self>) {
         let Some((list, _)) = &self.list else { return };
-        let file = self.store.file();
+        let file = self.file.clone();
         let targets: Vec<push::Target> = file
             .pairs
             .iter()

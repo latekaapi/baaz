@@ -73,6 +73,7 @@
 //! ([`SettingsPage::open_keymap`]) hands the file to the person's editor.
 
 mod git;
+mod devices;
 mod general;
 mod appearance;
 mod browser;
@@ -193,6 +194,7 @@ pub(crate) const SETTINGS_SECTIONS: &[(&str, &str)] = &[
     ("appearance", "Appearance"),
     ("sidebar", "Sidebar"),
     ("notifications", "Notifications"),
+    ("devices", "Devices"),
     ("git", "Git & worktrees"),
     ("browser", "Browser"),
     ("providers", "Providers"),
@@ -211,6 +213,7 @@ pub(crate) fn settings_blurb(section: &str) -> &'static str {
         "appearance" => "How Baaz looks. Changes apply live.",
         "sidebar" => "What the session list shows. Changes apply live.",
         "notifications" => "When Baaz tells you a session needs you. Changes apply live.",
+        "devices" => "Pair a phone to read and answer this Mac's sessions while you are away.",
         "git" => "Worktrees and pull requests. Changes apply live.",
         "browser" => "How Baaz browses: the assistant, tabs, search, downloads.",
         "providers" => "Turn providers on or off and manage their accounts.",
@@ -325,6 +328,7 @@ pub(crate) fn settings_breadcrumb(section: &str) -> Vec<String> {
         "appearance" => crumbs.push("Appearance".to_owned()),
         "sidebar" => crumbs.push("Sidebar".to_owned()),
         "notifications" => crumbs.push("Notifications".to_owned()),
+        "devices" => crumbs.push("Devices".to_owned()),
         "git" => crumbs.push("Git & worktrees".to_owned()),
         "browser" => crumbs.push("Browser".to_owned()),
         "providers" => crumbs.push("Providers".to_owned()),
@@ -777,6 +781,8 @@ pub(crate) struct SettingsPage {
     /// Providers › Claude Code's added accounts (docs/93).
     pub(crate) claude_accounts: crate::settings_claude_accounts::ClaudeAccountsUi,
     pub(crate) agents: crate::settings_agents::AgentsSettings,
+    /// Settings › Devices: its relay fields, an armed Remove, its redraws.
+    pub(crate) devices: crate::remote::devices::DevicesUi,
     /// The provider cards whose Details are open (closed by default).
     pub(crate) details_open: HashSet<ProviderId>,
     /// The window's overlay stack: the page's two menus (Browser ›
@@ -836,6 +842,7 @@ impl SettingsPage {
             mcp_added: Default::default(),
             claude_accounts: Default::default(),
             agents: Default::default(),
+            devices: Default::default(),
             overlays,
             facts: SettingsFacts::default(),
             model,
@@ -1411,6 +1418,7 @@ impl SettingsPage {
             "appearance" => self.settings_appearance_page(cx),
             "sidebar" => self.settings_sidebar_page(cx),
             "notifications" => self.settings_notifications_page(cx),
+            "devices" => self.settings_devices_page(window, cx),
             "git" => self.settings_git_page(window, cx),
             "browser" => self.settings_browser_page(cx),
             "providers" => self.settings_providers_overview(window, cx),

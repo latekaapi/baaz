@@ -33,6 +33,8 @@ const FILE: &str = "remote.json";
 pub(crate) struct RemoteFile {
     /// `wss://…` (or `ws://` to this Mac), once the person set it.
     pub relay_url: Option<String>,
+    /// The phone app's address (`https://…`): what the pairing link opens.
+    pub app_url: Option<String>,
     /// The last allow-list version sent; each upload goes one higher.
     pub allow_version: u64,
     /// "Hide details on the lock screen": pushes name neither the session nor the command.
@@ -159,6 +161,11 @@ impl RemoteStore {
             }
         }
         self.edit(|f| f.relay_url = url).map(|_| ())
+    }
+
+    /// Keeps the phone app's address.
+    pub(crate) fn set_app_url(&self, url: Option<String>) -> Result<(), String> {
+        self.edit(|f| f.app_url = url).map(|_| ())
     }
 
     /// Keeps a finished pairing: its key in the secret store first, then its entry.
