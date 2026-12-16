@@ -1463,7 +1463,11 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
             if let Some(rest) = step.strip_prefix("follow:") {
                 let (path, taken) = rest.rsplit_once('#').map_or((rest, 0), |(path, n)| (path, n.parse().unwrap_or(0)));
                 loop {
-                    let lines: Vec<String> = std::fs::read_to_string(path).unwrap_or_default().lines().map(str::to_owned).collect();
+                    let lines = written_lines(&std::fs::read_to_string(path).unwrap_or_default());
+                    if lines.len() < taken {
+                        crate::baaz_log!("steps: `{path}` shrank; no longer followed");
+                        break;
+                    }
                     if lines.len() > taken {
                         let (next, ended) = followed(&lines[taken..]);
                         if !ended {
@@ -1632,6 +1636,12 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
 
 /// The steps among a followed file's new `lines`, up to an `end` line, and
 /// whether it came.
+/// The lines of a followed file that are whole: the last one counts only
+/// once its newline is written, so a step is never run half-read.
+fn written_lines(text: &str) -> Vec<String> {
+    text.rsplit_once('\n').map(|(whole, _)| whole.lines().map(str::to_owned).collect()).unwrap_or_default()
+}
+
 fn followed(lines: &[String]) -> (Vec<String>, bool) {
     let mut steps = Vec::new();
     for line in lines.iter().map(|line| line.trim()) {
@@ -1704,6 +1714,8 @@ mod tests {
 
     #[test]
     fn a_followed_file_runs_its_lines_until_end() {
+        assert_eq!(super::written_lines("one\ntw"), ["one"], "a line still being written waits for its newline");
+        assert_eq!(super::written_lines("one\ntwo\n"), ["one", "two"]);
         let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(super::followed(&lines("settings:devices\n\n wait:100 ")), (vec!["settings:devices".to_owned(), "wait:100".to_owned()], false));
         assert_eq!(super::followed(&lines("devices:confirm\nend\nnever")), (vec!["devices:confirm".to_owned()], true));
