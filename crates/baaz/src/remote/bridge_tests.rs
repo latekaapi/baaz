@@ -368,3 +368,24 @@ fn the_page_redraws_once_per_change_and_a_late_link_ends(cx: &mut TestAppContext
     assert_eq!(kinds(&bridge.update(cx, |b, _| b.take_outbox())), ["close_slot"]);
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// A project added without the list redrawing (first run's folder, Add
+/// project) still reaches a phone that says hello: the bridge reads the
+/// projects as it answers, not only when the list notifies.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_project_added_quietly_reaches_the_phone(cx: &mut TestAppContext) {
+    let state = crate::test_support::hermetic_state("remote-catalog");
+    let (bridge, dir) = bridge(cx);
+    let list = cx.new(|_| crate::session_list::SessionList::new());
+    bridge.update(cx, |b, cx| b.observe_list(list.clone(), cx));
+    list.update(cx, |l, _| {
+        l.projects.add(&dir);
+    });
+    let mut phone = TestPhone::pair(cx, &bridge);
+    let answers = phone.says(cx, &bridge, &hello());
+    let name = dir.file_name().expect("a name").to_string_lossy().into_owned();
+    assert!(answers.iter().any(|m| matches!(m, MacMsg::ListSnapshot(s) if s.projects.iter().any(|p| p.name == name))), "{answers:?}");
+    std::fs::remove_dir_all(dir).ok();
+    crate::test_support::restore_state(state);
+}

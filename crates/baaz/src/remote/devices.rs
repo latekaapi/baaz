@@ -42,7 +42,31 @@ pub(crate) fn step_devices(rest: &str, cx: &mut gpui::App) -> crate::steps::Step
     use super::store::PairMeta;
     let bridge = RemoteBridge::ensure(cx);
     let before = (bridge.read(cx).file().clone(), bridge.read(cx).pairing().cloned());
-    match rest.trim() {
+    let rest = rest.trim();
+    // Live journeys, on a local relay: its enrollment secret comes from the
+    // environment, as the sim Mac's does, and is never shown.
+    if let Some(urls) = rest.strip_prefix("relay-at:") {
+        let (relay, app) = urls.split_once(' ').ok_or("devices:relay-at:<relay> <phone app>")?;
+        let enroll = std::env::var("BAAZ_RELAY_ENROLL").ok().filter(|s| !s.is_empty());
+        return bridge.update(cx, |b, cx| b.set_relay(Some(relay.to_owned()), Some(app.to_owned()), enroll.as_deref(), cx));
+    }
+    if let Some(file) = rest.strip_prefix("pair:") {
+        if *bridge.read(cx).status() != super::bridge::RelayStatus::Connected {
+            return Err("devices:pair needs the relay connected".into());
+        }
+        let origin = bridge.read(cx).app_origin().ok_or("devices:pair needs the phone app's address")?;
+        bridge.update(cx, |b, cx| b.start_pairing(&origin, cx))?;
+        let Some(PairingShown::Link { url, .. }) = bridge.read(cx).pairing().cloned() else { return Err("no link".into()) };
+        return std::fs::write(file, url).map_err(|e| e.to_string());
+    }
+    if rest == "confirm" {
+        if !matches!(bridge.read(cx).pairing(), Some(PairingShown::Compare(_))) {
+            return Err("devices:confirm needs the four emoji shown".into());
+        }
+        bridge.update(cx, |b, cx| b.confirm_pairing(true, cx));
+        return Ok(());
+    }
+    match rest {
         "relay" => bridge.update(cx, |b, cx| b.set_relay(Some("wss://relay.example.com".into()), Some("https://phone.example.com".into()), None, cx))?,
         "link" => bridge.update(cx, |b, cx| {
             b.show_for_capture(PairingShown::Link { url: "https://phone.example.com/#p=capture-fixed-pairing-link".into(), expires: CAPTURE_NOW + 180_000 }, cx)
@@ -62,11 +86,11 @@ pub(crate) fn step_devices(rest: &str, cx: &mut gpui::App) -> crate::steps::Step
             bridge.update(cx, |b, cx| b.edit_form(|form| form.remove_armed = Some(first), cx));
             return Ok(());
         }
-        other => return Err(format!("devices: `{other}` is not relay, link, emoji, phones, awake-off or arm")),
+        other => return Err(format!("devices: `{other}` is not relay, link, emoji, phones, awake-off, arm, relay-at, pair or confirm")),
     }
     let after = (bridge.read(cx).file().clone(), bridge.read(cx).pairing().cloned());
     if before == after {
-        return Err(format!("devices:{} changed nothing", rest.trim()));
+        return Err(format!("devices:{rest} changed nothing"));
     }
     Ok(())
 }

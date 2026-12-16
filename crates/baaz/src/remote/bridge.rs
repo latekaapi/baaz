@@ -419,6 +419,19 @@ impl RemoteBridge {
         }
     }
 
+    /// Read the projects again from the list: some writes to it (the first
+    /// run's folder, Add project) do not redraw it, so the bridge cannot
+    /// wait to be told. A change goes to the phones at the next flush.
+    fn reread_catalog(&mut self, cx: &mut Context<Self>) {
+        let Some((list, _)) = &self.list else { return };
+        let (projects, providers) = live::catalog(&list.read(cx).projects);
+        if self.projects != projects || self.providers != providers {
+            self.projects = projects;
+            self.providers = providers;
+            self.list_dirty = true;
+        }
+    }
+
     /// Connect to `url` as this Mac (the window passes what the runtime
     /// seam allows; `None` disconnects).
     pub(crate) fn connect(&mut self, url: Option<String>, cx: &mut Context<Self>) {
@@ -572,6 +585,7 @@ impl RemoteBridge {
             PhoneMsg::Cmd(cmd) => Some(op_name(&cmd.op)),
             _ => None,
         };
+        self.reread_catalog(cx);
         let applied = self.endpoint.applied.len();
         let (replies, later) = {
             let mut model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.projects, &self.providers);
@@ -834,6 +848,7 @@ impl RemoteBridge {
     /// Send what changed since the last flush: rows, each dirty session's
     /// stream, and the pushes those moves call for.
     pub(crate) fn flush_now(&mut self, cx: &mut Context<Self>) {
+        self.reread_catalog(cx);
         let dirty: Vec<String> = std::mem::take(&mut self.dirty).into_iter().collect();
         let list_dirty = std::mem::take(&mut self.list_dirty);
         let mut out = Vec::new();
