@@ -215,6 +215,14 @@ impl RemoteBridge {
         Ok(())
     }
 
+    /// Keep this Mac awake while sessions run (for the phone), or not.
+    pub(crate) fn set_keep_awake(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Err(error) = self.store.set_keep_awake(on) {
+            self.say(&format!("keep-awake not kept: {error}"));
+        }
+        self.reload(cx);
+    }
+
     /// The phone app's origin a pairing link opens: the one set, else the
     /// relay's host over https.
     pub(crate) fn app_origin(&self) -> Option<String> {

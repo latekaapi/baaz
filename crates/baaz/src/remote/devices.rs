@@ -85,6 +85,28 @@ mod tests {
         assert!(dark.iter().any(|d| *d) && dark.iter().any(|d| !*d));
     }
 
+    /// The Mac is held awake for the phone only when the person said so, a
+    /// phone is paired and a session is busy; the offer shows after the
+    /// first pairing until answered either way.
+    #[test]
+    fn keep_awake_needs_the_switch_a_phone_and_work() {
+        use crate::remote::store::{PairMeta, RemoteFile};
+        let phone = PairMeta { pair_id: "p".into(), ..PairMeta::default() };
+        let mut file = RemoteFile::default();
+        assert!(!file.offers_keep_awake(), "no phone yet: no offer");
+        file.keep_awake = Some(true);
+        assert!(!file.wants_awake(true), "no phone paired");
+        file.pairs.push(phone);
+        assert!(file.wants_awake(true));
+        assert!(!file.wants_awake(false), "nothing busy");
+        file.keep_awake = Some(false);
+        assert!(!file.wants_awake(true), "turned off");
+        assert!(!file.offers_keep_awake(), "answered: no offer");
+        file.keep_awake = None;
+        assert!(!file.wants_awake(true), "unanswered is off");
+        assert!(file.offers_keep_awake(), "paired, unanswered: the offer shows");
+    }
+
     #[test]
     fn words_for_time() {
         assert_eq!(expires_in(301_000, 0), "Expires in 5:01");

@@ -39,7 +39,24 @@ pub(crate) struct RemoteFile {
     pub allow_version: u64,
     /// "Hide details on the lock screen": pushes name neither the session nor the command.
     pub hide_details: bool,
+    /// "Keep this Mac awake while sessions run": unset until the person
+    /// answers the offer shown after their first pairing.
+    pub keep_awake: Option<bool>,
     pub pairs: Vec<PairMeta>,
+}
+
+impl RemoteFile {
+    /// Whether the phone companion asks for the Mac to stay awake now:
+    /// the person turned it on, a phone is paired, and a session is busy.
+    /// Closing the lid still sleeps the Mac; this only stops idle sleep.
+    pub(crate) fn wants_awake(&self, any_busy: bool) -> bool {
+        self.keep_awake == Some(true) && !self.pairs.is_empty() && any_busy
+    }
+
+    /// The offer shows once a phone is paired and until it is answered.
+    pub(crate) fn offers_keep_awake(&self) -> bool {
+        self.keep_awake.is_none() && !self.pairs.is_empty()
+    }
 }
 
 /// One paired phone, without its keys.
@@ -228,6 +245,11 @@ impl RemoteStore {
     }
 
     /// Turns "hide details on the lock screen" on or off.
+    /// Answers the keep-awake offer, or flips the switch.
+    pub(crate) fn set_keep_awake(&self, on: bool) -> Result<(), String> {
+        self.edit(|f| f.keep_awake = Some(on)).map(|_| ())
+    }
+
     pub(crate) fn set_hide_details(&self, on: bool) -> Result<(), String> {
         self.edit(|f| f.hide_details = on).map(|_| ())
     }

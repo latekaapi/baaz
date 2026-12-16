@@ -18,8 +18,9 @@ impl SettingsPage {
         }
         let pair = self.devices_pair_section(&bridge, cx);
         let phones = self.devices_phones_section(&bridge, cx);
+        let awake = devices_awake_section(&bridge, cx);
         let relay = self.devices_relay_section(&bridge, window, cx);
-        settings_sections_stack().child(pair).child(phones).child(relay).into_any_element()
+        settings_sections_stack().child(pair).child(phones).children(awake).child(relay).into_any_element()
     }
 
     fn devices_pair_section(&mut self, bridge: &Entity<RemoteBridge>, cx: &mut Context<Self>) -> AnyElement {
@@ -338,4 +339,44 @@ fn qr_grid(width: usize, dark: &[bool], cx: &App) -> AnyElement {
         .aria_label("QR code for pairing a phone")
         .child(v_flex().children(rows))
         .into_any_element()
+}
+
+/// Words for the keep-awake offer and switch: the Mac answers the phone
+/// only while awake, and closing the lid sleeps it whatever this says.
+const KEEP_AWAKE_ASK: &str = "Your phone can only reach this Mac while it's awake. Keep it awake while sessions run?";
+const KEEP_AWAKE_LID: &str = "Only while a session is running. Closing the lid still puts the Mac to sleep.";
+
+/// Once a phone is paired: the offer until it is answered, then the switch.
+fn devices_awake_section(bridge: &Entity<RemoteBridge>, cx: &mut Context<SettingsPage>) -> Option<AnyElement> {
+    let file = bridge.read(cx).file();
+    if file.pairs.is_empty() {
+        return None;
+    }
+    let (offer, on) = (file.offers_keep_awake(), file.keep_awake == Some(true));
+    let set = |on: bool| {
+        let bridge = bridge.clone();
+        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| bridge.update(cx, |b, cx| b.set_keep_awake(on, cx))
+    };
+    let row = if offer {
+        settings_row(KEEP_AWAKE_ASK)
+            .description(KEEP_AWAKE_LID)
+            .control(
+                h_flex()
+                    .gap(px(scale::SP_2))
+                    .child(button("devices-awake-yes", "Keep awake").primary().accessibility_label("Keep this Mac awake while sessions run").on_click(set(true)))
+                    .child(button("devices-awake-no", "Not now").accessibility_label("Not now: let this Mac sleep as usual").on_click(set(false))),
+            )
+            .into_any_element()
+    } else {
+        let bridge = bridge.clone();
+        settings_row("Keep this Mac awake while sessions run")
+            .description(KEEP_AWAKE_LID)
+            .control(
+                switch("devices-keep-awake", on, false)
+                    .accessibility_label("Keep this Mac awake while sessions run")
+                    .on_intent(move |_, _, cx| bridge.update(cx, |b, cx| b.set_keep_awake(!on, cx))),
+            )
+            .into_any_element()
+    };
+    Some(section("Away from this Mac").rows(vec![row]).into_any_element())
 }
