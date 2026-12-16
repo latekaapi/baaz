@@ -43,6 +43,8 @@ Evidence: `evidence/CU0.3/` and `evidence/CU0.4/` in the lane's folder (outside 
   with the owner at the Mac: all 21 steps delivered in the background, count 20, name "abc"; its frontmost
   check failed because the owner switched from one app to another during the run. The fixes change tree order
   and when a text-only target is refused, not delivery.
+  A later idle run with no Astra capture at its start or end passed in full (count 20, "abc", frontmost app and
+  pointer unchanged); the eight runs before it overlapped Astra batches and are not counted.
 - **Driver faults found live and fixed:** launchd (pid 1) was counted as Baaz's own process, so every app was
   refused; cua's default markdown tree drops `elements` (now `tree_format: "elements"`) and returns labels as
   text-only observations (now kept under their parent and refused as act targets); `open --stdout` appends, so

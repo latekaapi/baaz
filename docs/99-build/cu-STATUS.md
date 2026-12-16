@@ -35,6 +35,7 @@
 - 2026-12-16 CU0.7 VERIFIED aab7251f — cu-10-spike.md verdict GO
 - 2026-12-16 review of the live fixes (rationale-blind): 3 findings fixed 1ee00a0d (reading order of text rows, one-pass merge, text-only refusal before any step); spike re-sign blocked: codesign errSecInternalComponent twice
 - 2026-12-16 re-check on 1ee00a0d (re-signed, owner answered Keychain): reads PASS median 147 ms; input delivered (21/21 background, count 20, abc) but the frontmost check failed on the owner's own app switch (idle 0 s)
+- 2026-12-16 clean idle re-run of spike_background_input on 1ee00a0d: PASS (8 earlier attempts overlapped Astra batches, not counted)
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
