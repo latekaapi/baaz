@@ -13,7 +13,7 @@ export default defineConfig({
   test: {
     projects: [
       {
-        test: { name: "protocol", environment: "node", include: ["protocol/test/**/*.test.ts", "pwa/test/**/*.test.ts"] },
+        test: { name: "protocol", environment: "node", include: ["protocol/test/**/*.test.ts", "pwa/test/**/*.test.ts", "scripts/test/**/*.test.ts"] },
       },
       {
         plugins: [

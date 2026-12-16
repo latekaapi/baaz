@@ -9,6 +9,8 @@
     "test": "vitest run",
     "relay:dev": "wrangler dev --local --ip 127.0.0.1 --port 8787 --config relay/wrangler.toml",
     "relay:dev-keys": "node scripts/relay-dev-keys.mjs",
+    "relay:keys": "node scripts/relay-keys.mjs",
+    "deploy": "node scripts/deploy.mjs",
     "two-macs": "scripts/two-macs.sh",
     "lint": "python3 scripts/relay-lint.py --self-test && python3 scripts/relay-lint.py && python3 scripts/pwa-lint.py --self-test && python3 scripts/pwa-lint.py && python3 scripts/tokens.py --check",
     "tokens": "python3 scripts/tokens.py && python3 scripts/make-icons.py",

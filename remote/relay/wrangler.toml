@@ -2,6 +2,17 @@ name = "baaz-relay"
 main = "src/index.ts"
 compatibility_date = "2026-08-01"
 
+# The owner's hostname (spec §6.1, D1). `npm run deploy` refuses while this
+# placeholder stands.
+routes = [{ pattern = "TODO-OWNER-HOST", custom_domain = true }]
+
+# One origin for the app and the relay: the PWA build is served as static
+# assets, and the relay's routes under /v1 always reach the Worker.
+[assets]
+directory = "../pwa/dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/v1/*"]
+
 [[durable_objects.bindings]]
 name = "MAC_ROOM"
 class_name = "MacRoom"
