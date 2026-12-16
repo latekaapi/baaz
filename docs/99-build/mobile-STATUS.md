@@ -49,3 +49,4 @@
 - 2026-12-16 MB29 VERIFIED ee04fe2e: rebased on 400a7093, gate PASS, CI remote job
 - 2026-12-17 MB31 VERIFIED 794db07e: transport thread + keys in Keychain
 - 2026-12-17 MB42 VERIFIED 2c18dc1a: demo Mac
+- 2026-12-17 MB44 VERIFIED cde284de: require unlock to approve
