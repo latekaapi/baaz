@@ -51,8 +51,9 @@ export interface Shown {
   options: NotificationOptions & { actions?: { action: string; title: string }[]; renotify?: boolean };
 }
 
-export function notificationFor(p: PushPayload): Shown {
-  const approvable = fits(p.ask);
+/** With `unlock` on ("Require unlock to approve"), a notification offers Open only. */
+export function notificationFor(p: PushPayload, unlock = false): Shown {
+  const approvable = !unlock && fits(p.ask);
   return {
     title: p.title,
     options: {
@@ -81,6 +82,8 @@ export interface PushDeps {
   pairing(pairId: string): Promise<Pairing | undefined>;
   /** The Mac's clock minus the phone's (ms), as the page last measured it. */
   skew(pairId: string): Promise<number>;
+  /** Whether approvals need the screen lock: then no action answers from a notification. */
+  unlockRequired(): Promise<boolean>;
   fetch: typeof fetch;
   now(): number;
 }
@@ -155,38 +158,43 @@ export function installPush(scope: PushScope, deps: PushDeps): void {
   scope.addEventListener("push", (e) => {
     const p = e.data ? parsePayload(e.data.text()) : null;
     if (!p) return;
-    const shown = notificationFor(p);
-    keep(e, scope.registration.showNotification(shown.title, shown.options));
+    keep(
+      e,
+      deps.unlockRequired().then((unlock) => {
+        const shown = notificationFor(p, unlock);
+        return scope.registration.showNotification(shown.title, shown.options);
+      }),
+    );
   });
 
   scope.addEventListener("notificationclick", (e) => {
     const p = e.notification.data as (PushPayload & { done?: boolean }) | null;
     e.notification.close();
     if (!p) return;
-    if ((e.action === "approve" || e.action === "deny") && !p.done) {
+    const action = e.action;
+    if ((action === "approve" || action === "deny") && !p.done) {
       keep(
         e,
-        act(p, e.action, deps).then((said) =>
-          scope.registration.showNotification(p.title, {
-            body: said,
-            tag: p.tag,
-            data: { ...p, done: said !== RESULT.unreachable },
-          }),
-        ),
+        (async () => {
+          // A notification shown before "Require unlock to approve" was turned on opens the session instead.
+          if (await deps.unlockRequired()) return openSession(scope, p);
+          const said = await act(p, action, deps);
+          await scope.registration.showNotification(p.title, { body: said, tag: p.tag, data: { ...p, done: said !== RESULT.unreachable } });
+        })(),
       );
       return;
     }
-    const path = `/s/${p.pair_id}/${encodeURIComponent(p.sid)}`;
-    keep(
-      e,
-      (async () => {
-        const open = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });
-        const win = open.find((c) => c.focus);
-        if (win?.navigate && win.focus) {
-          await win.navigate(path);
-          await win.focus();
-        } else await scope.clients.openWindow(path);
-      })(),
-    );
+    keep(e, openSession(scope, p));
   });
+}
+
+/** Opens the session the notification is about, in a window of the app. */
+async function openSession(scope: PushScope, p: PushPayload): Promise<void> {
+  const path = `/s/${p.pair_id}/${encodeURIComponent(p.sid)}`;
+  const open = await scope.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const win = open.find((c) => c.focus);
+  if (win?.navigate && win.focus) {
+    await win.navigate(path);
+    await win.focus();
+  } else await scope.clients.openWindow(path);
 }

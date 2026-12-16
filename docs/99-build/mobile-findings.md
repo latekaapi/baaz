@@ -73,3 +73,8 @@ New problems and decisions found while building (contract §5.7). One or two sen
   can show the worker sent the Once choice but not that it avoided a wider one; the worker unit test covers that.
 - **M2, stale cargo binary after a plant run.** Restoring a planted file with `mv` gave it its old mtime, so cargo kept
   the planted build and a later full e2e ran a planted sim. The plant runner now touches restored files.
+- **MB44, unlock guards the phone only.** "Require unlock to approve" asks the phone's screen lock (WebAuthn, user
+  verification required) before an approval leaves, and removes notification actions. The Mac does not check an
+  assertion, so a phone running altered app code could skip the check. That is the same trust as MB43's build hash.
+  Making the Mac verify would mean registering the credential's public key at pairing; that is left for later.
+  WebAuthn refuses an IP address as the site, so the e2e runs the app at `localhost`.

@@ -59,6 +59,8 @@ p { margin: 0; }
 }
 .input:focus-visible, .btn:focus-visible { outline: medium solid var(--accent-ring); outline-offset: thin; }
 .input[aria-invalid="true"] { border-color: var(--danger); }
+.toggle { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--field-h); }
+.toggle input { inline-size: var(--icon-default); block-size: var(--icon-default); accent-color: var(--accent); }
 .btn {
   min-height: var(--btn-h);
   padding: 0 var(--sp-5);

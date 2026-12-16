@@ -23,7 +23,7 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 /** How a command ended: the Mac's ack, its refusal, or no answer. */
-export type Outcome = { ok: true; result: unknown } | { ok: false; code: ErrorCode | "offline" | "timeout" | "failed"; message: string };
+export type Outcome = { ok: true; result: unknown } | { ok: false; code: ErrorCode | "offline" | "timeout" | "failed" | "unlock"; message: string };
 
 /** The relay closes a removed phone's socket with this code (spec §2.5). */
 export const CLOSE_REMOVED = 4401;

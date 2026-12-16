@@ -2,6 +2,7 @@
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { ownBuild, shortHash } from "../buildhash";
+import { setUnlockRequired, unlockRequired } from "../unlock";
 import { evicted, links, openPairLink, pairings, removedFrom } from "../model";
 import { presenceText } from "../time";
 
@@ -56,12 +57,37 @@ function Notifications() {
 /** The app's version and build hash: a build someone altered shows a different hash. */
 function ThisApp() {
   const build = useSignal<string | null | undefined>(undefined);
+  const unlock = useSignal<boolean | null>(null);
+  const failed = useSignal(false);
   useEffect(() => {
     void ownBuild().then((h) => (build.value = h));
+    void unlockRequired().then((on) => (unlock.value = on));
   }, []);
+  const toggle = async (box: HTMLInputElement) => {
+    const on = box.checked;
+    failed.value = false;
+    if (await setUnlockRequired(on)) unlock.value = on;
+    else {
+      // The box moved before the answer; it goes back.
+      box.checked = !on;
+      failed.value = true;
+    }
+  };
   return (
     <section class="card" aria-labelledby="app-title">
       <h2 id="app-title" class="card-title">This app</h2>
+      <label class="toggle">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={unlock.value === true}
+          disabled={unlock.value === null}
+          onChange={(e) => void toggle(e.target as HTMLInputElement)}
+        />
+        <span>Require unlock to approve</span>
+      </label>
+      <p class="muted">Approving asks for this phone's screen lock, and notifications offer no Approve.</p>
+      {failed.value && <p class="error" role="alert">This phone couldn't set up its screen lock for Baaz.</p>}
       <p class="muted">Version {__BAAZ_VERSION__}</p>
       <p class="muted">
         Build <span class="mono" data-build={build.value ?? ""}>{build.value === undefined ? "…" : build.value === null ? "unknown" : shortHash(build.value)}</span>

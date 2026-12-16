@@ -33,6 +33,7 @@ function fakeSelf(deps: Partial<PushDeps> = {}) {
   installPush(scope, {
     pairing: async () => pairing(),
     skew: async () => 0,
+    unlockRequired: async () => false,
     fetch: (async () => new Response(null, { status: 409 })) as typeof fetch,
     now: () => Date.now(),
     ...deps,
@@ -62,6 +63,18 @@ function relayAnswering(answer: (cmd: Record<string, unknown>) => Record<string,
 }
 
 describe("sw_handlers", () => {
+  it("with unlock required, a notification offers Open only and Approve sends nothing", async () => {
+    const sent: { url: string; init: RequestInit }[] = [];
+    const sw = fakeSelf({ unlockRequired: async () => true, fetch: relayAnswering((cmd) => ({ t: "ack", cmd_id: cmd.cmd_id, ok: true, result: null }), sent) });
+    await sw.push(payload("cargo test"));
+    expect(sw.shown[0]!.options!.actions!.map((a) => a.action)).toEqual(["open"]);
+    expect(sw.shown[0]!.options!.body, "the command is not shown as approvable").toBe("Run a command");
+    // One shown before the setting was turned on.
+    await sw.click(payload("cargo test"), "approve");
+    expect(sent).toEqual([]);
+    expect(sw.opened).toEqual(["/s/pair-1/s-1"]);
+  });
+
   it("a short approval shows its whole command with Approve and Deny", async () => {
     const sw = fakeSelf();
     await sw.push(payload("cargo test -p upload"));

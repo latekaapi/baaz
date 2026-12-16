@@ -4,6 +4,7 @@ import { useSignal } from "@preact/signals";
 import { useEffect, useMemo } from "preact/hooks";
 import { evicted, inbox, links, navigate, type InboxRow } from "../model";
 import { presenceText, shortTime } from "../time";
+import { decide as send } from "../unlock";
 import { refusal } from "./session";
 
 /** Approve (once) or Deny, inline, for a session waiting on an approval. */
@@ -17,9 +18,9 @@ function InlineApproval({ row, link }: InboxRow) {
   const once = ask.options.find((o) => o.answer === "once");
   const deny = ask.options.find((o) => o.answer === "deny");
   const asleep = link.presence.value.online === false;
-  const decide = async (choice: string) => {
+  const decide = async (choice: string, answer: string) => {
     busy.value = true;
-    said.value = refusal(await link.command({ op: "decide", sid: row.id, ask_id: ask.id, choice }));
+    said.value = refusal(await send(link, { op: "decide", sid: row.id, ask_id: ask.id, choice }, answer));
     busy.value = false;
   };
   return (
@@ -27,12 +28,12 @@ function InlineApproval({ row, link }: InboxRow) {
       {ask.detail && <pre class="mono out">{ask.detail}</pre>}
       <div class="actions">
         {deny && (
-          <button class="btn" type="button" disabled={busy.value || asleep} aria-label={`Deny: ${row.title}`} onClick={() => decide(deny.choice)}>
+          <button class="btn" type="button" disabled={busy.value || asleep} aria-label={`Deny: ${row.title}`} onClick={() => decide(deny.choice, "deny")}>
             Deny
           </button>
         )}
         {once && (
-          <button class="btn btn-primary" type="button" disabled={busy.value || asleep} aria-label={`Approve once: ${row.title}`} onClick={() => decide(once.choice)}>
+          <button class="btn btn-primary" type="button" disabled={busy.value || asleep} aria-label={`Approve once: ${row.title}`} onClick={() => decide(once.choice, "once")}>
             Approve
           </button>
         )}

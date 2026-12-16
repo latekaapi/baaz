@@ -7,6 +7,7 @@ import type { MacLink, Outcome } from "../conn";
 import { links, navigate } from "../model";
 import type { Ask, AskOption } from "../proto/wire";
 import { presenceText } from "../time";
+import { decide } from "../unlock";
 import { Turn } from "./blocks";
 
 const ANSWER: Record<string, string> = {
@@ -21,6 +22,7 @@ const REFUSED: Record<string, string> = {
   stale_command: "That was too long ago; nothing was done.",
   unknown_session: "That session is gone.",
   offline: "Your Mac is offline.",
+  unlock: "Unlock wasn't confirmed; nothing was sent.",
   timeout: "Your Mac didn't answer.",
   mac_busy: "Your Mac is busy; try again.",
 };
@@ -42,9 +44,9 @@ function AskCard({ link, sid, ask, readOnly }: { link: MacLink; sid: string; ask
   const busy = useSignal(false);
   const said = useSignal("");
   const picked = useSignal<number[]>([]);
-  const run = async (op: Parameters<MacLink["command"]>[0]) => {
+  const run = async (op: Parameters<MacLink["command"]>[0] | (() => Promise<Outcome>)) => {
     busy.value = true;
-    said.value = refusal(await link.command(op));
+    said.value = refusal(await (typeof op === "function" ? op() : link.command(op)));
     busy.value = false;
   };
   const off = readOnly || busy.value;
@@ -63,7 +65,7 @@ function AskCard({ link, sid, ask, readOnly }: { link: MacLink; sid: string; ask
               class={`btn ${o.answer === "once" ? "btn-primary" : ""}`}
               type="button"
               disabled={off}
-              onClick={() => run({ op: "decide", sid, ask_id: ask.id, choice: o.choice })}
+              onClick={() => run(() => decide(link, { op: "decide", sid, ask_id: ask.id, choice: o.choice }, o.answer))}
             >
               {optionLabel(o)}
             </button>

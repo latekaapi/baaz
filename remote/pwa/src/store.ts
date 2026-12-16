@@ -50,5 +50,10 @@ export const readCache = <T>(key: string) => run<T | undefined>(CACHE, "readonly
 export const writeCache = (key: string, value: unknown) => run(CACHE, "readwrite", (s) => s.put(value, key)).then(() => undefined);
 export const dropCache = (key: string) => run(CACHE, "readwrite", (s) => s.delete(key)).then(() => undefined);
 /** The Mac's clock minus the phone's, ms: the page and the worker offset by it. */
+/** The credential id approvals need the screen lock for ("Require unlock to approve"); absent when off. */
+export const readUnlock = () => readCache<string>("unlock");
+export const writeUnlock = (credentialId: string) => writeCache("unlock", credentialId);
+export const dropUnlock = () => dropCache("unlock");
+
 export const readSkew = (pairId: string) => readCache<number>(`skew:${pairId}`);
 export const writeSkew = (pairId: string, skew: number) => writeCache(`skew:${pairId}`, skew);
