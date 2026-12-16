@@ -38,6 +38,11 @@ Evidence: `evidence/CU0.3/` and `evidence/CU0.4/` in the lane's folder (outside 
   cua call mixes in passing and failing runs). The clean round skipped any run that overlapped one of that
   lane's capture processes: 20 of 20 clean runs passed; of 9 contaminated runs, 5 failed, all on the pointer
   park (3) or that lane's check build taking the front (2). Details in `cu-findings.md`.
+- **Re-check after the review fixes (1ee00a0d).** Re-signed with the owner answering the Keychain prompt.
+  `spike_reads_fixture` passed, median 147 ms, labels now in reading order. `spike_background_input` ran once
+  with the owner at the Mac: all 21 steps delivered in the background, count 20, name "abc"; its frontmost
+  check failed because the owner switched from one app to another during the run. The fixes change tree order
+  and when a text-only target is refused, not delivery.
 - **Driver faults found live and fixed:** launchd (pid 1) was counted as Baaz's own process, so every app was
   refused; cua's default markdown tree drops `elements` (now `tree_format: "elements"`) and returns labels as
   text-only observations (now kept under their parent and refused as act targets); `open --stdout` appends, so
