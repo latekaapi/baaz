@@ -721,6 +721,11 @@ impl RemoteBridge {
     /// `origin`). Needs the relay connected.
     pub(crate) fn start_pairing(&mut self, origin: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let relay = self.file.relay_url.clone().ok_or("Set the relay first")?;
+        // A slot opens at the relay: while its socket is down the frame
+        // would be dropped and the code shown could never work.
+        if matches!(self.status, RelayStatus::Connecting | RelayStatus::Unreachable) {
+            return Err("Pairing waits for the relay to connect".into());
+        }
         let identity = self.store.identity()?;
         let (machine, link) = MacPairing::open(&identity, &relay, now());
         let machine = machine.with_name(&mac_name());

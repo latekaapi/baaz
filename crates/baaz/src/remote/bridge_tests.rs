@@ -487,3 +487,14 @@ fn a_devices_verb_that_changes_nothing_says_so(cx: &mut TestAppContext) {
     });
     crate::test_support::restore_state(state);
 }
+
+/// With the relay down, a pairing slot cannot open: starting one is
+/// refused rather than showing a code no phone can use.
+#[gpui::test]
+fn pairing_waits_for_the_relay(cx: &mut TestAppContext) {
+    let (bridge, _dir) = bridge(cx);
+    bridge.update(cx, |b, cx| b.on_event(Event::Offline { why: "test".into(), retry_in: std::time::Duration::from_secs(1) }, cx));
+    let started = bridge.update(cx, |b, cx| b.start_pairing("https://app.test", cx));
+    assert!(started.is_err(), "no slot while the relay is unreachable");
+    assert!(bridge.read_with(cx, |b, _| b.pairing().is_none()), "no code shown");
+}

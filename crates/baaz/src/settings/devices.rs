@@ -100,8 +100,8 @@ impl SettingsPage {
                 .control(button("devices-pair-done", "Done").accessibility_label("Done pairing").on_click(cancel))
                 .into_any_element(),
             Some(PairingShown::Failed) => settings_row("Pairing stopped")
-                .description("Nothing was kept. Start again when both screens are ready.")
-                .control(button("devices-pair-again", "Try again").accessibility_label("Pair a phone again").on_click(start))
+                .description(if connected { "Nothing was kept. Start again when both screens are ready.".to_owned() } else { format!("Nothing was kept. {}", pair_words(connected, relay_set)) })
+                .control(button("devices-pair-again", "Try again").accessibility_label("Pair a phone again").disabled(!connected || origin.is_none()).on_click(start))
                 .into_any_element(),
         };
         section("Pair a phone").rows(vec![row]).into_any_element()
