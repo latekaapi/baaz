@@ -60,6 +60,7 @@ fn the_push_frame_holds_only_ciphertext_and_a_hashed_topic() {
     let v: serde_json::Value = serde_json::from_str(&frame).unwrap();
     assert_eq!(v["t"], "push");
     assert_eq!(v["pair_id"], "pair");
+    assert_eq!(v["id"], "pair", "the relay's push_result names the phone whose subscription it was");
     assert_eq!(v["urgency"], "high");
     assert_eq!(v["body"], "AQID");
     let topic = v["topic"].as_str().unwrap();

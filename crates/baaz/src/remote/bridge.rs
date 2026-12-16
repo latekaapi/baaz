@@ -83,6 +83,10 @@ struct Pairing {
 struct Phone {
     keys: FrameKeys,
     conn: ConnId,
+    /// The sender epoch of the frames sealed to this phone since it was
+    /// last seen (unix ms ‖ 16 random bits): new on each reconnect, as its
+    /// counter starts again, so the phone never takes one for a replay.
+    epoch: u64,
     ctr: u64,
 }
 
@@ -141,8 +145,6 @@ pub(crate) struct RemoteBridge {
     pump: Option<Task<()>>,
     status: RelayStatus,
     endpoint: Endpoint,
-    /// The sender epoch of every frame this run seals (unix ms ‖ 16 random bits).
-    seal_epoch: u64,
     phones: HashMap<String, Phone>,
     next_conn: ConnId,
     pairing: Option<Pairing>,
@@ -186,7 +188,6 @@ impl RemoteBridge {
             pump: None,
             status: RelayStatus::Off,
             endpoint: Endpoint::new(fresh_epoch()),
-            seal_epoch: (now() << 16) | (fresh_epoch() & 0xffff),
             phones: HashMap::new(),
             next_conn: 1,
             pairing: None,
@@ -534,6 +535,12 @@ impl RemoteBridge {
                 self.deliver(replies, Some((&pair_id, &req)));
             }
             RelayMsg::RelayError { code } => self.say(&format!("relay error {code}")),
+            // The push service no longer knows the subscription: pushes to it stop.
+            RelayMsg::PushResult { id: Some(pair_id), status: 404 | 410, .. } => {
+                if self.store.drop_push_sub(&pair_id).is_ok() {
+                    self.say("push: a phone's subscription is gone; dropped");
+                }
+            }
             _ => {}
         }
     }
@@ -547,7 +554,7 @@ impl RemoteBridge {
         let phone = self.phones.entry(pair_id.clone()).or_insert_with(|| {
             let conn = self.next_conn;
             self.next_conn += 1;
-            Phone { keys: FrameKeys::derive(&key, &pair_id), conn, ctr: 0 }
+            Phone { keys: FrameKeys::derive(&key, &pair_id), conn, epoch: (now() << 16) | (fresh_epoch() & 0xffff), ctr: 0 }
         });
         let (header, plain) = phone.keys.open(Dir::P2m, frame).ok()?;
         match self.store.accept_frame(&pair_id, header.epoch()?, header.c, now()) {
@@ -642,14 +649,14 @@ impl RemoteBridge {
                 let Some((pair_id, req)) = http.filter(|_| !answered) else { continue };
                 let Some(phone) = self.phones.get_mut(pair_id) else { continue };
                 phone.ctr += 1;
-                let frame = phone.keys.seal(Dir::M2p, self.seal_epoch, phone.ctr, &body);
+                let frame = phone.keys.seal(Dir::M2p, phone.epoch, phone.ctr, &body);
                 self.outbox.push(cmd_http_reply_frame(req, &frame));
                 answered = true;
                 continue;
             }
             let Some(phone) = self.phones.values_mut().find(|p| p.conn == to) else { continue };
             phone.ctr += 1;
-            self.outbox.push(phone.keys.seal(Dir::M2p, self.seal_epoch, phone.ctr, &body));
+            self.outbox.push(phone.keys.seal(Dir::M2p, phone.epoch, phone.ctr, &body));
         }
         self.send_outbox();
     }

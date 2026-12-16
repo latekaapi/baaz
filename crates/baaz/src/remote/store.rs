@@ -246,6 +246,15 @@ impl RemoteStore {
         self.secrets.set(&format!("pair:{pair_id}"), &serde_json::to_string(&secret).map_err(|e| e.to_string())?)
     }
 
+    /// Forgets the phone's push subscription (the push service said it is gone).
+    pub(crate) fn drop_push_sub(&self, pair_id: &str) -> Result<(), String> {
+        let mut secret = self.secret(pair_id).ok_or("not paired")?;
+        if secret.push.take().is_none() {
+            return Err("no subscription".into());
+        }
+        self.secrets.set(&format!("pair:{pair_id}"), &serde_json::to_string(&secret).map_err(|e| e.to_string())?)
+    }
+
     /// Keeps the build hash a phone's hello named.
     pub(crate) fn set_build(&self, pair_id: &str, build: &str) -> Result<(), String> {
         if self.file().pairs.iter().any(|p| p.pair_id == pair_id && p.build == build) {

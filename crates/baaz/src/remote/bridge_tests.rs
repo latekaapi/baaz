@@ -88,13 +88,15 @@ pub(crate) struct TestPhone {
     keys: FrameKeys,
     epoch: u64,
     ctr: u64,
+    /// The phone's replay window: a frame it has seen, or one too old, is dropped.
+    window: std::cell::RefCell<baaz_remote::replay::ReplayWindow>,
 }
 
 impl TestPhone {
     /// Pair "Pixel" with `bridge`, whose relay must be set.
     pub(crate) fn pair(cx: &mut TestAppContext, bridge: &Entity<RemoteBridge>) -> Self {
         let side = pair(cx, bridge);
-        Self { keys: FrameKeys::derive(&side.k_pair, &side.pair_id), epoch: (now() << 16) | 3, ctr: 0 }
+        Self { keys: FrameKeys::derive(&side.k_pair, &side.pair_id), epoch: (now() << 16) | 3, ctr: 0, window: Default::default() }
     }
 
     /// Say `msg`; what the Mac answered at once.
@@ -121,7 +123,11 @@ impl TestPhone {
     }
 
     fn open(&self, out: &[String]) -> Vec<MacMsg> {
-        out.iter().filter_map(|f| self.keys.open(Dir::M2p, f).ok()).map(|(_, plain)| serde_json::from_slice(&plain).expect("a Mac message")).collect()
+        out.iter()
+            .filter_map(|f| self.keys.open(Dir::M2p, f).ok())
+            .filter(|(header, _)| header.epoch().is_some_and(|epoch| self.window.borrow_mut().accept(epoch, header.c, now()).is_ok()))
+            .map(|(_, plain)| serde_json::from_slice(&plain).expect("a Mac message"))
+            .collect()
     }
 }
 
@@ -388,4 +394,38 @@ fn a_project_added_quietly_reaches_the_phone(cx: &mut TestAppContext) {
     assert!(answers.iter().any(|m| matches!(m, MacMsg::ListSnapshot(s) if s.projects.iter().any(|p| p.name == name))), "{answers:?}");
     std::fs::remove_dir_all(dir).ok();
     crate::test_support::restore_state(state);
+}
+
+/// The push service says a subscription is gone (404/410): the Mac drops it
+/// and pushes to it no more. Any other answer keeps it.
+#[gpui::test]
+fn a_gone_subscription_is_dropped(cx: &mut TestAppContext) {
+    let (bridge, _dir) = bridge(cx);
+    let side = baaz_remote::pairing::MacSide { pair_id: "p1".into(), k_pair: [9; 32], relay_token: vec![1; 32], device_name: "Pixel".into() };
+    let sub = PushSub { endpoint: "https://push.example/x".into(), p256dh: "P".into(), auth: "A".into() };
+    bridge.update(cx, |b, cx| {
+        b.store().add_pair(&side, now()).expect("kept");
+        b.store().set_push_sub("p1", sub).expect("kept");
+        b.reload(cx);
+    });
+    let has_sub = |cx: &mut TestAppContext| bridge.update(cx, |b, _| b.store().push_sub("p1").is_some());
+    feed(cx, &bridge, RelayMsg::PushResult { id: Some("p1".into()), status: 503, error: None });
+    assert!(has_sub(cx), "a busy push service keeps the subscription");
+    feed(cx, &bridge, RelayMsg::PushResult { id: Some("p1".into()), status: 410, error: None });
+    assert!(!has_sub(cx), "a gone subscription is dropped");
+}
+
+/// The relay drops and comes back: the Mac's frames after it are new to
+/// the phone, not replays of the ones before.
+#[gpui::test]
+fn after_a_relay_reconnect_the_phone_still_hears_the_mac(cx: &mut TestAppContext) {
+    let (bridge, _dir) = bridge(cx);
+    let mut phone = TestPhone::pair(cx, &bridge);
+    assert!(!phone.says(cx, &bridge, &hello()).is_empty(), "answered before");
+    bridge.update(cx, |b, cx| {
+        b.on_event(Event::Offline { why: "test".into(), retry_in: std::time::Duration::ZERO }, cx);
+        b.on_event(Event::Online, cx);
+        b.take_outbox();
+    });
+    assert!(!phone.says(cx, &bridge, &hello()).is_empty(), "answered after the relay came back");
 }

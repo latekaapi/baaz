@@ -79,9 +79,10 @@ fn push_ask(ask: &Ask) -> Option<PushAsk> {
 
 /// `push`: the encrypted `body` for the phone's `endpoint`. The topic
 /// (one pending notification per session at the push service) is a hash
-/// of the session id, never the id.
+/// of the session id, never the id. Its `id` is the phone's `pair_id`, so
+/// the relay's `push_result` says whose subscription a 404/410 was.
 pub fn push_frame(pair_id: &str, endpoint: &str, sid: &str, body: &[u8]) -> String {
     let topic: String = B64.encode(digest(&SHA256, sid.as_bytes()).as_ref()).chars().take(32).collect();
-    json!({ "t": "push", "pair_id": pair_id, "endpoint": endpoint, "ttl": TTL, "urgency": "high", "topic": topic, "body": B64.encode(body) })
+    json!({ "t": "push", "id": pair_id, "pair_id": pair_id, "endpoint": endpoint, "ttl": TTL, "urgency": "high", "topic": topic, "body": B64.encode(body) })
         .to_string()
 }
