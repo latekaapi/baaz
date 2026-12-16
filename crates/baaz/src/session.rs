@@ -2912,6 +2912,12 @@ impl runtime_parts::Asks {
         self.external_approvals.pending().iter().map(|a| (a.id.clone(), a.headline.clone())).collect()
     }
 
+    /// The provider's pending approvals themselves, oldest first: what the
+    /// approvals surface draws beside the transcript.
+    pub(crate) fn waiting_approvals(&self) -> Vec<&baaz_core::providers::ExternalApproval> {
+        self.external_approvals.pending()
+    }
+
     /// The answers the newest waiting card offers.
     #[cfg(test)]
     pub(crate) fn pending_answers(&self) -> Vec<provider::ApprovalAnswer> {

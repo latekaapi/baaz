@@ -17,18 +17,12 @@ pub fn pending_asks(session: &Session) -> Vec<Ask> {
 /// The ask a block is, when it is one.
 pub fn ask_of(block: &Block) -> Option<Ask> {
     match block {
-        Block::Approval { id, tool, command, reason, state: ApprovalState::Pending, choices, .. } => Some(Ask {
-            id: id.clone(),
-            kind: AskKind::Approval,
-            headline: crate::project::approval_headline(tool, reason),
-            detail: crate::project::head(command, DETAIL_CAP),
-            options: provider::ApprovalOption::of_choices(choices)
-                .into_iter()
-                .map(|option| AskOption { answer: option.answer.into(), choice: option.choice })
-                .collect(),
-            choices: Vec::new(),
-            multi: false,
-        }),
+        Block::Approval { id, tool, command, reason, state: ApprovalState::Pending, choices, .. } => Some(approval_ask(
+            id,
+            crate::project::approval_headline(tool, reason),
+            command,
+            provider::ApprovalOption::of_choices(choices),
+        )),
         Block::Question { id, header, prompt, options, multi, answer: None, .. } => Some(Ask {
             id: id.clone(),
             kind: AskKind::Question,
@@ -48,5 +42,19 @@ pub fn ask_of(block: &Block) -> Option<Ask> {
             multi: false,
         }),
         _ => None,
+    }
+}
+
+/// An approval ask: a transcript card's, or one a provider raised beside
+/// the transcript (drawn on the Mac's approvals surface).
+pub fn approval_ask(id: &str, headline: String, detail: &str, options: Vec<provider::ApprovalOption>) -> Ask {
+    Ask {
+        id: id.to_owned(),
+        kind: AskKind::Approval,
+        headline,
+        detail: crate::project::head(detail, DETAIL_CAP),
+        options: options.into_iter().map(|option| AskOption { answer: option.answer.into(), choice: option.choice }).collect(),
+        choices: Vec::new(),
+        multi: false,
     }
 }

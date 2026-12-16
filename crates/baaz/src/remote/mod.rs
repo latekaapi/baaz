@@ -3,6 +3,7 @@
 //! ([`push`]).
 //! The bridge that serves sessions to paired phones builds on it.
 
+pub(crate) mod live;
 pub(crate) mod push;
 pub(crate) mod store;
 pub(crate) mod transport;
