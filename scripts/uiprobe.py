@@ -1752,6 +1752,27 @@ ENTRIES.update({
     "browse-peek-light":         _light("browse-peek"),
 })
 
+def _files_tree():
+    """A real directory of empty examples. Local checkout files must not move the rows."""
+    root = os.path.join(RUN_TMP, "harness")
+    os.mkdir(root)
+    for name in (".cargo", ".claude", ".github", ".impeccable", ".relay", "assets", "crates",
+                 "design", "docs", "fixtures", "schemas", "scripts", "spikes"):
+        os.mkdir(os.path.join(root, name))
+    for name in (".dev.env", ".env", ".gitignore", ".private-names", "CHANGELOG.md", "CLAUDE.md",
+                 "CONTRIBUTING.md", "Cargo.lock", "Cargo.toml", "LICENSE", "README.md",
+                 "uiprobe.json", "workspace-explainer.html"):
+        open(os.path.join(root, name), "xb").close()
+    return root
+
+
+# Set the root after building the entries so the populated sidebars keep
+# both project adoptions. Reveals and previews still use their own sources.
+_FILES_TREE = _files_tree()
+for _view in ("right-files", "pane-show-files", "right-changes-lower-files"):
+    ENTRIES[_view]["shot"] += ["--workspace", _FILES_TREE]
+
+
 LIGHT_ENTRIES = sorted(e for e in ENTRIES if e.endswith("-light"))
 
 
