@@ -81,3 +81,44 @@ test("phone_clock_skew_tolerated", async ({ page }) => {
     await sim.dispose();
   }
 });
+
+test("answered_elsewhere_first_says_so", async ({ page, browser }) => {
+  // Two phones on one Mac: the second one has not yet heard that the first
+  // answered when it taps. Its card goes as the news lands; the reason stays.
+  const sim = new Sim({ demo: true });
+  const other = await browser.newContext({ ...test.info().project.use });
+  try {
+    await pairPhone(page, sim);
+    const phone = await other.newPage();
+    let hold = false;
+    const held: (() => void)[] = [];
+    await other.routeWebSocket(/127\.0\.0\.1:8788/, (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((m) => (hold ? held.push(() => ws.send(m)) : ws.send(m)));
+      ws.onMessage((m) => server.send(m));
+    });
+    await phone.goto(await sim.line("pair "));
+    await phone.getByRole("button", { name: "Pair", exact: true }).click();
+    await phone.getByRole("button", { name: "They match" }).click();
+    await expect(phone.getByRole("status")).toContainText("Paired with");
+    await phone.getByRole("button", { name: "Open inbox" }).click();
+    await phone.getByRole("button", { name: /^Ping the bridge tool Approval/ }).click();
+    const ask = phone.locator("section.ask[data-kind=approval]");
+    await expect(ask).toBeVisible();
+
+    hold = true;
+    await page.getByRole("button", { name: "Open inbox" }).click();
+    await page.getByRole("button", { name: "Approve once: Ping the bridge tool" }).click();
+    await expect(page.getByRole("list", { name: "Needs you" }).getByRole("button", { name: /^Ping the bridge tool/ })).toHaveCount(0);
+    await ask.getByRole("button", { name: "Allow once" }).click();
+    hold = false;
+    for (const send of held.splice(0)) send();
+
+    await expect(ask).toHaveCount(0);
+    await expect(phone.getByRole("alert")).toHaveText("Answered on the Mac.");
+    await phone.screenshot({ path: test.info().outputPath("answered-on-mac.png"), fullPage: true });
+  } finally {
+    await other.close();
+    await sim.dispose();
+  }
+});

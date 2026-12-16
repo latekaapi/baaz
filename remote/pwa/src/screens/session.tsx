@@ -40,13 +40,16 @@ export const refusal = (o: Outcome) => (o.ok ? "" : (REFUSED[o.code] ?? o.messag
 
 export const optionLabel = (o: AskOption) => ANSWER[o.answer] ?? o.choice;
 
-function AskCard({ link, sid, ask, readOnly }: { link: MacLink; sid: string; ask: Ask; readOnly: boolean }) {
+// An answer's refusal is kept by the session: the card shows it while it
+// stands, and the session once the card has gone (it goes as soon as the
+// news that it was answered elsewhere lands, and the reason must not go
+// with it).
+function AskCard({ link, sid, ask, readOnly, said, tell }: { link: MacLink; sid: string; ask: Ask; readOnly: boolean; said: string; tell: (said: string) => void }) {
   const busy = useSignal(false);
-  const said = useSignal("");
   const picked = useSignal<number[]>([]);
   const run = async (op: Parameters<MacLink["command"]>[0] | (() => Promise<Outcome>)) => {
     busy.value = true;
-    said.value = refusal(await (typeof op === "function" ? op() : link.command(op)));
+    tell(refusal(await (typeof op === "function" ? op() : link.command(op))));
     busy.value = false;
   };
   const off = readOnly || busy.value;
@@ -107,7 +110,7 @@ function AskCard({ link, sid, ask, readOnly }: { link: MacLink; sid: string; ask
         </div>
       )}
       {ask.kind === "other" && <p class="muted">Answer this one on your Mac.</p>}
-      {said.value && <p class="error" role="alert">{said.value}</p>}
+      {said && <p class="error" role="alert">{said}</p>}
     </section>
   );
 }
@@ -153,6 +156,7 @@ function Composer({ link, sid, busy, readOnly }: { link: MacLink; sid: string; b
 
 export function Session({ pairId, sid }: { pairId: string; sid: string }) {
   const link = links.value.get(pairId);
+  const answered = useSignal<{ ask: string; said: string } | null>(null);
   const watched = useMemo(() => {
     // Opened by the person: kept for reading while the Mac sleeps (inline approvals are not).
     if (link) void markOpened(link.pairing.pair_id, sid);
@@ -199,8 +203,17 @@ export function Session({ pairId, sid }: { pairId: string; sid: string }) {
             ))}
           </ol>
           {state.asks.map((a) => (
-            <AskCard key={a.id} link={link} sid={sid} ask={a} readOnly={readOnly} />
+            <AskCard
+              key={a.id}
+              link={link}
+              sid={sid}
+              ask={a}
+              readOnly={readOnly}
+              said={answered.value?.ask === a.id ? answered.value.said : ""}
+              tell={(said) => (answered.value = said ? { ask: a.id, said } : null)}
+            />
           ))}
+          {answered.value && !state.asks.some((a) => a.id === answered.value?.ask) && <p class="error" role="alert">{answered.value.said}</p>}
           <Composer link={link} sid={sid} busy={state.header.busy} readOnly={readOnly} />
         </>
       )}
