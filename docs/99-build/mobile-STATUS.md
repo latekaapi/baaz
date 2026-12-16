@@ -52,3 +52,4 @@
 - 2026-12-17 MB44 VERIFIED cde284de: require unlock to approve
 - 2026-12-17 MB34 VERIFIED 06f8c867: phone commands map to the runtime's verbs
 - 2026-12-17 MB39 VERIFIED b2015750: the bridge pushes moves to subscribed, unmuted phones when the person is away
+- 2026-12-17 MB41a VERIFIED 566a9cf7: security items 2 and 8 run on the real bridge, each red on a plant

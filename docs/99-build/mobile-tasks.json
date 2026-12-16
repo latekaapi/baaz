@@ -597,10 +597,10 @@
    "behaviour": "Security tests §7.2 items 2 (revoked phone / malicious relay replay) and 8 (no key or token in logs) on the real bridge",
    "test_first": "each seen red on a planted defect, then green",
    "check": "test names and plants in evidence",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "566a9cf7",
+   "evidence": "remote::bridge a_phone_pairs_then_its_sealed_hello_is_answered_once (item 2: replayed frame, frame under another key, misdirected notification action, removed phone), no_key_token_or_content_reaches_the_log (item 8); evidence/MB41a/plant-push-sub-logged.txt, plant-plaintext-logged.txt, plant-misdirected-action.txt, plants-bridge-replay-revoked.txt",
+   "notes": "Item 8 also fixed the bridge logging into the log crate, whose info lines Baaz drops; it now writes through baaz_log!.",
    "owner_gate": ""
   },
   {
