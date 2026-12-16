@@ -1655,6 +1655,90 @@ fn queued_settlement_cannot_recreate_a_deleted_transcript(cx: &mut gpui::TestApp
     restore_state(state);
 }
 
+/// The provider died after streaming text but before saving an answer.
+/// A later import can contain just the prompt. Reopen from disk in a
+/// fresh lane and check the interruption is still part of the reply.
+#[gpui::test]
+fn a_partial_reply_survives_child_loss_and_a_prompt_only_reopen(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::Block;
+    use baaz_core::transcripts;
+    use provider::ProviderEvent;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("child-exit-reopen");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.providers = h.providers.with_opens_of(&scripted_factory());
+        mark_muse_up(h);
+        let workspace = h.workspace(cx);
+        h.open_on_provider(ProviderId::Codex, None, workspace, window, cx);
+    }));
+    vc.run_until_parked();
+    let runtime = vc.update(|_, cx| baaz.read(cx).active.as_ref().expect("open").read(cx).runtime().clone());
+    let id = vc.update(|_, cx| runtime.update(cx, |rt, _| {
+        rt.mark_running_for_test("T");
+        rt.session_id.clone()
+    }));
+    let batch = |deltas| ProviderEvent::Deltas { session_id: Some(id.clone()), deltas };
+    let mut fold = provider_codex::fold::CodexFold::new();
+    for line in [
+        r#"{"method":"thread/started","params":{"thread":{"id":"th","sessionId":"th"}}}"#,
+        r#"{"method":"turn/started","params":{"threadId":"th","turn":{"id":"T","items":[],"status":"inProgress"}}}"#,
+        r#"{"method":"item/completed","params":{"threadId":"th","turnId":"T","item":{"type":"userMessage","id":"U","content":[{"type":"text","text":"count"}]}}}"#,
+        r#"{"method":"item/agentMessage/delta","params":{"threadId":"th","turnId":"T","itemId":"A","delta":"1 2 3"}}"#,
+    ] {
+        provider_codex::fold::step_line(&mut fold, line, &mut |event| {
+            if let ProviderEvent::Deltas { deltas, .. } = event {
+                vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.fold_provider_events(vec![batch(deltas)], cx)));
+            }
+        });
+        vc.run_until_parked();
+    }
+    let reason = "fixture process exited";
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.fold_provider_events(vec![
+        batch(fold.abandon_live_turn(reason)), ProviderEvent::ConnectionLost { reason: reason.into() },
+    ], cx)));
+    vc.run_until_parked();
+    crate::db::flush();
+    let shown = vc.update(|_, cx| runtime.read(cx).session().expect("live").turns.clone());
+    assert_eq!(shown.len(), 2);
+    assert!(matches!(shown[1].blocks(), [
+        Block::Text { text, streaming: false }, Block::Error { detail, retryable: false, .. }
+    ] if text == "1 2 3" && detail == reason));
+    {
+        let mut db = transcripts::open_at(&transcripts::db_path(&state.2)).unwrap();
+        assert_eq!(transcripts::read(&db, "codex", &id).unwrap().as_ref(), Some(&shown));
+        transcripts::write_from(&mut db, "codex", &id, "reimport", &shown[..1], 0).unwrap();
+    }
+    let resume = |complete: bool| {
+        let mut items = vec![serde_json::json!({"type":"userMessage","id":"U","content":[{"type":"text","text":"count"}]})];
+        if complete {
+            items.push(serde_json::json!({"type":"agentMessage","id":"A","text":"1 2 3 4"}));
+        }
+        let history = serde_json::json!({"id":"T","status":if complete { "completed" } else { "interrupted" },"items":items});
+        provider_codex::fold::CodexFold::new().apply_resume_turns("th", &[history])
+    };
+    for complete in [false, true] {
+        let kept = transcripts::stopped_turns(&state.2, "codex", &id);
+        let (view, tx) = open_recording_view(vc, &id, "codex", provider::scripted::ScriptedProvider::with_session_id(&id));
+        vc.update(|_, cx| view.read(cx).runtime().clone().update(cx, |rt, _| rt.stopped_turns = kept));
+        tx.unbounded_send(batch(resume(complete))).expect("reopen");
+        vc.run_until_parked();
+        vc.update(|_, cx| {
+            let rt = view.read(cx).rt(cx);
+            let turns = &rt.session().expect("reopened").turns;
+            if complete {
+                assert_eq!(turns.len(), 2);
+                assert_eq!(turns[1].blocks(), [Block::text("1 2 3 4")], "provider's full answer wins");
+            } else {
+                assert_eq!(turns, &shown, "missing interrupted reply after replay");
+                assert!(rt.stopped_turns.is_empty(), "restored only once");
+            }
+        });
+    }
+    restore_state(state);
+}
+
 /// Seen live 10 Dec: a Codex answer that a steer split in two and Stop then
 /// ended was on screen, but after a restart the session came back with
 /// neither part. Baaz's transcript store must keep both parts and the

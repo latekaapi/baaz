@@ -120,10 +120,9 @@ pub fn write_tail(
         .execute(params![provider, session_id, start as i64])?;
     {
         let mut insert = tx.prepare_cached("INSERT INTO turn(provider, session_id, seq, body) VALUES (?1, ?2, ?3, ?4)")?;
-        // A stopped reply is kept whole: every part a steer split it into
-        // (`<turn><STEER_PART_MARK><n>`), the answers before the steer
-        // included, as Codex keeps none of them.
-        let stopped: std::collections::HashSet<&str> = tail.iter().filter(|turn| was_stopped_midway(turn)).map(|turn| reply_of(turn.id())).collect();
+        // Keep every part of a stopped or interrupted reply, including
+        // answers before a steer. The provider may keep only the prompt.
+        let stopped: std::collections::HashSet<&str> = tail.iter().filter(|turn| was_stopped_midway(provider, turn)).map(|turn| reply_of(turn.id())).collect();
         for (offset, turn) in tail.iter().enumerate() {
             let body = serde_json::to_string(turn).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
             insert.execute(params![provider, session_id, (start + offset) as i64, body])?;
@@ -164,7 +163,7 @@ pub fn reply_of(id: &str) -> &str {
 /// with its turn.
 const ANCHOR_SUFFIX: &str = "#after";
 
-/// A stopped reply as Baaz showed it, and the turn it came after.
+/// A stopped or interrupted reply as Baaz showed it, and its preceding turn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeptStop {
     /// The turn as it stood when it stopped.
@@ -173,18 +172,27 @@ pub struct KeptStop {
     pub after: Option<String>,
 }
 
-/// A reply that had said or done something when it was stopped.
-fn was_stopped_midway(turn: &aui_protocol::Turn) -> bool {
-    use aui_protocol::{Block, MarkerKind};
-    let blocks = turn.blocks();
-    blocks.len() > 1 && blocks.iter().any(|block| matches!(block, Block::Marker { kind: MarkerKind::TurnCancelled, .. }))
+/// Read the provider label and reason written by the transcript builder
+/// on child loss. A retryable error is a different kind of failure.
+pub fn child_exit(block: &aui_protocol::Block) -> Option<(&str, &str)> {
+    let aui_protocol::Block::Error { title, detail, retryable: false } = block else { return None };
+    Some((title.strip_suffix(" stopped unexpectedly")?, detail))
 }
 
-/// docs/90 the session's stopped replies as Baaz showed them. A
-/// provider need not keep what had streamed when it was stopped (Muse and
-/// Codex do not), so a history it sends back has the "Stopped" row and not
-/// the words. They outlive a row that went stale or was copied as text
-/// ([`LITE`]). Blocking.
+/// The person stopped a reply or its own provider exited after streaming
+/// work. Keep the actual error on an exit so it never reads as a user Stop.
+fn was_stopped_midway(provider: &str, turn: &aui_protocol::Turn) -> bool {
+    use aui_protocol::{Block, MarkerKind};
+    let blocks = turn.blocks();
+    blocks.len() > 1 && (blocks.iter().any(|block| matches!(block, Block::Marker { kind: MarkerKind::TurnCancelled, .. }))
+        || blocks.last().and_then(child_exit).is_some_and(|(label, _)| {
+            crate::providers::ProviderId::parse_known(provider).is_some_and(|owner| owner.label() == label)
+        }))
+}
+
+/// A provider's history can omit the words that streamed before a Stop
+/// or child exit, or the entire answer. These replies outlive a row that
+/// went stale or was copied as text ([`LITE`]). Blocking.
 pub fn stopped_turns(state: &Path, provider: &str, session_id: &str) -> Vec<KeptStop> {
     with_store(state, |conn| -> rusqlite::Result<Vec<KeptStop>> {
         let mut statement = conn.prepare_cached("SELECT turn_id, body FROM stopped WHERE provider = ?1 AND session_id = ?2")?;
@@ -850,6 +858,39 @@ mod tests {
         record_settled(&dir, "codex", "kept", None, 2, &[turn(2), turn(3)]);
         let kept = with_store(&dir, |conn| read(conn, "codex", "kept")).expect("store").expect("read");
         assert_eq!(kept.map(|turns| turns.len()), Some(4), "the next settle adds to it, not forgets it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_partial_reply_ending_in_its_providers_exit_is_kept() {
+        use crate::providers::ProviderId;
+        let dir = temp("child-exit");
+        let mut db = open_at(&db_path(&dir)).unwrap();
+        let reply = |id: &str, blocks| Turn::Assistant { id: id.into(), blocks, meta: TurnMeta::default(), timestamp: None };
+        let exit = |label: &str, retryable| Block::Error {
+            title: format!("{label} stopped unexpectedly"), detail: "process exited".into(), retryable,
+        };
+        for (owner, other) in [(ProviderId::Codex, ProviderId::ClaudeCode), (ProviderId::ClaudeCode, ProviderId::Codex)] {
+            let lost = exit(owner.label(), false);
+            let words = Block::text("partial");
+            let interrupted = reply("kept", vec![words.clone(), lost.clone()]);
+            let turns = [
+                turn(0), interrupted.clone(),
+                reply("empty", vec![lost.clone()]),
+                reply("retryable", vec![words.clone(), exit(owner.label(), true)]),
+                reply("other", vec![words.clone(), exit(other.label(), false)]),
+                reply("tool", vec![words.clone(), exit("Build", false)]),
+                reply("recovered", vec![lost, words]),
+            ];
+            write_tail(&mut db, owner.as_str(), "one", "before", 0, &turns).unwrap();
+            forget(&db, owner.as_str(), "one").unwrap();
+            let kept = stopped_turns(&dir, owner.as_str(), "one");
+            assert_eq!(kept, [KeptStop { turn: interrupted, after: Some("u0".into()) }], "keep just the interrupted answer");
+            assert!(stopped_turns(&dir, owner.as_str(), "two").is_empty());
+            forget_everywhere(&mut db, owner.as_str(), "one").unwrap();
+            assert!(stopped_turns(&dir, owner.as_str(), "one").is_empty());
+        }
+        drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
