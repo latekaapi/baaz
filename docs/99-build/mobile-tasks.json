@@ -555,10 +555,10 @@
    "behaviour": "Push decisions via attention::transitions; muted pairings; not when person at Mac; hide-details setting",
    "test_first": "unit: no_push_when_frontmost_active; muted_pair_skipped",
    "check": "mock push service decrypts title/body",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "b2015750",
+   "evidence": "push_tests (5: no_push_when_frontmost_active, muted_pair_skipped, finished_and_failed_push_too, the_phone_decrypts_title_and_body, hidden_details_reach_the_phone_without_a_title); tests/notify.rs (4); bridge a_session_that_comes_to_need_you_is_pushed_to_the_phone; evidence/MB39/plant.txt, plant-bridge-wiring.txt",
+   "notes": "Decision 0b427042, bridge wiring 639552e2 (push_moves on each list change), test b2015750. Real delivery through the push service is MB-D3.",
    "owner_gate": ""
   },
   {

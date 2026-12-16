@@ -51,3 +51,4 @@
 - 2026-12-17 MB42 VERIFIED 2c18dc1a: demo Mac
 - 2026-12-17 MB44 VERIFIED cde284de: require unlock to approve
 - 2026-12-17 MB34 VERIFIED 06f8c867: phone commands map to the runtime's verbs
+- 2026-12-17 MB39 VERIFIED b2015750: the bridge pushes moves to subscribed, unmuted phones when the person is away
