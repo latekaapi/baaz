@@ -58,3 +58,7 @@
 - 2026-12-17 MB35 VERIFIED 4305f086: endpoint + app tests; plants red
 - 2026-12-17 MB36 VERIFIED 4305f086: app test; plant red
 - 2026-12-17 MB38 VERIFIED 4305f086: app test; plant red
+- 2026-12-17 MB37 VERIFIED 832a5dd3: Tier V devices-* looked at
+- 2026-12-17 MB40 VERIFIED 4279aba2: Tier V keep-awake-offer looked at
+- 2026-12-17 MB43 VERIFIED 64975cca: screenshot opened
+- 2026-12-17 MB33 VERIFIED cd66f64c: Tier V identical to baseline

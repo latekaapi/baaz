@@ -471,10 +471,10 @@
    "behaviour": "Lift answer_question and plan_action cores to SessionRuntime verbs; view calls them (behaviour unchanged)",
    "test_first": "existing questions/plan tests stay green + new runtime-level test without a view",
    "check": "Tier V plan-approval-card; approval-vocabulary",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "Fix comments made false (rule 12)",
+   "status": "VERIFIED",
+   "commit": "cd66f64c",
+   "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB33/ + /Users/latekaapi/Projects/c91-wt/p99m/evidence/tierV/plan-approval-card.png, approval-vocabulary.png",
+   "notes": "Tier V plan-approval-card and approval-vocabulary identical to main's baselines",
    "owner_gate": ""
   },
   {
@@ -527,10 +527,10 @@
    "behaviour": "Settings › Devices (pair QR+emoji; list; remove; relay row); a11y + tokens",
    "test_first": "a11y_ratchet + copy_ratchet + flat-gate on planted literal",
    "check": "Tier V devices-* entries (§5.3) looked at",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "832a5dd3",
+   "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB37/ + /Users/latekaapi/Projects/c91-wt/p99m/evidence/tierV/settings-devices*.png",
+   "notes": "Page from 2cc590bf, redraw via bridge 4305f086, captures+QR fix 832a5dd3; QR in capture decodes; all devices-* images opened",
    "owner_gate": ""
   },
   {
@@ -569,10 +569,10 @@
    "behaviour": "Keep-awake offer + switch; widens work_under_way; lid copy",
    "test_first": "unit: busy_runtime_with_pairing_holds_when_on; off_by_default",
    "check": "Tier V settings-devices-keep-awake-offer",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "4279aba2",
+   "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB40/ + /Users/latekaapi/Projects/c91-wt/p99m/evidence/tierV/settings-devices-keep-awake-offer.png",
+   "notes": "Offer 4279aba2, widening 4305f086; capture opened",
    "owner_gate": ""
   },
   {
@@ -625,10 +625,10 @@
    "behaviour": "PWA build hash shown in phone Settings and on Mac Devices page (detect altered app code)",
    "test_first": "unit: hash_matches_build_manifest",
    "check": "Screenshot",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "64975cca",
+   "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/tierV/settings-devices-list.png",
+   "notes": "Mac side 2a471d83+64975cca: Devices row shows App build; phone side earlier; screenshot opened",
    "owner_gate": ""
   },
   {
