@@ -82,3 +82,10 @@ run's start or end, decided from the process list and never from the run's resul
 The live runs also found three driver faults that the scripted tests could not: launchd counted as Baaz
 (1493cde9), cua's `elements` left out unless `tree_format` is `elements`, with labels only in `observations`
 (73f26bc5), and `open --stdout` appending to the tests' output files (9685ca20).
+
+## Shared runs folder in the server tests (2026-12-16)
+
+The gate failed once in `every_desktop_tool_answers`: its kept screenshot was gone. The NDJSON tests run on
+parallel threads with one pid, and each driver's runs folder was named from the pid and the clock. On macOS the
+clock gives microseconds, so two drivers could get the same folder, and the first to drop removed the other's
+files. Each folder name now also carries a per-process counter.

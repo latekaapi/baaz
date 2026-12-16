@@ -51,8 +51,14 @@ impl Drop for Driver {
     }
 }
 
-fn rand_tag() -> u128 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+/// Unique among this process's drivers: tests run on parallel threads with
+/// one pid, and the clock alone can repeat (macOS gives microseconds), so two
+/// drivers could share a folder and one's drop delete the other's files.
+fn rand_tag() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    format!("{nanos}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 const FIXTURE: &str = "sh.baaz.fixture";
