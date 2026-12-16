@@ -1,5 +1,6 @@
 // One paired Mac over the relay: a socket that reconnects, sealed frames
 // both ways (spec §2.4), presence, and the Mac's list.
+import { ownBuild } from "./buildhash";
 import { signal, type Signal } from "@preact/signals";
 import { frameKeysFromBase, open, seal, type FrameKeys } from "./proto/seal";
 import { decodeMac, MAX_VERSION, MIN_VERSION, PROTO, type ErrorCode, type MacMsg, type Op, type PhoneMsg } from "./proto/wire";
@@ -196,14 +197,16 @@ export class MacLink {
   }
 
   /** Hello, telling the Mac which list it already holds. */
-  private hello(): Promise<boolean> {
+  private async hello(): Promise<boolean> {
     const list = this.list.value;
+    // The build hash, if it is ready soon; the Mac shows it on its Devices page.
+    const build = await Promise.race([ownBuild(), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
     return this.send({
       t: "hello",
       proto: PROTO,
       min: MIN_VERSION,
       max: MAX_VERSION,
-      device: { name: "phone" },
+      device: { name: "phone", ...(build ? { build } : {}) },
       have: { list: list ? { epoch: list.epoch, seq: list.seq } : null },
     });
   }

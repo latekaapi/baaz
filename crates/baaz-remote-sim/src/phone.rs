@@ -57,7 +57,7 @@ impl TestPhone {
             proto: PROTO.into(),
             min: MIN_VERSION,
             max: MAX_VERSION,
-            device: DeviceInfo { name: self.name.clone() },
+            device: DeviceInfo { name: self.name.clone(), ..DeviceInfo::default() },
             have: HaveList { list: self.list.have() },
         })
     }

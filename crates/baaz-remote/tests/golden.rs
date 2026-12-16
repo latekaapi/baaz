@@ -159,7 +159,7 @@ fn p2m() -> Vec<(&'static str, PhoneMsg)> {
             proto: PROTO.into(),
             min: 1,
             max: 1,
-            device: DeviceInfo { name: "Pixel".into() },
+            device: DeviceInfo { name: "Pixel".into(), build: "6ffb56a7748e9dac0fe3a2687fc325201ceaad2769157d07b3cd385d0a35b274".into() },
             have: HaveList { list: Some(Have { epoch: 7, seq: 3 }) },
         })),
         ("p2m-subscribe", PhoneMsg::Subscribe(Subscribe { sid: "s-1".into(), have: Some(SessHave { epoch: 7, sseq: 1 }) })),

@@ -98,6 +98,10 @@ pub struct HaveList {
 #[serde(default)]
 pub struct DeviceInfo {
     pub name: String,
+    /// The phone app's build hash (SHA-256 over every file it serves), shown
+    /// on the Mac's Devices page; empty when the phone could not work it out.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub build: String,
 }
 
 /// The phone's hello.

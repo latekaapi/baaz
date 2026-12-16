@@ -1,5 +1,7 @@
 // The Macs this phone is paired with, and how to pair another.
 import { useSignal } from "@preact/signals";
+import { useEffect } from "preact/hooks";
+import { ownBuild, shortHash } from "../buildhash";
 import { evicted, links, openPairLink, pairings, removedFrom } from "../model";
 import { presenceText } from "../time";
 
@@ -51,6 +53,23 @@ function Notifications() {
   );
 }
 
+/** The app's version and build hash: a build someone altered shows a different hash. */
+function ThisApp() {
+  const build = useSignal<string | null | undefined>(undefined);
+  useEffect(() => {
+    void ownBuild().then((h) => (build.value = h));
+  }, []);
+  return (
+    <section class="card" aria-labelledby="app-title">
+      <h2 id="app-title" class="card-title">This app</h2>
+      <p class="muted">Version {__BAAZ_VERSION__}</p>
+      <p class="muted">
+        Build <span class="mono" data-build={build.value ?? ""}>{build.value === undefined ? "…" : build.value === null ? "unknown" : shortHash(build.value)}</span>
+      </p>
+    </section>
+  );
+}
+
 export function Macs() {
   const list = pairings.value;
   return (
@@ -88,6 +107,7 @@ export function Macs() {
         </ul>
       )}
       <AddMac />
+      <ThisApp />
     </section>
   );
 }

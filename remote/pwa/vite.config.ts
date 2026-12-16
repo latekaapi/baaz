@@ -1,7 +1,8 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import preact from "@preact/preset-vite";
 import { defineConfig, type Plugin } from "vite";
+import { buildHash, servedFiles } from "./src/buildhash";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
@@ -25,15 +26,38 @@ function precache(): Plugin {
   };
 }
 
+/**
+ * After the files are written: lists every served file in `/build.json`
+ * and records their hash in `build-hash.txt` (what Settings should show).
+ */
+function buildRecord(): Plugin {
+  return {
+    name: "baaz-build-hash",
+    apply: "build",
+    async closeBundle() {
+      const dist = `${root}dist/`;
+      const manifest = JSON.parse(readFileSync(`${dist}.vite/manifest.json`, "utf8")) as Record<string, { file: string; css?: string[]; assets?: string[] }>;
+      const files = servedFiles(manifest, readdirSync(`${root}public`));
+      const hash = await buildHash(files.map((path) => ({ path, bytes: new Uint8Array(readFileSync(`${dist}${path.slice(1)}`)) })));
+      writeFileSync(`${dist}build.json`, `${JSON.stringify({ files })}\n`);
+      writeFileSync(`${dist}build-hash.txt`, `${hash}\n`);
+      console.log(`build hash ${hash}`);
+    },
+  };
+}
+
 function hash(text: string): number {
   let h = 2166136261;
   for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619) >>> 0;
   return h;
 }
 
+const pkg = JSON.parse(readFileSync(`${root}../package.json`, "utf8")) as { version: string };
+
 export default defineConfig({
   root,
-  plugins: [preact(), precache()],
+  define: { __BAAZ_VERSION__: JSON.stringify(pkg.version) },
+  plugins: [preact(), precache(), buildRecord()],
   build: {
     outDir: "dist",
     emptyOutDir: true,

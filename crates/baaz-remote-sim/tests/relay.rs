@@ -126,7 +126,7 @@ mod fake {
             proto: PROTO.into(),
             min: 1,
             max: 1,
-            device: DeviceInfo { name: "Test phone".into() },
+            device: DeviceInfo { name: "Test phone".into(), ..DeviceInfo::default() },
             have: HaveList::default(),
         });
         keys.seal(Dir::P2m, epoch, ctr, &serde_json::to_vec(&msg).unwrap())

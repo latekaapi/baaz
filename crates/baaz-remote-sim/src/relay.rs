@@ -219,7 +219,8 @@ pub struct Served<'a> {
 /// Serves until the relay closes the socket: pairing on the open slot,
 /// then sealed frames from paired phones, answered by the sim Mac. Prints
 /// `pair <link>`, `sas <the four emoji>`, `paired <pair_id>` and
-/// `pair_failed <why>` as they happen.
+/// `pair_failed <why>` as they happen, and `hello <pair_id> build <hash>`
+/// for each phone's hello.
 pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
     let Connected { mut socket, backlog } = connected;
     let socket = &mut socket;
@@ -302,6 +303,10 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
             }
             RelayMsg::Sealed(frame) => {
                 let Some((conn, msg)) = from_phone(&mut phones, &mut next_conn, state, dir, &frame) else { continue };
+                if let PhoneMsg::Hello(hello) = &msg {
+                    // What a Mac's Devices page shows for this phone.
+                    println!("hello {} build {}", peek_pair(&frame).unwrap_or_default(), hello.device.build);
+                }
                 for (to, reply) in mac.handle(conn, msg, now()) {
                     let Some(target) = phones.values_mut().find(|p| p.conn == to) else { continue };
                     send(socket, target.seal(epoch, &reply)?)?;

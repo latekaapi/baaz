@@ -1,4 +1,5 @@
 // Pairing the phone with a sim Mac through the local relay.
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { openLink, pairPhone } from "./support/phone";
 import { READ_PAIRINGS, Sim } from "./support/sim";
@@ -86,6 +87,26 @@ test("removed_phone_forgets_the_mac", async ({ page }) => {
     expect(await page.evaluate(READ_PAIRINGS), "the key is deleted").toEqual([]);
     await expect(page.getByRole("list", { name: "Paired Macs" })).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath("removed.png") });
+  } finally {
+    await sim.dispose();
+  }
+});
+
+test("phone_shows_its_build_hash", async ({ page }, info) => {
+  // What the build recorded; the phone hashes what it is actually served.
+  const recorded = readFileSync("pwa/dist/build-hash.txt", "utf8").trim();
+  const sim = new Sim({ name: "Studio Mac", pair: "match" });
+  try {
+    const pairId = await pairPhone(page, sim);
+    await page.goto("/macs");
+    const app = page.getByRole("region", { name: "This app" });
+    await expect(app).toContainText(`Version `);
+    await expect(app.locator("[data-build]")).toHaveAttribute("data-build", recorded);
+    await expect(app).toContainText(recorded.slice(0, 4));
+    await app.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("this-app.png") });
+    // The Mac learns it from the phone's hello.
+    await expect(sim.line(`hello ${pairId} build`)).resolves.toBe(recorded);
   } finally {
     await sim.dispose();
   }

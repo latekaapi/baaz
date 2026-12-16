@@ -26,7 +26,7 @@ impl Loopback {
 }
 
 fn hello() -> PhoneMsg {
-    PhoneMsg::Hello(PhoneHello { proto: PROTO.into(), min: 1, max: 1, device: DeviceInfo { name: "Pixel".into() }, have: HaveList::default() })
+    PhoneMsg::Hello(PhoneHello { proto: PROTO.into(), min: 1, max: 1, device: DeviceInfo { name: "Pixel".into(), ..DeviceInfo::default() }, have: HaveList::default() })
 }
 
 #[test]

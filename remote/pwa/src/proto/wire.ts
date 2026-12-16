@@ -100,7 +100,7 @@ export type Op =
 export type Cmd = { t: "cmd"; cmd_id: string; issued_at: number } & Op;
 
 export type PhoneMsg =
-  | { t: "hello"; proto: string; min: number; max: number; device: { name: string }; have: { list: Have | null } }
+  | { t: "hello"; proto: string; min: number; max: number; device: { name: string; build?: string }; have: { list: Have | null } }
   | { t: "subscribe"; sid: string; have: SessHave | null }
   | { t: "unsubscribe"; sid: string }
   | Cmd

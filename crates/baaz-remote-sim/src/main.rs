@@ -10,6 +10,7 @@
 //! token from `BAAZ_SIM_PROBE_TOKEN`. `--pair` offers one pairing and prints
 //! `pair <link>`, `sas <the four emoji>`, then `paired <pair_id>` or
 //! `pair_failed <why>`; `--pair-answer` is what the owner taps on the Mac.
+//! Each phone's hello prints `hello <pair_id> build <its app's build hash>`.
 //! It never starts a provider CLI.
 //!
 //! `--demo` is a Mac to show the phone with: it is named "Demo Mac", offers
@@ -101,7 +102,7 @@ fn main() {
             proto: PROTO.into(),
             min: 1,
             max: 1,
-            device: DeviceInfo { name: "sim --list".into() },
+            device: DeviceInfo { name: "sim --list".into(), ..DeviceInfo::default() },
             have: HaveList::default(),
         });
         for (_, msg) in mac.handle(0, hello, now()) {
