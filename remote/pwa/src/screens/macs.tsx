@@ -58,6 +58,9 @@ function Notifications() {
 function ThisApp() {
   const build = useSignal<string | null | undefined>(undefined);
   const unlock = useSignal<boolean | null>(null);
+  // The value being set while the screen lock answers: the switch shows it
+  // and takes no second tap, and no redraw in between puts the box back.
+  const setting = useSignal<boolean | null>(null);
   const failed = useSignal(false);
   useEffect(() => {
     void ownBuild().then((h) => (build.value = h));
@@ -66,12 +69,10 @@ function ThisApp() {
   const toggle = async (box: HTMLInputElement) => {
     const on = box.checked;
     failed.value = false;
+    setting.value = on;
     if (await setUnlockRequired(on)) unlock.value = on;
-    else {
-      // The box moved before the answer; it goes back.
-      box.checked = !on;
-      failed.value = true;
-    }
+    else failed.value = true;
+    setting.value = null;
   };
   return (
     <section class="card" aria-labelledby="app-title">
@@ -80,8 +81,8 @@ function ThisApp() {
         <input
           type="checkbox"
           role="switch"
-          checked={unlock.value === true}
-          disabled={unlock.value === null}
+          checked={setting.value ?? unlock.value === true}
+          disabled={unlock.value === null || setting.value !== null}
           onChange={(e) => void toggle(e.target as HTMLInputElement)}
         />
         <span>Require unlock to approve</span>

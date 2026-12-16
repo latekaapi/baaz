@@ -34,6 +34,7 @@ test("approve_needs_the_screen_lock_when_required", async ({ page }) => {
     const setting = page.getByRole("switch", { name: "Require unlock to approve" });
     await setting.check();
     await expect(setting).toBeChecked();
+    await expect(setting, "the screen lock has answered and the setting is kept").toBeEnabled();
 
     // The screen lock says no: nothing is sent, the card stays.
     await lock.verified(false);
@@ -64,7 +65,9 @@ test("deny_never_asks_for_the_screen_lock", async ({ page }) => {
   try {
     const pairId = await pairAtLocalhost(page, sim);
     await page.goto("http://localhost:4173/macs");
-    await page.getByRole("switch", { name: "Require unlock to approve" }).check();
+    const setting = page.getByRole("switch", { name: "Require unlock to approve" });
+    await setting.check();
+    await expect(setting).toBeEnabled();
     await lock.verified(false);
     await page.goto("http://localhost:4173/");
     await page.getByRole("button", { name: "Deny: Ping the bridge tool" }).click();
