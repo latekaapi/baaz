@@ -415,10 +415,10 @@
    "behaviour": "Rebase on merged main; all pre-merge gates green again",
    "test_first": "re-run §7.1",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "After plan/98 merges",
+   "status": "VERIFIED",
+   "commit": "ee04fe2e",
+   "evidence": "gate.sh mobile pre after rebase onto 400a7093: GATE PASS; evidence/MB29/gate-pre-after-rebase.txt",
+   "notes": "rebase onto main 400a7093 had no conflicts; CI job remote added; the wrangler --dry-run bundle check was refused by this session's permission settings (not run; reported to the owner)",
    "owner_gate": ""
   },
   {

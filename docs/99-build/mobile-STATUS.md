@@ -46,3 +46,4 @@
 - 2026-12-15 MB28 VERIFIED 77edeaee: axe clean
 - 2026-12-15 MB28a VERIFIED 3a49fe7e: security suite
 - 2026-12-15 M2 checkpoint: gate PASS 15:35; review 12 findings fixed in 9989741d (pasted link, worker answer check, persisted m2p window, push_sub, clock offset, 4401 removal, Changes waits for socket, cache queue, ack ok, Once e2e, /cmd in content test, /v1/vapid GET only)
+- 2026-12-16 MB29 VERIFIED ee04fe2e: rebased on 400a7093, gate PASS, CI remote job
