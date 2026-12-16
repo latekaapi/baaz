@@ -45,6 +45,13 @@ pub(crate) fn expires_in(expires: u64, now: u64) -> String {
     format!("Expires in {}:{:02}", left / 60, left % 60)
 }
 
+/// A build hash as the phone's own screen shows it: the first 16
+/// characters in groups of four.
+pub(crate) fn short_build(hash: &str) -> String {
+    let head: Vec<char> = hash.chars().take(16).collect();
+    head.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join(" ")
+}
+
 /// When a phone was last heard from, in words.
 pub(crate) fn last_seen(at: u64, now: u64) -> String {
     if at == 0 {
@@ -91,7 +98,7 @@ mod tests {
     /// (`shortHash` in the phone app), so the two read the same.
     #[test]
     fn a_build_reads_as_on_the_phone() {
-        assert_eq!(crate::settings::short_build("4f9a0c21b7e3d5aa99"), "4f9a 0c21 b7e3 d5aa");
-        assert_eq!(crate::settings::short_build("abc"), "abc");
+        assert_eq!(short_build("4f9a0c21b7e3d5aa99"), "4f9a 0c21 b7e3 d5aa");
+        assert_eq!(short_build("abc"), "abc");
     }
 }
