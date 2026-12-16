@@ -127,3 +127,61 @@ fn they_dont_match_keeps_nothing(cx: &mut TestAppContext) {
     assert!(bridge.read_with(cx, |b, _| b.file().pairs.is_empty()), "nothing kept");
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// A session that comes to need the person goes to a subscribed phone as
+/// an encrypted push (none on the first look after launch, none to a
+/// muted phone); the relay's frame carries no title.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_session_that_comes_to_need_you_is_pushed_to_the_phone(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use ring::agreement::{EphemeralPrivateKey, ECDH_P256};
+    let state = crate::test_support::hermetic_state("remote-push");
+    let (bridge, dir) = bridge(cx);
+    let key = EphemeralPrivateKey::generate(&ECDH_P256, &ring::rand::SystemRandom::new()).expect("a key");
+    let p256dh = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.compute_public_key().expect("public").as_ref());
+    let sub = PushSub { endpoint: "https://push.example/x".into(), p256dh, auth: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([5u8; 16]) };
+    let side = baaz_remote::pairing::MacSide { pair_id: "p1".into(), k_pair: [9; 32], relay_token: vec![1; 32], device_name: "Pixel".into() };
+    bridge.update(cx, |b, cx| {
+        b.store().add_pair(&side, now()).expect("kept");
+        b.store().set_push_sub("p1", sub).expect("kept");
+        b.reload(cx);
+    });
+    let mut row = crate::sidebar::tests::entry("s-1");
+    row.label = "Fix the build".into();
+    row.running = true;
+    let list = cx.new(|_| crate::session_list::SessionList::new());
+    list.update(cx, |l, _| l.sessions = vec![row]);
+    let pushes = |cx: &mut TestAppContext| -> Vec<String> {
+        bridge.update(cx, |b, cx| {
+            b.flush_now(cx);
+            b.take_outbox()
+        })
+        .into_iter()
+        .filter(|f| f.contains("\"t\":\"push\""))
+        .collect()
+    };
+    bridge.update(cx, |b, cx| b.observe_list(list.clone(), cx));
+    assert!(pushes(cx).is_empty(), "the first look only learns");
+    list.update(cx, |l, cx| {
+        l.sessions[0].attention = vec![provider::facts::Attention::ApprovalPending];
+        cx.notify();
+    });
+    let sent = pushes(cx);
+    assert_eq!(sent.len(), 1, "one push to the one phone");
+    assert!(!sent[0].contains("Fix the build"), "the relay never reads the title");
+    // Muted, the next move goes nowhere.
+    bridge.update(cx, |b, cx| {
+        b.store().set_muted("p1", true).expect("kept");
+        b.reload(cx);
+    });
+    list.update(cx, |l, cx| {
+        l.sessions[0].attention = Vec::new();
+        l.sessions[0].running = false;
+        l.sessions[0].last_error = Some("boom".into());
+        cx.notify();
+    });
+    assert!(pushes(cx).is_empty(), "a muted phone gets nothing");
+    std::fs::remove_dir_all(dir).ok();
+    crate::test_support::restore_state(state);
+}
