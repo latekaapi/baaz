@@ -343,6 +343,7 @@ impl Harness {
             provider.is_some_and(|p| p.has(provider::ProviderTrait::SharedChild))
         }).cloned().collect();
         self.registry.forget_where(named);
+        self.remote_forget(sessions, cx);
         self.forget_last_session_if(named, cx);
         self.stop_agent_jobs(sessions, "it left the list", cx);
         self.forget_session_messages(sessions, delete, cx);

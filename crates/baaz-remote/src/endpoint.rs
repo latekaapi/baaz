@@ -33,8 +33,18 @@ pub trait Model: MacView {
     fn header(&self, sid: &str) -> Option<SessHeader>;
     /// The session's transcript, when the Mac holds it.
     fn transcript(&self, sid: &str) -> Option<&Session>;
-    /// Apply a command the gate let through: the reply, and the session it changed.
-    fn apply(&mut self, cmd: &Cmd, now: u64) -> (MacMsg, Option<String>);
+    /// Apply a command the gate let through.
+    fn apply(&mut self, cmd: &Cmd, now: u64) -> Applied;
+}
+
+/// What applying a command came to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Applied {
+    /// The reply, and the session it changed.
+    Now(Box<MacMsg>, Option<String>),
+    /// Its work lands later (a session opening in the background): the
+    /// model answers through [`Endpoint::complete`].
+    Later,
 }
 
 struct SessStream {
@@ -52,6 +62,8 @@ pub struct Endpoint {
     list_conns: BTreeSet<ConnId>,
     streams: HashMap<String, SessStream>,
     gate: CommandGate,
+    /// Commands answered later, and the connection each came on.
+    waiting: HashMap<String, ConnId>,
     /// Messages of a `t` this build does not know, counted and ignored.
     pub unknown: u64,
     /// Commands applied, in order (`op` name and session): what tests and
@@ -84,6 +96,7 @@ impl Endpoint {
             list_conns: BTreeSet::new(),
             streams: HashMap::new(),
             gate: CommandGate::default(),
+            waiting: HashMap::new(),
             unknown: 0,
             applied: Vec::new(),
         }
@@ -248,8 +261,24 @@ impl Endpoint {
             Verdict::Run => {}
         }
         self.applied.push((op_name(&cmd.op).into(), cmd.op.sid().unwrap_or_default().into()));
-        let (reply, touched) = model.apply(&cmd, now);
-        self.gate.record(&cmd.cmd_id, reply.clone());
+        match model.apply(&cmd, now) {
+            Applied::Now(reply, touched) => self.answer(model, conn, &cmd.cmd_id, *reply, touched),
+            Applied::Later => {
+                self.waiting.insert(cmd.cmd_id, conn);
+                Vec::new()
+            }
+        }
+    }
+
+    /// The reply to a command [`Applied::Later`], once its work landed:
+    /// to the connection it came on, once, and remembered for repeats.
+    pub fn complete(&mut self, model: &dyn Model, cmd_id: &str, reply: MacMsg, touched: Option<String>) -> Vec<(ConnId, MacMsg)> {
+        let Some(conn) = self.waiting.remove(cmd_id) else { return Vec::new() };
+        self.answer(model, conn, cmd_id, reply, touched)
+    }
+
+    fn answer(&mut self, model: &dyn Model, conn: ConnId, cmd_id: &str, reply: MacMsg, touched: Option<String>) -> Vec<(ConnId, MacMsg)> {
+        self.gate.record(cmd_id, reply.clone());
         let mut out = vec![(conn, reply)];
         if let Some(sid) = touched {
             out.extend(self.changed(model, &sid));

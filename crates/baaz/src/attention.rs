@@ -56,10 +56,10 @@ pub(crate) struct Look {
     pub urgent: bool,
 }
 
-/// The rows a person can see: not hidden, archived or a throwaway side
-/// session. Only these are counted or announced.
+/// The rows a person can see ([`SessionEntry::shown`], the rule a paired
+/// phone follows too). Only these are counted or announced.
 fn counted(row: &SessionEntry) -> bool {
-    !row.hidden && !row.archived && !row.side_marker
+    row.shown()
 }
 
 /// Compare every counted row's state with `before` and say what to post.

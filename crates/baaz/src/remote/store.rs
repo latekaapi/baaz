@@ -206,6 +206,16 @@ impl RemoteStore {
         .map(|_| ())
     }
 
+    /// Phones a capture shows: entries only, no keys (probe builds).
+    #[cfg(feature = "probe")]
+    pub(crate) fn add_capture_pairs(&self, pairs: &[PairMeta]) -> Result<(), String> {
+        self.edit(|f| {
+            f.pairs.retain(|p| !pairs.iter().any(|q| q.pair_id == p.pair_id));
+            f.pairs.extend(pairs.iter().cloned());
+        })
+        .map(|_| ())
+    }
+
     /// Forgets a phone: its entry first (it stops being allowed), then its key.
     pub(crate) fn remove_pair(&self, pair_id: &str) -> Result<(), String> {
         self.edit(|f| f.pairs.retain(|p| p.pair_id != pair_id))?;
@@ -244,12 +254,12 @@ impl RemoteStore {
         self.edit(|f| f.pairs.iter_mut().filter(|p| p.pair_id == pair_id).for_each(|p| p.build = build.to_owned())).map(|_| ())
     }
 
-    /// Turns "hide details on the lock screen" on or off.
     /// Answers the keep-awake offer, or flips the switch.
     pub(crate) fn set_keep_awake(&self, on: bool) -> Result<(), String> {
         self.edit(|f| f.keep_awake = Some(on)).map(|_| ())
     }
 
+    /// Turns "hide details on the lock screen" on or off.
     pub(crate) fn set_hide_details(&self, on: bool) -> Result<(), String> {
         self.edit(|f| f.hide_details = on).map(|_| ())
     }

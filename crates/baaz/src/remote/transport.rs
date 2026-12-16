@@ -87,6 +87,7 @@ pub(crate) enum Event {
 /// Where the lifecycle lines go.
 pub(crate) type LogSink = Arc<dyn Fn(&str) + Send + Sync>;
 
+#[cfg(test)]
 fn stderr_log() -> LogSink {
     Arc::new(|line| eprintln!("baaz: remote: {line}"))
 }
@@ -100,6 +101,7 @@ pub(crate) struct Transport {
 
 impl Transport {
     /// Starts the connection thread. Fails at once on a URL it will never use.
+    #[cfg(test)]
     pub(crate) fn start(config: RelayConfig) -> Result<Self, String> {
         Self::start_logging(config, stderr_log())
     }

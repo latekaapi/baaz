@@ -266,8 +266,16 @@ impl SessionRegistry {
                 if matches!(event, SessionEvent::DraftChanged) {
                     return this.draft_changed(cx);
                 }
+                let turn_moved = matches!(
+                    event,
+                    SessionEvent::ProviderTurnAccepted { .. } | SessionEvent::ProviderTurnOutcome { .. } | SessionEvent::PersonStopped { .. } | SessionEvent::Closed
+                );
                 this.on_session_event(runtime, event, cx);
                 this.check_attention(cx);
+                // A turn that starts or ends may hold the Mac awake for a phone.
+                if turn_moved {
+                    this.update_keep_awake(cx);
+                }
             }));
         }
         for view in self.live(active) {
@@ -276,6 +284,11 @@ impl SessionRegistry {
                 this.on_session_event(runtime, event, cx);
                 this.check_attention(cx);
             }));
+        }
+        // The phone companion hears the same runtimes.
+        if let Some(bridge) = crate::remote::bridge::RemoteBridge::global(cx) {
+            let runtimes = self.runtimes(active, cx);
+            bridge.update(cx, |bridge, cx| bridge.sync_runtimes(&runtimes, cx));
         }
     }
 

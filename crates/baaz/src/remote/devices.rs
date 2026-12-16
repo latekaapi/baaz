@@ -1,22 +1,68 @@
 //! What Settings › Devices keeps between frames (the page draws it in
 //! `settings/devices.rs`), and the words and pictures it shows.
 
-use gpui::{Entity, Subscription, Task};
+use gpui::Entity;
 use gpui_kit::base::input::TextareaState;
 
-/// The page's own state.
+/// Settings › Devices' own fields, kept by the bridge (which redraws the
+/// page when they change: [`super::bridge::RemoteBridge::edit_form`]).
 #[derive(Default)]
-pub(crate) struct DevicesUi {
+pub(crate) struct DevicesForm {
     /// The relay's fields while they are being edited.
     pub(crate) relay_edit: Option<RelayEdit>,
     /// What stopped the last Save of the relay, in the page's words.
     pub(crate) relay_error: Option<String>,
     /// The phone whose Remove was pressed once: a second press removes.
     pub(crate) remove_armed: Option<String>,
-    /// The page redraws when the bridge moves.
-    pub(crate) observed: Option<Subscription>,
-    /// The countdown's once-a-second redraw while a link shows.
-    pub(crate) tick: Option<Task<()>>,
+    /// Counts changes, so the bridge sees the form moved.
+    pub(crate) epoch: u64,
+}
+
+/// The clock the Devices page reads: a capture's is frozen, so a countdown
+/// and "last seen" read the same in every picture.
+pub(crate) fn page_now() -> u64 {
+    if crate::runtime::captures() {
+        return CAPTURE_NOW;
+    }
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// 1 Dec 2026, 10:00 UTC: a capture's "now".
+const CAPTURE_NOW: u64 = 1_796_119_200_000;
+
+/// `devices:<what>` (probe builds): put Settings › Devices in a state a
+/// capture shows. `relay` sets a relay; `link` shows a pairing code (a
+/// fixed link, two minutes in); `emoji` the four emoji; `phones` two
+/// paired phones (one seen yesterday); `awake-off` answers the keep-awake
+/// offer. Each returns `Err` when it changed nothing.
+#[cfg(feature = "probe")]
+pub(crate) fn step_devices(rest: &str, cx: &mut gpui::App) -> crate::steps::StepResult {
+    use super::bridge::{PairingShown, RemoteBridge};
+    use super::store::PairMeta;
+    let bridge = RemoteBridge::ensure(cx);
+    let before = (bridge.read(cx).file().clone(), bridge.read(cx).pairing().cloned());
+    match rest.trim() {
+        "relay" => bridge.update(cx, |b, cx| b.set_relay(Some("wss://relay.example.com".into()), Some("https://phone.example.com".into()), None, cx))?,
+        "link" => bridge.update(cx, |b, cx| {
+            b.show_for_capture(PairingShown::Link { url: "https://phone.example.com/#p=capture-fixed-pairing-link".into(), expires: CAPTURE_NOW + 180_000 }, cx)
+        }),
+        "emoji" => bridge.update(cx, |b, cx| b.show_for_capture(PairingShown::Compare([3, 17, 42, 58]), cx)),
+        "phones" => {
+            let day = 86_400_000;
+            let phones = [
+                PairMeta { pair_id: "capture-pixel".into(), device_name: "Pixel 9".into(), paired_at: CAPTURE_NOW - 12 * day, last_seen: CAPTURE_NOW - 30 * 60_000, build: "4f9a0c21b7e3d5aa".into(), ..PairMeta::default() },
+                PairMeta { pair_id: "capture-galaxy".into(), device_name: "Galaxy S25".into(), paired_at: CAPTURE_NOW - 40 * day, last_seen: CAPTURE_NOW - day - 3_600_000, build: "4f9a0c21b7e3d5aa".into(), muted: true, ..PairMeta::default() },
+            ];
+            bridge.update(cx, |b, cx| b.add_capture_phones(&phones, cx))?;
+        }
+        "awake-off" => bridge.update(cx, |b, cx| b.set_keep_awake(false, cx)),
+        other => return Err(format!("devices: `{other}` is not relay, link, emoji, phones or awake-off")),
+    }
+    let after = (bridge.read(cx).file().clone(), bridge.read(cx).pairing().cloned());
+    if before == after {
+        return Err(format!("devices:{} changed nothing", rest.trim()));
+    }
+    Ok(())
 }
 
 /// The relay's three fields.

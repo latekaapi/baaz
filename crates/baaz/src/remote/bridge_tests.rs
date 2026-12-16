@@ -82,7 +82,51 @@ fn pair(cx: &mut TestAppContext, bridge: &Entity<RemoteBridge>) -> PhoneSide {
     phone.finished().expect("the phone keeps the pairing").clone()
 }
 
-fn hello() -> PhoneMsg {
+/// A phone paired with a bridge, for tests of the window's side: it
+/// seals what it says and opens what the Mac sends it.
+pub(crate) struct TestPhone {
+    keys: FrameKeys,
+    epoch: u64,
+    ctr: u64,
+}
+
+impl TestPhone {
+    /// Pair "Pixel" with `bridge`, whose relay must be set.
+    pub(crate) fn pair(cx: &mut TestAppContext, bridge: &Entity<RemoteBridge>) -> Self {
+        let side = pair(cx, bridge);
+        Self { keys: FrameKeys::derive(&side.k_pair, &side.pair_id), epoch: (now() << 16) | 3, ctr: 0 }
+    }
+
+    /// Say `msg`; what the Mac answered at once.
+    pub(crate) fn says(&mut self, cx: &mut TestAppContext, bridge: &Entity<RemoteBridge>, msg: &PhoneMsg) -> Vec<MacMsg> {
+        self.ctr += 1;
+        let frame = self.keys.seal(Dir::P2m, self.epoch, self.ctr, &serde_json::to_vec(msg).expect("encodes"));
+        let out = feed(cx, bridge, RelayMsg::Sealed(frame));
+        self.open(&out)
+    }
+
+    /// What the Mac sent since, flushed.
+    pub(crate) fn hears(&self, cx: &mut TestAppContext, bridge: &Entity<RemoteBridge>) -> Vec<MacMsg> {
+        let out = bridge.update(cx, |b, cx| {
+            b.flush_now(cx);
+            b.take_outbox()
+        });
+        self.open(&out)
+    }
+
+    /// What the Mac sent already, with no flush.
+    pub(crate) fn heard_now(&self, cx: &mut TestAppContext, bridge: &Entity<RemoteBridge>) -> Vec<MacMsg> {
+        let out = bridge.update(cx, |b, _| b.take_outbox());
+        self.open(&out)
+    }
+
+    fn open(&self, out: &[String]) -> Vec<MacMsg> {
+        out.iter().filter_map(|f| self.keys.open(Dir::M2p, f).ok()).map(|(_, plain)| serde_json::from_slice(&plain).expect("a Mac message")).collect()
+    }
+}
+
+/// A phone's hello.
+pub(crate) fn hello() -> PhoneMsg {
     let device = DeviceInfo { build: "4f9a0c21b7e3d5aa".into(), ..DeviceInfo::default() };
     PhoneMsg::Hello(PhoneHello { proto: PROTO.into(), min: MIN_VERSION, max: MAX_VERSION, device, have: HaveList::default() })
 }
@@ -182,7 +226,7 @@ fn a_session_that_comes_to_need_you_is_pushed_to_the_phone(cx: &mut TestAppConte
     assert!(pushes(cx).is_empty(), "the first look only learns");
     list.update(cx, |l, cx| {
         l.sessions[0].attention = vec![provider::facts::Attention::ApprovalPending];
-        cx.notify();
+        l.invalidate(cx);
     });
     let sent = pushes(cx);
     assert_eq!(sent.len(), 1, "one push to the one phone");
@@ -196,7 +240,7 @@ fn a_session_that_comes_to_need_you_is_pushed_to_the_phone(cx: &mut TestAppConte
         l.sessions[0].attention = Vec::new();
         l.sessions[0].running = false;
         l.sessions[0].last_error = Some("boom".into());
-        cx.notify();
+        l.invalidate(cx);
     });
     assert!(pushes(cx).is_empty(), "a muted phone gets nothing");
     std::fs::remove_dir_all(dir).ok();
@@ -254,4 +298,73 @@ fn no_key_token_or_content_reaches_the_log(cx: &mut TestAppContext) {
     }
     std::fs::remove_dir_all(dir).ok();
     crate::test_support::restore_state(state);
+}
+
+/// Setting a relay in a test connects nowhere: no transport, status Off.
+#[gpui::test]
+fn a_test_build_never_reaches_the_relay(cx: &mut TestAppContext) {
+    let (bridge, dir) = bridge(cx);
+    bridge.update(cx, |b, cx| b.set_relay(Some("wss://relay.test".into()), None, None, cx).expect("kept"));
+    assert_eq!(bridge.read_with(cx, |b, _| b.status().clone()), super::RelayStatus::Off);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A provisional id renamed when its session opened: the phone sees the
+/// old row leave and the new one arrive.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn alias_rekeys_stream(cx: &mut TestAppContext) {
+    let state = crate::test_support::hermetic_state("remote-rekey");
+    let (bridge, dir) = bridge(cx);
+    let mut row = crate::sidebar::tests::entry("draft-1");
+    row.label = "Fix the build".into();
+    let list = cx.new(|_| crate::session_list::SessionList::new());
+    list.update(cx, |l, _| l.sessions = vec![row]);
+    bridge.update(cx, |b, cx| b.observe_list(list.clone(), cx));
+    let mut phone = TestPhone::pair(cx, &bridge);
+    let answers = phone.says(cx, &bridge, &hello());
+    assert!(answers.iter().any(|m| matches!(m, MacMsg::ListSnapshot(s) if s.rows.iter().any(|r| r.id == "draft-1"))), "{answers:?}");
+    // The list takes the real id before it notifies; the window re-keys the bridge.
+    list.update(cx, |l, _| l.sessions[0].id = "s-real".into());
+    let _ = phone.heard_now(cx, &bridge);
+    bridge.update(cx, |b, cx| b.rekey("draft-1", "s-real", cx));
+    // At once, not at the next flush.
+    let heard: Vec<MacMsg> = phone.heard_now(cx, &bridge);
+    let ops: Vec<ListOp> = heard.iter().flat_map(|m| match m {
+        MacMsg::ListDelta(d) => d.ops.clone(),
+        _ => Vec::new(),
+    }).collect();
+    assert!(ops.iter().any(|op| matches!(op, ListOp::RowRemoved { id } if id == "draft-1")), "{ops:?}");
+    assert!(ops.iter().any(|op| matches!(op, ListOp::RowUpsert { row } if row.id == "s-real")), "{ops:?}");
+    std::fs::remove_dir_all(dir).ok();
+    crate::test_support::restore_state(state);
+}
+
+/// Settings › Devices redraws through the bridge alone, and only when what
+/// it draws moved: a form edit redraws, re-reading an unchanged file does
+/// not. A link past its time ends as "pairing stopped", its slot shut.
+#[gpui::test]
+fn the_page_redraws_once_per_change_and_a_late_link_ends(cx: &mut TestAppContext) {
+    let (bridge, dir) = bridge(cx);
+    let redraws = std::rc::Rc::new(std::cell::Cell::new(0));
+    let seen = redraws.clone();
+    let _watch = cx.update(|cx| cx.observe(&bridge, move |_, _| seen.set(seen.get() + 1)));
+    bridge.update(cx, |b, cx| b.reload(cx));
+    let settled = redraws.get();
+    bridge.update(cx, |b, cx| b.reload(cx));
+    assert_eq!(redraws.get(), settled, "nothing moved, no redraw");
+    bridge.update(cx, |b, cx| b.edit_form(|form| form.remove_armed = Some("p".into()), cx));
+    assert_eq!(redraws.get(), settled + 1, "the form moved");
+
+    bridge.update(cx, |b, cx| b.start_pairing("https://app.test", cx).expect("set"));
+    bridge.update(cx, |b, _| b.take_outbox());
+    bridge.update(cx, |b, cx| {
+        if let Some(pairing) = b.pairing.as_mut() {
+            pairing.shown = PairingShown::Link { url: "https://app.test/#p=late".into(), expires: 1 };
+        }
+        b.publish(cx);
+    });
+    assert_eq!(bridge.read_with(cx, |b, _| b.pairing().cloned()), Some(PairingShown::Failed));
+    assert_eq!(kinds(&bridge.update(cx, |b, _| b.take_outbox())), ["close_slot"]);
+    std::fs::remove_dir_all(dir).ok();
 }

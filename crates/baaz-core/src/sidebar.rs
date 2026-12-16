@@ -401,6 +401,13 @@ fn is_baaz_client(name: &str) -> bool {
 }
 
 impl SessionEntry {
+    /// A row a person can see: not hidden, archived or a throwaway side
+    /// session. The one rule for what the window counts and announces and
+    /// what a paired phone is ever sent.
+    pub fn shown(&self) -> bool {
+        !self.hidden && !self.archived && !self.side_marker
+    }
+
     #[cfg(feature = "probe")]
     /// Join one `session/list` row with what the index and the store know.
     ///

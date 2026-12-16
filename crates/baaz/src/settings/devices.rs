@@ -4,18 +4,12 @@
 //! work; this page draws it and asks it.
 use super::*;
 use crate::remote::bridge::{PairingShown, RelayStatus, RemoteBridge};
-use crate::remote::devices::{expires_in, last_seen, paired_on, qr_modules, short_build, RelayEdit};
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
+use crate::remote::devices::{expires_in, last_seen, page_now as now_ms, paired_on, qr_modules, short_build, RelayEdit};
 
 impl SettingsPage {
     pub(super) fn settings_devices_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // Read while drawing, the bridge redraws this page when it moves.
         let bridge = RemoteBridge::ensure(cx);
-        if self.devices.observed.is_none() {
-            self.devices.observed = Some(cx.observe(&bridge, |_, _, cx| cx.notify()));
-        }
         let pair = self.devices_pair_section(&bridge, cx);
         let phones = self.devices_phones_section(&bridge, cx);
         let awake = devices_awake_section(&bridge, cx);
@@ -58,7 +52,6 @@ impl SettingsPage {
                 )
                 .into_any_element(),
             Some(PairingShown::Link { url, expires }) => {
-                self.devices_tick(bridge, cx);
                 let code = qr_modules(&url).map(|(width, dark)| qr_grid(width, &dark, cx));
                 let copy = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| cx.write_to_clipboard(gpui::ClipboardItem::new_string(url.clone()));
                 v_flex()
@@ -117,29 +110,6 @@ impl SettingsPage {
         section("Pair a phone").rows(vec![row]).into_any_element()
     }
 
-    /// While a link shows, its countdown redraws once a second.
-    fn devices_tick(&mut self, bridge: &Entity<RemoteBridge>, cx: &mut Context<Self>) {
-        if self.devices.tick.is_some() || crate::runtime::captures() {
-            return;
-        }
-        let bridge = bridge.clone();
-        self.devices.tick = Some(cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
-            let linked = bridge.read_with(cx, |b, _| matches!(b.pairing(), Some(PairingShown::Link { .. })));
-            let alive = this
-                .update(cx, |this, cx| {
-                    if !linked {
-                        this.devices.tick = None;
-                    }
-                    cx.notify();
-                })
-                .is_ok();
-            if !alive || !linked {
-                return;
-            }
-        }));
-    }
-
     fn devices_phones_section(&mut self, bridge: &Entity<RemoteBridge>, cx: &mut Context<Self>) -> AnyElement {
         let p = cx.aui().colors;
         let phones = bridge.read(cx).file().pairs.clone();
@@ -159,18 +129,20 @@ impl SettingsPage {
         let rows: Vec<AnyElement> = phones
             .into_iter()
             .map(|phone| {
-                let armed = self.devices.remove_armed.as_deref() == Some(phone.pair_id.as_str());
+                let armed = bridge.read(cx).form.remove_armed.as_deref() == Some(phone.pair_id.as_str());
                 let id = phone.pair_id.clone();
+                let mute_bridge = bridge.clone();
                 let bridge = bridge.clone();
-                let remove = cx.listener(move |this: &mut Self, _: &(), _, cx| {
-                    if this.devices.remove_armed.as_deref() == Some(id.as_str()) {
-                        this.devices.remove_armed = None;
-                        bridge.update(cx, |b, cx| b.remove_phone(&id, cx));
-                    } else {
-                        this.devices.remove_armed = Some(id.clone());
-                    }
-                    cx.notify();
-                });
+                let remove = move |_: &(), _: &mut Window, cx: &mut App| {
+                    bridge.update(cx, |b, cx| {
+                        if b.form.remove_armed.as_deref() == Some(id.as_str()) {
+                            b.edit_form(|form| form.remove_armed = None, cx);
+                            b.remove_phone(&id, cx);
+                        } else {
+                            b.edit_form(|form| form.remove_armed = Some(id.clone()), cx);
+                        }
+                    });
+                };
                 let description = if armed {
                     "Press Remove again: it stops reaching this Mac at once.".to_owned()
                 } else {
@@ -184,7 +156,17 @@ impl SettingsPage {
                 if armed {
                     control = control.danger();
                 }
-                settings_row(phone.device_name.clone()).description(description).control(control).into_any_element()
+                let (pair_id, muted) = (phone.pair_id.clone(), phone.muted);
+                let mute_label = if muted { "Unmute" } else { "Mute" };
+                let mute = button(SharedString::from(format!("devices-mute-{}", phone.pair_id)), mute_label)
+                    .ghost()
+                    .accessibility_label(if muted { format!("Send notifications to {} again", phone.device_name) } else { format!("Send no notifications to {}", phone.device_name) })
+                    .on_click(move |_, _, cx| mute_bridge.update(cx, |b, cx| b.set_muted(&pair_id, !muted, cx)));
+                let description = if muted { format!("{description} · No notifications") } else { description };
+                settings_row(phone.device_name.clone())
+                    .description(description)
+                    .control(h_flex().gap(px(scale::SP_2)).child(mute).child(control))
+                    .into_any_element()
             })
             .collect();
         section("Paired phones")
@@ -206,7 +188,9 @@ impl SettingsPage {
             (RelayStatus::Connected, _) => "Connected",
             (RelayStatus::Unreachable, _) => "Can't reach it. Trying again.",
         };
-        let Some(edit) = &self.devices.relay_edit else {
+        let form = &bridge.read(cx).form;
+        let (edit, relay_error) = (form.relay_edit.as_ref().map(|e| (e.relay.clone(), e.app.clone(), e.secret.clone())), form.relay_error.clone());
+        let Some((relay, app, secret)) = edit else {
             let open = cx.listener(|this: &mut Self, _: &(), window, cx| this.devices_edit_relay(window, cx));
             let row = settings_row(relay_url.clone().unwrap_or_else(|| "Relay".to_owned()))
                 .description(words)
@@ -234,13 +218,12 @@ impl SettingsPage {
                 );
             settings_row(label).control(frame).into_any_element()
         };
-        let (relay, app, secret) = (edit.relay.clone(), edit.app.clone(), edit.secret.clone());
         let mut rows = vec![
             field("devices-relay-url", "Relay address", &relay, window, cx),
             field("devices-app-url", "Phone app address", &app, window, cx),
             field("devices-relay-secret", "Enrollment secret", &secret, window, cx),
         ];
-        if let Some(error) = &self.devices.relay_error {
+        if let Some(error) = &relay_error {
             rows.push(
                 div()
                     .id("devices-relay-error")
@@ -253,11 +236,20 @@ impl SettingsPage {
             );
         }
         let save = cx.listener(|this: &mut Self, _: &(), _, cx| this.devices_save_relay(cx));
-        let cancel = cx.listener(|this: &mut Self, _: &(), _, cx| {
-            this.devices.relay_edit = None;
-            this.devices.relay_error = None;
-            cx.notify();
-        });
+        let cancel = {
+            let bridge = bridge.clone();
+            move |_: &(), _: &mut Window, cx: &mut App| {
+                bridge.update(cx, |b, cx| {
+                    b.edit_form(
+                        |form| {
+                            form.relay_edit = None;
+                            form.relay_error = None;
+                        },
+                        cx,
+                    );
+                });
+            }
+        };
         rows.push(
             h_flex()
                 .gap(px(scale::SP_2))
@@ -288,35 +280,53 @@ impl SettingsPage {
         let relay = field("wss://relay.example", relay_url);
         let app = field("https://app.example", app_url);
         let secret = field("Only when the relay asks for one", String::new());
-        self.devices.relay_edit = Some(RelayEdit { relay, app, secret });
-        self.devices.relay_error = None;
-        cx.notify();
+        bridge.update(cx, |b, cx| {
+            b.edit_form(
+                |form| {
+                    form.relay_edit = Some(RelayEdit { relay, app, secret });
+                    form.relay_error = None;
+                },
+                cx,
+            );
+        });
     }
 
     fn devices_save_relay(&mut self, cx: &mut Context<Self>) {
-        let (Some(edit), Some(bridge)) = (&self.devices.relay_edit, RemoteBridge::global(cx)) else { return };
+        let Some(bridge) = RemoteBridge::global(cx) else { return };
+        let Some(edit) = bridge.read(cx).form.relay_edit.as_ref().map(|e| (e.relay.clone(), e.app.clone(), e.secret.clone())) else { return };
         let read = |state: &Entity<TextareaState>, cx: &App| state.read(cx).value().trim().to_owned();
-        let (relay, app, secret) = (read(&edit.relay, cx), read(&edit.app, cx), read(&edit.secret, cx));
-        let ok = relay.is_empty() || relay.starts_with("wss://") || relay.starts_with("ws://127.0.0.1") || relay.starts_with("ws://localhost");
-        if !ok {
-            self.devices.relay_error = Some("The relay's address starts with wss://".to_owned());
-            return cx.notify();
-        }
-        if !(app.is_empty() || app.starts_with("https://") || app.starts_with("http://127.0.0.1") || app.starts_with("http://localhost")) {
-            self.devices.relay_error = Some("The phone app's address starts with https://".to_owned());
-            return cx.notify();
-        }
-        let some = |text: String| (!text.is_empty()).then_some(text);
-        let secret = (!secret.is_empty()).then_some(secret);
-        match bridge.update(cx, |b, cx| b.set_relay(some(relay), some(app), secret.as_deref(), cx)) {
-            Ok(()) => {
-                self.devices.relay_edit = None;
-                self.devices.relay_error = None;
-            }
-            Err(error) => self.devices.relay_error = Some(format!("Not saved: {error}")),
-        }
-        cx.notify();
+        let (relay, app, secret) = (read(&edit.0, cx), read(&edit.1, cx), read(&edit.2, cx));
+        bridge.update(cx, |b, cx| {
+            let outcome = relay_words_ok(&relay, &app).and_then(|()| {
+                let some = |text: String| (!text.is_empty()).then_some(text);
+                let secret = (!secret.is_empty()).then_some(secret);
+                b.set_relay(some(relay), some(app), secret.as_deref(), cx).map_err(|error| format!("Not saved: {error}"))
+            });
+            b.edit_form(
+                |form| match outcome {
+                    Ok(()) => {
+                        form.relay_edit = None;
+                        form.relay_error = None;
+                    }
+                    Err(error) => form.relay_error = Some(error),
+                },
+                cx,
+            );
+        });
     }
+}
+
+/// The relay must be a `wss://` address (or this Mac's own, for a local
+/// relay) and the phone app an `https://` one; empty clears either.
+fn relay_words_ok(relay: &str, app: &str) -> Result<(), String> {
+    let local = |url: &str, scheme: &str| url.starts_with(&format!("{scheme}://127.0.0.1")) || url.starts_with(&format!("{scheme}://localhost"));
+    if !(relay.is_empty() || relay.starts_with("wss://") || local(relay, "ws")) {
+        return Err("The relay's address starts with wss://".to_owned());
+    }
+    if !(app.is_empty() || app.starts_with("https://") || local(app, "http")) {
+        return Err("The phone app's address starts with https://".to_owned());
+    }
+    Ok(())
 }
 
 /// The QR code as a grid of squares in the page's own colours: ink on the
@@ -352,7 +362,7 @@ fn devices_awake_section(bridge: &Entity<RemoteBridge>, cx: &mut Context<Setting
     if file.pairs.is_empty() {
         return None;
     }
-    let (offer, on) = (file.offers_keep_awake(), file.keep_awake == Some(true));
+    let (offer, on, hide) = (file.offers_keep_awake(), file.keep_awake == Some(true), file.hide_details);
     let set = |on: bool| {
         let bridge = bridge.clone();
         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| bridge.update(cx, |b, cx| b.set_keep_awake(on, cx))
@@ -378,5 +388,15 @@ fn devices_awake_section(bridge: &Entity<RemoteBridge>, cx: &mut Context<Setting
             )
             .into_any_element()
     };
-    Some(section("Away from this Mac").rows(vec![row]).into_any_element())
+
+    let hide_bridge = bridge.clone();
+    let details = settings_row("Hide details on the lock screen")
+        .description("Notifications say a session needs you, without its title or the command.")
+        .control(
+            switch("devices-hide-details", hide, false)
+                .accessibility_label("Hide details on the lock screen")
+                .on_intent(move |_, _, cx| hide_bridge.update(cx, |b, cx| b.set_hide_details(!hide, cx))),
+        )
+        .into_any_element();
+    Some(section("Away from this Mac").rows(vec![row, details]).into_any_element())
 }

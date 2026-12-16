@@ -7,10 +7,9 @@ use crate::wire::{Ask, AskKind, Need, Row, RowState};
 /// Whether the phone may see a row: not hidden, archived or a throwaway side
 /// session — the rows a person can see in the window.
 ///
-/// The same rule as `attention::counted` in the app; the bridge's Baaz-side
-/// work (row MB32) makes the two one function in baaz-core.
+/// [`SessionEntry::shown`], the rule the window's own counts follow.
 pub fn shown(entry: &SessionEntry) -> bool {
-    !entry.hidden && !entry.archived && !entry.side_marker
+    entry.shown()
 }
 
 /// The wire row for a sidebar row, or `None` when the phone must never see it.

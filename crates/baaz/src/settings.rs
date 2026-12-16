@@ -781,8 +781,6 @@ pub(crate) struct SettingsPage {
     /// Providers › Claude Code's added accounts (docs/93).
     pub(crate) claude_accounts: crate::settings_claude_accounts::ClaudeAccountsUi,
     pub(crate) agents: crate::settings_agents::AgentsSettings,
-    /// Settings › Devices: its relay fields, an armed Remove, its redraws.
-    pub(crate) devices: crate::remote::devices::DevicesUi,
     /// The provider cards whose Details are open (closed by default).
     pub(crate) details_open: HashSet<ProviderId>,
     /// The window's overlay stack: the page's two menus (Browser ›
@@ -842,7 +840,6 @@ impl SettingsPage {
             mcp_added: Default::default(),
             claude_accounts: Default::default(),
             agents: Default::default(),
-            devices: Default::default(),
             overlays,
             facts: SettingsFacts::default(),
             model,

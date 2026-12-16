@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use aui_protocol::Session;
 use baaz_remote::command::{MacView, SessionFacts};
-use baaz_remote::endpoint::{op_name, ConnId, Endpoint, Model};
+use baaz_remote::endpoint::{op_name, Applied, ConnId, Endpoint, Model};
 use baaz_remote::pairing::{Abort, MacPairing, PairMsg};
 use baaz_remote::relay::{allow_frame, close_slot_frame, cmd_http_reply_frame, open_slot_frame, pair_frame, RelayMsg};
 use baaz_remote::rows::{project_row, with_asks};
@@ -97,6 +97,38 @@ pub(crate) struct RemoteAction {
 
 type ActionHook = Rc<dyn Fn(RemoteAction, &mut App)>;
 
+/// What Settings › Devices draws from the bridge.
+#[derive(Clone, Debug, PartialEq)]
+struct Shown {
+    status: RelayStatus,
+    pairing: Option<PairingShown>,
+    file: super::store::RemoteFile,
+    form: u64,
+    /// The link's seconds left: the countdown moves once a second.
+    seconds_left: Option<u64>,
+}
+
+/// A phone's command that needs a session the window opens in the
+/// background, never in front: the window does it, then calls
+/// [`RemoteBridge::landed`] with the session id (or that it did not open).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OpenWork {
+    /// Resume a session no runtime holds, then send it `text`.
+    Resume { cmd_id: String, sid: String, text: String },
+    /// Start a session in a project's folder, then send it `prompt`.
+    New { cmd_id: String, project_id: String, folder: std::path::PathBuf, provider: String, model: Option<String>, prompt: String },
+}
+
+impl OpenWork {
+    pub(crate) fn cmd_id(&self) -> &str {
+        match self {
+            Self::Resume { cmd_id, .. } | Self::New { cmd_id, .. } => cmd_id,
+        }
+    }
+}
+
+type OpenHook = Rc<dyn Fn(OpenWork, &mut App)>;
+
 pub(crate) struct RemoteBridge {
     store: RemoteStore,
     /// Where the bridge's lines go: the app's log, or a test's list. A line
@@ -125,7 +157,19 @@ pub(crate) struct RemoteBridge {
     /// transport, what tests read).
     outbox: Vec<String>,
     on_action: Option<ActionHook>,
+    on_open: Option<OpenHook>,
     flush: Option<Task<()>>,
+    /// Tries the relay again each time the Mac wakes.
+    woke: Option<Task<()>>,
+    /// Settings › Devices' own fields: the relay form, an armed Remove.
+    pub(crate) form: crate::remote::devices::DevicesForm,
+    /// What the page last drew from, so it redraws only when that moved.
+    published: Option<Shown>,
+    /// The countdown's once-a-second look while a link shows.
+    tick: Option<Task<()>>,
+    /// A pairing a capture shows, with no slot behind it (probe builds).
+    #[cfg(feature = "probe")]
+    captured: Option<PairingShown>,
 }
 
 fn now() -> u64 {
@@ -155,7 +199,14 @@ impl RemoteBridge {
             pushed: HashMap::new(),
             outbox: Vec::new(),
             on_action: None,
+            on_open: None,
             flush: None,
+            woke: None,
+            form: Default::default(),
+            published: None,
+            tick: None,
+            #[cfg(feature = "probe")]
+            captured: None,
         }
     }
 
@@ -182,11 +233,24 @@ impl RemoteBridge {
             return bridge;
         }
         let store = RemoteStore::new(super::store::secrets(), &crate::store::support_dir());
-        let bridge = cx.new(|_| RemoteBridge::new(store));
+        let bridge = cx.new(|cx| {
+            let mut bridge = RemoteBridge::new(store);
+            let mut woke = crate::watchdog::wake_channel();
+            bridge.woke = Some(cx.spawn(async move |this, cx| {
+                use futures::StreamExt as _;
+                while woke.next().await.is_some() {
+                    if this.update(cx, |bridge: &mut RemoteBridge, _| bridge.wake()).is_err() {
+                        return;
+                    }
+                }
+            }));
+            bridge
+        });
         cx.set_global(RemoteGlobal(bridge.clone()));
         bridge
     }
 
+    #[cfg(test)]
     pub(crate) fn store(&self) -> &RemoteStore {
         &self.store
     }
@@ -199,10 +263,8 @@ impl RemoteBridge {
     /// Read `remote.json` again after a write.
     fn reload(&mut self, cx: &mut Context<Self>) {
         let file = self.store.file();
-        if file != self.file {
-            self.file = file;
-            cx.notify();
-        }
+        self.file = file;
+        self.publish(cx);
     }
 
     /// Keep the relay's address, the phone app's and (when typed) the
@@ -213,6 +275,82 @@ impl RemoteBridge {
         self.reload(cx);
         self.connect(crate::runtime::remote_relay(relay), cx);
         Ok(())
+    }
+
+    /// The one redraw of what Settings › Devices shows: when the relay's
+    /// state, the pairing, `remote.json`, the page's form or a link's
+    /// countdown moved since the last one. A link past its time ends here.
+    fn publish(&mut self, cx: &mut Context<Self>) {
+        let now = crate::remote::devices::page_now();
+        if let Some(PairingShown::Link { expires, .. }) = self.pairing() {
+            if *expires <= now && !crate::runtime::captures() {
+                self.expire_link();
+            }
+        }
+        let seconds_left = match self.pairing() {
+            Some(PairingShown::Link { expires, .. }) => Some(expires.saturating_sub(now) / 1000),
+            _ => None,
+        };
+        let shown = Shown { status: self.status.clone(), pairing: self.pairing().cloned(), file: self.file.clone(), form: self.form.epoch, seconds_left };
+        if self.published.as_ref() != Some(&shown) {
+            self.published = Some(shown);
+            cx.notify();
+        }
+    }
+
+    /// A link past its time: the slot shuts and the page says pairing stopped.
+    fn expire_link(&mut self) {
+        if let Some(pairing) = self.pairing.as_mut() {
+            pairing.shown = PairingShown::Failed;
+            self.outbox.push(close_slot_frame());
+            self.send_outbox();
+        }
+    }
+
+    /// Change the page's own fields (the relay form, an armed Remove).
+    pub(crate) fn edit_form(&mut self, change: impl FnOnce(&mut crate::remote::devices::DevicesForm), cx: &mut Context<Self>) {
+        change(&mut self.form);
+        self.form.epoch += 1;
+        self.publish(cx);
+    }
+
+    /// While a link shows, look once a second: its countdown, its end.
+    fn tick_while_linked(&mut self, cx: &mut Context<Self>) {
+        if self.tick.is_some() || crate::runtime::captures() {
+            return;
+        }
+        self.tick = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let linked = this
+                .update(cx, |this: &mut RemoteBridge, cx| {
+                    this.publish(cx);
+                    let linked = matches!(this.pairing(), Some(PairingShown::Link { .. }));
+                    if !linked {
+                        this.tick = None;
+                    }
+                    linked
+                })
+                .unwrap_or(false);
+            if !linked {
+                return;
+            }
+        }));
+    }
+
+    /// Pushes to this phone stop, or start again.
+    pub(crate) fn set_muted(&mut self, pair_id: &str, muted: bool, cx: &mut Context<Self>) {
+        if let Err(error) = self.store.set_muted(pair_id, muted) {
+            self.say(&format!("mute not kept: {error}"));
+        }
+        self.reload(cx);
+    }
+
+    /// Pushes name neither the session nor the command, or they do again.
+    pub(crate) fn set_hide_details(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Err(error) = self.store.set_hide_details(on) {
+            self.say(&format!("hide details not kept: {error}"));
+        }
+        self.reload(cx);
     }
 
     /// Keep this Mac awake while sessions run (for the phone), or not.
@@ -239,10 +377,33 @@ impl RemoteBridge {
     }
 
     pub(crate) fn pairing(&self) -> Option<&PairingShown> {
+        #[cfg(feature = "probe")]
+        if let Some(shown) = &self.captured {
+            return Some(shown);
+        }
         self.pairing.as_ref().map(|p| &p.shown)
     }
 
+    /// Show `shown` as the pairing, for a capture (probe builds).
+    #[cfg(feature = "probe")]
+    pub(crate) fn show_for_capture(&mut self, shown: PairingShown, cx: &mut Context<Self>) {
+        self.captured = Some(shown);
+        self.publish(cx);
+    }
+
+    /// Show `pairs` as paired phones, for a capture (probe builds).
+    #[cfg(feature = "probe")]
+    pub(crate) fn add_capture_phones(&mut self, pairs: &[super::store::PairMeta], cx: &mut Context<Self>) -> Result<(), String> {
+        self.store.add_capture_pairs(pairs)?;
+        self.reload(cx);
+        Ok(())
+    }
+
     /// Who the Mac tells about each remote action (the window's toast).
+    pub(crate) fn set_on_open(&mut self, hook: impl Fn(OpenWork, &mut App) + 'static) {
+        self.on_open = Some(Rc::new(hook));
+    }
+
     pub(crate) fn set_on_action(&mut self, hook: impl Fn(RemoteAction, &mut App) + 'static) {
         self.on_action = Some(Rc::new(hook));
     }
@@ -264,12 +425,14 @@ impl RemoteBridge {
         self.transport = None;
         self.pump = None;
         self.status = RelayStatus::Off;
-        let Some(url) = url else { return cx.notify() };
+        // A test build never reaches a relay, whatever it was told: with no
+        // runtime installed the seam would allow one.
+        let Some(url) = url.filter(|_| !cfg!(test)) else { return self.publish(cx) };
         let identity = match self.store.identity() {
             Ok(identity) => identity,
             Err(error) => {
                 self.say(&format!("no identity: {error}"));
-                return cx.notify();
+                return self.publish(cx);
             }
         };
         match Transport::start_logging(RelayConfig::new(url, identity.seed(), self.store.enroll()), self.log.clone()) {
@@ -285,7 +448,7 @@ impl RemoteBridge {
             }
             Err(error) => self.say(&error),
         }
-        cx.notify();
+        self.publish(cx);
     }
 
     /// Try the relay now (the Mac woke).
@@ -317,7 +480,7 @@ impl RemoteBridge {
             Event::Online => {
                 self.status = RelayStatus::Connected;
                 self.upload_allow();
-                cx.notify();
+                self.publish(cx);
             }
             Event::Offline { .. } => {
                 self.status = RelayStatus::Unreachable;
@@ -327,7 +490,7 @@ impl RemoteBridge {
                 if self.pairing.as_ref().is_some_and(|p| !matches!(p.shown, PairingShown::Paired { .. })) {
                     self.pairing = Some(Pairing { shown: PairingShown::Failed, ..self.pairing.take().expect("checked") });
                 }
-                cx.notify();
+                self.publish(cx);
             }
             Event::Frame(msg) => self.on_relay(msg, cx),
         }
@@ -410,9 +573,10 @@ impl RemoteBridge {
             _ => None,
         };
         let applied = self.endpoint.applied.len();
-        let replies = {
-            let mut model = LiveModel { cx, mac_name: mac_name(), list: self.list.as_ref().map(|(l, _)| l), runtimes: &self.runtimes, projects: &self.projects, providers: &self.providers };
-            self.endpoint.handle(&mut model, conn, msg, now())
+        let (replies, later) = {
+            let mut model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.projects, &self.providers);
+            let replies = self.endpoint.handle(&mut model, conn, msg, now());
+            (replies, model.later)
         };
         if let Some(op) = action.filter(|_| self.endpoint.applied.len() > applied) {
             // No content: the op and the phone, never the words.
@@ -422,7 +586,37 @@ impl RemoteBridge {
                 hook(RemoteAction { op, device }, cx);
             }
         }
+        for work in later {
+            match self.on_open.clone() {
+                Some(hook) => hook(work, cx),
+                // No window to open it in: refused at once.
+                None => {
+                    let out = self.landed_replies(work.cmd_id(), Err(()), cx);
+                    self.deliver(out, None);
+                }
+            }
+        }
         replies
+    }
+
+    /// The window opened (or could not open) the session an [`OpenWork`]
+    /// asked for: the phone hears its id, or that it did not open.
+    pub(crate) fn landed(&mut self, cmd_id: &str, sid: Result<String, ()>, cx: &mut Context<Self>) {
+        let out = self.landed_replies(cmd_id, sid, cx);
+        self.deliver(out, None);
+    }
+
+    fn landed_replies(&mut self, cmd_id: &str, sid: Result<String, ()>, cx: &mut Context<Self>) -> Vec<(ConnId, MacMsg)> {
+        let (reply, touched) = match sid {
+            Ok(sid) => (MacMsg::Ack(Ack { cmd_id: cmd_id.to_owned(), ok: true, result: Some(serde_json::json!({ "sid": sid })) }), Some(sid)),
+            // Fixed words: why an open failed can name folders and the provider's own messages.
+            Err(()) => (
+                MacMsg::Error(WireError { cmd_id: Some(cmd_id.to_owned()), code: ErrorCode::Unsupported, message: "The session did not open on the Mac".into() }),
+                None,
+            ),
+        };
+        let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.projects, &self.providers);
+        self.endpoint.complete(&model, cmd_id, reply, touched)
     }
 
     /// Seal each reply to its phone; one to [`HTTP_CONN`] answers `http`.
@@ -467,7 +661,8 @@ impl RemoteBridge {
         self.outbox.push(open_slot_frame(&link.s, &link.t, link.e));
         self.pairing = Some(Pairing { machine, slot: link.s.clone(), shown: PairingShown::Link { url: link.to_url(origin), expires: link.e } });
         self.send_outbox();
-        cx.notify();
+        self.publish(cx);
+        self.tick_while_linked(cx);
         Ok(())
     }
 
@@ -488,7 +683,7 @@ impl RemoteBridge {
             Err(why) => self.end_pairing(why, cx),
         }
         self.send_outbox();
-        cx.notify();
+        self.publish(cx);
     }
 
     /// Stop the pairing in progress (or clear what it showed).
@@ -497,7 +692,7 @@ impl RemoteBridge {
             self.outbox.push(close_slot_frame());
             self.send_outbox();
         }
-        cx.notify();
+        self.publish(cx);
     }
 
     fn on_pair(&mut self, slot: &str, m: &str, cx: &mut Context<Self>) {
@@ -519,7 +714,7 @@ impl RemoteBridge {
             Err(why) => self.end_pairing(why, cx),
         }
         self.send_outbox();
-        cx.notify();
+        self.publish(cx);
     }
 
     fn finish_if_done(&mut self, cx: &mut Context<Self>) {
@@ -543,7 +738,7 @@ impl RemoteBridge {
             self.outbox.push(close_slot_frame());
             self.say(&format!("pairing ended: {}", format!("{why:?}").to_lowercase()));
         }
-        cx.notify();
+        self.publish(cx);
     }
 
     /// Forget a phone: it leaves the allow-list at once and its key is gone.
@@ -556,17 +751,22 @@ impl RemoteBridge {
             self.endpoint.disconnect(phone.conn);
         }
         self.upload_allow();
-        cx.notify();
+        self.publish(cx);
     }
 
     // ------------------------------------------------------------ sessions
 
     /// Follow the session list: its rows are the phone's list.
     pub(crate) fn observe_list(&mut self, list: Entity<SessionList>, cx: &mut Context<Self>) {
-        let subscription = cx.observe(&list, |this, _, cx| {
+        let subscription = cx.observe(&list, |this, list, cx| {
+            // The projects come with the list; the catalog follows them.
+            let (projects, providers) = live::catalog(&list.read(cx).projects);
+            this.set_catalog(projects, providers, cx);
             this.list_dirty = true;
             this.schedule_flush(cx);
         });
+        let (projects, providers) = live::catalog(&list.read(cx).projects);
+        self.set_catalog(projects, providers, cx);
         self.list = Some((list, subscription));
         self.list_dirty = true;
         self.schedule_flush(cx);
@@ -612,7 +812,7 @@ impl RemoteBridge {
             self.pushed.insert(new.to_owned(), state);
         }
         let out = {
-            let model = LiveModel { cx, mac_name: mac_name(), list: self.list.as_ref().map(|(l, _)| l), runtimes: &self.runtimes, projects: &self.projects, providers: &self.providers };
+            let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.projects, &self.providers);
             self.endpoint.rekey(&model, old)
         };
         self.deliver(out, None);
@@ -638,7 +838,7 @@ impl RemoteBridge {
         let list_dirty = std::mem::take(&mut self.list_dirty);
         let mut out = Vec::new();
         {
-            let model = LiveModel { cx, mac_name: mac_name(), list: self.list.as_ref().map(|(l, _)| l), runtimes: &self.runtimes, projects: &self.projects, providers: &self.providers };
+            let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.projects, &self.providers);
             if list_dirty {
                 out.extend(self.endpoint.list_changed(&model));
             }
@@ -726,6 +926,20 @@ struct LiveModel<'a> {
     runtimes: &'a HashMap<String, (Entity<SessionRuntime>, Subscription)>,
     projects: &'a [(Project, std::path::PathBuf)],
     providers: &'a [ProviderInfo],
+    /// Commands the window finishes: [`RemoteBridge::landed`] answers them.
+    later: Vec<OpenWork>,
+}
+
+impl<'a> LiveModel<'a> {
+    fn new(
+        cx: &'a mut App,
+        list: Option<&'a Entity<SessionList>>,
+        runtimes: &'a HashMap<String, (Entity<SessionRuntime>, Subscription)>,
+        projects: &'a [(Project, std::path::PathBuf)],
+        providers: &'a [ProviderInfo],
+    ) -> Self {
+        Self { cx, mac_name: mac_name(), list, runtimes, projects, providers, later: Vec::new() }
+    }
 }
 
 impl LiveModel<'_> {
@@ -803,18 +1017,32 @@ impl Model for LiveModel<'_> {
         self.runtime(sid)?.session()
     }
 
-    fn apply(&mut self, cmd: &Cmd, _now: u64) -> (MacMsg, Option<String>) {
-        let refuse = |code: ErrorCode, message: &str| MacMsg::Error(WireError { cmd_id: Some(cmd.cmd_id.clone()), code, message: message.to_owned() });
-        let Some(sid) = cmd.op.sid() else { return (refuse(ErrorCode::Unsupported, "Start new sessions on the Mac for now"), None) };
-        let Some((runtime, _)) = self.runtimes.get(sid) else { return (refuse(ErrorCode::Unsupported, "Open this session on the Mac first"), None) };
+    fn apply(&mut self, cmd: &Cmd, _now: u64) -> Applied {
+        let refuse = |code: ErrorCode, message: &str| Applied::Now(Box::new(MacMsg::Error(WireError { cmd_id: Some(cmd.cmd_id.clone()), code, message: message.to_owned() })), None);
+        let cmd_id = cmd.cmd_id.clone();
+        if let Op::NewSession { project_id, provider, model, prompt } = &cmd.op {
+            let Some((_, folder)) = self.projects.iter().find(|(p, _)| &p.id == project_id) else { return refuse(ErrorCode::BadRequest, "Unknown project") };
+            let (project_id, folder, provider, model, prompt) = (project_id.clone(), folder.clone(), provider.clone(), model.clone(), prompt.clone());
+            self.later.push(OpenWork::New { cmd_id, project_id, folder, provider, model, prompt });
+            return Applied::Later;
+        }
+        let Some(sid) = cmd.op.sid() else { return refuse(ErrorCode::Unsupported, "This Mac cannot do that") };
+        let Some((runtime, _)) = self.runtimes.get(sid) else {
+            // Words to a session no runtime holds: it opens in the background first.
+            if let Op::Send { sid, text } = &cmd.op {
+                self.later.push(OpenWork::Resume { cmd_id, sid: sid.clone(), text: text.clone() });
+                return Applied::Later;
+            }
+            return refuse(ErrorCode::Unsupported, "Open this session on the Mac first");
+        };
         let runtime = runtime.clone();
         match live::run(&runtime, &cmd.op, self.cx) {
-            Ok(()) => (MacMsg::Ack(Ack { cmd_id: cmd.cmd_id.clone(), ok: true, result: None }), Some(sid.to_owned())),
-            Err(code) => (refuse(code, "This Mac cannot do that"), None),
+            Ok(()) => Applied::Now(Box::new(MacMsg::Ack(Ack { cmd_id, ok: true, result: None })), Some(sid.to_owned())),
+            Err(code) => refuse(code, "This Mac cannot do that"),
         }
     }
 }
 
 #[cfg(test)]
 #[path = "bridge_tests.rs"]
-mod tests;
+pub(crate) mod tests;

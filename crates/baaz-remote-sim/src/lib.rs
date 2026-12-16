@@ -25,7 +25,7 @@ use aui_protocol::{
 use baaz_core::sidebar::local_started_row;
 use baaz_remote::asks::pending_asks;
 use baaz_remote::command::{MacView, SessionFacts};
-use baaz_remote::endpoint::{Endpoint, Model};
+use baaz_remote::endpoint::{Applied, Endpoint, Model};
 use baaz_remote::fold::fold_recording;
 use baaz_remote::rows::{project_row, with_asks};
 use baaz_remote::wire::*;
@@ -369,8 +369,9 @@ impl Model for SimModel {
         self.sessions.get(sid).map(|s| &s.session)
     }
 
-    fn apply(&mut self, cmd: &Cmd, now: u64) -> (MacMsg, Option<String>) {
-        self.apply_cmd(cmd, now)
+    fn apply(&mut self, cmd: &Cmd, now: u64) -> Applied {
+        let (reply, touched) = self.apply_cmd(cmd, now);
+        Applied::Now(Box::new(reply), touched)
     }
 }
 

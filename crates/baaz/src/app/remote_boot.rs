@@ -1,0 +1,133 @@
+//! Attach the phone companion's bridge to the window without a field: the
+//! bridge is a gpui global ([`crate::remote::bridge::RemoteGlobal`]). The
+//! window hands it the session list and the live runtimes, tells it which
+//! sessions left or took their real id, opens in the background what a
+//! phone asks for, and shows each phone action as a toast.
+
+use super::*;
+use crate::remote::bridge::{OpenWork, RemoteAction, RemoteBridge};
+
+/// What a phone did, in the toast's words: the op, never its content.
+pub(crate) fn remote_action_words(op: &str) -> &'static str {
+    match op {
+        "decide" => "answered a request",
+        "answer" => "answered a question",
+        "plan" => "answered a plan",
+        "send" => "sent a message",
+        "stop" => "stopped a turn",
+        "new_session" => "started a session",
+        _ => "did something",
+    }
+}
+
+impl Harness {
+    /// Make the bridge, feed it this window's list and runtimes, and
+    /// connect as the runtime seam allows (never in a capture or a test).
+    pub(crate) fn boot_remote(&mut self, cx: &mut Context<Self>) {
+        let bridge = RemoteBridge::ensure(cx);
+        let list = self.session_list.clone();
+        let overlays = self.overlays.clone();
+        let root = cx.weak_entity();
+        bridge.update(cx, |bridge, cx| {
+            bridge.observe_list(list, cx);
+            bridge.set_on_action(move |action: RemoteAction, cx: &mut App| {
+                let words = remote_action_words(action.op);
+                let device = if action.device.is_empty() { "Your phone".to_owned() } else { action.device };
+                overlays.update(cx, |overlays, cx| {
+                    overlays.toast(format!("{device} {words}"), "From your phone", cx);
+                });
+            });
+            bridge.set_on_open(move |work: OpenWork, cx: &mut App| {
+                // Out of the bridge's update: the open reads and writes the window.
+                let root = root.clone();
+                cx.defer(move |cx| {
+                    let _ = root.update(cx, |harness, cx| harness.remote_open(work, cx));
+                });
+            });
+            let relay = bridge.file().relay_url.clone();
+            bridge.connect(crate::runtime::remote_relay(relay), cx);
+        });
+        // The keep-awake switch, a pairing or a removal can change what holds the Mac awake.
+        cx.observe(&bridge, |this, _, cx| this.update_keep_awake(cx)).detach();
+        self.remote_sync(cx);
+    }
+
+    /// The live runtimes now: the bridge hears each one's changes.
+    pub(crate) fn remote_sync(&self, cx: &mut Context<Self>) {
+        let Some(bridge) = RemoteBridge::global(cx) else { return };
+        let runtimes = self.registry.runtimes(self.active.as_ref(), cx);
+        bridge.update(cx, |bridge, cx| bridge.sync_runtimes(&runtimes, cx));
+    }
+
+    /// Sessions that left the list leave the phones too.
+    pub(crate) fn remote_forget(&self, sessions: &[String], cx: &mut Context<Self>) {
+        let Some(bridge) = RemoteBridge::global(cx) else { return };
+        bridge.update(cx, |bridge, _| sessions.iter().for_each(|sid| bridge.forget(sid)));
+    }
+
+    /// A provisional id became the session's real one.
+    pub(crate) fn remote_rekey(&self, old: &str, new: &str, cx: &mut Context<Self>) {
+        let Some(bridge) = RemoteBridge::global(cx) else { return };
+        bridge.update(cx, |bridge, cx| bridge.rekey(old, new, cx));
+    }
+
+    /// A phone's words to a session no runtime holds, or its new session:
+    /// opened in the background like a worker (never activated, so what the
+    /// person is looking at stays), then sent; the phone hears the id.
+    pub(crate) fn remote_open(&mut self, work: OpenWork, cx: &mut Context<Self>) {
+        let cmd_id = work.cmd_id().to_owned();
+        if self.window_sync.handle.is_none() {
+            return remote_landed(&cmd_id, Err(()), cx);
+        }
+        let landing = cmd_id.clone();
+        let land = move |this: &mut Self, opened: Result<String, String>, text: String, cx: &mut Context<Self>| {
+            let runtime = opened.as_ref().ok().and_then(|sid| this.registry.find_runtime(this.active.as_ref(), sid, cx));
+            if let Some(runtime) = &runtime {
+                runtime.update(cx, |rt, cx| rt.send_or_queue(text, cx));
+            }
+            this.remote_sync(cx);
+            remote_landed(&landing, opened.ok().filter(|_| runtime.is_some()).ok_or(()), cx);
+        };
+        match work {
+            OpenWork::Resume { sid, text, .. } => {
+                // Opened on the Mac meanwhile: it is live, so send there.
+                if self.registry.find_runtime(self.active.as_ref(), &sid, cx).is_some() {
+                    return land(self, Ok(sid), text, cx);
+                }
+                // The mode the session last stood in, as a resumed goal does.
+                let mode = self.session_list.read(cx).overrides.get(&sid).and_then(|meta| crate::projects::parse_standing(meta.mode.as_deref()?)).unwrap_or_default().0;
+                self.run_on_main(cx, move |this, window, cx| {
+                    this.reopen_worker(&sid, mode, move |this, opened, cx| land(this, opened, text, cx), window, cx);
+                });
+            }
+            OpenWork::New { project_id, folder, provider, model, prompt, .. } => {
+                let Some(provider_id) = crate::providers::ProviderId::parse_known(&provider) else {
+                    return remote_landed(&cmd_id, Err(()), cx);
+                };
+                let mode = phone_start_mode(&self.session_list.read(cx).projects, &project_id, provider_id);
+                let workspace = folder.to_string_lossy().into_owned();
+                self.run_on_main(cx, move |this, window, cx| {
+                    this.open_worker(provider_id, model, mode, Some(project_id), workspace, move |this, opened, cx| land(this, opened, prompt, cx), window, cx);
+                });
+            }
+        }
+    }
+}
+
+/// The mode a session started from the phone stands in: the project's
+/// default for the provider, never wider. "Full access" runs with nobody
+/// asked, and the person is away: it starts in the default, which asks.
+pub(crate) fn phone_start_mode(projects: &baaz_core::projects::Projects, project_id: &str, provider: crate::providers::ProviderId) -> aui_protocol::PermissionMode {
+    let mode = projects.picks(projects.resolve(None, Some(project_id))).mode_for(provider.as_str()).unwrap_or_default();
+    if mode == aui_protocol::PermissionMode::AllowAll {
+        aui_protocol::PermissionMode::default()
+    } else {
+        mode
+    }
+}
+
+fn remote_landed(cmd_id: &str, sid: Result<String, ()>, cx: &mut App) {
+    if let Some(bridge) = RemoteBridge::global(cx) {
+        bridge.update(cx, |bridge, cx| bridge.landed(cmd_id, sid, cx));
+    }
+}

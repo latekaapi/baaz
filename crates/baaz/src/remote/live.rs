@@ -56,3 +56,25 @@ pub(crate) fn run(runtime: &Entity<SessionRuntime>, op: &Op, cx: &mut App) -> Re
     }
     Ok(())
 }
+
+/// The projects a phone can start a session in (with their folders) and
+/// the providers it can start one on, read from what the window lists.
+pub(crate) fn catalog(projects: &baaz_core::projects::Projects) -> (Vec<(baaz_remote::wire::Project, std::path::PathBuf)>, Vec<baaz_remote::wire::ProviderInfo>) {
+    let projects = projects
+        .projects
+        .iter()
+        .map(|p| (baaz_remote::wire::Project { id: p.id.clone(), name: p.name.clone() }, p.root.clone()))
+        .collect();
+    let providers = crate::providers::ProviderId::all()
+        .into_iter()
+        .filter(|id| *id != crate::providers::ProviderId::Acp)
+        .map(|id| {
+            let mut caps = vec!["plan".to_owned()];
+            if crate::providers::capability_state(id, provider::Capability::TurnControl).allows_attempt() {
+                caps.push("stop".to_owned());
+            }
+            baaz_remote::wire::ProviderInfo { id: id.as_str().to_owned(), label: id.label().to_owned(), enabled: crate::provider_status::provider_enabled(id), caps }
+        })
+        .collect();
+    (projects, providers)
+}

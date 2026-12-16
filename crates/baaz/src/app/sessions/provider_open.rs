@@ -1216,6 +1216,7 @@ impl Harness {
         let provider = self.registry.find_runtime(self.active.as_ref(), old, cx).map(|rt| rt.read(cx).provider_key().to_owned()).unwrap_or_default();
         self.terminal_service.page_tools.rekey_pages(old, new);
         self.registry.rekey(old, new);
+        self.remote_rekey(old, new, cx);
         // The drafts and unsent names, the selection, and a switch away
         // from this draft made while its child was still answering (its
         // marker and claim), all under the real id.
