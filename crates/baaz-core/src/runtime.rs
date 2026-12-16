@@ -157,6 +157,11 @@ impl Runtime {
         self.provider_factory.lanes == Lanes::Scripted || self.provider_factory.scripted
     }
 
+    /// Whether this run may reach the phone relay ([`remote_relay`]).
+    fn allows_relay(&self) -> bool {
+        !self.captures && !self.state_dir.isolated && !self.lanes_scripted()
+    }
+
     /// The runtime of a run whose capture flag is `capture`, lanes spawned.
     fn from_env(capture: bool) -> Self {
         let state_dir = StateDir::resolve(capture);
@@ -365,6 +370,14 @@ pub fn lanes_scripted() -> bool {
     INSTALLED.get().map_or_else(env_captures, Runtime::lanes_scripted)
 }
 
+/// The relay the phone companion may reach this run: the one the person
+/// set (`configured`), never in a capture, on an isolated store or with
+/// scripted lanes. Nothing about phones reaches the network otherwise.
+pub fn remote_relay(configured: Option<String>) -> Option<String> {
+    let allowed = INSTALLED.get().map_or_else(|| !env_captures(), Runtime::allows_relay);
+    configured.filter(|url| allowed && !url.trim().is_empty())
+}
+
 /// How a window opens its session lanes: the installed runtime's choice,
 /// else `from_args`, what the window's own command line says.
 pub fn lanes_for(from_args: Lanes) -> Lanes {
@@ -505,6 +518,15 @@ mod tests {
         assert!(Runtime::new(Lanes::Scripted, false, true).lanes_scripted());
         assert!(Runtime::from_env(true).lanes_scripted());
         assert!(!Runtime::from_env(false).lanes_scripted());
+    }
+
+    /// The phone relay is reached only by a plain run: never by a capture
+    /// or an offline (scripted) one.
+    #[test]
+    fn only_a_plain_run_reaches_the_relay() {
+        assert!(!Runtime::from_env(true).allows_relay(), "a capture");
+        assert!(!Runtime::new(Lanes::Scripted, false, true).allows_relay(), "scripted lanes");
+        assert!(Runtime::from_env(false).allows_relay(), "a plain run");
     }
 
     /// The scheduling loops in `shot` all start from this: a step list that
