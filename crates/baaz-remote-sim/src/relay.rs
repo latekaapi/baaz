@@ -29,6 +29,15 @@ use tungstenite::{Message, WebSocket};
 use crate::state::{hex, SimPair, SimState};
 use crate::{ConnId, SimMac};
 
+/// One line on stdout for whoever drives the sim. A reader that went away
+/// is no fault: the line is dropped rather than ending the sim.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}
+
 /// The pairing id the sim allows for `--probe` (a stand-in phone, not a pairing).
 pub const PROBE_PAIR: &str = "probe";
 const KEEPALIVE: Duration = Duration::from_secs(30);
@@ -240,7 +249,7 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
             let (machine, link) = MacPairing::open(&state.identity(), &opts.url, now());
             let machine = machine.with_name(&state.name);
             send(socket, open_slot_frame(&link.s, &link.t, link.e))?;
-            println!("pair {}", link.to_url(&offer.origin));
+            say!("pair {}", link.to_url(&offer.origin));
             pending = Some(Offer { machine, slot: link.s.clone(), answered: false });
             offered = true;
         }
@@ -268,7 +277,7 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
                     }
                 };
                 if let (Some(sas), false) = (offer.machine.sas(), offer.answered) {
-                    println!("sas {}", sas::emoji(sas).join(" "));
+                    say!("sas {}", sas::emoji(sas).join(" "));
                     offer.answered = true;
                     match offer.machine.confirm(answer == Some(PairAnswer::Match)) {
                         Ok(reply) => out.extend(reply),
@@ -293,7 +302,7 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
                     upload_allow(socket, state, dir, opts)?;
                     send(socket, close_slot_frame())?;
                     pending = None;
-                    println!("paired {}", side.pair_id);
+                    say!("paired {}", side.pair_id);
                 }
             }
             RelayMsg::PairClosed { slot } => {
@@ -305,7 +314,7 @@ pub fn serve(connected: Connected, served: Served<'_>) -> Result<(), String> {
                 let Some((conn, msg)) = from_phone(&mut phones, &mut next_conn, state, dir, &frame) else { continue };
                 if let PhoneMsg::Hello(hello) = &msg {
                     // What a Mac's Devices page shows for this phone.
-                    println!("hello {} build {}", peek_pair(&frame).unwrap_or_default(), hello.device.build);
+                    say!("hello {} build {}", peek_pair(&frame).unwrap_or_default(), hello.device.build);
                 }
                 for (to, reply) in mac.handle(conn, msg, now()) {
                     let Some(target) = phones.values_mut().find(|p| p.conn == to) else { continue };
@@ -388,7 +397,7 @@ fn from_phone(
 /// Ends the pairing in progress: nothing is kept, and the slot closes.
 fn fail_pairing(socket: &mut Socket, pending: &mut Option<Offer>, why: Abort) -> Result<(), String> {
     if pending.take().is_some() {
-        println!("pair_failed {}", format!("{why:?}").to_lowercase());
+        say!("pair_failed {}", format!("{why:?}").to_lowercase());
         send(socket, close_slot_frame())?;
     }
     Ok(())
