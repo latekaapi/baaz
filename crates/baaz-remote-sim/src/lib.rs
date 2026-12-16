@@ -16,7 +16,7 @@ pub mod phone;
 pub mod relay;
 pub mod state;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 
 use aui_protocol::{
     Answer as AuiAnswer, ApprovalState, Block, DiffKind, MarkerKind, PermissionMode, PlanState, Session, ToolBody, Turn,
@@ -24,17 +24,14 @@ use aui_protocol::{
 };
 use baaz_core::sidebar::local_started_row;
 use baaz_remote::asks::pending_asks;
-use baaz_remote::changes::TurnTracker;
-use baaz_remote::command::{CommandGate, MacView, SessionFacts, Verdict};
+use baaz_remote::command::{MacView, SessionFacts};
+use baaz_remote::endpoint::{Endpoint, Model};
 use baaz_remote::fold::fold_recording;
-use baaz_remote::project::TURN_CAP;
 use baaz_remote::rows::{project_row, with_asks};
-use baaz_remote::stream::{CatchUp, Stream};
 use baaz_remote::wire::*;
 use chrono::{Local, TimeZone};
 
-/// A phone connection, numbered by whoever carries the frames.
-pub type ConnId = u32;
+pub use baaz_remote::endpoint::ConnId;
 
 /// The project every sim session belongs to.
 pub const PROJECT_ID: &str = "p-demo";
@@ -87,43 +84,18 @@ pub struct SimSession {
     pub updated: u64,
 }
 
-struct SessStream {
-    stream: Stream<Vec<SessOp>>,
-    tracker: TurnTracker,
-    asks: Vec<Ask>,
-    subscribers: BTreeSet<ConnId>,
+/// The sim's sessions and scripted model: what [`Endpoint`] serves.
+pub struct SimModel {
+    pub name: String,
+    sessions: BTreeMap<String, SimSession>,
+    counter: u64,
 }
 
-/// One headless Mac.
+/// One headless Mac: its sessions, and the protocol state of its phones.
 pub struct SimMac {
     pub name: String,
-    epoch: u64,
-    sessions: BTreeMap<String, SimSession>,
-    rows: HashMap<String, Row>,
-    list: Stream<Vec<ListOp>>,
-    list_conns: BTreeSet<ConnId>,
-    streams: HashMap<String, SessStream>,
-    gate: CommandGate,
-    counter: u64,
-    /// Messages of a `t` this build does not know, counted and ignored.
-    pub unknown: u64,
-    /// Commands applied, in order (`op` name and session): what the tests
-    /// and the demo check ran, with no content.
-    pub applied: Vec<(String, String)>,
-}
-
-fn op_name(op: &Op) -> &'static str {
-    match op {
-        Op::Send { .. } => "send",
-        Op::Decide { .. } => "decide",
-        Op::Answer { .. } => "answer",
-        Op::Plan { .. } => "plan",
-        Op::Stop { .. } => "stop",
-        Op::NewSession { .. } => "new_session",
-        Op::DiffFiles { .. } => "diff_files",
-        Op::DiffFile { .. } => "diff_file",
-        Op::Unsupported => "unsupported",
-    }
+    model: SimModel,
+    endpoint: Endpoint,
 }
 
 fn mode_name(mode: PermissionMode) -> String {
@@ -134,19 +106,8 @@ impl SimMac {
     /// A Mac named `name` with no sessions; `epoch` is its stream epoch (a
     /// real bridge draws it at random per start).
     pub fn new(name: impl Into<String>, epoch: u64) -> Self {
-        Self {
-            name: name.into(),
-            epoch,
-            sessions: BTreeMap::new(),
-            rows: HashMap::new(),
-            list: Stream::new(epoch),
-            list_conns: BTreeSet::new(),
-            streams: HashMap::new(),
-            gate: CommandGate::default(),
-            counter: 0,
-            unknown: 0,
-            applied: Vec::new(),
-        }
+        let name = name.into();
+        Self { name: name.clone(), model: SimModel { name, sessions: BTreeMap::new(), counter: 0 }, endpoint: Endpoint::new(epoch) }
     }
 
     /// A Mac serving the [`DEMO`] sessions from `fixtures`.
@@ -170,27 +131,47 @@ impl SimMac {
 
     /// Serve one more session.
     pub fn add(&mut self, session: SimSession) {
-        let sid = session.session.id.clone();
-        self.sessions.insert(sid.clone(), session);
-        let row = self.row_of(&sid);
-        self.rows.insert(sid, row);
+        self.model.sessions.insert(session.session.id.clone(), session);
     }
 
     /// The stream epoch.
     pub fn epoch(&self) -> u64 {
-        self.epoch
+        self.endpoint.epoch()
     }
 
     /// A served session.
     pub fn session(&self, sid: &str) -> Option<&SimSession> {
-        self.sessions.get(sid)
+        self.model.sessions.get(sid)
     }
 
     /// The session ids served, sorted.
     pub fn session_ids(&self) -> Vec<String> {
-        self.sessions.keys().cloned().collect()
+        self.model.sessions.keys().cloned().collect()
     }
 
+    /// Commands applied, in order (`op` name and session).
+    pub fn applied(&self) -> &[(String, String)] {
+        &self.endpoint.applied
+    }
+
+    /// A phone connection closed: it is subscribed to nothing.
+    pub fn disconnect(&mut self, conn: ConnId) {
+        self.endpoint.disconnect(conn);
+    }
+
+    /// Answer one message from `conn` at `now` (ms): every message the Mac
+    /// sends because of it, with the connection each goes to.
+    pub fn handle(&mut self, conn: ConnId, msg: PhoneMsg, now: u64) -> Vec<(ConnId, MacMsg)> {
+        self.endpoint.handle(&mut self.model, conn, msg, now)
+    }
+
+    /// After `sid` changed outside a command: its row and its stream.
+    pub fn changed(&mut self, sid: &str) -> Vec<(ConnId, MacMsg)> {
+        self.endpoint.changed(&self.model, sid)
+    }
+}
+
+impl SimModel {
     fn row_of(&self, sid: &str) -> Row {
         let sim = &self.sessions[sid];
         let at = Local.timestamp_millis_opt(sim.updated as i64).single().unwrap_or_else(Local::now);
@@ -234,161 +215,9 @@ impl SimMac {
         ]
     }
 
-    fn list_snapshot(&self) -> MacMsg {
-        let mut rows: Vec<Row> = self.rows.values().cloned().collect();
-        rows.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
-        MacMsg::ListSnapshot(ListSnapshot {
-            stream_epoch: self.epoch,
-            seq: self.list.head(),
-            rows,
-            projects: vec![Project { id: PROJECT_ID.into(), name: "demo".into() }],
-            providers: Self::providers(),
-        })
-    }
-
-    /// The session's snapshot, paged so each part fits the frame cap.
-    fn sess_snapshot(&mut self, sid: &str) -> Vec<MacMsg> {
-        let header = self.header_of(sid);
-        let session = &self.sessions[sid].session;
-        let stream = self.streams.get_mut(sid).expect("subscribed");
-        let turns = stream.tracker.seed(session);
-        stream.asks = pending_asks(session);
-        // Part 0 also carries the asks and the header; every part carries
-        // its wrapper.
-        let fixed = serde_json::to_vec(&(&stream.asks, &header)).map_or(0, |b| b.len());
-        let mut parts: Vec<Vec<WireTurn>> = vec![Vec::new()];
-        let mut size = fixed;
-        for turn in turns {
-            let bytes = serde_json::to_vec(&turn).map_or(0, |b| b.len());
-            if size + bytes > TURN_CAP && !parts.last().is_some_and(Vec::is_empty) {
-                parts.push(Vec::new());
-                size = serde_json::to_vec(&header).map_or(0, |b| b.len());
-            }
-            size += bytes;
-            parts.last_mut().expect("one part").push(turn);
-        }
-        let count = parts.len() as u32;
-        parts
-            .into_iter()
-            .enumerate()
-            .map(|(i, turns)| {
-                MacMsg::SessSnapshot(SessSnapshot {
-                    sid: sid.into(),
-                    stream_epoch: self.epoch,
-                    sseq: stream.stream.head(),
-                    header: header.clone(),
-                    turns,
-                    part: i as u32,
-                    parts: count,
-                    asks: if i == 0 { stream.asks.clone() } else { Vec::new() },
-                    // Later parts carry the header too; the phone reads part 0's.
-                })
-            })
-            .collect()
-    }
-
-    /// A phone connection closed: it is subscribed to nothing.
-    pub fn disconnect(&mut self, conn: ConnId) {
-        self.list_conns.remove(&conn);
-        for stream in self.streams.values_mut() {
-            stream.subscribers.remove(&conn);
-        }
-    }
-
-    /// Answer one message from `conn` at `now` (ms): every message the Mac
-    /// sends because of it, with the connection each goes to.
-    pub fn handle(&mut self, conn: ConnId, msg: PhoneMsg, now: u64) -> Vec<(ConnId, MacMsg)> {
-        match msg {
-            PhoneMsg::Hello(hello) => self.hello(conn, hello, now),
-            PhoneMsg::Subscribe(sub) => self.subscribe(conn, sub),
-            PhoneMsg::Unsubscribe(unsub) => {
-                if let Some(stream) = self.streams.get_mut(&unsub.sid) {
-                    stream.subscribers.remove(&conn);
-                }
-                Vec::new()
-            }
-            PhoneMsg::Cmd(cmd) => self.command(conn, cmd, now),
-            PhoneMsg::PushSub(_) | PhoneMsg::Bye(_) => Vec::new(),
-            PhoneMsg::Unknown => {
-                self.unknown += 1;
-                Vec::new()
-            }
-        }
-    }
-
-    fn hello(&mut self, conn: ConnId, hello: PhoneHello, now: u64) -> Vec<(ConnId, MacMsg)> {
-        if hello.proto != PROTO || negotiate(hello.min, hello.max).is_none() {
-            let error = WireError { cmd_id: None, code: ErrorCode::Version, message: "Update Baaz or this app".into() };
-            return vec![(conn, MacMsg::Error(error))];
-        }
-        let mut out = vec![(
-            conn,
-            MacMsg::Hello(MacHello {
-                proto: PROTO.into(),
-                min: MIN_VERSION,
-                max: MAX_VERSION,
-                mac: MacInfo { name: self.name.clone(), baaz_version: env!("CARGO_PKG_VERSION").into() },
-                stream_epoch: self.epoch,
-                list_seq: self.list.head(),
-                now,
-            }),
-        )];
-        self.list_conns.insert(conn);
-        match self.list.catch_up(hello.have.list) {
-            CatchUp::Snapshot => out.push((conn, self.list_snapshot())),
-            CatchUp::Replay(changes) => out.extend(
-                changes.into_iter().map(|(seq, ops)| (conn, MacMsg::ListDelta(ListDelta { stream_epoch: self.epoch, seq, ops }))),
-            ),
-        }
-        out
-    }
-
-    fn subscribe(&mut self, conn: ConnId, sub: Subscribe) -> Vec<(ConnId, MacMsg)> {
-        if !self.sessions.contains_key(&sub.sid) {
-            let error = WireError { cmd_id: None, code: ErrorCode::UnknownSession, message: "That session is gone".into() };
-            return vec![(conn, MacMsg::Error(error))];
-        }
-        let epoch = self.epoch;
-        let fresh = !self.streams.contains_key(&sub.sid);
-        let stream = self.streams.entry(sub.sid.clone()).or_insert_with(|| SessStream {
-            stream: Stream::new(epoch),
-            tracker: TurnTracker::default(),
-            asks: Vec::new(),
-            subscribers: BTreeSet::new(),
-        });
-        stream.subscribers.insert(conn);
-        let catch_up = if fresh { CatchUp::Snapshot } else { stream.stream.catch_up(sub.have.map(Have::from)) };
-        match catch_up {
-            CatchUp::Snapshot => self.sess_snapshot(&sub.sid).into_iter().map(|m| (conn, m)).collect(),
-            CatchUp::Replay(changes) => changes
-                .into_iter()
-                .map(|(sseq, ops)| (conn, MacMsg::SessDelta(SessDelta { sid: sub.sid.clone(), stream_epoch: epoch, sseq, ops })))
-                .collect(),
-        }
-    }
-
-    fn command(&mut self, conn: ConnId, cmd: Cmd, now: u64) -> Vec<(ConnId, MacMsg)> {
-        let mut gate = std::mem::take(&mut self.gate);
-        let verdict = gate.check(&cmd, now, &*self);
-        self.gate = gate;
-        match verdict {
-            Verdict::Refuse(error) => return vec![(conn, MacMsg::Error(error))],
-            Verdict::Replay(reply) => return vec![(conn, reply)],
-            Verdict::Run => {}
-        }
-        self.applied.push((op_name(&cmd.op).into(), cmd.op.sid().unwrap_or_default().into()));
-        let (reply, touched) = self.apply(&cmd, now);
-        self.gate.record(&cmd.cmd_id, reply.clone());
-        let mut out = vec![(conn, reply)];
-        if let Some(sid) = touched {
-            out.extend(self.changed(&sid, now));
-        }
-        out
-    }
-
     /// Apply a checked command to the scripted model: the reply, and the
     /// session it changed.
-    fn apply(&mut self, cmd: &Cmd, now: u64) -> (MacMsg, Option<String>) {
+    fn apply_cmd(&mut self, cmd: &Cmd, now: u64) -> (MacMsg, Option<String>) {
         let ack = |result: Option<serde_json::Value>| MacMsg::Ack(Ack { cmd_id: cmd.cmd_id.clone(), ok: true, result });
         match &cmd.op {
             Op::Decide { sid, ask_id, choice } => {
@@ -513,46 +342,39 @@ impl SimMac {
         }
     }
 
-    /// After `sid` changed: its list row (to every hello'd connection) and
-    /// its session stream (to its subscribers).
-    pub fn changed(&mut self, sid: &str, _now: u64) -> Vec<(ConnId, MacMsg)> {
-        let mut out = Vec::new();
-        let row = self.row_of(sid);
-        if self.rows.get(sid) != Some(&row) {
-            self.rows.insert(sid.into(), row.clone());
-            let ops = vec![ListOp::RowUpsert { row }];
-            let seq = self.list.push(ops.clone());
-            for conn in &self.list_conns {
-                out.push((*conn, MacMsg::ListDelta(ListDelta { stream_epoch: self.epoch, seq, ops: ops.clone() })));
-            }
-        }
-        let header = self.header_of(sid);
-        let epoch = self.epoch;
-        let Some(stream) = self.streams.get_mut(sid) else { return out };
-        let session = &self.sessions[sid].session;
-        let mut ops = stream.tracker.tick(session, false);
-        let asks = pending_asks(session);
-        if asks != stream.asks {
-            stream.asks = asks.clone();
-            ops.push(SessOp::Asks { asks });
-        }
-        if ops.is_empty() {
-            return out;
-        }
-        ops.push(SessOp::Header(header));
-        // Each delta fits one frame: a turn is at most TURN_CAP, so ops are
-        // grouped until the next would overflow, each group its own sseq.
-        for group in fit_ops(ops) {
-            let sseq = stream.stream.push(group.clone());
-            for conn in &stream.subscribers {
-                out.push((*conn, MacMsg::SessDelta(SessDelta { sid: sid.into(), stream_epoch: epoch, sseq, ops: group.clone() })));
-            }
-        }
-        out
+}
+
+impl Model for SimModel {
+    fn mac_name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn rows(&self) -> Vec<Row> {
+        self.sessions.keys().map(|sid| self.row_of(sid)).collect()
+    }
+
+    fn projects(&self) -> Vec<Project> {
+        vec![Project { id: PROJECT_ID.into(), name: "demo".into() }]
+    }
+
+    fn providers(&self) -> Vec<ProviderInfo> {
+        Self::providers()
+    }
+
+    fn header(&self, sid: &str) -> Option<SessHeader> {
+        self.sessions.contains_key(sid).then(|| self.header_of(sid))
+    }
+
+    fn transcript(&self, sid: &str) -> Option<&Session> {
+        self.sessions.get(sid).map(|s| &s.session)
+    }
+
+    fn apply(&mut self, cmd: &Cmd, now: u64) -> (MacMsg, Option<String>) {
+        self.apply_cmd(cmd, now)
     }
 }
 
-impl MacView for SimMac {
+impl MacView for SimModel {
     fn session(&self, sid: &str) -> Option<SessionFacts> {
         let sim = self.sessions.get(sid)?;
         let caps = Self::providers().into_iter().find(|p| p.id == sim.provider).map(|p| p.caps).unwrap_or_default();
@@ -617,20 +439,4 @@ fn edits(session: &Session) -> Vec<aui_protocol::Diff> {
             _ => None,
         })
         .collect()
-}
-
-/// Group session ops so each group's delta fits [`TURN_CAP`].
-fn fit_ops(ops: Vec<SessOp>) -> Vec<Vec<SessOp>> {
-    let mut groups: Vec<Vec<SessOp>> = vec![Vec::new()];
-    let mut size = 0;
-    for op in ops {
-        let bytes = serde_json::to_vec(&op).map_or(0, |b| b.len());
-        if size + bytes > TURN_CAP && !groups.last().is_some_and(Vec::is_empty) {
-            groups.push(Vec::new());
-            size = 0;
-        }
-        size += bytes;
-        groups.last_mut().expect("one group").push(op);
-    }
-    groups
 }

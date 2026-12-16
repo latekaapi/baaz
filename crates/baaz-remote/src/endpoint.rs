@@ -1,0 +1,343 @@
+//! The Mac's side of `baaz-remote/1`, whatever the Mac is: the phone's
+//! hello, the list stream, one stream per subscribed session, the command
+//! gate and the replies. The sessions themselves come from a [`Model`]:
+//! the app's bridge reads them from its runtimes and session list, the
+//! headless sim from its scripted sessions. Both run this code.
+//!
+//! Connections are numbered by the caller ([`ConnId`]); every call answers
+//! with the messages to send and the connection each goes to.
+
+use std::collections::{BTreeSet, HashMap};
+
+use aui_protocol::Session;
+
+use crate::asks::pending_asks;
+use crate::changes::TurnTracker;
+use crate::command::{CommandGate, MacView, Verdict};
+use crate::project::TURN_CAP;
+use crate::stream::{CatchUp, Stream};
+use crate::wire::*;
+
+/// A phone connection, numbered by whoever carries the frames.
+pub type ConnId = u32;
+
+/// Where the sessions come from.
+pub trait Model: MacView {
+    /// The Mac's name as the phone shows it.
+    fn mac_name(&self) -> String;
+    /// Every row the phone may see, projected.
+    fn rows(&self) -> Vec<Row>;
+    fn projects(&self) -> Vec<Project>;
+    fn providers(&self) -> Vec<ProviderInfo>;
+    /// The session's header, when the Mac has it.
+    fn header(&self, sid: &str) -> Option<SessHeader>;
+    /// The session's transcript, when the Mac holds it.
+    fn transcript(&self, sid: &str) -> Option<&Session>;
+    /// Apply a command the gate let through: the reply, and the session it changed.
+    fn apply(&mut self, cmd: &Cmd, now: u64) -> (MacMsg, Option<String>);
+}
+
+struct SessStream {
+    stream: Stream<Vec<SessOp>>,
+    tracker: TurnTracker,
+    asks: Vec<Ask>,
+    subscribers: BTreeSet<ConnId>,
+}
+
+/// The protocol state for every phone connection of one Mac.
+pub struct Endpoint {
+    epoch: u64,
+    rows: HashMap<String, Row>,
+    list: Stream<Vec<ListOp>>,
+    list_conns: BTreeSet<ConnId>,
+    streams: HashMap<String, SessStream>,
+    gate: CommandGate,
+    /// Messages of a `t` this build does not know, counted and ignored.
+    pub unknown: u64,
+    /// Commands applied, in order (`op` name and session): what tests and
+    /// the Mac's log check, with no content.
+    pub applied: Vec<(String, String)>,
+}
+
+/// The `op` name, for logs and tests.
+pub fn op_name(op: &Op) -> &'static str {
+    match op {
+        Op::Send { .. } => "send",
+        Op::Decide { .. } => "decide",
+        Op::Answer { .. } => "answer",
+        Op::Plan { .. } => "plan",
+        Op::Stop { .. } => "stop",
+        Op::NewSession { .. } => "new_session",
+        Op::DiffFiles { .. } => "diff_files",
+        Op::DiffFile { .. } => "diff_file",
+        Op::Unsupported => "unsupported",
+    }
+}
+
+impl Endpoint {
+    /// No phone yet; `epoch` is the stream epoch (drawn at random per start).
+    pub fn new(epoch: u64) -> Self {
+        Self {
+            epoch,
+            rows: HashMap::new(),
+            list: Stream::new(epoch),
+            list_conns: BTreeSet::new(),
+            streams: HashMap::new(),
+            gate: CommandGate::default(),
+            unknown: 0,
+            applied: Vec::new(),
+        }
+    }
+
+    /// The stream epoch.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// The sessions some connection is subscribed to.
+    pub fn subscribed(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.streams.iter().filter(|(_, s)| !s.subscribers.is_empty()).map(|(sid, _)| sid.clone()).collect();
+        out.sort();
+        out
+    }
+
+    /// Whether any connection has said hello (and so follows the list).
+    pub fn has_listeners(&self) -> bool {
+        !self.list_conns.is_empty()
+    }
+
+    /// A phone connection closed: it is subscribed to nothing.
+    pub fn disconnect(&mut self, conn: ConnId) {
+        self.list_conns.remove(&conn);
+        for stream in self.streams.values_mut() {
+            stream.subscribers.remove(&conn);
+        }
+    }
+
+    /// Answer one message from `conn` at `now` (ms): every message the Mac
+    /// sends because of it, with the connection each goes to.
+    pub fn handle(&mut self, model: &mut dyn Model, conn: ConnId, msg: PhoneMsg, now: u64) -> Vec<(ConnId, MacMsg)> {
+        match msg {
+            PhoneMsg::Hello(hello) => self.hello(model, conn, hello, now),
+            PhoneMsg::Subscribe(sub) => self.subscribe(model, conn, sub),
+            PhoneMsg::Unsubscribe(unsub) => {
+                if let Some(stream) = self.streams.get_mut(&unsub.sid) {
+                    stream.subscribers.remove(&conn);
+                }
+                Vec::new()
+            }
+            PhoneMsg::Cmd(cmd) => self.command(model, conn, cmd, now),
+            PhoneMsg::PushSub(_) | PhoneMsg::Bye(_) => Vec::new(),
+            PhoneMsg::Unknown => {
+                self.unknown += 1;
+                Vec::new()
+            }
+        }
+    }
+
+    fn hello(&mut self, model: &dyn Model, conn: ConnId, hello: PhoneHello, now: u64) -> Vec<(ConnId, MacMsg)> {
+        if hello.proto != PROTO || negotiate(hello.min, hello.max).is_none() {
+            let error = WireError { cmd_id: None, code: ErrorCode::Version, message: "Update Baaz or this app".into() };
+            return vec![(conn, MacMsg::Error(error))];
+        }
+        // The list is brought up to date first, so the snapshot and every
+        // later delta agree.
+        let mut out = self.list_changed(model);
+        out.push((
+            conn,
+            MacMsg::Hello(MacHello {
+                proto: PROTO.into(),
+                min: MIN_VERSION,
+                max: MAX_VERSION,
+                mac: MacInfo { name: model.mac_name(), baaz_version: env!("CARGO_PKG_VERSION").into() },
+                stream_epoch: self.epoch,
+                list_seq: self.list.head(),
+                now,
+            }),
+        ));
+        self.list_conns.insert(conn);
+        match self.list.catch_up(hello.have.list) {
+            CatchUp::Snapshot => out.push((conn, self.list_snapshot(model))),
+            CatchUp::Replay(changes) => out.extend(
+                changes.into_iter().map(|(seq, ops)| (conn, MacMsg::ListDelta(ListDelta { stream_epoch: self.epoch, seq, ops }))),
+            ),
+        }
+        out
+    }
+
+    fn list_snapshot(&self, model: &dyn Model) -> MacMsg {
+        let mut rows: Vec<Row> = self.rows.values().cloned().collect();
+        rows.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+        MacMsg::ListSnapshot(ListSnapshot {
+            stream_epoch: self.epoch,
+            seq: self.list.head(),
+            rows,
+            projects: model.projects(),
+            providers: model.providers(),
+        })
+    }
+
+    fn subscribe(&mut self, model: &dyn Model, conn: ConnId, sub: Subscribe) -> Vec<(ConnId, MacMsg)> {
+        if model.transcript(&sub.sid).is_none() {
+            let error = WireError { cmd_id: None, code: ErrorCode::UnknownSession, message: "That session is gone".into() };
+            return vec![(conn, MacMsg::Error(error))];
+        }
+        let epoch = self.epoch;
+        let fresh = !self.streams.contains_key(&sub.sid);
+        let stream = self.streams.entry(sub.sid.clone()).or_insert_with(|| SessStream {
+            stream: Stream::new(epoch),
+            tracker: TurnTracker::default(),
+            asks: Vec::new(),
+            subscribers: BTreeSet::new(),
+        });
+        stream.subscribers.insert(conn);
+        let catch_up = if fresh { CatchUp::Snapshot } else { stream.stream.catch_up(sub.have.map(Have::from)) };
+        match catch_up {
+            CatchUp::Snapshot => self.sess_snapshot(model, &sub.sid).into_iter().map(|m| (conn, m)).collect(),
+            CatchUp::Replay(changes) => changes
+                .into_iter()
+                .map(|(sseq, ops)| (conn, MacMsg::SessDelta(SessDelta { sid: sub.sid.clone(), stream_epoch: epoch, sseq, ops })))
+                .collect(),
+        }
+    }
+
+    /// The session's snapshot, paged so each part fits the frame cap.
+    fn sess_snapshot(&mut self, model: &dyn Model, sid: &str) -> Vec<MacMsg> {
+        let (Some(header), Some(session)) = (model.header(sid), model.transcript(sid)) else { return Vec::new() };
+        let Some(stream) = self.streams.get_mut(sid) else { return Vec::new() };
+        let turns = stream.tracker.seed(session);
+        stream.asks = pending_asks(session);
+        // Part 0 also carries the asks and the header; every part carries
+        // its wrapper.
+        let fixed = serde_json::to_vec(&(&stream.asks, &header)).map_or(0, |b| b.len());
+        let mut parts: Vec<Vec<WireTurn>> = vec![Vec::new()];
+        let mut size = fixed;
+        for turn in turns {
+            let bytes = serde_json::to_vec(&turn).map_or(0, |b| b.len());
+            if size + bytes > TURN_CAP && !parts.last().is_some_and(Vec::is_empty) {
+                parts.push(Vec::new());
+                size = serde_json::to_vec(&header).map_or(0, |b| b.len());
+            }
+            size += bytes;
+            parts.last_mut().expect("one part").push(turn);
+        }
+        let count = parts.len() as u32;
+        parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, turns)| {
+                MacMsg::SessSnapshot(SessSnapshot {
+                    sid: sid.into(),
+                    stream_epoch: self.epoch,
+                    sseq: stream.stream.head(),
+                    header: header.clone(),
+                    turns,
+                    part: i as u32,
+                    parts: count,
+                    // Later parts carry the header too; the phone reads part 0's.
+                    asks: if i == 0 { stream.asks.clone() } else { Vec::new() },
+                })
+            })
+            .collect()
+    }
+
+    fn command(&mut self, model: &mut dyn Model, conn: ConnId, cmd: Cmd, now: u64) -> Vec<(ConnId, MacMsg)> {
+        match self.gate.check(&cmd, now, &*model) {
+            Verdict::Refuse(error) => return vec![(conn, MacMsg::Error(error))],
+            Verdict::Replay(reply) => return vec![(conn, reply)],
+            Verdict::Run => {}
+        }
+        self.applied.push((op_name(&cmd.op).into(), cmd.op.sid().unwrap_or_default().into()));
+        let (reply, touched) = model.apply(&cmd, now);
+        self.gate.record(&cmd.cmd_id, reply.clone());
+        let mut out = vec![(conn, reply)];
+        if let Some(sid) = touched {
+            out.extend(self.changed(model, &sid));
+        }
+        out
+    }
+
+    /// Every row against the last ones sent: an upsert for each new or
+    /// changed row, a removal for each gone, one seq for all of them.
+    pub fn list_changed(&mut self, model: &dyn Model) -> Vec<(ConnId, MacMsg)> {
+        let now: HashMap<String, Row> = model.rows().into_iter().map(|r| (r.id.clone(), r)).collect();
+        let mut ops: Vec<ListOp> = Vec::new();
+        let mut gone: Vec<&String> = self.rows.keys().filter(|id| !now.contains_key(*id)).collect();
+        gone.sort();
+        ops.extend(gone.into_iter().map(|id| ListOp::RowRemoved { id: id.clone() }));
+        let mut changed: Vec<&Row> = now.values().filter(|row| self.rows.get(&row.id) != Some(row)).collect();
+        changed.sort_by(|a, b| a.id.cmp(&b.id));
+        ops.extend(changed.into_iter().map(|row| ListOp::RowUpsert { row: row.clone() }));
+        self.rows = now;
+        self.push_list(ops)
+    }
+
+    fn push_list(&mut self, ops: Vec<ListOp>) -> Vec<(ConnId, MacMsg)> {
+        if ops.is_empty() {
+            return Vec::new();
+        }
+        let seq = self.list.push(ops.clone());
+        self.list_conns.iter().map(|conn| (*conn, MacMsg::ListDelta(ListDelta { stream_epoch: self.epoch, seq, ops: ops.clone() }))).collect()
+    }
+
+    /// After `sid` changed: its list row (to every hello'd connection) and
+    /// its session stream (to its subscribers).
+    pub fn changed(&mut self, model: &dyn Model, sid: &str) -> Vec<(ConnId, MacMsg)> {
+        let mut out = self.list_changed(model);
+        let epoch = self.epoch;
+        let Some(stream) = self.streams.get_mut(sid) else { return out };
+        let (Some(header), Some(session)) = (model.header(sid), model.transcript(sid)) else { return out };
+        let mut ops = stream.tracker.tick(session, false);
+        let asks = pending_asks(session);
+        if asks != stream.asks {
+            stream.asks = asks.clone();
+            ops.push(SessOp::Asks { asks });
+        }
+        if ops.is_empty() {
+            return out;
+        }
+        ops.push(SessOp::Header(header));
+        // Each delta fits one frame: a turn is at most TURN_CAP, so ops are
+        // grouped until the next would overflow, each group its own sseq.
+        for group in fit_ops(ops) {
+            let sseq = stream.stream.push(group.clone());
+            for conn in &stream.subscribers {
+                out.push((*conn, MacMsg::SessDelta(SessDelta { sid: sid.into(), stream_epoch: epoch, sseq, ops: group.clone() })));
+            }
+        }
+        out
+    }
+
+    /// The session is gone (forgotten, archived away): its row leaves the
+    /// list and its stream is dropped.
+    pub fn forget(&mut self, sid: &str) -> Vec<(ConnId, MacMsg)> {
+        self.streams.remove(sid);
+        if self.rows.remove(sid).is_none() {
+            return Vec::new();
+        }
+        self.push_list(vec![ListOp::RowRemoved { id: sid.into() }])
+    }
+
+    /// A provisional session id was renamed when it opened: the phone sees
+    /// the old row leave and the new one arrive, and subscribes again.
+    pub fn rekey(&mut self, model: &dyn Model, old: &str) -> Vec<(ConnId, MacMsg)> {
+        self.streams.remove(old);
+        self.list_changed(model)
+    }
+}
+
+/// Group session ops so each group's delta fits [`TURN_CAP`].
+fn fit_ops(ops: Vec<SessOp>) -> Vec<Vec<SessOp>> {
+    let mut groups: Vec<Vec<SessOp>> = vec![Vec::new()];
+    let mut size = 0;
+    for op in ops {
+        let bytes = serde_json::to_vec(&op).map_or(0, |b| b.len());
+        if size + bytes > TURN_CAP && !groups.last().is_some_and(Vec::is_empty) {
+            groups.push(Vec::new());
+            size = 0;
+        }
+        size += bytes;
+        groups.last_mut().expect("one group").push(op);
+    }
+    groups
+}
