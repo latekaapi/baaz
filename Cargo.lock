@@ -903,6 +903,7 @@ dependencies = [
  "provider-codex",
  "provider-muse",
  "raw-window-handle",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",

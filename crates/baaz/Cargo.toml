@@ -106,6 +106,8 @@ baaz-browser-core = { workspace = true, features = ["test-support"] }
 # The conformance suite drives every adapter on its stand-in; the app itself
 # reaches ACP only through the registry in `baaz-core`.
 provider-acp.workspace = true
+# Push tests decrypt what the Mac sent, as the phone's browser would.
+ring = "0.17.14"
 
 [package.metadata.cargo-machete]
 # `gpui_platform` has no direct `use` in this crate's source, so cargo-machete

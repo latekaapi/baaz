@@ -35,6 +35,8 @@ pub(crate) struct RemoteFile {
     pub relay_url: Option<String>,
     /// The last allow-list version sent; each upload goes one higher.
     pub allow_version: u64,
+    /// "Hide details on the lock screen": pushes name neither the session nor the command.
+    pub hide_details: bool,
     pub pairs: Vec<PairMeta>,
 }
 
@@ -205,6 +207,11 @@ impl RemoteStore {
         let mut secret = self.secret(pair_id).ok_or("not paired")?;
         secret.push = Some(sub);
         self.secrets.set(&format!("pair:{pair_id}"), &serde_json::to_string(&secret).map_err(|e| e.to_string())?)
+    }
+
+    /// Turns "hide details on the lock screen" on or off.
+    pub(crate) fn set_hide_details(&self, on: bool) -> Result<(), String> {
+        self.edit(|f| f.hide_details = on).map(|_| ())
     }
 
     /// Mutes or unmutes a phone's pushes.

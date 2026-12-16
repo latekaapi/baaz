@@ -65,3 +65,14 @@ fn replay_window_survives_a_restart() {
     assert_eq!(again.accept_frame("p1", EPOCH, 3, NOW), Ok(()));
     assert_eq!(again.file().pairs[0].last_seen, NOW);
 }
+
+#[test]
+fn mute_and_hide_details_are_kept() {
+    let (store, secrets, dir) = store();
+    store.add_pair(&side("p1"), NOW).unwrap();
+    assert!(!store.file().hide_details, "off by default");
+    store.set_muted("p1", true).unwrap();
+    store.set_hide_details(true).unwrap();
+    let again = RemoteStore::new(secrets, &dir).file();
+    assert!(again.hide_details && again.pairs[0].muted);
+}
