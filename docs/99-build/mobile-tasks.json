@@ -443,10 +443,10 @@
    "behaviour": "Transport thread (tungstenite+rustls); UI pump; backoff; keys in Keychain (MemorySecrets in tests)",
    "test_first": "unit with loopback relay; no_key_logged test",
    "check": "—",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "794db07e",
+   "evidence": "remote::transport::tests::{transport_authenticates_and_passes_frames_both_ways,transport_reconnects_after_the_relay_drops_it,transport_backs_off_when_nothing_answers_and_wakes_on_reconnect,plain_ws_only_to_this_mac,no_key_logged}, remote::store::tests::{keys_stay_in_the_secret_store,removing_a_phone_forgets_its_key,replay_window_survives_a_restart}; evidence/MB31/MB31-plant.txt, MB31-plant-store.txt",
+   "notes": "red: no_key_logged: line carries enroll secret (plant); transport_backs_off...: reconnect waited (plant); replay_window_survives_a_restart + keys_stay_in_the_secret_store red on plants. Built before MB30 (rule 9 question pending for Harness rows); module carries allow(dead_code) until the bridge wires it. TLS done by rustls directly (ring provider) rather than tungstenite's rustls feature, which would need a process-default crypto provider; no new crate in Cargo.lock. remote.json written with store::write_atomic/read_json (the JsonStore primitives), synchronously, since the window must be on disk before a frame is used.",
    "owner_gate": ""
   },
   {
@@ -611,10 +611,10 @@
    "behaviour": "Demo Mac: baaz-remote-sim --demo serves fixture sessions to a paired phone",
    "test_first": "integration: demo_mode_never_runs_a_turn",
    "check": "Screenshot",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "2c18dc1a",
+   "evidence": "demo_mode_never_runs_a_turn (baaz-remote-sim tests/relay.rs), e2e demo_mac_serves_its_sessions; evidence/MB42/demo-inbox.png, plant-spawn.txt, plant-no-again.txt",
+   "notes": "red: demo_mode_never_runs_a_turn: a CLI ran: codex (plant) and no second open_slot (plant). Screenshot opened: the phone's inbox from Demo Mac, 3 needs-you + 2 finished.",
    "owner_gate": ""
   },
   {

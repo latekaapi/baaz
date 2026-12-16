@@ -414,7 +414,6 @@ fn tampered_frames_dropped() {
 #[test]
 fn demo_mode_never_runs_a_turn() {
     use baaz_remote::seal::{Dir, FrameKeys};
-    use std::io::BufRead;
     use std::os::unix::fs::PermissionsExt;
     use tungstenite::Message;
     let root = std::env::temp_dir().join(format!("baaz-sim-demo-{}", std::process::id()));
