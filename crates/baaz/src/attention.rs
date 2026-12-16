@@ -455,7 +455,7 @@ impl Harness {
 
 /// Whether Baaz is the frontmost app: a session "in front" is only being
 /// looked at while it is.
-fn app_is_active() -> bool {
+pub(crate) fn app_is_active() -> bool {
     if cfg!(all(test, feature = "probe")) || crate::runtime::captures() {
         return false;
     }
