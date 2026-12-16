@@ -80,7 +80,11 @@ impl TurnTracker {
                 ops.push(SessOp::TurnUpsert { turn: wire });
             }
         }
-        if full {
+        // Gone turns on every tick, not only a full one: a sent message is
+        // drawn first under the Mac's own id, then under the provider's,
+        // and the phone must hear the first one left. More turns tracked
+        // than the session holds is the sign one went.
+        if full || self.hashes.len() > session.turns.len() {
             let present: HashSet<&str> = session.turns.iter().map(Turn::id).collect();
             let mut gone: Vec<String> = self.hashes.keys().filter(|id| !present.contains(id.as_str())).cloned().collect();
             gone.sort();

@@ -134,3 +134,21 @@ fn tick_budget_300_turns() {
     eprintln!("tick over 300 turns: median {median:?}, max {:?}", times.last().unwrap());
     assert!(median <= TICK_BUDGET, "median tick {median:?} over the {TICK_BUDGET:?} budget");
 }
+
+/// A sent message is drawn first under the Mac's own id, then under the
+/// provider's: the quick tick tells the phone the first one went, or the
+/// phone shows the message twice.
+#[test]
+fn a_renamed_turn_leaves_on_a_quick_tick() {
+    let mut session = stress(4);
+    let mut tracker = TurnTracker::default();
+    tracker.tick(&session, true);
+    session.turns.push(Turn::User { id: "local-1".into(), text: "Now reply DONE".into(), attachments: vec![], mentions: vec![], timestamp: Some(9) });
+    tracker.tick(&session, false);
+    if let Some(Turn::User { id, .. }) = session.turns.last_mut() {
+        *id = "u-provider".into();
+    }
+    let ops = tracker.tick(&session, false);
+    assert!(ops.iter().any(|op| matches!(op, SessOp::TurnRemoved { id } if id == "local-1")), "{ops:?}");
+    assert_eq!(upserted(&ops), ["u-provider"]);
+}
