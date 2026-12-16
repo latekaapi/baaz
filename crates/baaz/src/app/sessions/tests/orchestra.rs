@@ -12,6 +12,53 @@ fn error_text(out: &serde_json::Value) -> String {
     out["error"]["error"].as_str().unwrap_or_default().to_owned()
 }
 
+/// A tier can change without a new login. Read the public catalog, the
+/// admission reply and the stored task while its prerequisite is pending.
+#[gpui::test]
+fn worker_billing_and_both_ceilings_follow_the_reported_tier(cx: &mut gpui::TestAppContext) {
+    use baaz_core::billing::{self, BillingMode};
+    use baaz_core::provider_status::{Auth, ProviderStatus};
+    use baaz_core::tasks::{Budget, Status};
+    use serde_json::json;
+    let state = hermetic_state("worker-billing");
+    let root = folder(&state.2, true);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let first = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", json!({"task":"prepare", "provider":"codex"})));
+    let prerequisite = first["result"]["task"].as_str().expect("scripted prerequisite");
+    let id = ProviderId::Muse;
+    vc.update(|_, cx| baaz.read(cx).provider_model.clone().update(cx, |model, _| {
+        let mut status = ProviderStatus::checking(id);
+        status.auth = Auth::SignedIn { email: None, method: None, plan: Some("plan".into()), source: None };
+        assert_eq!(status.auth.billing_mode(), BillingMode::Subscription);
+        model.statuses.retain(|s| s.provider != id);
+        model.statuses.push(status);
+    }));
+    let mut observed = Vec::new();
+    for tier in [None, Some(BillingMode::PerToken), None] {
+        billing::report(id, tier);
+        let catalog = reply(&pane_call(&baaz, vc, &lead, &root, "agents_available", json!({})));
+        let agent = catalog["result"]["agents"].as_array().unwrap().iter().find(|a| a["provider"] == id.as_str()).expect("worker provider");
+        let answer = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", json!({
+            "task":"read", "provider":id.as_str(), "after":[prerequisite], "budget":{"tokens":9_000_000, "minutes":999}
+        })));
+        assert_eq!(answer["ok"], true, "{answer}");
+        let task = status_of(answer["result"]["task"].as_str().unwrap());
+        assert_eq!(task.status, Status::Waiting);
+        let budget = &answer["result"]["budget"];
+        assert_eq!(budget["tokens"], task.budget.tokens);
+        assert_eq!(budget["minutes"], task.budget.minutes);
+        observed.push((agent["billing"].as_str().unwrap().to_owned(), task.budget));
+    }
+    billing::reset();
+    cleanup(&root, state);
+    let plan = Budget { tokens: 5_000_000, minutes: 180 };
+    let metered = Budget { tokens: 500_000, minutes: 30 };
+    assert_eq!(observed, [
+        ("subscription".into(), plan), ("pertoken".into(), metered), ("subscription".into(), plan),
+    ], "the catalog and accepted budget must follow a tier change");
+}
+
 #[gpui::test]
 fn a_delegate_starts_its_worker_in_the_background_and_the_limits_refuse_by_code(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("orchestra");

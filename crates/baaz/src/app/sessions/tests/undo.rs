@@ -201,6 +201,50 @@ fn read(root: &std::path::Path, path: &str) -> String {
 }
 
 #[gpui::test]
+fn undo_completion_distinguishes_a_restoration_from_a_committed_addition(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("undo-completion");
+    let root = folder(&state.2, true);
+    let (factory, _) = recording_factory();
+    let (baaz, vc, id) = session_with(cx, &root, factory);
+    let rt = runtime_of(&baaz, vc);
+    for (turn_id, expected) in [("h-1", "1 file restored"), ("h-2", "1 file deleted")] {
+        turn(&baaz, vc, &id, turn_id, || {
+            if turn_id == "h-1" {
+                std::fs::remove_file(root.join("a.txt")).expect("delete");
+            } else {
+                std::fs::write(root.join("notes.md"), "new\n").expect("add");
+            }
+        });
+        if turn_id == "h-2" {
+            git(&root, &["add", "--", "notes.md"]);
+            git(&root, &["commit", "-q", "-m", "Save the addition"]);
+        }
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.ask_undo_turn(turn_id, cx))).expect("ask");
+        vc.run_until_parked();
+        confirm(&baaz, vc);
+        assert_eq!(read(&root, "a.txt"), "one\ntwo\n");
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
+        assert!(git(&root, &["diff", "--cached", "--name-only"]).is_empty());
+        if turn_id == "h-2" {
+            assert!(!root.join("notes.md").exists());
+            assert_eq!(git(&root, &["show", "HEAD:notes.md"]), "new");
+            assert_eq!(git(&root, &["diff", "--name-status"]), "D\tnotes.md");
+        }
+        let note = vc.update(|_, cx| rt.read(cx).folder.undone_notes()[turn_id].clone());
+        assert_eq!(
+            (newest_toast(&baaz, vc), note),
+            (("Turn undone".into(), expected.into(), true), format!("Turn undone · {expected}")),
+            "the toast and transcript must describe what Undo did in the working tree"
+        );
+    }
+    press_toast_undo(&baaz, vc);
+    assert_eq!(read(&root, "notes.md"), "new\n");
+    assert!(git(&root, &["status", "--porcelain"]).is_empty());
+    cleanup(&root, state);
+}
+
+#[gpui::test]
 fn undo_names_committed_paths_and_warns_before_deleting_a_committed_addition(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("undo-committed");
     let root = folder(&state.2, true);
@@ -231,6 +275,10 @@ fn undo_names_committed_paths_and_warns_before_deleting_a_committed_addition(cx:
     assert!(git(&root, &["diff", "--cached", "--name-only"]).is_empty());
     assert!(!root.join("scratch.txt").exists());
     assert_eq!(read(&root, "later.txt"), "separate edit");
+    assert_eq!(newest_toast(&baaz, vc), ("Turn undone".into(), "1 file restored, 2 files deleted".into(), true));
+    let rt = runtime_of(&baaz, vc);
+    let note = vc.update(|_, cx| rt.read(cx).folder.undone_notes()["h-1"].clone());
+    assert_eq!(note, "Turn undone · 1 file restored, 2 files deleted");
     press_toast_undo(&baaz, vc);
     assert_eq!(read(&root, "notes.md"), "new\n");
     assert_eq!(read(&root, "scratch.txt"), "draft\n");
@@ -272,10 +320,10 @@ fn undo_this_turn_through_the_confirm_restores_its_files_and_tells_the_provider(
     assert_eq!(read(&root, "a.txt"), "one\ntwo\n", "a.txt as before the turn");
     assert!(!root.join("new.txt").exists(), "the turn's new file is gone");
     assert_eq!(read(&root, "mine.txt"), "mine\n", "the person's file stays");
-    assert_eq!(newest_toast(&baaz, vc), ("Turn undone".into(), "2 files restored".into(), true));
+    assert_eq!(newest_toast(&baaz, vc), ("Turn undone".into(), "1 file restored, 1 file deleted".into(), true));
     vc.update(|_, cx| {
         let rt = rt.read(cx);
-        assert_eq!(rt.folder.undone_notes().get("h-1").map(String::as_str), Some("Turn undone · 2 files restored"), "the note under the turn");
+        assert_eq!(rt.folder.undone_notes().get("h-1").map(String::as_str), Some("Turn undone · 1 file restored, 1 file deleted"), "the note under the turn");
         assert!(!rt.turn_undoable("h-1"), "an undone turn offers no second Undo");
     });
     let uuid = session_uuid(&id);

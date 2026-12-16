@@ -1554,8 +1554,8 @@ impl SessionRuntime {
     /// "Stopped" row but not all it had said gets the reply Baaz showed.
     ///
     /// A replayed history that has no turn for it at all (Codex keeps
-    /// nothing of an aborted reply: not the answer a steer cut short, not
-    /// the one Stop ended) gets it back after the turn it came after, in
+    /// nothing of an aborted reply, including one cut short when the
+    /// child exited) gets it back after the turn it came after, in
     /// the order Baaz showed: seen 10 Dec, a reopened session lost both
     /// answers to a steered, stopped ask.
     fn restore_stopped_turns(&mut self, replaying: bool, cx: &mut Context<Self>) {

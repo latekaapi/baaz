@@ -402,12 +402,9 @@ ENTRIES = {
     # screenshot with no composer on screen opens "Add to which session?"
     # over the page (`shot-pick` lands a fixture picture: the scripted page
     # takes none); the P6 sidebar fixture gives it session rows to list.
-    # CAUTION: in Browse the card and the picker draw in overlay windows
-    # (over the native page), and a shot renders the main window only, so
-    # these two show the page without them — like `browse-omnibox`'s Field.
-    # They pin that the script runs (a failed step exits 1), not the look.
-    # `settings-shot-picker` is the same picker where the main window hosts
-    # it (Settings open, no composer on screen): that one shows it.
+    # In Browse the card, the picker and the omnibox draw in overlay
+    # windows. Capture composites these over the main window, keeping
+    # focused inputs steady. Settings hosts the picker in the main window.
     "browse-ask-line":      {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "mode:browse;tab-new:https://example.com;browse-ask:What is the refund window?;wait:300"]},
     "browse-shot-picker":   {"shot": ["--no-connect", "--login", "signed-in", *P6_SIDEBAR,
@@ -1751,6 +1748,27 @@ ENTRIES.update({
     "browse-newtab-light":       _light("browse-newtab"),
     "browse-peek-light":         _light("browse-peek"),
 })
+
+def _files_tree():
+    """A real directory of empty examples. Local checkout files must not move the rows."""
+    root = os.path.join(RUN_TMP, "harness")
+    os.mkdir(root)
+    for name in (".cargo", ".claude", ".github", ".impeccable", ".relay", "assets", "crates",
+                 "design", "docs", "fixtures", "schemas", "scripts", "spikes"):
+        os.mkdir(os.path.join(root, name))
+    for name in (".dev.env", ".env", ".gitignore", ".private-names", "CHANGELOG.md", "CLAUDE.md",
+                 "CONTRIBUTING.md", "Cargo.lock", "Cargo.toml", "LICENSE", "README.md",
+                 "uiprobe.json", "workspace-explainer.html"):
+        open(os.path.join(root, name), "xb").close()
+    return root
+
+
+# Set the root after building the entries so the populated sidebars keep
+# both project adoptions. Reveals and previews still use their own sources.
+_FILES_TREE = _files_tree()
+for _view in ("right-files", "pane-show-files", "right-changes-lower-files"):
+    ENTRIES[_view]["shot"] += ["--workspace", _FILES_TREE]
+
 
 LIGHT_ENTRIES = sorted(e for e in ENTRIES if e.endswith("-light"))
 

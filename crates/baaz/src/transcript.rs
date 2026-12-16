@@ -2220,8 +2220,7 @@ const STORED_CHILD_EXITS: [(&str, ProviderId); 2] = [
 ];
 
 fn compact_exit(block: &Block) -> Option<(&str, &str)> {
-    let Block::Error { title, detail, retryable: false } = block else { return None };
-    let label = title.strip_suffix(" stopped unexpectedly")?;
+    let (label, detail) = crate::transcripts::child_exit(block)?;
     STORED_CHILD_EXITS.iter().any(|(_, provider)| provider.label() == label).then_some((INTERRUPTED_REPLY, detail))
 }
 

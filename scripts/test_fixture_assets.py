@@ -1,11 +1,14 @@
 """Integrity checks for the checked-in UI probe inputs and capture generators."""
 import json
+import runpy
+import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,6 +42,43 @@ class FixtureAssets(unittest.TestCase):
         capture = (ROOT / "fixtures/claude-code/synthetic-browser-shot.jsonl").read_text()
         self.assertIn(path, capture)
         self.assertEqual((ROOT / path).read_bytes()[:8], bytes.fromhex("89504e470d0a1a0a"))
+
+    def test_files_views_ignore_checkout_metadata_and_unrelated_names(self):
+        # The adapter sets its temporary root on import. Run a copy beside
+        # unrelated checkout files and restore the test runner's tempdir.
+        with tempfile.TemporaryDirectory() as temp, patch.object(tempfile, "tempdir", temp):
+            checkout = Path(temp) / "harness"
+            script = checkout / "scripts/uiprobe.py"
+            script.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / "scripts/uiprobe.py", script)
+            shutil.copytree(ROOT / "fixtures/sidebar", checkout / "fixtures/sidebar")
+            for name in (".DS_Store", "unrelated.txt"):
+                (checkout / name).touch()
+            probe = runpy.run_path(str(script))
+            for name in ("right-files", "pane-show-files", "right-changes-lower-files"):
+                with self.subTest(entry=name):
+                    args = probe["boot"](name, "shot")
+                    self.assertIn("--no-connect", args)
+                    root = Path(args[args.index("--workspace") + 1] if "--workspace" in args else probe["REPO"])
+                    items = list(root.iterdir())
+                    self.assertNotIn(".DS_Store", {item.name for item in items})
+                    self.assertNotIn("unrelated.txt", {item.name for item in items})
+                    self.assertTrue(root.resolve().is_relative_to(Path(probe["RUN_TMP"]).resolve()))
+                    self.assertEqual(root.name, "harness")
+                    self.assertEqual(len(items), 26)
+                    self.assertTrue(all(not p.is_symlink() for p in items))
+                    self.assertTrue(all(p.is_dir() or p.stat().st_size == 0 for p in items))
+                    self.assertEqual({p.name for p in items if p.is_dir()}, {
+                        ".cargo", ".claude", ".github", ".impeccable", ".relay", "assets", "crates",
+                        "design", "docs", "fixtures", "schemas", "scripts", "spikes",
+                    })
+                    self.assertEqual({p.name for p in items if p.is_file()}, {
+                        ".dev.env", ".env", ".gitignore", ".private-names", "CHANGELOG.md", "CLAUDE.md",
+                        "CONTRIBUTING.md", "Cargo.lock", "Cargo.toml", "LICENSE", "README.md",
+                        "uiprobe.json", "workspace-explainer.html",
+                    })
+                    if name != "right-files":
+                        self.assertTrue(args[args.index("--steps") + 1].startswith(probe["_ADOPT"] + ";"))
 
     def test_generated_captures_are_reproducible(self):
         with tempfile.TemporaryDirectory() as temp:

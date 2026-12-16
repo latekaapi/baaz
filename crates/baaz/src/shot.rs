@@ -171,6 +171,12 @@ fn sync_floats_now(main: WindowHandle<Root>, cx: &mut App) {
             harness.update(cx, |harness, cx| harness.sync_floats(window, cx));
         }
     });
+    // Only this one-shot capture draws the overlay windows again after
+    // the main image. Hold any focused input steady through those draws.
+    // Reduced motion alone leaves the input's independent blink timer on.
+    if cx.windows().len() > 1 && !gpui_kit::base::Theme::global(cx).cursor_blink.is_steady() {
+        gpui_kit::base::Theme::global_mut(cx).cursor_blink = gpui_kit::base::input::CursorBlink::steady();
+    }
 }
 
 type Rgba = image::ImageBuffer<image::Rgba<u8>, Vec<u8>>;
@@ -502,6 +508,36 @@ mod tests {
         assert!(LIVE_STEPS_READY_CEILING > STEPS_READY_CEILING, "a live boot gets longer than an offline one");
     }
     use super::*;
+
+    #[gpui::test]
+    fn only_an_overlay_screenshot_holds_the_focused_caret_steady(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, Focusable as _};
+        use gpui_kit::base::{Theme, input::InputState};
+
+        cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+        let main = cx.add_window(|window, cx| {
+            let view = cx.new(|cx| InputState::new(window, cx));
+            Root::new(view, window, cx)
+        });
+        let normal = cx.read(|cx| Theme::global(cx).cursor_blink);
+        let phase = normal.interval().expect("normal editing blinks");
+        cx.update(|cx| sync_floats_now(main, cx));
+        assert_eq!(cx.read(|cx| Theme::global(cx).cursor_blink), normal);
+
+        let field = cx.add_window(InputState::new);
+        field.update(cx, |input, window, cx| input.focus(window, cx)).unwrap();
+        cx.executor().advance_clock(phase);
+        assert_eq!(cx.read(|cx| Theme::global(cx).cursor_blink), normal, "opening a field is ordinary editing");
+
+        cx.update(|cx| sync_floats_now(main, cx));
+        for _ in 0..3 {
+            field.update(cx, |input, window, cx| {
+                assert!(input.focus_handle(cx).is_focused(window));
+                assert!(Theme::global(cx).cursor_blink.is_steady(), "capture can still hide the focused caret");
+            }).unwrap();
+            cx.executor().advance_clock(phase);
+        }
+    }
 
     /// Pins the actual bug: the steps wait used to share `APPROVAL_CEILING`
     /// (15 s), and a script's own `wait:` steps routinely add up to far more

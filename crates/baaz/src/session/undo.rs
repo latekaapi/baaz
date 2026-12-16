@@ -209,9 +209,19 @@ pub(crate) fn redo_preface(files: &[String]) -> String {
 }
 
 /// The toast after `action` landed: title and body.
-pub(crate) fn landed_copy(action: &UndoAction, files: &[String]) -> (String, String) {
+fn landed_copy(action: &UndoAction, applied: &crate::undo::Applied) -> (String, String) {
     match action {
-        UndoAction::Turn { .. } => ("Turn undone".to_owned(), format!("{} restored", files_word(files.len()))),
+        UndoAction::Turn { .. } => {
+            // The recorded result includes uncommitted additions, too.
+            let restored = applied.after.iter().flatten().count();
+            let deleted = applied.after.len() - restored;
+            let body = match (restored, deleted) {
+                (_, 0) => format!("{} restored", files_word(restored)),
+                (0, _) => format!("{} deleted", files_word(deleted)),
+                _ => format!("{} restored, {} deleted", files_word(restored), files_word(deleted)),
+            };
+            ("Turn undone".to_owned(), body)
+        }
         UndoAction::FileToHead { path, new: true } => (format!("Deleted {}", file_name(path)), "It wasn\u{2019}t in any commit".to_owned()),
         UndoAction::FileToHead { path, new: false } => (format!("Reverted {}", file_name(path)), "Back to the last commit".to_owned()),
         UndoAction::FileInTurn { path, number, .. } => (format!("Reverted {}", file_name(path)), format!("Back to before turn {number}")),
@@ -233,11 +243,6 @@ pub(crate) fn refused_copy(action: &UndoAction, refusal: &crate::undo::Refusal) 
         Refusal::Failed(why) => format!("Git said: {why}. Nothing was changed."),
     };
     (title, body)
-}
-
-/// The quiet note under an undone turn.
-pub(crate) fn undone_note(files: usize) -> String {
-    format!("Turn undone · {} restored", files_word(files))
 }
 
 /// The session's uuid from `baaz.db` (blocks: off the UI thread).
@@ -479,16 +484,15 @@ impl SessionRuntime {
 
     /// `by_agent`: the agent asked for it, so no preface tells it again.
     fn undo_landed(&mut self, done: Done, by_agent: bool, cx: &mut Context<Self>) {
-        let files = done.applied.files.clone();
         let n = done.applied.n;
+        let (title, body) = landed_copy(&done.action, &done.applied);
         if let UndoAction::Turn { turn_id, .. } = &done.action {
-            Rc::make_mut(&mut self.folder.undo.undone).insert(turn_id.clone(), undone_note(files.len()));
+            Rc::make_mut(&mut self.folder.undo.undone).insert(turn_id.clone(), format!("{title} · {body}"));
             self.folder.undo.reoffer();
         }
         if !by_agent {
-            self.folder.undo.preface.push((n, preface_for(&done.action, &files)));
+            self.folder.undo.preface.push((n, preface_for(&done.action, &done.applied.files)));
         }
-        let (title, body) = landed_copy(&done.action, &files);
         self.folder.undo.done.retain(|old| old.applied.n != n);
         self.folder.undo.done.push(done);
         let keep = crate::undo::KEEP;
