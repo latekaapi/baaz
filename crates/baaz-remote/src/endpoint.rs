@@ -33,6 +33,12 @@ pub trait Model: MacView {
     fn header(&self, sid: &str) -> Option<SessHeader>;
     /// The session's transcript, when the Mac holds it.
     fn transcript(&self, sid: &str) -> Option<&Session>;
+    /// Whether a runtime holds the session. One that is only stored is read
+    /// as it was kept: a card it left pending can no longer be answered, so
+    /// it offers no asks.
+    fn live(&self, _sid: &str) -> bool {
+        true
+    }
     /// Apply a command the gate let through.
     fn apply(&mut self, cmd: &Cmd, now: u64) -> Applied;
 }
@@ -219,7 +225,7 @@ impl Endpoint {
         let (Some(header), Some(session)) = (model.header(sid), model.transcript(sid)) else { return Vec::new() };
         let Some(stream) = self.streams.get_mut(sid) else { return Vec::new() };
         let turns = stream.tracker.seed(session);
-        stream.asks = pending_asks(session);
+        stream.asks = if model.live(sid) { pending_asks(session) } else { Vec::new() };
         // Part 0 also carries the asks and the header; every part carries
         // its wrapper.
         let fixed = serde_json::to_vec(&(&stream.asks, &header)).map_or(0, |b| b.len());
@@ -317,7 +323,7 @@ impl Endpoint {
         let Some(stream) = self.streams.get_mut(sid) else { return out };
         let (Some(header), Some(session)) = (model.header(sid), model.transcript(sid)) else { return out };
         let mut ops = stream.tracker.tick(session, false);
-        let asks = pending_asks(session);
+        let asks = if model.live(sid) { pending_asks(session) } else { Vec::new() };
         if asks != stream.asks {
             stream.asks = asks.clone();
             ops.push(SessOp::Asks { asks });

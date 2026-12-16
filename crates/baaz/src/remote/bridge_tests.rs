@@ -429,3 +429,45 @@ fn after_a_relay_reconnect_the_phone_still_hears_the_mac(cx: &mut TestAppContext
     });
     assert!(!phone.says(cx, &bridge, &hello()).is_empty(), "answered after the relay came back");
 }
+
+/// A session no runtime holds is read from the transcript store (spec
+/// §1.1): the phone gets its turns, read-only, and no ask it left pending.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_session_not_open_on_the_mac_is_served_from_its_kept_turns(cx: &mut TestAppContext) {
+    use aui_protocol::{ApprovalScope, ApprovalState, Block, Turn, TurnMeta};
+    let state = crate::test_support::hermetic_state("remote-stored");
+    let (bridge, _dir) = bridge(cx);
+    let mut phone = TestPhone::pair(cx, &bridge);
+    phone.says(cx, &bridge, &hello());
+    let entry = crate::sidebar::tests::entry("s-kept");
+    let provider = entry.provider.as_str();
+    let approval = Block::approval("ap1", "Bash", "rm -rf build", "Clean up", "/tmp/kept-project", vec![], ApprovalScope::ThisCommand, ApprovalState::Pending, None);
+    let turns = vec![
+        Turn::User { id: "u1".into(), text: "Tidy the README".into(), attachments: vec![], mentions: vec![], timestamp: Some(1) },
+        Turn::Assistant { id: "a1".into(), blocks: vec![Block::text("Done."), approval], meta: TurnMeta::default(), timestamp: Some(2) },
+    ];
+    baaz_core::transcripts::record_settled(&state.2, provider, "native-kept", None, 0, &turns);
+    let record = baaz_core::provider_sessions::ProviderSessionRecord {
+        provider: provider.to_owned(),
+        session_id: "native-kept".into(),
+        workspace: Some("/tmp/kept-project".into()),
+        created_ms: 1,
+        updated_ms: 2,
+        turns: 1,
+        origin: None,
+    };
+    let list = cx.new(|_| crate::session_list::SessionList::new());
+    list.update(cx, |l, _| {
+        l.sessions = vec![entry];
+        l.provider_sessions.insert("s-kept".into(), record);
+    });
+    bridge.update(cx, |b, cx| b.observe_list(list.clone(), cx));
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "s-kept".into(), have: None }));
+    let snapshot = heard.iter().find_map(|m| if let MacMsg::SessSnapshot(s) = m { Some(s) } else { None }).expect("a snapshot, not an error");
+    let ids: Vec<&str> = snapshot.turns.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["u1", "a1"]);
+    assert!(snapshot.asks.is_empty(), "a kept session's pending card cannot be answered");
+    assert!(!snapshot.header.busy);
+    crate::test_support::restore_state(state);
+}

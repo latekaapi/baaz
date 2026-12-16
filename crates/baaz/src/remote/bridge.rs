@@ -150,6 +150,9 @@ pub(crate) struct RemoteBridge {
     pairing: Option<Pairing>,
     list: Option<(Entity<SessionList>, Subscription)>,
     runtimes: HashMap<String, (Entity<SessionRuntime>, Subscription)>,
+    /// Sessions no runtime holds that a phone opened: their kept turns,
+    /// read once from the transcript store and served read-only.
+    stored: HashMap<String, Session>,
     projects: Vec<(Project, std::path::PathBuf)>,
     providers: Vec<ProviderInfo>,
     dirty: BTreeSet<String>,
@@ -193,6 +196,7 @@ impl RemoteBridge {
             pairing: None,
             list: None,
             runtimes: HashMap::new(),
+            stored: HashMap::new(),
             projects: Vec::new(),
             providers: Vec::new(),
             dirty: BTreeSet::new(),
@@ -423,6 +427,24 @@ impl RemoteBridge {
     /// Read the projects again from the list: some writes to it (the first
     /// run's folder, Add project) do not redraw it, so the bridge cannot
     /// wait to be told. A change goes to the phones at the next flush.
+    /// A session no runtime holds, read from the transcript store once so a
+    /// phone can read it (spec §1.1). Nothing kept: the phone hears the
+    /// session is gone.
+    fn load_stored(&mut self, sid: &str, cx: &mut Context<Self>) {
+        if self.runtimes.contains_key(sid) || self.stored.contains_key(sid) {
+            return;
+        }
+        let Some((list, _)) = &self.list else { return };
+        let list = list.read(cx);
+        let (Some(entry), Some(record)) = (list.sessions.iter().find(|e| e.id == sid), list.provider_sessions.get(sid)) else { return };
+        let (provider, session_id) = (record.provider.clone(), record.session_id.clone());
+        let mut session = Session::new(sid, baaz_core::handoff::wire_provider(entry.provider), "", record.workspace.as_deref().unwrap_or_default());
+        let read = baaz_core::transcripts::with_store(&baaz_core::store::support_dir(), |conn| baaz_core::transcripts::read(conn, &provider, &session_id));
+        let Ok(Ok(Some(turns))) = read else { return };
+        session.turns = turns;
+        self.stored.insert(sid.to_owned(), session);
+    }
+
     fn reread_catalog(&mut self, cx: &mut Context<Self>) {
         let Some((list, _)) = &self.list else { return };
         let (projects, providers) = live::catalog(&list.read(cx).projects);
@@ -536,10 +558,8 @@ impl RemoteBridge {
             }
             RelayMsg::RelayError { code } => self.say(&format!("relay error {code}")),
             // The push service no longer knows the subscription: pushes to it stop.
-            RelayMsg::PushResult { id: Some(pair_id), status: 404 | 410, .. } => {
-                if self.store.drop_push_sub(&pair_id).is_ok() {
-                    self.say("push: a phone's subscription is gone; dropped");
-                }
+            RelayMsg::PushResult { id: Some(pair_id), status: 404 | 410, .. } if self.store.drop_push_sub(&pair_id).is_ok() => {
+                self.say("push: a phone's subscription is gone; dropped");
             }
             _ => {}
         }
@@ -588,6 +608,9 @@ impl RemoteBridge {
             }
             _ => {}
         }
+        if let PhoneMsg::Subscribe(sub) = &msg {
+            self.load_stored(&sub.sid, cx);
+        }
         let action = match &msg {
             PhoneMsg::Cmd(cmd) => Some(op_name(&cmd.op)),
             _ => None,
@@ -595,7 +618,7 @@ impl RemoteBridge {
         self.reread_catalog(cx);
         let applied = self.endpoint.applied.len();
         let (replies, later) = {
-            let mut model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.projects, &self.providers);
+            let mut model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.stored, &self.projects, &self.providers);
             let replies = self.endpoint.handle(&mut model, conn, msg, now());
             (replies, model.later)
         };
@@ -636,7 +659,7 @@ impl RemoteBridge {
                 None,
             ),
         };
-        let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.projects, &self.providers);
+        let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.stored, &self.projects, &self.providers);
         self.endpoint.complete(&model, cmd_id, reply, touched)
     }
 
@@ -810,6 +833,8 @@ impl RemoteBridge {
                     this.schedule_flush(cx);
                 }
             });
+            // Live now: its kept copy would only go stale.
+            self.stored.remove(&sid);
             self.runtimes.insert(sid.clone(), (runtime, subscription));
             self.dirty.insert(sid);
         }
@@ -833,7 +858,7 @@ impl RemoteBridge {
             self.pushed.insert(new.to_owned(), state);
         }
         let out = {
-            let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.projects, &self.providers);
+            let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.stored, &self.projects, &self.providers);
             self.endpoint.rekey(&model, old)
         };
         self.deliver(out, None);
@@ -860,7 +885,7 @@ impl RemoteBridge {
         let list_dirty = std::mem::take(&mut self.list_dirty);
         let mut out = Vec::new();
         {
-            let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.projects, &self.providers);
+            let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.stored, &self.projects, &self.providers);
             if list_dirty {
                 out.extend(self.endpoint.list_changed(&model));
             }
@@ -946,6 +971,7 @@ struct LiveModel<'a> {
     mac_name: String,
     list: Option<&'a Entity<SessionList>>,
     runtimes: &'a HashMap<String, (Entity<SessionRuntime>, Subscription)>,
+    stored: &'a HashMap<String, Session>,
     projects: &'a [(Project, std::path::PathBuf)],
     providers: &'a [ProviderInfo],
     /// Commands the window finishes: [`RemoteBridge::landed`] answers them.
@@ -957,10 +983,11 @@ impl<'a> LiveModel<'a> {
         cx: &'a mut App,
         list: Option<&'a Entity<SessionList>>,
         runtimes: &'a HashMap<String, (Entity<SessionRuntime>, Subscription)>,
+        stored: &'a HashMap<String, Session>,
         projects: &'a [(Project, std::path::PathBuf)],
         providers: &'a [ProviderInfo],
     ) -> Self {
-        Self { cx, mac_name: mac_name(), list, runtimes, projects, providers, later: Vec::new() }
+        Self { cx, mac_name: mac_name(), list, runtimes, stored, projects, providers, later: Vec::new() }
     }
 }
 
@@ -1020,7 +1047,17 @@ impl Model for LiveModel<'_> {
     }
 
     fn header(&self, sid: &str) -> Option<SessHeader> {
-        let runtime = self.runtime(sid)?;
+        let Some(runtime) = self.runtime(sid) else {
+            // Kept, not open: read-only, never busy.
+            let session = self.stored.get(sid)?;
+            let entry = self.entry(sid)?;
+            return Some(SessHeader {
+                title: entry.label.clone(),
+                provider: entry.provider.as_str().to_owned(),
+                cwd_name: std::path::Path::new(&session.cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                ..SessHeader::default()
+            });
+        };
         let session = runtime.session()?;
         let title = self.entry(sid).map(|e| e.label.clone()).unwrap_or_default();
         Some(SessHeader {
@@ -1036,7 +1073,14 @@ impl Model for LiveModel<'_> {
     }
 
     fn transcript(&self, sid: &str) -> Option<&Session> {
-        self.runtime(sid)?.session()
+        match self.runtime(sid) {
+            Some(runtime) => runtime.session(),
+            None => self.stored.get(sid),
+        }
+    }
+
+    fn live(&self, sid: &str) -> bool {
+        self.runtimes.contains_key(sid)
     }
 
     fn apply(&mut self, cmd: &Cmd, _now: u64) -> Applied {
