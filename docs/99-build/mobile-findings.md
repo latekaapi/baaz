@@ -79,3 +79,35 @@ New problems and decisions found while building (contract §5.7). One or two sen
   Making the Mac verify would mean registering the credential's public key at pairing; that is left for later.
   WebAuthn refuses an IP address as the site, so the e2e runs the app at `localhost`.
 - **1ec5cbbd does not build** (short_build missing; fixed in the next commit). A python edit failed partway and the commit ran in the same chain. Since then each commit waits on a passing build.
+
+## Phase B
+
+- **Rule 9 (contract §8) asked, not yet answered.** My reading while I waited: wiring the app to the phone may use
+  Harness fields that already exist, and adds none (`fields.Harness` is unchanged; check-architecture holds).
+  Whether any field should now be retired is the owner's call.
+- **Notify ratchet (MB37).** The first wiring added 22 `cx.notify()` calls (311 > 289). The bridge now has one
+  `publish` that notifies only when what the Devices page shows changed. The page's form state moved into the
+  bridge, so `settings/devices.rs` no longer notifies. The count is back to 289.
+- **Projects added quietly (MB41, live).** `list.projects` is written without a notify, so a phone paired to a fresh
+  Mac saw no projects to start a session in. The bridge re-reads the catalog before each command and each flush.
+- **The QR was drawn inverted and too small (MB37, Tier V).** Light modules on a dark page do not scan. It is now
+  dark on light at 3× size with a quiet zone, and the captured code decodes to its link.
+- **A reset Mac state is refused forever (`stale_allow`, live).** The Mac's remote identity is in the Keychain, keyed
+  by state path. A deleted state dir restarts `remote.json`'s allow version below the relay's, and the relay then
+  refuses every allow list. The live runs used a fresh state path each time. The owner's real state is never reset
+  this way, but a "forget this Mac's pairings" action would hit it. **Not fixed; follow-up.**
+- **A message sent from the phone showed twice, then out of place (MB41, live).** A sent message is drawn under the
+  Mac's own id, then under the provider's. The quick tick never looked for gone turns, so both stayed. With that
+  fixed, a phone-started session drew its prompt after the reply, because the phone appends ids it has not seen.
+  The tracker now re-sends the tail in order after a rename. The order fix is proven by a unit test; the turn budget
+  was spent by then, so it was not seen live again.
+- **"Answered on the Mac" never showed (MB41, live).** The refusal was drawn in the ask's card, and the card goes as
+  the news lands. The session now keeps it. An e2e with two phones (one's frames held) covers it.
+- **The MB44 e2e had gone flaky.** The switch ticked on the tap, before the screen lock answered and the credential
+  was stored. Leaving the page in that window lost the setting, and a redraw could put the box back. The switch now
+  shows the value being set and is disabled until it is kept. A plant that left it enabled failed 1 run in 3 (a race).
+- **Live journeys used the WebKit-only check build** (`BAAZ_CEF=0`). The bundle wants CEF 158.0.7. This Mac's shared
+  copy is 154, and the only 158 copy is in another lane's worktree, which is off-limits.
+- **Keychain test items.** Each live run made a `sh.baaz.remote (<scratch state path>)` item. All were deleted at the end.
+- **`wrangler deploy --dry-run` refused** by the session's permission settings (Phase A gate); left out, not retried.
+- **CLAUDE.md is git-ignored**, so this worktree has none; it was read from the main checkout.

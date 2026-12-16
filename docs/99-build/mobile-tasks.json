@@ -640,7 +640,7 @@
    "test_first": "Playwright with virtual authenticator",
    "check": "—",
    "status": "VERIFIED",
-   "commit": "cde284de",
+   "commit": "cde284de,084e7e4d",
    "evidence": "e2e unlock.spec.ts {approve_needs_the_screen_lock_when_required, deny_never_asks_for_the_screen_lock, refused_setup_leaves_the_switch_off}; vitest sw.test 'with unlock required…'; evidence/MB44/plant-no-unlock.txt, plant-uv-flag-ignored-stays-green.txt",
    "notes": "red: approve_needs_the_screen_lock_when_required: expected 'Unlock wasn't confirmed' (plant: approve without asking). A plant ignoring the UV flag stays green: Chrome fails a required-UV get outright, so the flag check is defence in depth (noted). Phone-side guard only; finding logged. Fixed while building: the controlled switch stayed checked after a refused setup.",
    "owner_gate": ""
