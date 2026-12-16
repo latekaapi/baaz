@@ -196,6 +196,11 @@ impl Endpoint {
         })
     }
 
+    /// The sessions some phone is subscribed to.
+    pub fn streamed(&self) -> Vec<String> {
+        self.streams.iter().filter(|(_, s)| !s.subscribers.is_empty()).map(|(sid, _)| sid.clone()).collect()
+    }
+
     fn subscribe(&mut self, model: &dyn Model, conn: ConnId, sub: Subscribe) -> Vec<(ConnId, MacMsg)> {
         if model.transcript(&sub.sid).is_none() {
             let error = WireError { cmd_id: None, code: ErrorCode::UnknownSession, message: "That session is gone".into() };
@@ -203,6 +208,10 @@ impl Endpoint {
         }
         let epoch = self.epoch;
         let fresh = !self.streams.contains_key(&sub.sid);
+        // The tracker and asks are shared by every subscriber, and the
+        // newcomer's snapshot re-seeds them: what has changed is sent to the
+        // others first, or they would never hear it.
+        let mut out = if fresh { Vec::new() } else { self.changed(model, &sub.sid) };
         let stream = self.streams.entry(sub.sid.clone()).or_insert_with(|| SessStream {
             stream: Stream::new(epoch),
             tracker: TurnTracker::default(),
@@ -212,12 +221,12 @@ impl Endpoint {
         stream.subscribers.insert(conn);
         let catch_up = if fresh { CatchUp::Snapshot } else { stream.stream.catch_up(sub.have.map(Have::from)) };
         match catch_up {
-            CatchUp::Snapshot => self.sess_snapshot(model, &sub.sid).into_iter().map(|m| (conn, m)).collect(),
-            CatchUp::Replay(changes) => changes
-                .into_iter()
-                .map(|(sseq, ops)| (conn, MacMsg::SessDelta(SessDelta { sid: sub.sid.clone(), stream_epoch: epoch, sseq, ops })))
-                .collect(),
+            CatchUp::Snapshot => out.extend(self.sess_snapshot(model, &sub.sid).into_iter().map(|m| (conn, m))),
+            CatchUp::Replay(changes) => out.extend(
+                changes.into_iter().map(|(sseq, ops)| (conn, MacMsg::SessDelta(SessDelta { sid: sub.sid.clone(), stream_epoch: epoch, sseq, ops }))),
+            ),
         }
+        out
     }
 
     /// The session's snapshot, paged so each part fits the frame cap.
@@ -316,13 +325,20 @@ impl Endpoint {
     }
 
     /// After `sid` changed: its list row (to every hello'd connection) and
-    /// its session stream (to its subscribers).
+    /// its session stream (to its subscribers). Looks at the turns near the
+    /// tail and those holding a pending card.
     pub fn changed(&mut self, model: &dyn Model, sid: &str) -> Vec<(ConnId, MacMsg)> {
+        self.changed_with(model, sid, false)
+    }
+
+    /// As [`Endpoint::changed`]; `full` looks at every turn (spec §1.2: the
+    /// full pass, at most every 5 s), so a change to an old turn is sent too.
+    pub fn changed_with(&mut self, model: &dyn Model, sid: &str, full: bool) -> Vec<(ConnId, MacMsg)> {
         let mut out = self.list_changed(model);
         let epoch = self.epoch;
         let Some(stream) = self.streams.get_mut(sid) else { return out };
         let (Some(header), Some(session)) = (model.header(sid), model.transcript(sid)) else { return out };
-        let mut ops = stream.tracker.tick(session, false);
+        let mut ops = stream.tracker.tick(session, full);
         let asks = if model.live(sid) { pending_asks(session) } else { Vec::new() };
         if asks != stream.asks {
             stream.asks = asks.clone();

@@ -113,3 +113,99 @@ fn a_command_answered_later_is_answered_once_on_its_connection() {
     let replayed = endpoint.handle(&mut model, 4, PhoneMsg::Cmd(cmd), 1_000);
     assert_eq!(replayed, vec![(4, ack)], "a repeat after it gets the first answer");
 }
+
+/// One session the phone may subscribe to.
+struct OneSession(Session);
+
+impl MacView for OneSession {
+    fn session(&self, _: &str) -> Option<SessionFacts> {
+        None
+    }
+    fn project_folder_exists(&self, _: &str) -> Option<bool> {
+        Some(true)
+    }
+    fn provider(&self, _: &str) -> Option<ProviderInfo> {
+        None
+    }
+}
+
+impl Model for OneSession {
+    fn mac_name(&self) -> String {
+        "Studio".into()
+    }
+    fn rows(&self) -> Vec<Row> {
+        vec![row("s", "Work")]
+    }
+    fn projects(&self) -> Vec<Project> {
+        Vec::new()
+    }
+    fn providers(&self) -> Vec<ProviderInfo> {
+        Vec::new()
+    }
+    fn header(&self, _: &str) -> Option<SessHeader> {
+        Some(SessHeader::default())
+    }
+    fn transcript(&self, sid: &str) -> Option<&Session> {
+        (sid == "s").then_some(&self.0)
+    }
+    fn apply(&mut self, _: &Cmd, _: u64) -> Applied {
+        Applied::Later
+    }
+}
+
+fn twenty_turns() -> OneSession {
+    let mut session = Session::new("s", aui_protocol::Provider::Codex, "gpt", "/tmp/w");
+    for i in 0..20 {
+        session.turns.push(aui_protocol::Turn::User { id: format!("u{i}"), text: format!("turn {i}"), attachments: vec![], mentions: vec![], timestamp: Some(i) });
+    }
+    OneSession(session)
+}
+
+fn set_text(model: &mut OneSession, index: usize, words: &str) {
+    if let aui_protocol::Turn::User { text, .. } = &mut model.0.turns[index] {
+        *text = words.into();
+    }
+}
+
+fn subscribe(sid: &str) -> PhoneMsg {
+    PhoneMsg::Subscribe(Subscribe { sid: sid.into(), have: None })
+}
+
+fn upserts_to(out: &[(u32, MacMsg)], conn: u32) -> Vec<String> {
+    out.iter()
+        .filter(|(to, _)| *to == conn)
+        .flat_map(|(_, m)| match m {
+            MacMsg::SessDelta(d) => d.ops.iter().filter_map(|op| if let SessOp::TurnUpsert { turn } = op { Some(turn.id.clone()) } else { None }).collect(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// A turn far from the tail changes: the quick look misses it, the full
+/// pass (spec §1.2, at most every 5 s) sends it.
+#[test]
+fn an_old_turn_that_changes_reaches_the_phone_on_the_full_pass() {
+    let mut model = twenty_turns();
+    let mut endpoint = Endpoint::new(7);
+    endpoint.handle(&mut model, 1, hello(None), 1);
+    endpoint.handle(&mut model, 1, subscribe("s"), 1);
+    set_text(&mut model, 2, "turn 2, edited");
+    assert!(upserts_to(&endpoint.changed(&model, "s"), 1).is_empty(), "the quick look keeps to the tail");
+    assert_eq!(upserts_to(&endpoint.changed_with(&model, "s", true), 1), ["u2"]);
+    assert_eq!(endpoint.streamed(), ["s"]);
+}
+
+/// A second phone subscribes while a change waits for the flush: the
+/// first phone still hears it.
+#[test]
+fn a_second_subscriber_does_not_swallow_the_firsts_change() {
+    let mut model = twenty_turns();
+    let mut endpoint = Endpoint::new(7);
+    endpoint.handle(&mut model, 1, hello(None), 1);
+    endpoint.handle(&mut model, 2, hello(None), 1);
+    endpoint.handle(&mut model, 1, subscribe("s"), 1);
+    set_text(&mut model, 19, "turn 19, edited");
+    let mut out = endpoint.handle(&mut model, 2, subscribe("s"), 1);
+    out.extend(endpoint.changed(&model, "s"));
+    assert_eq!(upserts_to(&out, 1), ["u19"]);
+}

@@ -42,6 +42,9 @@ use crate::sidebar::SessionState;
 const PUMP: Duration = Duration::from_millis(40);
 /// Changes to a session are gathered for this long before going out.
 const COALESCE: Duration = Duration::from_millis(250);
+/// Every subscribed session is looked at whole this often (spec §1.2): a
+/// change to a turn far from the tail reaches the phone within it.
+const FULL_PASS: Duration = Duration::from_secs(5);
 
 /// The bridge, for whoever needs it (the window's wiring, Settings › Devices).
 pub(crate) struct RemoteGlobal(pub Entity<RemoteBridge>);
@@ -164,6 +167,8 @@ pub(crate) struct RemoteBridge {
     on_action: Option<ActionHook>,
     on_open: Option<OpenHook>,
     flush: Option<Task<()>>,
+    /// When the last full pass ran.
+    full_at: std::time::Instant,
     /// Tries the relay again each time the Mac wakes.
     woke: Option<Task<()>>,
     /// Settings › Devices' own fields: the relay form, an armed Remove.
@@ -206,6 +211,7 @@ impl RemoteBridge {
             on_action: None,
             on_open: None,
             flush: None,
+            full_at: std::time::Instant::now(),
             woke: None,
             form: Default::default(),
             published: None,
@@ -499,7 +505,23 @@ impl RemoteBridge {
         for event in events {
             self.on_event(event, cx);
         }
+        if self.full_at.elapsed() >= FULL_PASS {
+            self.full_pass(cx);
+        }
         self.send_outbox();
+    }
+
+    /// Every subscribed session, every turn: what the quick looks missed.
+    pub(crate) fn full_pass(&mut self, cx: &mut Context<Self>) {
+        self.full_at = std::time::Instant::now();
+        let mut out = Vec::new();
+        {
+            let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.stored, &self.projects, &self.providers);
+            for sid in self.endpoint.streamed() {
+                out.extend(self.endpoint.changed_with(&model, &sid, true));
+            }
+        }
+        self.deliver(out, None);
     }
 
     fn send_outbox(&mut self) {
