@@ -108,6 +108,19 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
+    /// `desktop-test-capture`: Settings › Desktop's Take a test capture, as
+    /// its button does, on whichever driver this run has. Fails when the
+    /// page does not offer the button.
+    pub(crate) fn step_desktop_test_capture(&mut self, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        if !super::desktop::test_capture_offered(&self.terminal_service.desktop_setup()) {
+            return Err("Settings › Desktop offers no test capture now (not checked yet, running, or done)".into());
+        }
+        let capture = self.terminal_service.begin_desktop_test_capture().ok_or("a test capture is running")?;
+        self.run_desktop_setup(capture, cx);
+        Ok(())
+    }
+
+    #[cfg(feature = "probe")]
     /// `desktop-fake:<scenario>`: script the desktop tools' state and
     /// settle it at once (idempotent: it sets, never toggles).
     pub(crate) fn step_desktop_fake(&mut self, scenario: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {

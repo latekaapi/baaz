@@ -666,6 +666,25 @@ fn desktop_section_is_registered_from_macos_15_only() {
     assert!(section_shown_on("browser", Some(14)), "only Desktop is gated");
 }
 
+/// The scripted Take a test capture presses only what the page offers:
+/// the button while the capture row asks for it, never while one runs,
+/// after it is done, or before the first check answered.
+#[test]
+fn a_test_capture_is_offered_only_while_its_button_shows() {
+    use crate::terminal::service::{Checked, Setup, SetupView};
+    use desktop::test_capture_offered;
+    let checked = |capture_consented, test_captured| Some(Ok(Checked {
+        setup: Setup { accessibility: true, screen_recording: true, capture_consented },
+        own_screen_recording: true,
+        test_captured,
+    }));
+    assert!(!test_capture_offered(&SetupView::default()), "not checked yet");
+    assert!(test_capture_offered(&SetupView { checked: checked(false, false), ..SetupView::default() }));
+    assert!(!test_capture_offered(&SetupView { checked: checked(false, false), capturing: true, ..SetupView::default() }), "one is running");
+    assert!(!test_capture_offered(&SetupView { checked: checked(false, true), ..SetupView::default() }), "done by an earlier capture");
+    assert!(!test_capture_offered(&SetupView { checked: checked(true, false), ..SetupView::default() }), "done by macOS's record");
+}
+
 /// docs/99 cu: the three checks read from scripted statuses: a missing
 /// grant opens System Settings, a grant that needs a relaunch offers it,
 /// and only the capture row raises macOS's alert, from its own button.

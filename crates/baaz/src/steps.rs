@@ -200,6 +200,7 @@
 //! | `view-menu` | open the Sessions caption's view menu |
 //! | `account` | open the account menu |
 //! | `desktop-fake:<scenario>` | the desktop tools' scripted states, never real macOS permissions: `settings-desktop` (nothing allowed), `settings-desktop-ready` (all three pass), `settings-desktop-relaunch` (Screen Recording waits on a relaunch); `desktop-grant-card`, `desktop-grant-card-click`, `desktop-grant-card-read` (the open session's card to use the fixture app, by tier), `desktop-foreground-card`, `desktop-ask-delete` (its press card for "Delete all"); `right-desktop` (four steps on the fixture as the open session, the pane on Desktop), `right-desktop-empty`, `right-desktop-stopped` (the same, stopped by the person); `sidebar-desktop-using` (the populated sidebar's running session `p-web-1` using the fixture); an unknown scenario, or a run on the real driver, fails the step, free |
+//! | `desktop-test-capture` | Settings › Desktop's Take a test capture, as its button does, on the run's driver (on the real one, macOS may show its one-time alert); fails when the page does not offer the button (not checked yet, running, or done), free |
 //! | `settings:<section>` | open the Settings page, optionally at that section (`settings` alone reopens the last-visited section, General on first open; `settings:providers/codex` opens a provider sub-page). Idempotent: open, never toggle |
 //! | `stall:<ms>[,busy]` | block the UI thread for `ms` (at most 10 s; `,busy` spins on CPU instead of sleeping): the stall watchdog's live check — it should write a `stall:` line, a `logs/stall-*.txt` sample past 2 s and `stall ended:` to `<state dir>/logs/baaz.log`; a bad number fails the step, free |
 //! | `settings-set:<key>=<value>` | the scripted twin of the Settings → Browser rows (`search-engine=<google\|duckduckgo\|bing\|kagi>`) and of Settings → Appearance (`summary-line=<on\|off>`, `theme=<system\|light\|dark>`, `density=<comfortable\|compact>`, `text-size=<default\|large>`); unknown keys or values fail the step, free |
@@ -517,6 +518,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     // docs/99 cu: the desktop tools' scripted states (never real macOS
     // permissions; the scripted driver only).
     WindowVerb { verb: "desktop-fake", run: |this, rest, _, cx| this.step_desktop_fake(rest, cx) },
+    WindowVerb { verb: "desktop-test-capture", run: |this, _, _, cx| this.step_desktop_test_capture(cx) },
     WindowVerb { verb: "skills-folders-fixture", run: |_, _, _, _| crate::skill_folders::step_fixture() },
     WindowVerb { verb: "branches-fixture", run: |this, rest, _, cx| this.step_branches_fixture(rest, cx) },
     WindowVerb { verb: "tick", run: |this, rest, _, cx| this.step_changes_tick(rest, true, cx) },

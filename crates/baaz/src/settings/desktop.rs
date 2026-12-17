@@ -87,6 +87,13 @@ pub(crate) fn desktop_rows(view: &SetupView) -> Vec<DesktopRow> {
     ]
 }
 
+#[cfg(any(test, feature = "probe"))]
+/// Whether the page shows Take a test capture, ready to press: what the
+/// scripted step goes by.
+pub(crate) fn test_capture_offered(view: &SetupView) -> bool {
+    desktop_rows(view).iter().any(|row| row.button == Some(DesktopButton::TestCapture { busy: false }))
+}
+
 fn privacy_url(pane: &str) -> String {
     format!("x-apple.systempreferences:com.apple.preference.security?{pane}")
 }
