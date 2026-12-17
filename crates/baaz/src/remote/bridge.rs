@@ -455,11 +455,29 @@ impl RemoteBridge {
         self.stored.sessions.insert(sid.to_owned(), KeptSession { session, first: first as u32, provider, session_id });
     }
 
+    /// Before a diff of a kept session: all its turns, since a diff is of
+    /// the whole session or of a turn the phone may hold and the Mac not.
+    /// The read stays on the Mac; the reply is bounded.
+    fn whole_stored(&mut self, sid: &str, cx: &mut Context<Self>) {
+        self.load_stored(sid, None, cx);
+        let Some(kept) = self.stored.sessions.get(sid) else { return };
+        let before = kept.first;
+        if before > 0 {
+            self.read_before(sid, before, before);
+        }
+    }
+
     /// Before an older page of a kept session: read the turns it needs
     /// that are not held yet, and only those.
     fn extend_stored(&mut self, older: &Older) {
-        let Some(kept) = self.stored.sessions.get_mut(&older.sid) else { return };
-        let want = older.before.min(kept.first + kept.session.turns.len() as u32).saturating_sub(older.limit.clamp(1, PAGE_TURNS));
+        self.read_before(&older.sid, older.before, older.limit.clamp(1, PAGE_TURNS));
+    }
+
+    /// Hold a kept session's turns from `before − limit` on, reading only
+    /// those not held yet.
+    fn read_before(&mut self, sid: &str, before: u32, limit: u32) {
+        let Some(kept) = self.stored.sessions.get_mut(sid) else { return };
+        let want = before.min(kept.first + kept.session.turns.len() as u32).saturating_sub(limit);
         if want >= kept.first {
             return;
         }
@@ -662,6 +680,7 @@ impl RemoteBridge {
         match &msg {
             PhoneMsg::Subscribe(sub) => self.load_stored(&sub.sid, sub.tail, cx),
             PhoneMsg::Older(older) => self.extend_stored(older),
+            PhoneMsg::Cmd(Cmd { op: Op::DiffFiles { sid, .. } | Op::DiffFile { sid, .. }, .. }) => self.whole_stored(sid, cx),
             _ => {}
         }
         // Reading the diff is not an action: only what acts is said.

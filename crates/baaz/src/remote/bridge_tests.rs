@@ -611,6 +611,61 @@ fn a_long_kept_session_is_read_a_page_at_a_time(cx: &mut TestAppContext) {
     crate::test_support::restore_state(state);
 }
 
+/// A kept session's diff is of all its turns, not only the page the phone
+/// read: two edits to one path, one far back, list as one entry with their
+/// lines summed, and a turn's diff is that turn's alone.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_kept_session_diff_lists_each_path_once_across_all_its_turns(cx: &mut TestAppContext) {
+    use aui_protocol::{Block, Diff, DiffKind, DiffLine, Hunk, ToolBody, ToolCall, ToolKind, ToolStatus, Turn, TurnMeta};
+    let state = crate::test_support::hermetic_state("remote-diff");
+    let (bridge, _dir) = bridge(cx);
+    let mut phone = TestPhone::pair(cx, &bridge);
+    phone.says(cx, &bridge, &hello());
+    let entry = crate::sidebar::tests::entry("s-diff");
+    let provider = entry.provider.as_str();
+    let edit = |id: &str, adds: u32, dels: u32| {
+        let lines = (0..adds).map(|n| DiffLine { kind: DiffKind::Add, old_no: None, new_no: Some(n), text: format!("line {n}") }).collect();
+        let diff = Diff { path: "src/lib.rs".into(), hunks: vec![Hunk { header: "@@ -1 +1 @@".into(), lines }], added: adds, removed: dels };
+        let call = ToolCall { id: id.into(), kind: ToolKind::Edit, verb: "Edit".into(), target: diff.path.clone(), status: ToolStatus::Success, duration_ms: None, body: ToolBody::Edit { diff }, diff_stat: None };
+        Turn::Assistant { id: format!("a-{id}"), blocks: vec![Block::tool_call(call)], meta: TurnMeta::default(), timestamp: None }
+    };
+    let mut turns: Vec<Turn> = (0..80).map(|n| Turn::User { id: format!("u{n}"), text: format!("turn {n}"), attachments: vec![], mentions: vec![], timestamp: Some(n) }).collect();
+    turns[3] = edit("early", 4, 1);
+    turns[78] = edit("late", 2, 3);
+    baaz_core::transcripts::record_settled(&state.2, provider, "native-diff", None, 0, &turns);
+    let record = baaz_core::provider_sessions::ProviderSessionRecord {
+        provider: provider.to_owned(),
+        session_id: "native-diff".into(),
+        workspace: Some("/tmp/diff-project".into()),
+        created_ms: 1,
+        updated_ms: 2,
+        turns: 80,
+        origin: None,
+    };
+    let list = cx.new(|_| crate::session_list::SessionList::new());
+    list.update(cx, |l, _| {
+        l.sessions = vec![entry];
+        l.provider_sessions.insert("s-diff".into(), record);
+    });
+    bridge.update(cx, |b, cx| b.observe_list(list.clone(), cx));
+    phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "s-diff".into(), have: None, tail: Some(30) }));
+    let op = |id: &str, op: Op| PhoneMsg::Cmd(Cmd { cmd_id: id.into(), issued_at: now(), op });
+
+    let heard = phone.says(cx, &bridge, &op("d1", Op::DiffFiles { sid: "s-diff".into(), turn_id: None }));
+    let files = heard.iter().find_map(|m| if let MacMsg::DiffFiles(d) = m { Some(d.files.clone()) } else { None }).unwrap_or_else(|| panic!("{heard:?}"));
+    assert_eq!(files.iter().map(|f| (f.path.as_str(), f.plus, f.minus)).collect::<Vec<_>>(), vec![("src/lib.rs", 6, 4)]);
+
+    let heard = phone.says(cx, &bridge, &op("d2", Op::DiffFiles { sid: "s-diff".into(), turn_id: Some("a-late".into()) }));
+    let files = heard.iter().find_map(|m| if let MacMsg::DiffFiles(d) = m { Some(d.files.clone()) } else { None }).expect("a turn's files");
+    assert_eq!(files.iter().map(|f| (f.plus, f.minus)).collect::<Vec<_>>(), vec![(2, 3)]);
+
+    let heard = phone.says(cx, &bridge, &op("d3", Op::DiffFile { sid: "s-diff".into(), turn_id: None, path: "src/lib.rs".into() }));
+    let hunks = heard.iter().find_map(|m| if let MacMsg::DiffFile(d) = m { Some(d.hunks.clone()) } else { None }).expect("a file's hunks");
+    assert_eq!(hunks.iter().map(|h| h.lines.len()).sum::<usize>(), 6);
+    crate::test_support::restore_state(state);
+}
+
 /// A Muse session Baaz kept is read from that copy while it is as fresh as
 /// Muse's index (no Muse turn runs); once Muse has moved on, the row says it
 /// cannot be read here and a subscribe is refused.

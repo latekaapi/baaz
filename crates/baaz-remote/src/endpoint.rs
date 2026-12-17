@@ -387,6 +387,18 @@ impl Endpoint {
             Verdict::Run => {}
         }
         self.applied.push((op_name(&cmd.op).into(), cmd.op.sid().unwrap_or_default().into()));
+        // Reading a diff changes nothing: answered here, from the turns, the
+        // same on every Mac.
+        let read = match &cmd.op {
+            Op::DiffFiles { sid, turn_id } => model.transcript(sid).map(|s| MacMsg::DiffFiles(DiffFiles { req: cmd.cmd_id.clone(), files: crate::diffs::files(s, turn_id.as_deref()) })),
+            Op::DiffFile { sid, turn_id, path } => {
+                model.transcript(sid).map(|s| MacMsg::DiffFile(DiffFile { req: cmd.cmd_id.clone(), path: path.clone(), hunks: crate::diffs::file(s, turn_id.as_deref(), path) }))
+            }
+            _ => None,
+        };
+        if let Some(reply) = read {
+            return self.answer(model, conn, &cmd.cmd_id, reply, None);
+        }
         match model.apply(&cmd, now) {
             Applied::Now(reply, touched) => self.answer(model, conn, &cmd.cmd_id, *reply, touched),
             Applied::Later => {

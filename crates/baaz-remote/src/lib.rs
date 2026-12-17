@@ -9,6 +9,7 @@
 pub mod asks;
 pub mod changes;
 pub mod command;
+pub mod diffs;
 pub mod endpoint;
 pub mod fold;
 pub mod notify;

@@ -197,3 +197,8 @@ code before any fix; every fix was red first (or proven by a plant). Evidence is
 - **A query runs on the UI thread.** A Browse query is one FTS5 lookup for at most 200 hits, run in the bridge
   synchronously. It is bounded, but it is the one phone message that does work proportional to the index. Left
   for the MC29 review to weigh.
+- **MC14, diffs answered once for every Mac.** `diff_files`/`diff_file` are reads: the endpoint answers them from
+  `Model::transcript` (`baaz_remote::diffs`), so the sim and the real Mac share one builder and the sim's own copy
+  is gone. A kept session reads all its turns from the transcript store before a diff (the reply stays bounded:
+  ≤500 paths and one frame; ≤2000 lines, each cut at 1 KB, one frame). An approval's `changes` now count only for a
+  path no edit in that turn ran on: summed with the edit, an approved change counted twice on the Changes card too.

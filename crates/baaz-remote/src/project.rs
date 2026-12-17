@@ -245,24 +245,10 @@ fn changed_files(blocks: &[Block]) -> Vec<WireFileChange> {
         }
         None => files.push(WireFileChange { path: path.into(), kind: kind.into(), plus, minus }),
     };
-    let calls = blocks.iter().flat_map(|block| match block {
-        Block::ToolCall { .. } => block.as_tool_call().into_iter().collect::<Vec<_>>(),
-        Block::ToolGroup { calls, .. } => calls.clone(),
-        _ => Vec::new(),
-    });
-    for call in calls {
-        if let ToolBody::Edit { diff } = &call.body {
-            if call.status != ToolStatus::Error && call.status != ToolStatus::Cancelled {
-                note(&diff.path, "modified", diff.added, diff.removed);
-            }
-        }
-    }
-    for block in blocks {
-        if let Block::Approval { changes, .. } = block {
-            for diff in changes {
-                note(&diff.path, "modified", diff.added, diff.removed);
-            }
-        }
+    // Approval changes count only for a path no edit that ran touched:
+    // summed with the edit, an approved change counted twice.
+    for diff in crate::diffs::turn_diffs(blocks) {
+        note(&diff.path, "modified", diff.added, diff.removed);
     }
     files
 }

@@ -19,7 +19,7 @@ pub mod state;
 use std::collections::BTreeMap;
 
 use aui_protocol::{
-    Answer as AuiAnswer, ApprovalState, Block, DiffKind, MarkerKind, PermissionMode, PlanState, Session, ToolBody, Turn,
+    Answer as AuiAnswer, ApprovalState, Block, MarkerKind, PermissionMode, PlanState, Session, Turn,
     TurnMeta,
 };
 use baaz_core::sidebar::local_started_row;
@@ -377,41 +377,8 @@ impl SimModel {
                 self.sessions.insert(sid.clone(), sim);
                 (ack(Some(serde_json::json!({ "sid": sid }))), Some(sid))
             }
-            Op::DiffFiles { sid, .. } => {
-                let files = edits(&self.sessions[sid].session)
-                    .iter()
-                    .map(|d| DiffEntry { path: d.path.clone(), kind: "modified".into(), plus: d.added, minus: d.removed })
-                    .collect();
-                (MacMsg::DiffFiles(DiffFiles { req: cmd.cmd_id.clone(), files }), None)
-            }
-            Op::DiffFile { sid, path, .. } => {
-                let mut budget = DIFF_LINE_CAP;
-                let hunks = edits(&self.sessions[sid].session)
-                    .into_iter()
-                    .filter(|d| &d.path == path)
-                    .flat_map(|d| d.hunks)
-                    .map(|hunk| {
-                        let lines: Vec<DiffLine> = hunk
-                            .lines
-                            .iter()
-                            .take(budget)
-                            .map(|line| DiffLine {
-                                k: match line.kind {
-                                    DiffKind::Add => "+",
-                                    DiffKind::Del => "-",
-                                    DiffKind::Context => " ",
-                                }
-                                .into(),
-                                text: line.text.clone(),
-                            })
-                            .collect();
-                        budget -= lines.len();
-                        DiffHunk { header: hunk.header.clone(), lines }
-                    })
-                    .filter(|hunk| !hunk.lines.is_empty())
-                    .collect();
-                (MacMsg::DiffFile(DiffFile { req: cmd.cmd_id.clone(), path: path.clone(), hunks }), None)
-            }
+            // Answered by the endpoint from the turns, before it applies.
+            Op::DiffFiles { .. } | Op::DiffFile { .. } => (refuse(cmd, ErrorCode::Unsupported, "Diffs are read, not applied"), None),
             Op::SetModel { sid, model } => {
                 self.sessions.get_mut(sid).expect("checked").session.model = model.clone();
                 (ack(None), Some(sid.clone()))
@@ -552,20 +519,3 @@ fn reply_to(sim: &mut SimSession, n: u64, text: &str, now: u64) {
     sim.updated = now;
 }
 
-/// Every edit diff in a session, in order.
-fn edits(session: &Session) -> Vec<aui_protocol::Diff> {
-    session
-        .turns
-        .iter()
-        .flat_map(|turn| turn.blocks())
-        .flat_map(|block| match block {
-            Block::ToolCall { .. } => block.as_tool_call().into_iter().collect::<Vec<_>>(),
-            Block::ToolGroup { calls, .. } => calls.clone(),
-            _ => Vec::new(),
-        })
-        .filter_map(|call| match call.body {
-            ToolBody::Edit { diff } => Some(diff),
-            _ => None,
-        })
-        .collect()
-}
