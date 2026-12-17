@@ -149,3 +149,5 @@ code before any fix; every fix was red first (or proven by a plant). Evidence is
 - **Disk.** The worktree's `target/debug` grew to 92 GB and the disk filled mid-build (265 MB free). Removing
   `target/debug/incremental` freed 16 GB.
 
+
+- **Rule 9 answered (owner, 2026-12-17): "No, methods only".** No Harness field was added or retired; fields.Harness stays 26. The phone work hangs off the bridge global and Harness methods.

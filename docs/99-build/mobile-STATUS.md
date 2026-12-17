@@ -63,3 +63,7 @@
 - 2026-12-17 MB41 VERIFIED ccbda9dc,2148feb0,12ee4eb9,1b5ec963: live journeys L1-L4, 9 Codex turns
 - 2026-12-17 MB44 VERIFIED : MB44 e2e found flaky in Phase B (switch shown on before the setting was kept); fixed 084e7e4d
 - 2026-12-17 checkpoint: M3/M4 reviews closed at 6c5fae56; findings recorded
+- 2026-12-17 MB30 - : 
+- 2026-12-17 MB35 - : 
+- 2026-12-17 MB36 - : 
+- 2026-12-17 MB40 - : 

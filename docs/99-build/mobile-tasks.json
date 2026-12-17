@@ -429,10 +429,10 @@
    "behaviour": "RemoteBridge entity in a Global + app/remote_boot.rs; no Harness field; runtime seam remote_relay() None in captures/tests",
    "test_first": "unit: capture_runtime_has_no_relay; check-architecture fields.Harness stays 26",
    "check": "—",
-   "status": "VERIFIED",
+   "status": "-",
    "commit": "4305f086",
    "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB30/",
-   "notes": "Wired from window_sync (app/remote_boot.rs), no Harness field; test build never reaches a relay",
+   "notes": "Wired from window_sync (app/remote_boot.rs), no Harness field; test build never reaches a relay. Rule 9 (owner, 2026-12-17: \"No, methods only\"): no Harness field added or retired, fields.Harness stays 26",
    "owner_gate": ""
   },
   {
@@ -499,10 +499,10 @@
    "behaviour": "Background resume for send to a non-live session, never activating it (modelled on open_worker)",
    "test_first": "gpui test: remote_send_keeps_centre",
    "check": "—",
-   "status": "VERIFIED",
+   "status": "-",
    "commit": "4305f086",
    "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB35/",
-   "notes": "Endpoint answers later on the asking connection; Send to a non-live session reopens in background",
+   "notes": "Endpoint answers later on the asking connection; Send to a non-live session reopens in background. Rule 9 (owner, 2026-12-17: \"No, methods only\"): no Harness field added or retired, fields.Harness stays 26",
    "owner_gate": ""
   },
   {
@@ -513,10 +513,10 @@
    "behaviour": "new_session via background open + send; row appears; centre unchanged",
    "test_first": "gpui test: remote_new_session_parks_live",
    "check": "—",
-   "status": "VERIFIED",
+   "status": "-",
    "commit": "4305f086",
    "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB36/",
-   "notes": "New session from the phone opens in background, centre kept",
+   "notes": "New session from the phone opens in background, centre kept. Rule 9 (owner, 2026-12-17: \"No, methods only\"): no Harness field added or retired, fields.Harness stays 26",
    "owner_gate": ""
   },
   {
@@ -569,10 +569,10 @@
    "behaviour": "Keep-awake offer + switch; widens work_under_way; lid copy",
    "test_first": "unit: busy_runtime_with_pairing_holds_when_on; off_by_default",
    "check": "Tier V settings-devices-keep-awake-offer",
-   "status": "VERIFIED",
+   "status": "-",
    "commit": "4279aba2",
    "evidence": "/Users/latekaapi/Projects/c91-wt/p99m/evidence/MB40/ + /Users/latekaapi/Projects/c91-wt/p99m/evidence/tierV/settings-devices-keep-awake-offer.png",
-   "notes": "Offer 4279aba2, widening 4305f086; capture opened",
+   "notes": "Offer 4279aba2, widening 4305f086; capture opened. Rule 9 (owner, 2026-12-17: \"No, methods only\"): no Harness field added or retired, fields.Harness stays 26",
    "owner_gate": ""
   },
   {
