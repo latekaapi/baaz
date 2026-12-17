@@ -108,6 +108,8 @@ pub struct Endpoint {
     rows: HashMap<String, Row>,
     /// The projects as last sent, with their counts.
     projects: Vec<Project>,
+    /// The providers as last sent, so a change goes out as a list op.
+    providers: Vec<ProviderInfo>,
     list: Stream<Vec<ListOp>>,
     list_conns: BTreeSet<ConnId>,
     streams: HashMap<String, SessStream>,
@@ -151,6 +153,7 @@ impl Endpoint {
             epoch,
             rows: HashMap::new(),
             projects: Vec::new(),
+            providers: Vec::new(),
             list: Stream::new(epoch),
             list_conns: BTreeSet::new(),
             streams: HashMap::new(),
@@ -232,7 +235,7 @@ impl Endpoint {
         ));
         self.list_conns.insert(conn);
         match self.list.catch_up(hello.have.list) {
-            CatchUp::Snapshot => out.extend(self.list_snapshot(model).into_iter().map(|part| (conn, part))),
+            CatchUp::Snapshot => out.extend(self.list_snapshot().into_iter().map(|part| (conn, part))),
             CatchUp::Replay(changes) => out.extend(
                 changes.into_iter().map(|(seq, ops)| (conn, MacMsg::ListDelta(ListDelta { stream_epoch: self.epoch, seq, ops }))),
             ),
@@ -241,10 +244,12 @@ impl Endpoint {
     }
 
     /// The live list in parts, each fitting a frame.
-    fn list_snapshot(&self, model: &dyn Model) -> Vec<MacMsg> {
+    /// Made from what was last sent (brought up to date just before), so it
+    /// agrees with every delta after it.
+    fn list_snapshot(&self) -> Vec<MacMsg> {
         let mut rows: Vec<Row> = self.rows.values().cloned().collect();
         rows.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
-        let (projects, providers) = (self.projects.clone(), model.providers());
+        let (projects, providers) = (self.projects.clone(), self.providers.clone());
         let head = serde_json::to_vec(&(&projects, &providers)).map_or(0, |b| b.len());
         let groups = fit_by_size(rows, TURN_CAP.saturating_sub(head));
         let parts = groups.len() as u32;
@@ -435,6 +440,11 @@ impl Endpoint {
             ops.push(ListOp::Projects { projects: projects.clone() });
             self.projects = projects;
         }
+        let providers = bounded(model.providers());
+        if providers != self.providers {
+            ops.push(ListOp::Providers { providers: providers.clone() });
+            self.providers = providers;
+        }
         let mut gone: Vec<&String> = self.rows.keys().filter(|id| !now.contains_key(*id)).collect();
         gone.sort();
         ops.extend(gone.into_iter().map(|id| ListOp::RowRemoved { id: id.clone() }));
@@ -602,4 +612,36 @@ fn fit_ops(ops: Vec<SessOp>) -> Vec<Vec<SessOp>> {
         groups.last_mut().expect("one group").push(op);
     }
     groups
+}
+
+/// The most models, efforts or modes a phone is offered per provider, and
+/// the most providers: what a provider lists is its own and unbounded.
+const OFFER_CAP: usize = 64;
+const PROVIDERS_CAP: usize = 16;
+
+/// The providers as a phone is offered them: the first of each list, in
+/// order, so the whole offer fits one frame; a choice whose id is too long
+/// to send back is left out, and each label clipped.
+fn bounded(providers: Vec<ProviderInfo>) -> Vec<ProviderInfo> {
+    let clip = |s: String| if s.chars().count() > NAME_CAP { s.chars().take(NAME_CAP).collect() } else { s };
+    let choices = |list: Vec<Choice>| -> Vec<Choice> {
+        list.into_iter()
+            .filter(|c| c.id.chars().count() <= NAME_CAP)
+            .take(OFFER_CAP)
+            .map(|c| Choice { id: c.id, label: clip(c.label) })
+            .collect()
+    };
+    providers
+        .into_iter()
+        .filter(|p| p.id.chars().count() <= NAME_CAP)
+        .take(PROVIDERS_CAP)
+        .map(|p| ProviderInfo {
+            label: clip(p.label),
+            caps: p.caps.into_iter().filter(|c| c.chars().count() <= NAME_CAP).take(OFFER_CAP).collect(),
+            models: choices(p.models),
+            efforts: p.efforts.into_iter().filter(|e| e.chars().count() <= NAME_CAP).take(OFFER_CAP).collect(),
+            modes: choices(p.modes),
+            ..p
+        })
+        .collect()
 }

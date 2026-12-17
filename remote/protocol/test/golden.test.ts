@@ -20,7 +20,7 @@ function withoutDefaults(v: unknown): unknown {
 
 describe("golden messages", () => {
   it("covers both directions", () => {
-    expect(named("m2p-").length).toBe(11);
+    expect(named("m2p-").length).toBe(12);
     expect(named("p2m-").length).toBe(23);
   });
 

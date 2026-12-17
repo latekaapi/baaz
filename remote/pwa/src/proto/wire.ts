@@ -80,7 +80,12 @@ export interface SessHeader {
   controls?: Controls;
 }
 
-export type ListOp = { op: "row_upsert"; row: Row } | { op: "row_removed"; id: string } | { op: "projects"; projects: Project[] } | { op: "unsupported" };
+export type ListOp =
+  | { op: "row_upsert"; row: Row }
+  | { op: "row_removed"; id: string }
+  | { op: "projects"; projects: Project[] }
+  | { op: "providers"; providers: ProviderInfo[] }
+  | { op: "unsupported" };
 export type SessOp =
   | { op: "turn_upsert"; turn: WireTurn; index?: number }
   | { op: "turn_removed"; id: string }
@@ -260,11 +265,22 @@ function controls(v: unknown): Controls {
   };
 }
 
+function providerInfo(p: unknown): ProviderInfo {
+  const x = obj(p);
+  return {
+    id: str(x.id), label: str(x.label), enabled: bool(x.enabled), caps: arr(x.caps, str),
+    ...(Array.isArray(x.models) ? { models: arr(x.models, choice) } : {}),
+    ...(Array.isArray(x.efforts) ? { efforts: arr(x.efforts, str) } : {}),
+    ...(Array.isArray(x.modes) ? { modes: arr(x.modes, choice) } : {}),
+  };
+}
+
 function listOp(v: unknown): ListOp {
   const o = obj(v);
   if (o.op === "row_upsert") return { op: "row_upsert", row: row(o.row) };
   if (o.op === "row_removed") return { op: "row_removed", id: str(o.id) };
   if (o.op === "projects") return { op: "projects", projects: arr(o.projects, project) };
+  if (o.op === "providers") return { op: "providers", providers: arr(o.providers, providerInfo) };
   return { op: "unsupported" };
 }
 
@@ -297,15 +313,7 @@ export function decodeMac(v: unknown): MacMsg {
         // An older Mac sends the list in one piece, with no part fields.
         t: "list_snapshot", stream_epoch: exact(o.stream_epoch), seq: exact(o.seq), part: o.part === undefined ? 0 : num(o.part), parts: o.parts === undefined ? 1 : Math.max(1, num(o.parts)), rows: arr(o.rows, row),
         projects: arr(o.projects, project),
-        providers: arr(o.providers, (p) => {
-          const x = obj(p);
-          return {
-            id: str(x.id), label: str(x.label), enabled: bool(x.enabled), caps: arr(x.caps, str),
-            ...(Array.isArray(x.models) ? { models: arr(x.models, choice) } : {}),
-            ...(Array.isArray(x.efforts) ? { efforts: arr(x.efforts, str) } : {}),
-            ...(Array.isArray(x.modes) ? { modes: arr(x.modes, choice) } : {}),
-          };
-        }),
+        providers: arr(o.providers, providerInfo),
       };
     case "list_delta": return { t: "list_delta", stream_epoch: exact(o.stream_epoch), seq: exact(o.seq), ops: arr(o.ops, listOp) };
     case "sess_snapshot":

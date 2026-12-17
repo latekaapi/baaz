@@ -142,7 +142,7 @@ impl TestPhone {
                             ListOp::RowRemoved { id } => {
                                 self.rows.remove(&id);
                             }
-                            ListOp::Projects { .. } | ListOp::Unknown => {}
+                            ListOp::Projects { .. } | ListOp::Providers { .. } | ListOp::Unknown => {}
                         }
                     }
                 }

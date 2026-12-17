@@ -808,3 +808,28 @@ fn a_hidden_session_is_never_read_to_a_phone(cx: &mut TestAppContext) {
     assert!(!gone(&heard), "{heard:?}");
     crate::test_support::restore_state(state);
 }
+
+/// When a live session's menus change (its model list arrives from the
+/// agent, or its model or mode is changed on the Mac), the phones hear it:
+/// the list (whose providers carry that model list, for a new session) and
+/// the session's header (its settings line) are sent again.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_live_sessions_menu_change_reaches_the_phone(cx: &mut TestAppContext) {
+    use crate::session::RuntimeEvent;
+    let state = crate::test_support::hermetic_state("remote-menus");
+    let (bridge, _dir) = bridge(cx);
+    let vc = cx.add_empty_window();
+    let (view, _tx) = crate::test_support::open_lane_view(vc, "s-menus");
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| bridge.update(cx, |b, cx| b.sync_runtimes(std::slice::from_ref(&runtime), cx)));
+    // Let the lane settle, then send everything: nothing is pending.
+    vc.run_until_parked();
+    vc.update(|_, cx| bridge.update(cx, |b, cx| b.flush_now(cx)));
+    vc.run_until_parked();
+    let pending = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| bridge.read_with(cx, |b, _| (b.list_dirty, b.dirty.contains("s-menus"))));
+    assert_eq!(pending(vc), (false, false), "nothing pending after a flush");
+    vc.update(|_, cx| runtime.update(cx, |_, cx| cx.emit(RuntimeEvent::MenusStale)));
+    assert_eq!(pending(vc), (true, true), "the list and the session's header go to the phones again");
+    crate::test_support::restore_state(state);
+}

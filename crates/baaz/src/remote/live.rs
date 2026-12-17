@@ -57,6 +57,26 @@ pub(crate) fn controls(runtime: &SessionRuntime) -> Controls {
     }
 }
 
+/// The providers a phone may start a session on, with each one's model
+/// and effort lists from a live session of it where there is one: the
+/// provider's own answer, which replaces the offline catalog, and the
+/// only list a provider with none (Codex) ever has. A provider with no
+/// live session keeps what it had.
+pub(crate) fn with_live_lists(mut providers: Vec<baaz_remote::wire::ProviderInfo>, live: impl Iterator<Item = (String, Controls)>) -> Vec<baaz_remote::wire::ProviderInfo> {
+    let live: Vec<(String, Controls)> = live.collect();
+    for info in &mut providers {
+        let Some((_, controls)) = live.iter().find(|(id, controls)| *id == info.id && !controls.models.is_empty()) else { continue };
+        info.models = controls.models.clone();
+        if !info.caps.iter().any(|c| c == "models") {
+            info.caps.push("models".to_owned());
+        }
+        if !controls.efforts.is_empty() {
+            info.efforts = controls.efforts.clone();
+        }
+    }
+    providers
+}
+
 /// The modes a phone may pick on a provider, in its picker's order and
 /// words: every one but Full access.
 pub(crate) fn phone_modes(kind: crate::providers::ProviderId) -> Vec<Choice> {
@@ -173,4 +193,40 @@ pub(crate) fn catalog(projects: &baaz_core::projects::Projects) -> (Vec<(baaz_re
         })
         .collect();
     (projects, providers)
+}
+
+#[cfg(test)]
+mod tests {
+    use baaz_remote::wire::{Choice, Controls, ProviderInfo};
+
+    fn info(id: &str, models: &[&str]) -> ProviderInfo {
+        ProviderInfo {
+            id: id.into(),
+            caps: if models.is_empty() { vec!["plan".into()] } else { vec!["plan".into(), "models".into()] },
+            models: models.iter().map(|m| Choice { id: (*m).into(), label: (*m).into() }).collect(),
+            ..ProviderInfo::default()
+        }
+    }
+
+    fn listed(models: &[&str], efforts: &[&str]) -> Controls {
+        Controls { models: models.iter().map(|m| Choice { id: (*m).into(), label: (*m).into() }).collect(), efforts: efforts.iter().map(|e| (*e).into()).collect(), ..Controls::default() }
+    }
+
+    /// A provider with no offline catalog (Codex) gets its models and
+    /// efforts from a live session of it, so a phone can pick them for a
+    /// new session; one with a catalog takes the live answer over it; one
+    /// with no live session keeps what it had.
+    #[test]
+    fn a_live_session_lists_its_providers_models_for_a_new_one() {
+        let providers = vec![info("codex", &[]), info("claude", &["opus"]), info("muse", &[])];
+        let live = vec![("codex".to_owned(), listed(&["gpt-5", "gpt-5-mini"], &["low", "medium", "high"])), ("claude".to_owned(), listed(&["opus", "sonnet"], &[])), ("muse".to_owned(), listed(&[], &["low"]))];
+        let out = super::with_live_lists(providers, live.into_iter());
+        let codex = &out[0];
+        assert_eq!(codex.models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gpt-5", "gpt-5-mini"]);
+        assert!(codex.caps.iter().any(|c| c == "models"), "the phone shows the Model choice");
+        assert_eq!(codex.efforts, ["low", "medium", "high"]);
+        assert_eq!(out[1].models.len(), 2, "the live answer replaces the catalog");
+        assert_eq!(out[1].caps.iter().filter(|c| *c == "models").count(), 1);
+        assert!(out[2].models.is_empty() && out[2].efforts.is_empty(), "a session with no model list changes nothing");
+    }
 }

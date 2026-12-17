@@ -958,7 +958,10 @@ impl RemoteBridge {
             }
             let heard = sid.clone();
             let subscription = cx.subscribe(&runtime, move |this, _, event: &RuntimeEvent, cx| {
-                if !matches!(event, RuntimeEvent::MenusStale | RuntimeEvent::RetryDraft { .. }) {
+                // A menu change (its model list arrived, its model or mode
+                // changed) is news too: the providers' lists and the
+                // header's settings line read it. A retried draft is not.
+                if !matches!(event, RuntimeEvent::RetryDraft { .. }) {
                     this.dirty.insert(heard.clone());
                     this.list_dirty = true;
                     this.schedule_flush(cx);
@@ -1270,16 +1273,11 @@ impl Model for LiveModel<'_> {
     }
 
     fn providers(&self) -> Vec<ProviderInfo> {
-        // A live session's model list is the provider's own answer: it
-        // replaces the offline one for a new session.
-        let mut providers = self.providers.to_vec();
-        for info in providers.iter_mut().filter(|info| !info.models.is_empty()) {
-            let listed = self.runtimes.values().map(|(rt, _)| rt.read(self.cx)).find(|rt| rt.provider_kind().as_str() == info.id).map(|rt| live::controls(rt).models);
-            if let Some(models) = listed.filter(|models| !models.is_empty()) {
-                info.models = models;
-            }
-        }
-        providers
+        // In session order, so the same sessions always give the same answer.
+        let mut open: Vec<_> = self.runtimes.iter().collect();
+        open.sort_by_key(|&(sid, _)| sid);
+        let live = open.into_iter().map(|(_, (rt, _))| rt.read(self.cx)).map(|rt| (rt.provider_kind().as_str().to_owned(), live::controls(rt)));
+        live::with_live_lists(self.providers.to_vec(), live)
     }
 
     fn header(&self, sid: &str) -> Option<SessHeader> {

@@ -277,6 +277,9 @@ pub enum ListOp {
     RowRemoved { id: String },
     /// Every project again, its counts changed.
     Projects { projects: Vec<Project> },
+    /// Every provider again: what a new session may start with changed
+    /// (a live session listed its models, a provider was turned on).
+    Providers { providers: Vec<ProviderInfo> },
     #[serde(other)]
     Unknown,
 }

@@ -52,12 +52,14 @@ export function applyList(list: ListState | null, epoch: number, seq: number, op
   if (step === "stale" || !list) return list;
   let rows = list.rows;
   let projects = list.projects;
+  let providers = list.providers;
   for (const op of ops) {
     if (op.op === "row_upsert") rows = [...rows.filter((r) => r.id !== op.row.id), op.row];
     else if (op.op === "row_removed") rows = rows.filter((r) => r.id !== op.id);
     else if (op.op === "projects") projects = op.projects;
+    else if (op.op === "providers") providers = op.providers;
   }
-  return { ...list, seq, rows, projects };
+  return { ...list, seq, rows, projects, providers };
 }
 
 export interface SessState {

@@ -1,7 +1,7 @@
 // Following the Mac's streams: deltas apply in order, a gap drops the
 // state and re-subscribes, snapshots arrive in parts.
 import { describe, expect, it } from "vitest";
-import type { MacMsg, SessHeader, WireTurn } from "../src/proto/wire";
+import { decodeMac, type MacMsg, type SessHeader, type WireTurn } from "../src/proto/wire";
 import { applyList, follow, gatherList, prependOlder, reduceSess, type ListState, type SessState } from "../src/streams";
 
 const header: SessHeader = { title: "T", provider: "codex", model: "", mode: "on_request", plan: false, cwd_name: "demo", branch: null, busy: false };
@@ -59,6 +59,17 @@ describe("streams", () => {
     expect((counted as ListState).projects).toEqual([{ id: "p", name: "P", sessions: 4 }]);
     expect(removed !== "gap" && removed?.rows).toEqual([]);
     expect(applyList(list, 1, 9, [])).toBe("gap");
+  });
+
+  it("a changed offer of providers reaches the list, as the Mac sends it", () => {
+    const list: ListState = { epoch: 1, seq: 2, rows: [], projects: [], providers: [] };
+    const codex = { id: "codex", label: "Codex", enabled: true, caps: ["models"], models: [{ id: "gpt-5", label: "GPT-5" }], efforts: ["low", "high"], modes: [] };
+    const frame = { t: "list_delta", stream_epoch: 1, seq: 3, ops: [{ op: "providers", providers: [codex] }] };
+    const parsed = decodeMac(frame);
+    expect(parsed?.t === "list_delta" && parsed.ops[0]?.op).toBe("providers");
+    const next = parsed?.t === "list_delta" ? applyList(list, 1, 3, parsed.ops) : null;
+    expect(next !== "gap" && next?.providers.map((p) => p.models?.map((m) => m.id))).toEqual([["gpt-5"]]);
+    expect(next !== "gap" && next?.providers[0]?.efforts).toEqual(["low", "high"]);
   });
 
   it("a list snapshot in parts is shown once every part is in", () => {

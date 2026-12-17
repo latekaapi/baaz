@@ -466,3 +466,127 @@ fn a_kept_session_read_from_its_tail_speaks_in_whole_session_places() {
         .collect();
     assert_eq!(indexed, [Some(400)]);
 }
+
+/// [`Rows`] whose providers change: a model list learnt from a live
+/// session, a provider enabled later.
+struct Offers(Rows, Vec<ProviderInfo>);
+
+impl MacView for Offers {
+    fn session(&self, sid: &str) -> Option<SessionFacts> {
+        self.0.session(sid)
+    }
+    fn project_folder_exists(&self, id: &str) -> Option<bool> {
+        self.0.project_folder_exists(id)
+    }
+    fn provider(&self, id: &str) -> Option<ProviderInfo> {
+        self.0.provider(id)
+    }
+}
+
+impl Model for Offers {
+    fn mac_name(&self) -> String {
+        self.0.mac_name()
+    }
+    fn rows(&self) -> Vec<Row> {
+        self.0.rows()
+    }
+    fn projects(&self) -> Vec<Project> {
+        self.0.projects()
+    }
+    fn providers(&self) -> Vec<ProviderInfo> {
+        self.1.clone()
+    }
+    fn header(&self, sid: &str) -> Option<SessHeader> {
+        self.0.header(sid)
+    }
+    fn transcript(&self, sid: &str) -> Option<&Session> {
+        self.0.transcript(sid)
+    }
+    fn apply(&mut self, cmd: &Cmd, now: u64) -> Applied {
+        self.0.apply(cmd, now)
+    }
+    fn features(&self) -> Vec<String> {
+        self.0.features()
+    }
+}
+
+/// When what a phone may start a session with changes after its hello (a
+/// live session listed its models), the phone hears it as a list change,
+/// on rejoin too; an unchanged offer sends nothing.
+#[test]
+fn a_changed_offer_reaches_a_phone_already_listening() {
+    let codex = |models: &[&str]| ProviderInfo {
+        id: "codex".into(),
+        enabled: true,
+        models: models.iter().map(|m| Choice { id: (*m).into(), label: (*m).into() }).collect(),
+        ..ProviderInfo::default()
+    };
+    let mut model = Offers(Rows(vec![row("a", "A")], Vec::new()), vec![codex(&[])]);
+    let mut endpoint = Endpoint::new(1);
+    let out = endpoint.handle(&mut model, 1, hello(None), 0);
+    let seq = out.iter().find_map(|(_, m)| if let MacMsg::ListSnapshot(s) = m { Some(s.seq) } else { None }).expect("a snapshot");
+    assert!(ops(&endpoint.list_changed(&model)).is_empty(), "nothing changed, nothing sent");
+
+    model.1 = vec![codex(&["gpt-5", "gpt-5-mini"])];
+    let sent = ops(&endpoint.list_changed(&model));
+    assert_eq!(sent, vec![ListOp::Providers { providers: model.1.clone() }]);
+    assert!(ops(&endpoint.list_changed(&model)).is_empty(), "sent once");
+
+    // A phone that rejoins from before the change catches up on it.
+    let rejoin = endpoint.handle(&mut model, 2, hello(Some(Have { epoch: 1, seq })), 0);
+    assert!(ops(&rejoin).contains(&ListOp::Providers { providers: model.1.clone() }), "{rejoin:?}");
+}
+
+/// A second phone's hello between a change and its flush must not swallow
+/// the change for the phone already listening.
+#[test]
+fn a_hello_between_a_change_and_its_flush_still_tells_the_first_phone() {
+    let codex = |models: &[&str]| ProviderInfo {
+        id: "codex".into(),
+        enabled: true,
+        models: models.iter().map(|m| Choice { id: (*m).into(), label: (*m).into() }).collect(),
+        ..ProviderInfo::default()
+    };
+    let mut model = Offers(Rows(vec![row("a", "A")], Vec::new()), vec![codex(&[])]);
+    let mut endpoint = Endpoint::new(1);
+    endpoint.handle(&mut model, 1, hello(None), 0);
+    model.1 = vec![codex(&["gpt-5"])];
+    let second = endpoint.handle(&mut model, 2, hello(None), 0);
+    let to_first: Vec<ListOp> = ops(&second.iter().filter(|(c, _)| *c == 1).cloned().collect::<Vec<_>>())
+        .into_iter()
+        .chain(ops(&endpoint.list_changed(&model).into_iter().filter(|(c, _)| *c == 1).collect::<Vec<_>>()))
+        .collect();
+    assert!(to_first.contains(&ListOp::Providers { providers: model.1.clone() }), "{to_first:?}");
+}
+
+/// However long a provider's own lists are, what the phone is offered
+/// fits a frame: a bounded number of models, efforts and modes, no id too
+/// long to send back, every label clipped.
+#[test]
+fn a_huge_offer_still_fits_a_frame() {
+    let long = "m".repeat(400);
+    let huge = ProviderInfo {
+        id: "codex".into(),
+        enabled: true,
+        models: (0..2000).map(|i| Choice { id: format!("model-{i}"), label: format!("{i} {long}") }).chain([Choice { id: long.clone(), label: "too long an id".into() }]).collect(),
+        efforts: (0..500).map(|i| format!("effort-{i}")).collect(),
+        modes: (0..500).map(|i| Choice { id: format!("mode-{i}"), label: long.clone() }).collect(),
+        ..ProviderInfo::default()
+    };
+    let mut model = Offers(Rows(vec![row("a", "A")], Vec::new()), vec![ProviderInfo { id: "codex".into(), enabled: true, ..ProviderInfo::default() }]);
+    let mut endpoint = Endpoint::new(1);
+    endpoint.handle(&mut model, 1, hello(None), 0);
+    model.1 = vec![huge; 3];
+    let frames = endpoint.list_changed(&model);
+    let snapshot = endpoint.handle(&mut model, 2, hello(None), 0);
+    for (_, msg) in frames.iter().chain(&snapshot) {
+        let size = serde_json::to_vec(msg).unwrap().len();
+        assert!(size <= baaz_remote::project::FRAME_CAP, "{size} bytes");
+    }
+    let sent: Vec<ProviderInfo> = ops(&frames).into_iter().find_map(|op| if let ListOp::Providers { providers } = op { Some(providers) } else { None }).expect("sent");
+    for p in &sent {
+        assert!(p.models.len() <= 64 && p.efforts.len() <= 64 && p.modes.len() <= 64);
+        assert!(p.models.iter().chain(&p.modes).all(|c| c.id.chars().count() <= NAME_CAP && c.label.chars().count() <= NAME_CAP));
+        assert_eq!(p.models[0].id, "model-0", "the first ones are kept, in order");
+    }
+}

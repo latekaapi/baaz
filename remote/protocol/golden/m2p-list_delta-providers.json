@@ -1,0 +1,38 @@
+{
+  "t": "list_delta",
+  "stream_epoch": 7,
+  "seq": 5,
+  "ops": [
+    {
+      "op": "providers",
+      "providers": [
+        {
+          "id": "codex",
+          "label": "Codex",
+          "enabled": true,
+          "caps": [
+            "plan",
+            "stop",
+            "models"
+          ],
+          "models": [
+            {
+              "id": "gpt-5",
+              "label": "GPT-5"
+            }
+          ],
+          "efforts": [
+            "low",
+            "high"
+          ],
+          "modes": [
+            {
+              "id": "onRequest",
+              "label": "Auto"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

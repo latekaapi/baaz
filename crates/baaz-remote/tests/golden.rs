@@ -135,6 +135,21 @@ fn m2p() -> Vec<(&'static str, MacMsg)> {
             seq: 4,
             ops: vec![ListOp::RowUpsert { row: row() }, ListOp::RowRemoved { id: "s-0".into() }, ListOp::Projects { projects: vec![project()] }],
         })),
+        ("m2p-list_delta-providers", MacMsg::ListDelta(ListDelta {
+            stream_epoch: 7,
+            seq: 5,
+            ops: vec![ListOp::Providers {
+                providers: vec![ProviderInfo {
+                    id: "codex".into(),
+                    label: "Codex".into(),
+                    enabled: true,
+                    caps: vec!["plan".into(), "stop".into(), "models".into()],
+                    models: vec![Choice { id: "gpt-5".into(), label: "GPT-5".into() }],
+                    efforts: vec!["low".into(), "high".into()],
+                    modes: vec![Choice { id: "onRequest".into(), label: "Auto".into() }],
+                }],
+            }],
+        })),
         ("m2p-sess_snapshot", MacMsg::SessSnapshot(SessSnapshot {
             sid: "s-1".into(),
             stream_epoch: 7,
