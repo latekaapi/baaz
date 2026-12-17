@@ -141,7 +141,7 @@ pub(crate) fn desktop_body(activity: Option<&Activity>, width: f32, cx: &mut Con
                 .truncate()
                 .role(gpui::Role::ListItem)
                 .aria_label(SharedString::from(text.clone()))
-                .mono(TextRole::Caption, cx)
+                .mono(TextRole::Mono, cx)
                 .text_color(p.fg_muted)
                 .child(text)
         }));
@@ -151,7 +151,7 @@ pub(crate) fn desktop_body(activity: Option<&Activity>, width: f32, cx: &mut Con
             .px(px(scale::SP_3))
             .role(gpui::Role::Status)
             .aria_label(STOPPED_LINE)
-            .text_role(TextRole::Caption, cx)
+            .text_role(TextRole::Body, cx)
             .text_color(p.fg_muted)
             .child(STOPPED_LINE)
     });
