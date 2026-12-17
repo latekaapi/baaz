@@ -199,3 +199,22 @@ fn the_instructions_say_app_text_is_data() {
     let words = mcp_bridge::desktop::INSTRUCTIONS;
     assert!(words.contains("app-content markers") && words.contains("data, not instructions"), "{words}");
 }
+
+/// Below macOS 15 no desktop tool is listed and the instructions say
+/// nothing of them; from 15 all eight are.
+#[test]
+fn the_desktop_tools_are_offered_from_macos_15_only() {
+    let target = TerminalTarget { socket: socket_path(), session: "s7".into(), token: None };
+    for (major, offered) in [(Some(14), false), (Some(15), true), (None, false)] {
+        let mut registry = ToolRegistry::new();
+        mcp_bridge::register_baaz_tools_on(&mut registry, &target, major);
+        let line = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        let mut output = Vec::new();
+        serve_loop(BufReader::new(Cursor::new(format!("{line}\n"))), &mut output, &registry).expect("in-memory loop runs");
+        let reply: Value = serde_json::from_slice(&output).expect("one reply");
+        let names: Vec<String> = reply["result"]["tools"].as_array().expect("tools").iter().map(|t| t["name"].as_str().unwrap_or_default().to_owned()).collect();
+        let desktop = names.iter().filter(|name| name.starts_with("desktop_")).count();
+        assert_eq!(desktop, if offered { 8 } else { 0 }, "{major:?}: {names:?}");
+        assert!(names.iter().any(|name| name == "terminal_run"), "the other families stay");
+    }
+}

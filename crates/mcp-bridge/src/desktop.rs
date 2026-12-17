@@ -22,6 +22,29 @@ pub const INSTRUCTIONS: &str = "Baaz's desktop tools read and drive other Mac ap
     keys are never allowed. If a call answers `ask`, wait; if it answers `stopped`, carry on without it, never \
     work around it. If a desktop tool reports that Baaz isn't running, say so and carry on without it.";
 
+/// The oldest macOS the desktop tools run on: ScreenCaptureKit's window
+/// capture and the one-time capture alert Settings › Desktop raises both
+/// need 15.
+pub const MIN_MACOS: u32 = 15;
+
+/// Whether the desktop tools are offered on macOS `major` (unknown: no).
+pub fn supported_on(major: Option<u32>) -> bool {
+    major.is_some_and(|major| major >= MIN_MACOS)
+}
+
+/// This Mac's macOS major version, read from SystemVersion.plist (no
+/// process is started); `None` off macOS or when it cannot be read.
+pub fn macos_major() -> Option<u32> {
+    let plist = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").ok()?;
+    major_in_plist(&plist)
+}
+
+fn major_in_plist(plist: &str) -> Option<u32> {
+    let after = plist.split("<key>ProductVersion</key>").nth(1)?;
+    let value = after.split("<string>").nth(1)?.split("</string>").next()?;
+    value.trim().split('.').next()?.parse().ok()
+}
+
 /// The tools, in the order agents see them.
 pub use crate::names::DESKTOP_TOOL_NAMES;
 
@@ -185,4 +208,18 @@ pub fn forward_desktop_call(target: &TerminalTarget, tool: &str, args: &Value) -
         return Ok(ToolOutcome { content, is_error: outcome.is_error });
     }
     Ok(outcome)
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn the_major_version_is_read_from_system_version() {
+        let plist = "<dict>\n\t<key>ProductName</key>\n\t<string>macOS</string>\n\t<key>ProductVersion</key>\n\t<string>14.7.2</string>\n</dict>";
+        assert_eq!(major_in_plist(plist), Some(14));
+        assert_eq!(major_in_plist(&plist.replace("14.7.2", "15.0")), Some(15));
+        assert_eq!(major_in_plist("<dict></dict>"), None);
+        assert!(!supported_on(Some(14)) && supported_on(Some(15)) && supported_on(Some(26)) && !supported_on(None));
+    }
 }

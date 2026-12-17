@@ -327,15 +327,22 @@ fn tool_run_def() -> Value {
 /// Every Baaz tool family for the session `target` names, with their
 /// steering as the bridge's `instructions` (`mcp-bridge --terminal`).
 pub fn register_baaz_tools(registry: &mut ToolRegistry, target: &terminal::TerminalTarget) {
+    register_baaz_tools_on(registry, target, desktop::macos_major());
+}
+
+/// [`register_baaz_tools`] on macOS `macos` (its major version): the
+/// desktop tools are offered from macOS 15 only.
+pub fn register_baaz_tools_on(registry: &mut ToolRegistry, target: &terminal::TerminalTarget, macos: Option<u32>) {
+    let desktop = desktop::supported_on(macos);
     registry.set_instructions(format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}{}",
         terminal::INSTRUCTIONS,
         browser::INSTRUCTIONS,
         memory::INSTRUCTIONS,
         pane::INSTRUCTIONS,
         orchestra::INSTRUCTIONS,
         own_session::INSTRUCTIONS,
-        desktop::INSTRUCTIONS
+        if desktop { format!("\n{}", desktop::INSTRUCTIONS) } else { String::new() }
     ));
     terminal::register_terminal_tools(registry, target);
     browser::register_browser_tools(registry, target);
@@ -343,7 +350,9 @@ pub fn register_baaz_tools(registry: &mut ToolRegistry, target: &terminal::Termi
     pane::register_pane_tools(registry, target);
     orchestra::register_orchestra_tools(registry, target);
     own_session::register_own_session_tools(registry, target);
-    desktop::register_desktop_tools(registry, target);
+    if desktop {
+        desktop::register_desktop_tools(registry, target);
+    }
 }
 
 /// The standalone bridge diagnostic.
