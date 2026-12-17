@@ -433,6 +433,8 @@ mod cf {
 
     /// `{kSecGuestAttributePid: pid}`.
     pub(super) fn dictionary_with_pid(pid: libc::pid_t) -> Option<Owned> {
+        // SAFETY: `pid` is read during the call; CF copies it into a new
+        // number, which `Owned` releases.
         let number = Owned::new(unsafe { CFNumberCreate(std::ptr::null(), SINT32, (&pid as *const libc::pid_t).cast()) })?;
         // SAFETY: the key and value are live for the call; the dictionary
         // retains them; the callbacks are Core Foundation's own.
