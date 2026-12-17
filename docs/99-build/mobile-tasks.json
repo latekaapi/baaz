@@ -947,10 +947,10 @@
    "behaviour": "Controls sheet from the header status line; hidden per capability; disabled with a reason when not live",
    "test_first": "e2e controls.spec",
    "check": "npm run e2e",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "cbb4378b",
+   "evidence": "e2e controls.spec 2 tests; screenshot controls-sheet.png; plant evidence/MC18",
+   "notes": "optimistic picks fall back on refusal; Full access filtered phone-side too",
    "owner_gate": ""
   },
   {
@@ -975,10 +975,10 @@
    "behaviour": "Rename, Move (Undo), Archive (Undo), Unarchive from row ⋯ and session ⋯",
    "test_first": "e2e manage.spec",
    "check": "npm run e2e",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "cbb4378b",
+   "evidence": "e2e manage.spec 2 tests; plant evidence/MC20",
+   "notes": "project list reloads to page one after a change",
    "owner_gate": ""
   },
   {

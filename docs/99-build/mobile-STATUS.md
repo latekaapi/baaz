@@ -87,3 +87,5 @@
 - 2026-12-17 MC15 VERIFIED 0deed735: sessions tab
 - 2026-12-17 MC16 VERIFIED 0deed735: project screen
 - 2026-12-17 MC17 VERIFIED 0deed735: history paging
+- 2026-12-17 MC18 VERIFIED cbb4378b: controls sheet
+- 2026-12-17 MC20 VERIFIED cbb4378b: manage + Undo
