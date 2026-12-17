@@ -140,6 +140,33 @@ Getting here took two runs that failed on this lane's code against main's newer 
 two doc comments. All are fixed in 2518c8f8 and a0254043. The first run also had a timing flake in
 provider-runtime's `a_timeout_kills_what_the_rc_started`; it passed alone and in the next two runs.
 
+## Tier V
+
+Captured with the probe build and looked at (image opened):
+
+- The 13 entries for this lane, after the last change to each screen:
+  - settings-desktop, settings-desktop-ready, settings-desktop-relaunch
+  - desktop-grant-card, desktop-grant-card-click, desktop-grant-card-read
+  - desktop-foreground-card, desktop-ask-delete
+  - right-desktop, right-desktop-empty, right-desktop-stopped
+  - sidebar-desktop-using, transcript-desktop-shot
+
+  They have no baselines yet: those are made on main after the merge (rule 3). The first pass found two faults,
+  both fixed in 8c98a448: right-desktop and right-desktop-stopped never settled, and the pointer was nearly
+  invisible.
+- **import-done, import-sheet, import-progress** differ from their baselines only in the Settings list, which now
+  has Devices (the mobile lane, on main) and Desktop (this lane), so the rows below shift down. This is expected,
+  and the baselines need regenerating on main.
+
+The other entries before `right-page` in the CLAUDE.md first block and the `right-*` and `settings-*` groups
+matched their baselines.
+
+**Not captured.** 63 entries were refused because the owner was using the Mac, with the pointer
+moving through the capture area. It happened in two runs, and screen work stopped under the contract's screen
+rule. These need a capture on an idle screen before the merge (or on main as part of the baseline pass):
+
+right-page, right-page-expand, right-page-narrow, right-page-recent, right-page-terminal, right-pr-details, right-pr-fix-ci, right-pr-merged, right-preview-select, right-tasks, right-tasks-empty, right-terminal, session-folder-missing, session-landed, settings-acp-add, settings-acp-card, settings-acp-remove-armed, settings-acp-removed, settings-acp-saved, settings-acp-signin, settings-appearance, settings-appearance-compact, settings-appearance-large, settings-appearance-light, settings-archived, settings-browser, settings-card-api-key, settings-card-details, settings-card-import, settings-claude-account-add, settings-claude-accounts, settings-data, settings-data-crash, settings-data-kept, settings-default-menu, settings-desktop, settings-desktop-relaunch, settings-devices, settings-devices-emoji, settings-devices-keep-awake-offer, settings-devices-light, settings-devices-list, settings-devices-qr, settings-devices-remove-confirm, settings-general, settings-general-light, settings-git, settings-mcp, settings-mcp-add, settings-mcp-added, settings-memory, settings-notifications, settings-notifications-off, settings-provider-codex, settings-providers, settings-shortcuts, settings-shot-picker, settings-sidebar, settings-site-permissions, settings-usage, sidebar-desktop-using, signed-in, transcript-desktop-shot.
+
 ## Findings (docs/99-build/cu-findings.md)
 
 - **Stage review fixes (CU2–CU4).** A rationale-blind review found eleven problems; nine are fixed, each with a red
