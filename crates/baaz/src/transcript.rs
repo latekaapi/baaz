@@ -53,6 +53,8 @@ fn annotation_batch(sent: &crate::sent::SentAnnotations) -> aui::transcript::Ann
 
 /// What Baaz's own card for landing unproven work is filed under.
 pub(crate) const UNPROVEN_LAND: &str = "task_land_unproven";
+/// The tool of Baaz's own card for the first use of another app.
+pub(crate) const DESKTOP_APP: &str = "desktop_app";
 
 /// The question an approval title asks, per tool: what the tool would do,
 /// not what the last tool did. A tool the table does not name asks by its
@@ -68,6 +70,7 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
         "Permissions" => "Change permissions".to_owned(),
         tool if is_terminal_tool_name(tool) => "Run this command in the terminal".to_owned(),
         UNPROVEN_LAND => "Bring in work that did not pass its check".to_owned(),
+        DESKTOP_APP => "Use this app".to_owned(),
         other => match kind {
             aui_protocol::ApprovalBodyKind::Command => "Run this command".to_owned(),
             aui_protocol::ApprovalBodyKind::FileWrite => "Write this file".to_owned(),
@@ -111,6 +114,7 @@ fn tool_does(tool: &str) -> String {
             names::SESSION_CONTINUE_IN => "continue this session elsewhere",
             mcp_bridge::TOOL_RUN | mcp_bridge::TOOL_SEARCH => "use one of Baaz's tools",
             UNPROVEN_LAND => "use a worker's change",
+            DESKTOP_APP => "use another app on this Mac",
             _ => "",
         };
         if !own.is_empty() {

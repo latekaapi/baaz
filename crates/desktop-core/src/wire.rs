@@ -29,6 +29,43 @@ pub struct Request {
     pub tool: String,
     #[serde(default)]
     pub params: Value,
+    /// What the person allowed for this call. Baaz always sends it, so an
+    /// app it does not cover answers an [`Ask`] and nothing is done; `None`
+    /// is the bare driver (selftest, the spike), which a person runs by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allow: Option<Allow>,
+}
+
+/// What a call may do without asking the person (Baaz's card answers).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Allow {
+    /// Bundle ids of the apps the person said this session may use.
+    #[serde(default)]
+    pub apps: Vec<String>,
+}
+
+/// What an error that asks the person starts with; [`Ask::of`] reads it.
+pub const ASK: &str = "ask: ";
+
+/// A question the call waits on, put by the driver and answered on Baaz's
+/// card. Its answer comes back as the same call with a wider [`Allow`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "ask", rename_all = "snake_case")]
+pub enum Ask {
+    /// The first use of an app in a session.
+    App { app: String, bundle_id: String, tier: crate::safety::Tier },
+}
+
+impl Ask {
+    /// The error a call answers with while this waits on the person.
+    pub fn to_error(&self) -> String {
+        format!("{ASK}{}", serde_json::to_string(self).unwrap_or_default())
+    }
+
+    /// The question in `error`, if it is one.
+    pub fn of(error: &str) -> Option<Ask> {
+        serde_json::from_str(error.strip_prefix(ASK)?).ok()
+    }
 }
 
 /// One answer, child to Baaz: exactly one of `ok` and `err`.
@@ -92,7 +129,7 @@ mod tests {
     #[test]
     fn a_request_is_one_line_of_json() {
         let mut out = Vec::new();
-        let request = Request { id: 7, session: "s".into(), tool: "desktop_apps".into(), params: json!({}) };
+        let request = Request { id: 7, session: "s".into(), tool: "desktop_apps".into(), params: json!({}), allow: Some(Allow::default()) };
         write_request(&mut out, &request).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert_eq!(text.matches('\n').count(), 1);
@@ -121,7 +158,7 @@ mod tests {
                 Ok(())
             }
         }
-        let request = Request { id: 1, session: "s".into(), tool: "desktop_apps".into(), params: json!({}) };
+        let request = Request { id: 1, session: "s".into(), tool: "desktop_apps".into(), params: json!({}), allow: None };
         assert_eq!(write_request(&mut Broken, &request), Err(STOPPED.into()));
     }
 }

@@ -56,7 +56,7 @@ use serde_json::{Value, json};
 
 use super::{TabOwner, TerminalHost, title_from_command};
 mod desktop_tools;
-use desktop_tools::{DesktopDriver, DesktopTools};
+use desktop_tools::{DesktopDriver, DesktopTools, Work};
 mod page_tools;
 use page_tools::PageTools;
 pub(crate) use page_tools::{AgentActivity, TabsCall, answer_tabs, browser_url_allowed, WAKE_TAB};
@@ -377,6 +377,9 @@ pub enum AskKind {
     Command,
     /// docs/90 11.8: a command that sends work to a remote.
     Push(provider::shell_guard::Push),
+    /// The first use of an app ([`Runs::App`]) in a session, which the
+    /// agent may then use as far as its tier allows.
+    DesktopApp(desktop_core::safety::Tier),
 }
 
 /// An agent's terminal command, held back until the harness replies.
@@ -400,6 +403,8 @@ pub enum Runs {
     Terminal,
     /// Baaz itself, to check an agent's work (docs/90 12.9).
     Check,
+    /// Another app on this Mac, through the desktop tools.
+    App { name: String, bundle_id: String },
 }
 
 /// The answer to a [`TerminalAsk`]: type it, or tell the agent why not.
@@ -492,6 +497,7 @@ impl TerminalService {
         // dirs; the guard restores the mask on every return below.
         let _umask = UmaskGuard::restrict();
         let (wake, woken) = futures::channel::mpsc::unbounded();
+        let desktop_tools = DesktopTools::new(desktop_driver(), support_dir.join("desktop-runs"), wake.clone());
         let shared = Arc::new(Shared {
             host,
             wake,
@@ -508,7 +514,6 @@ impl TerminalService {
         });
         let aliases = Rc::new(SessionAliases::default());
         let page_tools = PageTools::new(aliases.clone());
-        let desktop_tools = DesktopTools::new(desktop_driver(), support_dir.join("desktop-runs"));
         let shutdown = Arc::new(AtomicBool::new(false));
         // A computed path past the kernel's `sun_path` limit can never
         // bind: reroute at the short private fallback rather than serving
@@ -721,6 +726,7 @@ impl TerminalService {
         for job in jobs {
             self.execute(job, cx, modes);
         }
+        self.ask_desktop(cx);
         self.poll_runs(cx);
         self.poll_marks(cx);
         self.page_tools.poll_jobs(cx);
@@ -797,7 +803,12 @@ impl TerminalService {
         }
         // Other apps' windows: answered from the desktop tools' own thread.
         if family == Some(ToolFamily::Desktop) {
-            self.desktop_tools.call(&session, &job.tool, &job.params, &job.id, job.reply);
+            // The app the person said yes to for this call, if it was asked.
+            let mut allow = desktop_core::wire::Allow::default();
+            if let Some(((AskKind::DesktopApp(_), _), Runs::App { bundle_id, .. })) = &job.allowed {
+                allow.apps.push(bundle_id.clone());
+            }
+            self.desktop_tools.call(Work { session, tool: job.tool, params: job.params, id: job.id, reply: job.reply, allow });
             return;
         }
         // past sessions and memory notes, answered on a worker
@@ -1779,6 +1790,16 @@ impl TerminalService {
             let _ = shared.wake.unbounded_send(());
         });
         hook(cx, TerminalAsk { session, kind, command, runs, reply });
+    }
+
+    /// Desktop calls that came back with a question go on Baaz's card
+    /// ([`Self::ask_first`]); a yes sends the same call again, allowed.
+    fn ask_desktop(&self, cx: &mut App) {
+        for (ask, work) in self.desktop_tools.take_asks() {
+            let desktop_core::wire::Ask::App { app, bundle_id, tier } = ask;
+            let job = Job { id: work.id, session: work.session.clone(), tool: work.tool, params: work.params, reply: work.reply, allowed: None, aliases: HashMap::new() };
+            self.ask_first(work.session, ((AskKind::DesktopApp(tier), app.clone()), Runs::App { name: app, bundle_id }), job, cx);
+        }
     }
 
     fn close(&self, root: &Path, params: &Value, cx: &mut App) -> Result<Value, String> {

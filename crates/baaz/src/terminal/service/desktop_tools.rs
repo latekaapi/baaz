@@ -14,10 +14,14 @@
 //! one. A child that stops twice in a row rests for [`REST`] before the next
 //! start, so a driver that cannot run (no grants, a broken install) is not
 //! started on every call. Calls are answered one at a time, in order.
+//!
+//! A call on an app the person has not allowed comes back as an [`Ask`]
+//! instead of an answer ([`DesktopTools::take_asks`]): the service puts it on
+//! Baaz's card and, on a yes, sends the same call again with the app allowed.
 
 use desktop_core::scripted::Scripted;
 use desktop_core::server::Server;
-use desktop_core::wire::{write_request, Request, Response, STOPPED};
+use desktop_core::wire::{write_request, Allow, Ask, Request, Response, STOPPED};
 use provider_runtime::ChildProcess;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -25,7 +29,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// The longest a call may take in the child: `desktop_wait` stops at 30 s,
@@ -47,13 +51,23 @@ pub(crate) enum DesktopDriver {
     Scripted,
 }
 
-/// One call on its way to the worker.
-struct Work {
-    session: String,
-    tool: String,
-    params: Value,
-    id: Value,
-    reply: mpsc::Sender<String>,
+/// One call on its way to the worker, or back from it with a question.
+pub(crate) struct Work {
+    pub(crate) session: String,
+    pub(crate) tool: String,
+    pub(crate) params: Value,
+    pub(crate) id: Value,
+    pub(crate) reply: mpsc::Sender<String>,
+    /// What the person allowed for it.
+    pub(crate) allow: Allow,
+}
+
+/// Calls waiting on the person, with what to ask, and the bell that tells
+/// the service to look.
+#[derive(Clone)]
+struct Asked {
+    calls: Arc<Mutex<Vec<(Ask, Work)>>>,
+    wake: futures::channel::mpsc::UnboundedSender<()>,
 }
 
 pub(crate) struct DesktopTools {
@@ -61,25 +75,27 @@ pub(crate) struct DesktopTools {
     /// Where kept screenshots go, one folder per session, and the child's log.
     runs: PathBuf,
     limit: Duration,
+    asked: Asked,
     /// The worker, started on the first call.
     worker: RefCell<Option<mpsc::Sender<Work>>>,
 }
 
 impl DesktopTools {
-    pub(crate) fn new(driver: DesktopDriver, runs: PathBuf) -> Self {
-        Self::with_limit(driver, runs, CALL_LIMIT)
+    /// `wake` rings when a call comes back with a question.
+    pub(crate) fn new(driver: DesktopDriver, runs: PathBuf, wake: futures::channel::mpsc::UnboundedSender<()>) -> Self {
+        Self::with_limit(driver, runs, wake, CALL_LIMIT)
     }
 
-    fn with_limit(driver: DesktopDriver, runs: PathBuf, limit: Duration) -> Self {
-        DesktopTools { driver, runs, limit, worker: RefCell::new(None) }
+    fn with_limit(driver: DesktopDriver, runs: PathBuf, wake: futures::channel::mpsc::UnboundedSender<()>, limit: Duration) -> Self {
+        DesktopTools { driver, runs, limit, asked: Asked { calls: Arc::default(), wake }, worker: RefCell::new(None) }
     }
 
-    /// Hands one call to the worker; its reply goes to `reply` when the
-    /// driver answers. Every call gets exactly one reply.
-    pub(crate) fn call(&self, session: &str, tool: &str, params: &Value, id: &Value, reply: mpsc::Sender<String>) {
-        let work = Work { session: session.to_owned(), tool: tool.to_owned(), params: params.clone(), id: id.clone(), reply };
+    /// Hands one call to the worker; its reply goes to `work.reply` when the
+    /// driver answers, unless it comes back through [`Self::take_asks`].
+    /// Every call gets exactly one reply.
+    pub(crate) fn call(&self, work: Work) {
         let mut worker = self.worker.borrow_mut();
-        let sender = worker.get_or_insert_with(|| spawn_worker(self.driver.clone(), self.runs.clone(), self.limit));
+        let sender = worker.get_or_insert_with(|| spawn_worker(self.driver.clone(), self.runs.clone(), self.limit, self.asked.clone()));
         if let Err(mpsc::SendError(work)) = sender.send(work) {
             // The worker thread is gone: answer this call; the next starts
             // a fresh worker.
@@ -87,22 +103,33 @@ impl DesktopTools {
             super::send(&work.reply, &work.id, false, json!({"error": STOPPED}));
         }
     }
+
+    /// The calls that came back with a question since the last look; each
+    /// is the service's to answer or send again.
+    pub(crate) fn take_asks(&self) -> Vec<(Ask, Work)> {
+        std::mem::take(&mut *self.asked.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
 }
 
-fn spawn_worker(driver: DesktopDriver, runs: PathBuf, limit: Duration) -> mpsc::Sender<Work> {
+fn spawn_worker(driver: DesktopDriver, runs: PathBuf, limit: Duration, asked: Asked) -> mpsc::Sender<Work> {
     let (tx, rx) = mpsc::channel::<Work>();
     std::thread::Builder::new()
         .name("baaz-desktop-tools".into())
         .spawn(move || {
             let mut answerer = Answerer::new(&driver, &runs, limit);
             for work in rx {
-                let request = Request { id: 0, session: work.session, tool: work.tool, params: work.params };
+                let request = Request { id: 0, session: work.session.clone(), tool: work.tool.clone(), params: work.params.clone(), allow: Some(work.allow.clone()) };
                 // A panic in the driver answers this call and starts over
                 // with a fresh one; the worker and the calls behind it carry on.
                 let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answerer.answer(request))).unwrap_or_else(|_| {
                     answerer = Answerer::new(&driver, &runs, limit);
                     Err(STOPPED.to_owned())
                 });
+                if let Some(ask) = answer.as_ref().err().and_then(|error| Ask::of(error)) {
+                    asked.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((ask, work));
+                    let _ = asked.wake.unbounded_send(());
+                    continue;
+                }
                 match answer {
                     Ok(result) => super::send(&work.reply, &work.id, true, result),
                     Err(error) => super::send(&work.reply, &work.id, false, json!({"error": error})),
@@ -268,6 +295,10 @@ mod tests {
         path
     }
 
+    fn bell() -> futures::channel::mpsc::UnboundedSender<()> {
+        futures::channel::mpsc::unbounded().0
+    }
+
     fn scratch() -> PathBuf {
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -279,7 +310,7 @@ mod tests {
     /// One call through the tools, waiting for its one reply.
     fn ask(tools: &DesktopTools) -> Value {
         let (tx, rx) = mpsc::channel();
-        tools.call("s-1", "desktop_apps", &json!({}), &json!(1), tx);
+        tools.call(Work { session: "s-1".into(), tool: "desktop_apps".into(), params: json!({}), id: json!(1), reply: tx, allow: Allow::default() });
         let reply = rx.recv_timeout(Duration::from_secs(20)).expect("one reply");
         assert!(rx.recv_timeout(Duration::from_millis(50)).is_err(), "only one reply");
         serde_json::from_str(&reply).expect("a JSON reply")
@@ -293,7 +324,7 @@ mod tests {
     #[test]
     fn a_driver_that_cannot_start_says_so() {
         let dir = scratch();
-        let tools = DesktopTools::new(DesktopDriver::Native(dir.join("missing")), dir.clone());
+        let tools = DesktopTools::new(DesktopDriver::Native(dir.join("missing")), dir.clone(), bell());
         assert!(error(&ask(&tools)).starts_with("the desktop driver did not start"));
         std::fs::remove_dir_all(dir).ok();
     }
@@ -301,7 +332,7 @@ mod tests {
     #[test]
     fn a_child_that_stops_answers_stopped_and_the_next_call_starts_a_new_one() {
         let dir = scratch();
-        let tools = DesktopTools::new(DesktopDriver::Native(stand_in(&dir, "exit", 1)), dir.clone());
+        let tools = DesktopTools::new(DesktopDriver::Native(stand_in(&dir, "exit", 1)), dir.clone(), bell());
         let first = ask(&tools);
         assert_eq!(first["ok"], true, "{first}");
         assert_eq!(error(&ask(&tools)), STOPPED);
@@ -314,7 +345,7 @@ mod tests {
     #[test]
     fn a_hung_child_is_ended_and_one_that_keeps_stopping_rests() {
         let dir = scratch();
-        let tools = DesktopTools::with_limit(DesktopDriver::Native(stand_in(&dir, "hang", 0)), dir.clone(), Duration::from_millis(300));
+        let tools = DesktopTools::with_limit(DesktopDriver::Native(stand_in(&dir, "hang", 0)), dir.clone(), bell(), Duration::from_millis(300));
         assert!(error(&ask(&tools)).starts_with(NO_ANSWER));
         assert!(error(&ask(&tools)).starts_with(NO_ANSWER), "started once more");
         assert!(error(&ask(&tools)).contains("keeps stopping"), "then left alone");

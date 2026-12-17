@@ -231,6 +231,8 @@ fn a_read_only_terminal_run_is_refused_and_types_nothing(cx: &mut gpui::TestAppC
 #[gpui::test]
 fn desktop_calls_reach_the_desktop_tools_and_nothing_else(cx: &mut gpui::TestAppContext) {
     let fx = fixture(cx, "desk");
+    // The person says yes to every app (the card's own test is below).
+    fx.service.set_ask_hook(|_, ask: TerminalAsk| (ask.reply)(Ok(())));
     let apps = result(&call(cx, &fx, "desktop_apps", json!({})));
     assert!(apps.as_array().expect("a list").iter().any(|app| app["bundle_id"] == "sh.baaz.fixture"), "{apps}");
     let read = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture"})));
@@ -248,6 +250,46 @@ fn desktop_calls_reach_the_desktop_tools_and_nothing_else(cx: &mut gpui::TestApp
         let elsewhere = TOOL_NAMES.contains(&tool) || BROWSER_TOOL_NAMES.contains(&tool) || names::PANE_TOOL_NAMES.contains(&tool);
         assert!(!elsewhere, "{tool} routes once");
     }
+}
+
+/// The first use of an app in a session waits on Baaz's card, naming the
+/// app and its tier; a no answers the agent and nothing is read or done,
+/// a yes sends the same call on. Listing apps asks nothing.
+#[gpui::test]
+fn an_app_asks_before_its_first_use_and_a_no_does_nothing(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-ask");
+    let asks: Arc<Mutex<Vec<TerminalAsk>>> = Default::default();
+    let held = asks.clone();
+    fx.service.set_ask_hook(move |_, ask| held.lock().expect("asks").push(ask));
+    let next = |cx: &mut gpui::TestAppContext| {
+        drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+        asks.lock().expect("asks").pop().expect("an ask")
+    };
+    result(&call(cx, &fx, "desktop_apps", json!({})));
+    assert!(asks.lock().expect("asks").is_empty(), "listing apps asks nothing");
+    let fixture_app = Runs::App { name: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into() };
+    let read = json!({"app": "sh.baaz.fixture"});
+    let (mut reader, id) = bsend(&fx, "desk-ask", "desktop_read", read.clone());
+    let ask = next(cx);
+    assert_eq!((ask.kind, ask.command.as_str(), ask.session.as_str()), (AskKind::DesktopApp(desktop_core::safety::Tier::Full), "Baaz Fixture", "desk-ask"));
+    assert_eq!(ask.runs, fixture_app);
+    (ask.reply)(Err("the person said no".into()));
+    assert_eq!(err_text(&breceive(cx, &fx, &mut reader, id)), "the person said no");
+    // A click that is refused leaves the count where it was.
+    let (mut reader, id) = bsend(&fx, "desk-ask", "desktop_read", read.clone());
+    (next(cx).reply)(Ok(()));
+    let tree = result(&breceive(cx, &fx, &mut reader, id));
+    assert!(tree["tree"].as_str().expect("a tree").contains("Count: 0"), "{tree}");
+    let line = tree["tree"].as_str().expect("a tree").lines().find(|line| line.contains("\"Increment\"")).expect("the button").to_owned();
+    let index = line.trim_start().trim_start_matches('[').split(']').next().expect("an index").to_owned();
+    let step = json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": format!("{}:{index}", tree["snapshot"].as_str().expect("a snapshot"))}]});
+    let (mut reader, id) = bsend(&fx, "desk-ask", "desktop_act", step);
+    (next(cx).reply)(Err("the person said no".into()));
+    assert_eq!(err_text(&breceive(cx, &fx, &mut reader, id)), "the person said no");
+    let (mut reader, id) = bsend(&fx, "desk-ask", "desktop_read", read);
+    (next(cx).reply)(Ok(()));
+    let after = result(&breceive(cx, &fx, &mut reader, id));
+    assert!(after["tree"].as_str().expect("a tree").contains("Count: 0"), "nothing was done: {after}");
 }
 
 /// a pane tool reaches the harness's hook with the
@@ -1700,7 +1742,7 @@ fn a_push_waits_for_an_answer_and_a_line_is_checked_whole(cx: &mut gpui::TestApp
     let held = asks.clone();
     fx.service.set_ask_hook(move |_, ask| match ask.kind {
         AskKind::Push(_) => held.lock().expect("asks").push(ask),
-        AskKind::Command => (ask.reply)(Ok(())),
+        AskKind::Command | AskKind::DesktopApp(_) => (ask.reply)(Ok(())),
     });
     let wait_ask = |cx: &mut gpui::TestAppContext, command: &str| {
         drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());

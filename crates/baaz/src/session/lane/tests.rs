@@ -887,6 +887,76 @@ fn terminal_approval_previews_wait_only_on_the_matching_call(cx: &mut gpui::Test
     }));
 }
 
+/// The first use of another app asks on Baaz's own card, in every mode:
+/// it names the app and what its tier lets the agent do; Don't allow
+/// answers the agent that nothing was done; This session covers later
+/// calls on that app only, and the next runtime asks again.
+#[gpui::test]
+fn an_app_is_asked_about_once_per_session_and_for_that_app_only(cx: &mut gpui::TestAppContext) {
+    use crate::terminal::service::{AskKind, Runs};
+    use aui_protocol::{Block, PermissionMode};
+    use desktop_core::safety::Tier;
+    use std::sync::mpsc;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let app = |name: &str, bundle_id: &str| Runs::App { name: name.into(), bundle_id: bundle_id.into() };
+    for mode in [PermissionMode::AllowAll, PermissionMode::PromptUnmatched, PermissionMode::DenyUnmatched] {
+        let (view, _tx) = open_lane_view_as(vc, "s-1", "codex");
+        let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+        vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+            rt.store.set_mode(mode);
+            let ask = |rt: &mut SessionRuntime, runs: Runs, tier: Tier, cx: &mut gpui::Context<SessionRuntime>| {
+                let (tx, rx) = mpsc::channel();
+                let name = match &runs { Runs::App { name, .. } => name.clone(), _ => unreachable!() };
+                rt.ask_terminal(AskKind::DesktopApp(tier), &name, runs, false, Box::new(move |answer| tx.send(answer).expect("one answer")), cx);
+                rx
+            };
+            let card = |rt: &SessionRuntime| match rt.session().expect("session").turns.last().and_then(|turn| turn.blocks().first().cloned()) {
+                Some(Block::Approval { id, command, reason, tool, choices, body_kind, .. }) if tool == crate::transcript::DESKTOP_APP => {
+                    assert_eq!(crate::transcript::approval_title(body_kind, &tool), "Use this app?");
+                    assert_eq!(crate::transcript::approval_subtitle(body_kind, &tool, ""), "The agent wants to use another app on this Mac");
+                    Some((id, command, reason, choices))
+                }
+                _ => None,
+            };
+            let first = ask(rt, app("Baaz Fixture", "sh.baaz.fixture"), Tier::Full, cx);
+            let (id, command, reason, choices) = card(rt).expect("a card in every mode");
+            assert_eq!(command, "Baaz Fixture");
+            assert!(reason.contains("click, type"), "{reason}");
+            assert_eq!(choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["once", "session", "deny"], "{mode:?}");
+            assert!(first.try_recv().is_err(), "the call waits");
+            rt.decide(id, "deny".into(), None, cx);
+            let no = first.try_recv().expect("answered").expect_err("a no");
+            assert!(no.contains("nothing was read or done in that app"), "{no}");
+
+            let again = ask(rt, app("Baaz Fixture", "sh.baaz.fixture"), Tier::Full, cx);
+            let (id, ..) = card(rt).expect("asked again after a no");
+            rt.decide(id, "session".into(), None, cx);
+            assert!(matches!(again.try_recv(), Ok(Ok(()))));
+            let later = ask(rt, app("Baaz Fixture", "sh.baaz.fixture"), Tier::Full, cx);
+            assert!(matches!(later.try_recv(), Ok(Ok(()))), "This session covers the app's later calls");
+            assert!(card(rt).is_none(), "with no card");
+
+            let other = ask(rt, app("Terminal", "com.apple.Terminal"), Tier::Click, cx);
+            let (id, _, reason, _) = card(rt).expect("another app still asks");
+            assert!(reason.contains("cannot type"), "the tier is named: {reason}");
+            assert!(other.try_recv().is_err());
+            rt.decide(id, "once".into(), None, cx);
+            assert!(matches!(other.try_recv(), Ok(Ok(()))));
+            let _ = ask(rt, app("Terminal", "com.apple.Terminal"), Tier::Click, cx);
+            assert!(card(rt).is_some(), "Once covers one call");
+        }));
+    }
+    // A new runtime (a relaunch) asks again.
+    let (view, _tx) = open_lane_view_as(vc, "s-2", "codex");
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        let (tx, rx) = mpsc::channel();
+        rt.ask_terminal(AskKind::DesktopApp(Tier::Full), "Baaz Fixture", app("Baaz Fixture", "sh.baaz.fixture"), false, Box::new(move |answer| tx.send(answer).expect("one answer")), cx);
+        assert!(rx.try_recv().is_err(), "asked again");
+    }));
+}
+
 /// docs/90 11.8, 12.1: in Auto a command through Baaz's
 /// terminal tools puts a card up on every provider — Once, This session,
 /// Deny — that answers the held call; Once frees nothing else; This

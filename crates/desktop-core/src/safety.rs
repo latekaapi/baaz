@@ -11,7 +11,7 @@
 use crate::tools::{Step, StepAction};
 
 /// What a granted app allows an agent to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tier {
     /// Read and screenshot only (browsers: Baaz has its own).

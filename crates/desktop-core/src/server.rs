@@ -10,7 +10,7 @@ use crate::tools::{
     Step, StepAction, Stopped, WaitParams, WaitResult, DIFF_CHARS, READ_PAGE_CHARS,
 };
 use crate::tree::{self, Node, Snapshots};
-use crate::wire::{Request, Response, END_SESSION};
+use crate::wire::{Ask, Request, Response, END_SESSION};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, Write};
@@ -47,6 +47,7 @@ struct Session {
 
 /// An app a call resolved to, with its tier.
 struct Resolved {
+    name: String,
     pid: i32,
     bundle_id: String,
     tier: Tier,
@@ -60,6 +61,19 @@ pub struct Server<B: Backend> {
     own_pids: Vec<i32>,
     /// Writes `timing <id> <tool> <ms>` to stderr after each call.
     timings: bool,
+}
+
+/// The app a call reads or drives, if it names one. Listing apps, launching
+/// one and letting go need no grant.
+fn app_named(call: &Call) -> Option<&AppRef> {
+    match call {
+        Call::Windows(p) => Some(&p.app),
+        Call::Read(p) => Some(&p.app),
+        Call::Act(p) => Some(&p.app),
+        Call::Screenshot(p) => Some(&p.app),
+        Call::Wait(p) => Some(&p.app),
+        Call::Apps(_) | Call::Launch(_) | Call::Release(_) => None,
+    }
 }
 
 impl<B: Backend> Server<B> {
@@ -108,7 +122,16 @@ impl<B: Backend> Server<B> {
             let released = self.sessions.remove(session).map(|s| s.held.into_iter().collect()).unwrap_or_default();
             return to_value(ReleaseResult { released });
         }
-        match Call::parse(&request.tool, request.params.clone())? {
+        let call = Call::parse(&request.tool, request.params.clone())?;
+        // An app the person has not allowed is asked about before anything
+        // is read or done; a hard refusal is an error and never asks.
+        if let (Some(allow), Some(app)) = (&request.allow, app_named(&call)) {
+            let app = self.resolve(app)?;
+            if !allow.apps.iter().any(|allowed| allowed.eq_ignore_ascii_case(&app.bundle_id)) {
+                return Err(Ask::App { app: app.name, bundle_id: app.bundle_id, tier: app.tier }.to_error());
+            }
+        }
+        match call {
             Call::Apps(p) => {
                 let rows: Vec<AppRow> = self
                     .backend
@@ -201,7 +224,7 @@ impl<B: Backend> Server<B> {
         let pid = if self.descends_from_own(found.pid) { self.own_pids.first().copied().unwrap_or(found.pid) } else { found.pid };
         let facts = AppFacts { bundle_id: &found.bundle_id, pid, claims_http: found.claims_http, ..AppFacts::default() };
         let tier = check_app(&facts, &self.own_pids).map_err(|r| r.message().to_owned())?;
-        Ok(Resolved { pid: found.pid, bundle_id: found.bundle_id, tier })
+        Ok(Resolved { name: found.name, pid: found.pid, bundle_id: found.bundle_id, tier })
     }
 
     /// Whether `pid`'s parent chain reaches Baaz or the driver.
@@ -487,13 +510,49 @@ fn safe_name(session: &str) -> String {
 mod tests {
     use super::*;
     use crate::scripted::{Scripted, FIXTURE_PID};
+    use crate::wire::Allow;
 
     fn server(own: Vec<i32>) -> Server<Scripted> {
         Server::new(Scripted::default(), std::env::temp_dir().join(format!("baaz-desktop-unit-{}", std::process::id())), own)
     }
 
     fn call(s: &mut Server<Scripted>, tool: &str, params: Value) -> Result<Value, String> {
-        s.handle(&Request { id: 1, session: "s".into(), tool: tool.into(), params })
+        s.handle(&Request { id: 1, session: "s".into(), tool: tool.into(), params, allow: None })
+    }
+
+    fn gated(s: &mut Server<Scripted>, tool: &str, params: Value, apps: &[&str]) -> Result<Value, String> {
+        let allow = Allow { apps: apps.iter().map(|a| a.to_string()).collect() };
+        s.handle(&Request { id: 1, session: "s".into(), tool: tool.into(), params, allow: Some(allow) })
+    }
+
+    #[test]
+    fn an_app_the_person_has_not_allowed_asks_and_nothing_is_done() {
+        let mut s = server(vec![]);
+        let fixture = json!({"app": "sh.baaz.fixture"});
+        let waits = json!({"app": "sh.baaz.fixture", "timeout_ms": 10});
+        for (tool, params) in [("desktop_windows", &fixture), ("desktop_read", &fixture), ("desktop_screenshot", &fixture), ("desktop_wait", &waits)] {
+            let err = gated(&mut s, tool, params.clone(), &[]).unwrap_err();
+            assert_eq!(
+                Ask::of(&err),
+                Some(Ask::App { app: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into(), tier: Tier::Full }),
+                "{tool}: {err}"
+            );
+        }
+        assert!(s.sessions.get("s").is_none_or(|state| state.held.is_empty()), "an ask holds no app");
+        let read = gated(&mut s, "desktop_read", fixture.clone(), &["SH.baaz.fixture"]).unwrap();
+        let increment = read["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Increment\"")).unwrap().to_owned();
+        let reference = format!("{}:{}", read["snapshot"].as_str().unwrap(), increment.trim_start().trim_start_matches('[').split(']').next().unwrap());
+        let act = json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": reference}]});
+        assert!(Ask::of(&gated(&mut s, "desktop_act", act.clone(), &["com.example.other"]).unwrap_err()).is_some());
+        let after = gated(&mut s, "desktop_read", fixture.clone(), &["sh.baaz.fixture"]).unwrap();
+        assert!(after["tree"].as_str().unwrap().contains("Count: 0"), "nothing was done: {after}");
+        // Hard refusals never ask: they are errors whatever is allowed.
+        let mut own = server(vec![FIXTURE_PID]);
+        let refused = gated(&mut own, "desktop_read", fixture, &[]).unwrap_err();
+        assert!(Ask::of(&refused).is_none(), "{refused}");
+        // Listing apps and letting go need no grant.
+        gated(&mut s, "desktop_apps", json!({}), &[]).unwrap();
+        gated(&mut s, "desktop_release", json!({}), &[]).unwrap();
     }
 
     #[test]

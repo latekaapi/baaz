@@ -30,10 +30,14 @@ pub(crate) const OWN_PREFIX: &str = "baaz-ask-";
 impl AskKind {
     /// What the card says of `command`.
     fn question(self, command: &str, runs: Runs) -> Question {
+        if let (AskKind::DesktopApp(tier), Runs::App { name, bundle_id }) = (self, &runs) {
+            return Question::desktop_app(name, bundle_id, tier);
+        }
         let (reason, headline, allows) = match self {
             AskKind::Command => ("Baaz's terminal is your own shell: this runs with your access to this Mac.", "Run a command in the terminal?", Some(Allowed::Command)),
             AskKind::Push(Push::Plain) => (Push::Plain.reason(), "Send work to a remote?", Some(Allowed::Push)),
             AskKind::Push(Push::Force) => (Push::Force.reason(), "Replace or delete work on a remote?", None),
+            AskKind::DesktopApp(_) => unreachable!("a desktop app is asked about with its app"),
         };
         if runs == Runs::Check {
             // One yes covers the check for as long as its work runs.
@@ -41,6 +45,7 @@ impl AskKind {
                 AskKind::Command => ("Baaz runs this itself to check the agent's work, with your access to this Mac.", "Run a command to check the work?"),
                 AskKind::Push(Push::Plain) => ("This check sends work to a remote, each time Baaz runs it for this work.", headline),
                 AskKind::Push(Push::Force) => ("This check replaces or deletes work on a remote, each time Baaz runs it for this work.", headline),
+                AskKind::DesktopApp(_) => unreachable!("a check runs no app"),
             };
             return Question::check(command, reason, headline, allows, "the check was not run and no task was made");
         }
@@ -84,6 +89,9 @@ pub(crate) enum Allowed {
     /// This command, as a project's declared check: agreed to with Always here, for
     /// the project remembers it ([`crate::project_run::Declared::Check`]).
     ProjectCheck(String),
+    /// The app with this bundle id, through the desktop tools, as far as its
+    /// tier allows. Gone with the runtime: a relaunch asks again.
+    DesktopApp(String),
 }
 
 impl Allowed {
@@ -110,6 +118,26 @@ pub(crate) struct Question {
 }
 
 impl Question {
+    /// The first use of another app on this Mac in a session.
+    fn desktop_app(name: &str, bundle_id: &str, tier: desktop_core::safety::Tier) -> Self {
+        use desktop_core::safety::Tier;
+        let reason = match tier {
+            Tier::Full => "It can read this app's windows and click, type and choose menu items in them, with your access to this Mac.",
+            Tier::Click => "It can read this app's windows, and click and scroll in them; it cannot type there.",
+            Tier::Read | Tier::Refused => "It can read this app's windows and take pictures of them; it cannot act there.",
+        };
+        Self {
+            terminal: None,
+            tool: crate::transcript::DESKTOP_APP,
+            body: ApprovalBodyKind::Other,
+            line: name.to_owned(),
+            reason: reason.to_owned(),
+            headline: format!("Let the agent use {name}?"),
+            allows: Some(Allowed::DesktopApp(bundle_id.to_owned())),
+            undone: "nothing was read or done in that app",
+        }
+    }
+
     /// One about a command Baaz itself would run.
     fn check(command: &str, reason: &str, headline: &str, allows: Option<Allowed>, undone: &'static str) -> Self {
         Self { terminal: None, tool: "check", body: ApprovalBodyKind::Command, line: command.trim().to_owned(), reason: reason.to_owned(), headline: headline.to_owned(), allows, undone }
@@ -220,6 +248,11 @@ impl SessionRuntime {
         // In Ask the provider has asked for the call itself, unless a yes the
         // person gave it earlier stands for the whole tool: a command goes
         // through on that, a push never does.
+        // Another app is asked about in every mode and on every provider:
+        // no provider's card covers it.
+        if matches!(kind, AskKind::DesktopApp(_)) {
+            return self.ask_person(kind.question(command, runs), reply, cx);
+        }
         let asks = match self.mode() {
             PermissionMode::OnRequest => kind != AskKind::Command || !lead_allows,
             PermissionMode::PromptUnmatched => kind != AskKind::Command,
