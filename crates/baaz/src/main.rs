@@ -138,6 +138,15 @@ mod runtime {
     pub(crate) fn fake_browser() -> bool {
         cfg!(all(test, feature = "probe")) || browser_backend().in_memory()
     }
+
+    /// Bring Baaz forward on its own (launch, Dock reopen), unless this run
+    /// must leave the person's frontmost app in front ([`no_activate`]).
+    /// A person's own click (a notification, a link) activates directly.
+    pub(crate) fn activate_on_launch(cx: &mut gpui::App) {
+        if !no_activate() {
+            cx.activate(true);
+        }
+    }
 }
 use baaz_core::utility;
 use baaz_core::search;
@@ -986,6 +995,10 @@ fn main() {
     if std::env::var_os("BAAZ_DETERMINISTIC").is_some_and(|value| value == "1") {
         usage("BAAZ_DETERMINISTIC=1 is a probe run, and this build has no probe");
     }
+    #[cfg(not(feature = "probe"))]
+    if std::env::var_os("BAAZ_NO_ACTIVATE").is_some() {
+        usage("BAAZ_NO_ACTIVATE is a probe flag, and this build has no probe");
+    }
     let args = parse_args();
     // The runtime this process runs against (state dir, clock, provider
     // source, browser backend, capture hooks), decided once before anything
@@ -1141,7 +1154,7 @@ fn main() {
         if cx.windows().is_empty() {
             let _ = open_shell_window(&reopen_args, Vec::new(), cx);
         } else {
-            cx.activate(true);
+            runtime::activate_on_launch(cx);
         }
     });
     // Links from other apps (B2a-H7): the callback owns no window, so
@@ -1256,6 +1269,6 @@ fn main() {
         }
         #[cfg(not(feature = "probe"))]
         let _ = (handle, capture);
-        cx.activate(true);
+        runtime::activate_on_launch(cx);
     });
 }

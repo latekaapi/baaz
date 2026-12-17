@@ -16,6 +16,7 @@
     "tokens": "python3 scripts/tokens.py && python3 scripts/make-icons.py",
     "build": "vite build --config pwa/vite.config.ts && node scripts/size-gate.mjs",
     "e2e": "npm run build && playwright test",
+    "e2e:mac": "npm run build && playwright test --config playwright.mac.config.ts",
     "pwa:dev": "vite --config pwa/vite.config.ts"
   },
   "dependencies": {

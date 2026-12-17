@@ -316,6 +316,53 @@ pub fn env_captures() -> bool {
     cfg!(feature = "probe") && std::env::var("BAAZ_DETERMINISTIC").as_deref() == Ok("1")
 }
 
+/// Whether this run leaves the person's frontmost app in front:
+/// `BAAZ_NO_ACTIVATE=1`, which only the phone companion's real-Mac suite
+/// sets, so the Baaz it drives never takes focus from the person's work.
+/// Never in a build without the `probe` feature.
+pub fn no_activate() -> bool {
+    cfg!(feature = "probe") && std::env::var("BAAZ_NO_ACTIVATE").as_deref() == Ok("1")
+}
+
+/// Whether the phone pairing secrets of this run live in a file inside its
+/// scratch state folder rather than the login Keychain:
+/// `BAAZ_SECRETS_IN_STATE=1`, which only the phone companion's real-Mac
+/// suite sets, so its runs leave nothing in the person's Keychain. Never
+/// on the person's own state folder, never without the `probe` feature.
+pub fn secrets_in_state() -> bool {
+    cfg!(feature = "probe")
+        && std::env::var("BAAZ_SECRETS_IN_STATE").as_deref() == Ok("1")
+        && scratch_state()
+}
+
+/// Whether this run's state folder is a scratch one: `BAAZ_STATE_DIR` is
+/// set and names neither the person's own folder nor anything inside it.
+/// Folders are compared as files on disk (device and inode), so another
+/// spelling of the same folder (a symlink, a firmlinked
+/// `/System/Volumes/Data/...` path, `..`) is still the person's own.
+pub fn scratch_state() -> bool {
+    std::env::var_os("BAAZ_STATE_DIR").is_some() && !within(&state_dir().path, &crate::store::default_support_dir())
+}
+
+/// Whether `path` is `own` or inside it, judged on disk where both exist
+/// and by their words otherwise.
+pub fn within(path: &std::path::Path, own: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |p: &std::path::Path| std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()));
+    let own_id = id(own);
+    let mut at = Some(path);
+    while let Some(dir) = at {
+        if dir == own || (own_id.is_some() && id(dir) == own_id) {
+            return true;
+        }
+        at = dir.parent();
+    }
+    // Not yet made: judge by the words, after `..` and symlinks of what exists.
+    let resolved = path.ancestors().find_map(|a| a.canonicalize().ok().map(|c| c.join(path.strip_prefix(a).unwrap_or(path))));
+    let own_resolved = own.canonicalize().unwrap_or_else(|_| own.to_path_buf());
+    resolved.is_some_and(|r| r.starts_with(&own_resolved))
+}
+
 /// [`env_captures`] read once per process: the uninstalled fallback for the
 /// clock and the presentation hooks.
 fn env_captures_once() -> bool {
@@ -509,6 +556,29 @@ impl CaptureToken {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another spelling of the person's own folder is still theirs: a
+    /// symlink to it, a `..` detour, a folder inside it, one not yet made
+    /// inside it. A sibling is not.
+    #[test]
+    fn any_spelling_of_the_own_folder_is_the_own_folder() {
+        let root = std::env::temp_dir().join(format!("bz-within-{}", std::process::id()));
+        let own = root.join("own");
+        std::fs::create_dir_all(own.join("inner")).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        let link = root.join("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&own, &link).unwrap();
+        assert!(within(&own, &own));
+        assert!(within(&link, &own), "a symlink");
+        assert!(within(&root.join("other/../own"), &own), "a .. detour");
+        assert!(within(&own.join("inner"), &own), "inside");
+        assert!(within(&link.join("inner"), &own), "inside, through a symlink");
+        assert!(within(&link.join("not-yet/deeper"), &own), "not made yet");
+        assert!(!within(&root.join("other"), &own));
+        assert!(!within(&root.join("owner"), &own), "a name that starts the same");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// `--no-connect` reaches no model: scripted lanes refuse one-shot
     /// completions too (a commit draft once ran the real `claude` on an

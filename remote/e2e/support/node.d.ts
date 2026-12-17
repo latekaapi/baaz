@@ -16,9 +16,10 @@ declare module "node:child_process" {
   export function spawn(
     command: string,
     args: string[],
-    options: { env?: Record<string, string | undefined>; stdio?: ("ignore" | "pipe" | "inherit")[] },
+    options: { cwd?: string; env?: Record<string, string | undefined>; stdio?: ("ignore" | "pipe" | "inherit" | number)[]; detached?: boolean },
   ): ChildProcess;
-  export function execFileSync(file: string, args: string[], options: { cwd?: string; encoding: "utf8"; maxBuffer?: number }): string;
+  export function execFileSync(file: string, args: string[], options: { cwd?: string; env?: Record<string, string | undefined>; encoding: "utf8"; maxBuffer?: number; timeout?: number }): string;
+  export function execFileSync(file: string, args: string[], options: { env?: Record<string, string | undefined>; stdio: "ignore"; timeout?: number }): unknown;
 }
 
 declare module "node:fs" {
@@ -29,15 +30,23 @@ declare module "node:fs" {
   export function readdirSync(path: string, options: { recursive: true }): string[];
   export function statSync(path: string): { isFile(): boolean };
   export function writeFileSync(path: string, data: string): void;
-  export function cpSync(from: string, to: string, options: { recursive: true }): void;
+  export function cpSync(from: string, to: string, options?: { recursive: true }): void;
+  export function appendFileSync(path: string, data: string): void;
+  export function existsSync(path: string): boolean;
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
+  export function realpathSync(path: string): string;
+  export function symlinkSync(target: string, path: string): void;
+  export function openSync(path: string, flags: "w"): number;
 }
 
 declare module "node:os" {
   export function tmpdir(): string;
+  export function homedir(): string;
 }
 
 declare module "node:path" {
   export function join(...parts: string[]): string;
+  export function resolve(...parts: string[]): string;
 }
 
 declare module "node:url" {

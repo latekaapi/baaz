@@ -59,6 +59,15 @@ pub(crate) fn step_devices(rest: &str, cx: &mut gpui::App) -> crate::steps::Step
         let Some(PairingShown::Link { url, .. }) = bridge.read(cx).pairing().cloned() else { return Err("no link".into()) };
         return std::fs::write(file, url).map_err(|e| e.to_string());
     }
+    if rest == "remove" {
+        // It unpairs a phone and drops its secrets: a journey's own, never the person's.
+        if !baaz_core::runtime::scratch_state() {
+            return Err("devices:remove runs only on a scratch BAAZ_STATE_DIR".into());
+        }
+        let first = bridge.read(cx).file().pairs.first().map(|p| p.pair_id.clone()).ok_or("devices:remove needs a paired phone")?;
+        bridge.update(cx, |b, cx| b.remove_phone(&first, cx));
+        return if bridge.read(cx).file().pairs.iter().any(|p| p.pair_id == first) { Err("devices:remove changed nothing".into()) } else { Ok(()) };
+    }
     if rest == "confirm" {
         if !matches!(bridge.read(cx).pairing(), Some(PairingShown::Compare(_))) {
             return Err("devices:confirm needs the four emoji shown".into());
@@ -92,13 +101,37 @@ pub(crate) fn step_devices(rest: &str, cx: &mut gpui::App) -> crate::steps::Step
             bridge.update(cx, |b, cx| b.edit_form(|form| form.remove_armed = Some(first), cx));
             return Ok(());
         }
-        other => return Err(format!("devices: `{other}` is not relay, link, emoji, phones, awake-off, arm, relay-at, pair or confirm")),
+        other => return Err(format!("devices: `{other}` is not relay, link, emoji, phones, awake-off, arm, relay-at, pair, confirm or remove")),
     }
     let after = (bridge.read(cx).file().clone(), bridge.read(cx).pairing().cloned());
     if before == after {
         return Err(format!("devices:{rest} changed nothing"));
     }
     Ok(())
+}
+
+/// `sessions-dump:<file>`: the Mac's own session list, every row a person
+/// can browse for (archived ones too), written to `<file>` as JSON, so a
+/// live journey checks what the phone changed on the Mac. Scratch state
+/// only: the probe's live journeys run on their own `BAAZ_STATE_DIR`.
+#[cfg(feature = "probe")]
+pub(crate) fn step_sessions_dump(list: &Entity<crate::session_list::SessionList>, file: &str, cx: &gpui::App) -> crate::steps::StepResult {
+    if file.trim().is_empty() {
+        return Err("sessions-dump:<file>".into());
+    }
+    // Never the person's own store: a journey names a scratch one.
+    if !baaz_core::runtime::scratch_state() {
+        return Err("sessions-dump runs only on a scratch BAAZ_STATE_DIR".into());
+    }
+    let rows: Vec<serde_json::Value> = list
+        .read(cx)
+        .sessions
+        .iter()
+        .filter_map(baaz_remote::rows::browse_row)
+        .map(|row| serde_json::json!({ "id": row.id, "title": row.title, "project_id": row.project_id, "archived": row.archived, "provider": row.provider }))
+        .collect();
+    let text = serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?;
+    std::fs::write(file.trim(), text).map_err(|e| e.to_string())
 }
 
 /// The relay's three fields.

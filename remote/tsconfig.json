@@ -28,6 +28,8 @@
     "pwa/test",
     "protocol/test",
     "e2e",
+    "e2e-mac",
+    "playwright.mac.config.ts",
     "playwright.config.ts",
     "scripts/*.d.mts"
   ],

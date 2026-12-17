@@ -89,3 +89,34 @@ fn a_hello_without_a_build_keeps_the_one_kept() {
     store.set_build("p1", "77aa").unwrap();
     assert_eq!(store.file().pairs[0].build, "77aa");
 }
+
+/// The real-Mac suite's secrets file: a file that does not read refuses a
+/// write (it never drops the other pairings' secrets), and a `.tmp` left
+/// in its place, even a link elsewhere, is never written through.
+#[cfg(feature = "probe")]
+#[test]
+fn the_suites_secrets_file_never_drops_secrets_or_writes_through_a_link() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = std::env::temp_dir().join(format!("bz-secrets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("remote-secrets.json");
+    let store = super::StateFileSecrets(file.clone(), std::sync::Mutex::new(()));
+
+    store.set("a", "one").unwrap();
+    assert_eq!(store.get("a").as_deref(), Some("one"));
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+
+    // A link where the temporary file goes: the write replaces the link, not its target.
+    let elsewhere = dir.join("elsewhere");
+    std::fs::write(&elsewhere, "untouched").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, file.with_extension("tmp")).unwrap();
+    store.set("b", "two").unwrap();
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "untouched");
+    assert_eq!((store.get("a").as_deref(), store.get("b").as_deref()), (Some("one"), Some("two")));
+
+    // A file that does not read: the write is refused and the file kept as it was.
+    std::fs::write(&file, b"{not json").unwrap();
+    assert!(store.set("c", "three").is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"{not json");
+    let _ = std::fs::remove_dir_all(&dir);
+}

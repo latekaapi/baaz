@@ -294,6 +294,44 @@ fn a_build_without_the_probe_refuses_probe_runs_loudly() {
         main.contains("BAAZ_DETERMINISTIC=1 is a probe run, and this build has no probe"),
         "a capture's environment is refused too, never run as a person's app"
     );
+    assert!(
+        main.contains("BAAZ_NO_ACTIVATE is a probe flag, and this build has no probe"),
+        "the no-activate flag is refused without the probe, never silently honoured"
+    );
+}
+
+/// The phone suite's no-activate flag lives in the runtime, behind the
+/// probe: a bare environment read anywhere else, or a launch that
+/// activates around it, would let a shipped build honour it or the suite
+/// steal the person's focus.
+#[test]
+fn no_activate_is_the_runtimes_and_the_probes() {
+    let core = read(&repo_root().join("crates/baaz-core/src/runtime.rs"));
+    let at = core.find("pub fn no_activate()").expect("the runtime owns the flag");
+    let body = core[at..].split_once("\n}\n").expect("the function").0;
+    assert!(body.contains("cfg!(feature = \"probe\")"), "honoured only with the probe");
+    let src = crate_root().join("src");
+    let mut stack = vec![src];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("src").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            let text = read(&path);
+            let reads = text.matches("var(\"BAAZ_NO_ACTIVATE\")").count() + text.matches("var_os(\"BAAZ_NO_ACTIVATE\")").count();
+            let refusal = usize::from(path.ends_with("main.rs"));
+            assert!(reads <= refusal, "{} reads BAAZ_NO_ACTIVATE itself", path.display());
+        }
+    }
+    let main = read(&crate_root().join("src/main.rs"));
+    for (label, anchor) in [("launch", "runtime::activate_on_launch(cx);\n    });\n}"), ("reopen", "runtime::activate_on_launch(cx);\n        }\n    });")] {
+        assert!(main.contains(anchor), "the {label} activation goes through the runtime");
+    }
 }
 
 /// Scripted usage readings stamp their reset times from the capture clock's

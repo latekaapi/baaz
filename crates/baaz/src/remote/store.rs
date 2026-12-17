@@ -103,6 +103,11 @@ pub(crate) fn secrets() -> &'static dyn SecretStore {
     if cfg!(test) || baaz_core::runtime::state_isolated() {
         return MEMORY.get_or_init(MemorySecrets::default);
     }
+    #[cfg(feature = "probe")]
+    if baaz_core::runtime::secrets_in_state() {
+        static FILE: std::sync::OnceLock<StateFileSecrets> = std::sync::OnceLock::new();
+        return FILE.get_or_init(|| StateFileSecrets(baaz_core::store::support_dir().join("remote-secrets.json"), std::sync::Mutex::new(())));
+    }
     KEYCHAIN.get_or_init(|| {
         let state = baaz_core::store::support_dir();
         let default = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support/baaz"));
@@ -112,6 +117,68 @@ pub(crate) fn secrets() -> &'static dyn SecretStore {
             Keychain::new(format!("{KEYCHAIN_SERVICE} ({})", state.display()))
         }
     })
+}
+
+/// The real-Mac suite's secrets: one owner-only JSON file in its scratch
+/// state folder ([`baaz_core::runtime::secrets_in_state`]), so a run
+/// survives its own restart without touching the person's Keychain.
+#[cfg(feature = "probe")]
+struct StateFileSecrets(PathBuf, std::sync::Mutex<()>);
+
+#[cfg(feature = "probe")]
+impl StateFileSecrets {
+    /// Every secret kept; none when the file is absent. A file that does
+    /// not read is an error, so a write never silently drops the others.
+    fn all(&self) -> Result<std::collections::BTreeMap<String, String>, String> {
+        match std::fs::read(&self.0) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("the secrets file does not read: {e}")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn keep(&self, all: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let text = serde_json::to_vec(all).map_err(|e| e.to_string())?;
+        let tmp = self.0.with_extension("tmp");
+        // A fresh file, owner-only: never one already there (a link, or wider modes).
+        match std::fs::remove_file(&tmp) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&tmp)
+            .map_err(|e| e.to_string())?;
+        file.write_all(&text).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &self.0).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(feature = "probe")]
+impl SecretStore for StateFileSecrets {
+    fn get(&self, account: &str) -> Option<String> {
+        let _held = self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.all().ok()?.remove(account)
+    }
+    fn set(&self, account: &str, value: &str) -> Result<(), String> {
+        let _held = self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut all = self.all()?;
+        all.insert(account.to_owned(), value.to_owned());
+        self.keep(&all)
+    }
+    fn delete(&self, account: &str) -> Result<(), String> {
+        let _held = self.1.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut all = self.all()?;
+        if all.remove(account).is_some() {
+            self.keep(&all)?;
+        }
+        Ok(())
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
