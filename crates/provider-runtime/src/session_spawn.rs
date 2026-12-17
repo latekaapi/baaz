@@ -71,6 +71,9 @@ pub fn responsible_for(pid: libc::pid_t) -> Option<libc::pid_t> {
 // <spawn.h>, Apple extensions (macOS 10.15+); `libc` does not export them.
 const POSIX_SPAWN_SETSID: libc::c_short = 0x0400;
 const POSIX_SPAWN_CLOEXEC_DEFAULT: libc::c_short = 0x4000;
+/// The child is made but does not run until it gets `SIGCONT` (an Apple
+/// extension).
+const POSIX_SPAWN_START_SUSPENDED: libc::c_short = 0x0080;
 
 // Spawn routines return the error number. Signal-set operations can
 // instead return -1 and set errno.
@@ -142,7 +145,7 @@ pub fn spawn_in_new_session_as(
     responsibility: Responsibility,
 ) -> std::io::Result<libc::pid_t> {
     match responsibility {
-        Responsibility::Disclaimed => spawn(program, args, env, files, Responsibility::Disclaimed),
+        Responsibility::Disclaimed => spawn(program, args, env, files, Responsibility::Disclaimed, false),
         Responsibility::Baaz => {
             let seal = crate::helper_seal::launch().map_err(denied)?;
             spawn_sealed(seal, program, args, env, files)
@@ -150,8 +153,10 @@ pub fn spawn_in_new_session_as(
     }
 }
 
-/// The one way a child starts as Baaz: `program` is checked against `seal`
-/// first.
+/// The one way a child starts as Baaz. `program` is checked against `seal`
+/// on disk first (a plain refusal for a swapped file), then started
+/// suspended, and what the kernel loaded is checked before it runs
+/// ([`spawn_suspended_and_check`]).
 fn spawn_sealed(
     seal: &crate::helper_seal::Seal,
     program: &OsStr,
@@ -160,7 +165,38 @@ fn spawn_sealed(
     files: &[FileAction],
 ) -> std::io::Result<libc::pid_t> {
     seal.check_file(std::path::Path::new(program)).map_err(denied)?;
-    spawn(program, args, env, files, Responsibility::Baaz)
+    spawn_suspended_and_check(seal, program, args, env, files)
+}
+
+/// Starts `program` as Baaz, suspended, and lets it run only when the code
+/// the kernel loaded for it is the helper `seal` recorded; otherwise it is
+/// killed and reaped before it ran an instruction. A file renamed over the
+/// helper after any check on disk is caught here: the check is of the
+/// process, not the path.
+fn spawn_suspended_and_check(
+    seal: &crate::helper_seal::Seal,
+    program: &OsStr,
+    args: &[OsString],
+    env: &[(OsString, OsString)],
+    files: &[FileAction],
+) -> std::io::Result<libc::pid_t> {
+    let pid = spawn(program, args, env, files, Responsibility::Baaz, true)?;
+    match seal.check_running(std::path::Path::new(program), pid) {
+        Ok(()) => {
+            // SAFETY: a signal to our own unreaped child.
+            unsafe { libc::kill(pid, libc::SIGCONT) };
+            Ok(pid)
+        }
+        Err(reason) => {
+            let mut status = 0;
+            // SAFETY: our own unreaped child, killed and reaped here.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, &mut status, 0);
+            }
+            Err(denied(reason))
+        }
+    }
 }
 
 fn denied(reason: String) -> std::io::Error {
@@ -173,6 +209,7 @@ fn spawn(
     env: &[(OsString, OsString)],
     files: &[FileAction],
     responsibility: Responsibility,
+    suspended: bool,
 ) -> std::io::Result<libc::pid_t> {
     let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "a NUL byte in a spawn argument");
     let program = CString::new(program.as_bytes()).map_err(|_| invalid())?;
@@ -239,7 +276,8 @@ fn spawn(
         checked(libc::sigdelset(&mut all, libc::SIGSTOP))?;
         checked(libc::posix_spawnattr_setsigdefault(&mut attr.0, &all))?;
         let signals = (libc::POSIX_SPAWN_SETSIGMASK | libc::POSIX_SPAWN_SETSIGDEF) as libc::c_short;
-        checked(libc::posix_spawnattr_setflags(&mut attr.0, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | signals))?;
+        let start = if suspended { POSIX_SPAWN_START_SUSPENDED } else { 0 };
+        checked(libc::posix_spawnattr_setflags(&mut attr.0, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | signals | start))?;
         if responsibility == Responsibility::Disclaimed {
             checked(responsibility_spawnattrs_setdisclaim(&mut attr.0, 1))?;
         }
@@ -397,6 +435,74 @@ mod tests {
         let ours = responsible_for(unsafe { libc::getpid() });
         assert_ne!(responsible, Some(pid));
         assert_eq!(responsible, ours, "the child answers as whatever this process answers as");
+    }
+
+    /// A driver swapped after the check on disk is refused by the check of
+    /// the process: killed before it ran, never resumed.
+    #[test]
+    fn a_driver_swapped_after_the_file_check_is_killed_before_it_runs() {
+        let dir = std::env::temp_dir().join(format!("baaz-suspended-{}", std::process::id()));
+        let app = crate::helper_seal::tests::fake_app(&dir, "/usr/bin/true");
+        let seal = crate::helper_seal::tests::seal_of(&app).expect("the seal");
+        let driver = app.join("Contents/MacOS/baaz-desktop");
+        assert_eq!(seal.check_file(&driver), Ok(()));
+        let swapped = dir.join("swapped");
+        std::fs::copy("/usr/bin/false", &swapped).unwrap();
+        crate::helper_seal::tests::sign(&swapped);
+        std::fs::rename(&swapped, &driver).unwrap();
+        let error = spawn_suspended_and_check(&seal, driver.as_os_str(), &[], &[], &[]).expect_err("the swapped driver");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// While another thread renames another signed binary over the driver
+    /// and back, as fast as it can, every start either runs the sealed
+    /// driver (`true`, exit 0) or is refused: the swapped one (`false`,
+    /// exit 1) never runs.
+    #[test]
+    fn a_rename_loop_during_spawn_never_runs_the_swapped_driver() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = std::env::temp_dir().join(format!("baaz-rename-loop-{}", std::process::id()));
+        let app = crate::helper_seal::tests::fake_app(&dir, "/usr/bin/true");
+        let seal = crate::helper_seal::tests::seal_of(&app).expect("the seal");
+        let driver = app.join("Contents/MacOS/baaz-desktop");
+        let genuine = dir.join("genuine");
+        std::fs::copy(&driver, &genuine).unwrap();
+        let evil = dir.join("evil");
+        std::fs::copy("/usr/bin/false", &evil).unwrap();
+        crate::helper_seal::tests::sign(&evil);
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let swapper = {
+            let (stop, driver, genuine, evil, temp) = (stop.clone(), driver.clone(), genuine.clone(), evil.clone(), dir.join("next"));
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::SeqCst) {
+                    for source in [&evil, &genuine] {
+                        let _ = std::fs::remove_file(&temp);
+                        if std::fs::hard_link(source, &temp).is_ok() {
+                            let _ = std::fs::rename(&temp, &driver);
+                        }
+                    }
+                }
+            })
+        };
+        let (mut ran, mut refused) = (0, 0);
+        for _ in 0..60 {
+            match spawn_sealed(&seal, driver.as_os_str(), &[], &[], &[]) {
+                Ok(pid) => {
+                    assert_eq!(reap(pid), 0, "only the sealed driver runs");
+                    ran += 1;
+                }
+                Err(error) => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied, "{error}");
+                    refused += 1;
+                }
+            }
+        }
+        stop.store(true, Ordering::SeqCst);
+        swapper.join().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(ran + refused, 60);
+        assert!(refused > 0, "the loop raced the spawns");
     }
 
     /// No as-Baaz child starts without the seal read at launch (the tests

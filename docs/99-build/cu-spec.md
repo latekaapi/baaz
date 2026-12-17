@@ -89,7 +89,9 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
   (`provider_runtime::helper_seal`): the kernel's code-directory hash for Baaz (`SecCodeCopySelf`), the code directory
   whose SHA-256 it is, and the bundle's CodeResources, whose hash is that directory's resource slot. From it Baaz keeps
   the code-directory hash recorded for each helper. Before `baaz-desktop` starts, its own code-directory hash must be
-  the recorded one; a swapped binary does not start,
+  the recorded one, and the driver starts suspended: the
+  kernel's code-directory hash for the new process is checked against the seal before it gets `SIGCONT`, and a
+  mismatch is killed and reaped before it ran; a swapped binary does not start,
   even when the bundle was re-signed around it after launch. Every as-Baaz spawn goes through
   `session_spawn::spawn_in_new_session_as`, whose Baaz arm reads the launch seal and checks the program before it
   spawns (`spawn_sealed`); the spawn ratchet holds the code to that. Outside an app bundle nothing starts as Baaz.

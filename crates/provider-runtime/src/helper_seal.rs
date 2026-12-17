@@ -118,6 +118,22 @@ fn contents_of(exe: &Path) -> Option<PathBuf> {
     (macos.file_name()? == "MacOS" && contents.file_name()? == "Contents" && app.extension()? == "app").then(|| contents.to_path_buf())
 }
 
+impl Seal {
+    /// Whether the process `pid`, Baaz's own child started suspended from
+    /// `program`, runs the helper this seal recorded: its code-directory
+    /// hash as the kernel holds it, not as any file now says. The child is
+    /// unreaped and has not run, so its pid names it alone.
+    pub fn check_running(&self, program: &Path, pid: libc::pid_t) -> Result<(), String> {
+        let sealed = self.cdhash_of(program)?;
+        let found = Signature::of_pid(pid).map_err(|_| not_sealed(program))?;
+        if found.cdhash == sealed && found.valid {
+            Ok(())
+        } else {
+            Err(not_sealed(program))
+        }
+    }
+}
+
 /// The CodeDirectory's resource slot: special slot 3, the hash of
 /// `CodeResources`.
 fn resource_slot(directory: &[u8]) -> Result<[u8; 32], String> {
@@ -157,7 +173,7 @@ impl Signature {
         let mut code = std::ptr::null();
         // SAFETY: an out-pointer for a new reference.
         let status = unsafe { ffi::SecCodeCopySelf(0, &mut code) };
-        let code = cf::Owned::new(code).filter(|_| status == 0).ok_or_else(|| format!("Baaz could not read its own signature ({status})"))?;
+        let code = owned_if(status, code).ok_or_else(|| format!("Baaz could not read its own signature ({status})"))?;
         Self::read(&code, true)
     }
 
@@ -167,9 +183,23 @@ impl Signature {
         let mut code = std::ptr::null();
         // SAFETY: `url` is a live CFURL; an out-pointer for a new reference.
         let status = unsafe { ffi::SecStaticCodeCreateWithPath(url.get(), 0, &mut code) };
-        let code = cf::Owned::new(code).filter(|_| status == 0).ok_or_else(|| format!("{}: no signature ({status})", path.display()))?;
+        let code = owned_if(status, code).ok_or_else(|| format!("{}: no signature ({status})", path.display()))?;
         // SAFETY: a live static code; no requirement.
         let valid = unsafe { ffi::SecStaticCodeCheckValidity(code.get(), ffi::K_SEC_CS_STRICT_VALIDATE, std::ptr::null()) } == 0;
+        let mut signature = Self::read(&code, false)?;
+        signature.valid = valid;
+        Ok(signature)
+    }
+
+    /// The running process `pid`'s, from the kernel.
+    pub(crate) fn of_pid(pid: libc::pid_t) -> Result<Signature, String> {
+        let attributes = cf::dictionary_with_pid(pid).ok_or("no attributes")?;
+        let mut code = std::ptr::null();
+        // SAFETY: a live dictionary; an out-pointer for a new reference.
+        let status = unsafe { ffi::SecCodeCopyGuestWithAttributes(std::ptr::null(), attributes.get(), 0, &mut code) };
+        let code = owned_if(status, code).ok_or_else(|| format!("process {pid} has no signature ({status})"))?;
+        // SAFETY: a live code object; no requirement.
+        let valid = unsafe { ffi::SecCodeCheckValidity(code.get(), 0, std::ptr::null()) } == 0;
         let mut signature = Self::read(&code, false)?;
         signature.valid = valid;
         Ok(signature)
@@ -180,7 +210,7 @@ impl Signature {
         let mut info = std::ptr::null();
         // SAFETY: a live code object; an out-pointer for a new reference.
         let status = unsafe { ffi::SecCodeCopySigningInformation(code.get(), flags, &mut info) };
-        let info = cf::Owned::new(info).filter(|_| status == 0).ok_or_else(|| format!("no signing information ({status})"))?;
+        let info = owned_if(status, info).ok_or_else(|| format!("no signing information ({status})"))?;
         let info = cf::Value(info.get());
         // SAFETY: framework constants, valid for the process's life.
         let (unique, directory) = unsafe { (ffi::kSecCodeInfoUnique, ffi::kSecCodeInfoCodeDirectory) };
@@ -188,6 +218,12 @@ impl Signature {
         let code_directory = info.get_key(directory).and_then(|v| v.data());
         Ok(Signature { cdhash, code_directory, valid: true })
     }
+}
+
+/// The object a Security call handed back, only when it succeeded: on
+/// failure the out-pointer is not a reference to release.
+fn owned_if(status: i32, object: *const std::ffi::c_void) -> Option<cf::Owned> {
+    if status == 0 { cf::Owned::new(object) } else { None }
 }
 
 fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -209,9 +245,12 @@ mod ffi {
     extern "C" {
         pub(super) static kSecCodeInfoUnique: *const c_void;
         pub(super) static kSecCodeInfoCodeDirectory: *const c_void;
+        pub(super) static kSecGuestAttributePid: *const c_void;
         pub(super) fn SecCodeCopySelf(flags: u32, code: *mut *const c_void) -> i32;
         pub(super) fn SecStaticCodeCreateWithPath(path: *const c_void, flags: u32, code: *mut *const c_void) -> i32;
         pub(super) fn SecCodeCopySigningInformation(code: *const c_void, flags: u32, information: *mut *const c_void) -> i32;
+        pub(super) fn SecCodeCopyGuestWithAttributes(host: *const c_void, attributes: *const c_void, flags: u32, guest: *mut *const c_void) -> i32;
+        pub(super) fn SecCodeCheckValidity(code: *const c_void, flags: u32, requirement: *const c_void) -> i32;
         pub(super) fn SecStaticCodeCheckValidity(code: *const c_void, flags: u32, requirement: *const c_void) -> i32;
     }
 
@@ -228,6 +267,8 @@ mod cf {
 
     #[link(name = "CoreFoundation", kind = "framework")]
     extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
         fn CFRelease(cf: *const c_void);
         fn CFGetTypeID(cf: *const c_void) -> usize;
         fn CFDataGetTypeID() -> usize;
@@ -236,12 +277,22 @@ mod cf {
         fn CFDataGetLength(data: *const c_void) -> isize;
         fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
         fn CFDictionaryGetValue(dictionary: *const c_void, key: *const c_void) -> *const c_void;
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            count: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
         fn CFStringCreateWithBytes(allocator: *const c_void, bytes: *const u8, length: isize, encoding: u32, external: u8) -> *const c_void;
+        fn CFNumberCreate(allocator: *const c_void, kind: isize, value: *const c_void) -> *const c_void;
         fn CFPropertyListCreateWithData(allocator: *const c_void, data: *const c_void, options: usize, format: *mut isize, error: *mut *const c_void) -> *const c_void;
         fn CFURLCreateFromFileSystemRepresentation(allocator: *const c_void, buffer: *const u8, length: isize, directory: u8) -> *const c_void;
     }
 
     const UTF8: u32 = 0x0800_0100;
+    const SINT32: isize = 3;
 
     /// A Core Foundation object this code holds one reference to.
     pub(super) struct Owned(*const c_void);
@@ -328,6 +379,24 @@ mod cf {
         Owned::new(unsafe { CFURLCreateFromFileSystemRepresentation(std::ptr::null(), bytes.as_ptr(), bytes.len() as isize, 0) })
     }
 
+
+    /// `{kSecGuestAttributePid: pid}`.
+    pub(super) fn dictionary_with_pid(pid: libc::pid_t) -> Option<Owned> {
+        let number = Owned::new(unsafe { CFNumberCreate(std::ptr::null(), SINT32, (&pid as *const libc::pid_t).cast()) })?;
+        // SAFETY: the key and value are live for the call; the dictionary
+        // retains them; the callbacks are Core Foundation's own.
+        let key = unsafe { super::ffi::kSecGuestAttributePid };
+        Owned::new(unsafe {
+            CFDictionaryCreate(
+                std::ptr::null(),
+                &key,
+                &number.get(),
+                1,
+                std::ptr::addr_of!(kCFTypeDictionaryKeyCallBacks),
+                std::ptr::addr_of!(kCFTypeDictionaryValueCallBacks),
+            )
+        })
+    }
 }
 
 #[cfg(test)]

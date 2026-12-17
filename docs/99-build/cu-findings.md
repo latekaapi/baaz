@@ -201,8 +201,6 @@ Left open:
 
 - **Audit round 2 (2026-12-17, recheck at 2a5d67c4).** Ten holes fixed (cu-90-report.md "Audit round 2"). Left as
   they are:
-  - Between the seal check and the exec a helper could still be swapped; the window is one spawn, and the helper's
-    folder is inside the app. The seal is read once per process and cached.
   - The open shim catches plain spellings with no session, and reads a bundle's Info.plist only in a session (where
     the bridge runs). An agent can still call `/usr/bin/open` directly; the override gate and the hardened runtime
     are what keep that copy Baaz's.

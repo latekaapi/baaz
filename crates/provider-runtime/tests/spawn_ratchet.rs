@@ -156,33 +156,38 @@ fn the_scan_sees_test_modules_as_tests_and_code_as_code() {
 }
 
 /// Every as-Baaz spawn checks the seal first: in `session_spawn`, the one
-/// place a child is spawned as Baaz is `spawn_sealed`, and it checks the
-/// program against the seal before it spawns. Every other path to
-/// `Responsibility::Baaz` (`spawn_as_baaz`, `output_as_baaz`) goes through
-/// `spawn_in_new_session_as`, whose Baaz arm reads the launch seal.
+/// place a child is spawned as Baaz is `spawn_suspended_and_check`, which
+/// starts it suspended and resumes it only after checking the running
+/// process against the seal. `spawn_sealed` is the one caller, and every
+/// other path to `Responsibility::Baaz` (`spawn_as_baaz`, `output_as_baaz`)
+/// goes through `spawn_in_new_session_as`, whose Baaz arm reads the launch
+/// seal and calls it.
 #[test]
 fn every_as_baaz_spawn_checks_the_seal_first() {
     let path = crates_dir().join("provider-runtime/src/session_spawn.rs");
     let text = std::fs::read_to_string(&path).expect("session_spawn.rs");
     let lines = production_lines(&text);
-    let mut function = String::new();
-    let mut checked_in = Vec::new();
-    let mut raw_baaz = Vec::new();
+    let mut bodies: Vec<(String, String)> = Vec::new();
     for line in &lines {
         let trimmed = line.trim_start();
         if let Some(rest) = trimmed.strip_prefix("fn ").or_else(|| trimmed.strip_prefix("pub fn ")) {
-            function = rest.split('(').next().unwrap_or_default().to_owned();
+            bodies.push((rest.split('(').next().unwrap_or_default().to_owned(), String::new()));
         }
-        if line.contains(".check") && line.contains("seal") {
-            checked_in.push(function.clone());
-        }
-        if line.contains("spawn(") && line.contains("Responsibility::Baaz") {
-            raw_baaz.push((function.clone(), checked_in.contains(&function)));
+        if let Some((_, body)) = bodies.last_mut() {
+            body.push_str(line);
+            body.push('\n');
         }
     }
-    assert_eq!(raw_baaz, vec![("spawn_sealed".to_owned(), true)], "the only as-Baaz spawn is spawn_sealed's, after its seal check");
+    let body = |name: &str| bodies.iter().find(|(f, _)| f == name).map(|(_, b)| b.clone()).unwrap_or_default();
+    let raw_baaz: Vec<&String> = bodies.iter().filter(|(_, b)| b.lines().any(|l| l.contains("spawn(") && l.contains("Responsibility::Baaz"))).map(|(f, _)| f).collect();
+    assert_eq!(raw_baaz, vec!["spawn_suspended_and_check"], "the only as-Baaz spawn is spawn_suspended_and_check's");
+    let checked = body("spawn_suspended_and_check");
+    let (spawned, check, resume) = (checked.find("Responsibility::Baaz, true)"), checked.find(".check_running("), checked.find("SIGCONT"));
+    assert!(spawned.is_some() && check.is_some() && resume.is_some(), "it spawns suspended, checks the process, resumes: {checked}");
+    assert!(spawned < check && check < resume, "suspended, then checked, then resumed: {checked}");
+    let callers: Vec<&String> = bodies.iter().filter(|(f, b)| f != "spawn_suspended_and_check" && b.contains("spawn_suspended_and_check(")).map(|(f, _)| f).collect();
+    assert_eq!(callers, vec!["spawn_sealed"]);
     let arm = lines.iter().position(|line| line.contains("Responsibility::Baaz =>")).expect("the Baaz arm");
-    let body: String = lines[arm..(arm + 4).min(lines.len())].concat();
-    assert!(body.contains("helper_seal::launch()") && body.contains("spawn_sealed("), "the Baaz arm reads the launch seal and spawns sealed: {body}");
+    let arm: String = lines[arm..(arm + 4).min(lines.len())].concat();
+    assert!(arm.contains("helper_seal::launch()") && arm.contains("spawn_sealed("), "the Baaz arm reads the launch seal and spawns sealed: {arm}");
 }
-
