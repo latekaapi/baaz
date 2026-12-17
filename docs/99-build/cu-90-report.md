@@ -265,6 +265,25 @@ Reinstall Baaz." even with the allowance.
 **Tier V** (opened): settings-desktop-off (new: the Computer use row, the command and Copy command);
 settings-desktop, settings-desktop-ready and settings-desktop-relaunch unchanged.
 
+**Final check gate** (`docs/99-build/gate.sh cu post` at the records commit, after the last code change; workspace
+tests 4143 passed, 0 failed, 6 ignored):
+
+```text
+disk free: 32 GB   logs: ~/Projects/c91-wt/p99cu/gates/20261218-022607
+PASS  cargo build --workspace                                                     Finished `dev` profile [optimized] target(s) in 59.72s
+PASS  cargo test --workspace                                                  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+PASS  cargo clippy --workspace --all-targets -- -D warnings                       Finished `dev` profile [optimized] target(s) in 23.67s
+PASS  cargo clippy -p baaz --no-default-features -- -D warnings                   Finished `dev` profile [optimized] target(s) in 6.27s
+PASS  RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps                 Generated ~/Projects/c91-wt/p99cu/harness/target/doc/baaz/index.html and 14 other files
+PASS  python3 scripts/check-architecture.py                                   ratchets: 11 counts and 9 big files held
+PASS  python3 scripts/flat-gate.py --no-pixels                                  5 pixels           SKIPPED (--no-pixels)
+PASS  python3 scripts/uiprobe.py --check-docs                                 uiprobe --check-docs: fixtures/uiprobe-entries.txt: 312 entries, 312 listed, 0 missing, 0 unknown
+PASS  python3 scripts/perf-budgets.py --only store --slack 3                  perf-budgets (debug): 0 missed, 0 unmeasured
+PASS  cd crates/desktop-driver && cargo test && cargo test --test licence_ra  test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+PASS  cargo build -p baaz                                                         Finished `dev` profile [optimized] target(s) in 0.51s
+GATE PASS (cu post, 11 commands)
+```
+
 **Owner note.** To use computer use, install the signed app root-owned: the command on Settings › Desktop does it.
 Left (cu-findings): an admin's agent can still rename a root-owned `/Applications/Baaz.app` aside during a run.
 
