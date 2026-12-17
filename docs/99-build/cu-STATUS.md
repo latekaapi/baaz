@@ -87,6 +87,8 @@
 - 2026-12-17 CU4.5 BLOCKED-OWNER 97caa2b6 — waits on CU-O6
 - 2026-12-17 CU-O1 VERIFIED  — Developer ID Application exists with the same Team ID; notary profile works (owner)
 - 2026-12-17 CU2.0 VERIFIED  — rebuilt check build keeps Accessibility and Screen Recording without re-granting
+- 2026-12-17 CU4.3 VERIFIED  — live replay reaches the same end state
+- 2026-12-17 CU3.4 BLOCKED-OWNER  — guard half live-verified; owner-switch half waits for CU-O5
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.

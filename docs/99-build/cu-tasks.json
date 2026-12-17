@@ -460,7 +460,7 @@
    "status": "BLOCKED-OWNER",
    "commit": "28df273f",
    "evidence": "a_held_app_is_guarded_until_it_is_let_go; ignored live spike_focus_guard_puts_the_front_app_back",
-   "notes": "cua focus_arbiter.rs | red: 'held: guarded' (left [] right [FIXTURE_PID]). Rides cua's focus_steal leases, renewed every 3 s. The live check (restored <= 500 ms; an owner switch not undone, by hand) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live waits on CU-O2b (granted spike/check build). Rule 9: methods only.",
+   "notes": "cua focus_arbiter.rs | red: 'held: guarded' (left [] right [FIXTURE_PID]). Rides cua's focus_steal leases, renewed every 3 s. The live check (restored <= 500 ms; an owner switch not undone, by hand) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live waits on CU-O2b (granted spike/check build). Rule 9: methods only. | 2026-12-17 live: spike_focus_guard_puts_the_front_app_back passed (fixture self-activates, front app back, <=500 ms) on the rebuilt granted spike; evidence/CU3.4/spike-live.txt. Left: the by-hand half (an owner switch is not undone), done with CU-O5.",
    "owner_gate": "CU-O2b"
   },
   {
@@ -499,10 +499,10 @@
    "behaviour": "A run replays to the same end state",
    "test_first": "live: record 6 fixture steps; relaunch fixture; replay; state JSON equal",
    "check": "none",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "b27ed4d8",
-   "evidence": "replay tests incl. a_type_with_no_ref_replays_into_the_field_before_it; ignored live spike_run_replays_to_the_same_end_state",
-   "notes": "tool or desktop_act {replay} | red: Server has no replay / the CLI printed its usage line. Scripted replay gives the same FixtureState. The live check (record 6 steps, relaunch, replay, state JSON equal) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live waits on CU-O2b. Rule 9: methods only.",
+   "evidence": "live 2026-12-17: spike_run_replays_to_the_same_end_state passed on the granted spike rebuilt from 7eb94cb4 (six steps, fixture relaunched, replay, equal state JSON); ~/Projects/c91-wt/p99cu/evidence/CU4.3/spike-live.txt",
+   "notes": "tool or desktop_act {replay} | red: Server has no replay / the CLI printed its usage line. Scripted replay gives the same FixtureState. The live check (record 6 steps, relaunch, replay, state JSON equal) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live waits on CU-O2b. Rule 9: methods only. | 2026-12-17 live check passed",
    "owner_gate": "CU-O2b"
   },
   {
