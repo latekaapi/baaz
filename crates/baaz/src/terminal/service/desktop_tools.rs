@@ -36,8 +36,11 @@ use std::time::{Duration, Instant};
 /// and an act's own waits are short. Below the bridge's read timeout.
 pub(crate) const CALL_LIMIT: Duration = Duration::from_secs(90);
 
-/// How long a call waits on the person's card before Baaz answers it
-/// itself. Below the bridge's read timeout (660 s).
+/// How long a call waits on the person's cards, all of them, counted from
+/// when it came in, before Baaz answers it itself; a call not started in
+/// the driver by then is not started. With [`CALL_LIMIT`] after it, below
+/// the bridge's read timeout (720 s): nothing is done after the agent was
+/// told the call failed.
 pub(crate) const ASK_LIMIT: Duration = Duration::from_secs(600);
 
 /// What a call that waited out [`ASK_LIMIT`] answers.
@@ -46,6 +49,10 @@ pub(crate) const NOBODY_ANSWERED: &str = "stopped: nobody answered on Baaz's car
 /// The act and release tools' names.
 const ACT: &str = "desktop_act";
 const RELEASE: &str = "desktop_release";
+
+/// What a call that came in more than [`ASK_LIMIT`] ago answers instead of
+/// starting.
+pub(crate) const TOO_LATE: &str = "stopped: the call waited too long to start; nothing was done";
 
 /// What a call waiting on a card answers when its session's turn ends.
 pub(crate) const TURN_ENDED: &str = "stopped: the turn ended; nothing was done";
@@ -177,6 +184,34 @@ struct Asked {
     /// What each session's agent did in other apps, for the pane and the
     /// sidebar row.
     activity: Arc<Mutex<Activities>>,
+    /// When each call (session and id) first came in: its cards and its
+    /// start are timed from there, however many times it is asked again.
+    arrived: Arc<Mutex<std::collections::HashMap<String, Instant>>>,
+}
+
+impl Asked {
+    fn key(work: &Work) -> Option<String> {
+        (!work.id.is_null()).then(|| format!("{}\u{0}{}", work.session, work.id))
+    }
+
+    /// When `work` first came in, now if this is the first time.
+    fn arrive(&self, work: &Work, now: Instant) -> Instant {
+        let Some(key) = Self::key(work) else { return now };
+        *self.arrived.lock().unwrap_or_else(std::sync::PoisonError::into_inner).entry(key).or_insert(now)
+    }
+
+    /// `work` is answered for good.
+    fn done(&self, work: &Work) {
+        if let Some(key) = Self::key(work) {
+            self.arrived.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&key);
+        }
+    }
+
+    /// Answers `work` with `error` and forgets when it came in.
+    fn refuse(&self, work: &Work, error: &str) {
+        self.done(work);
+        super::send(&work.reply, &work.id, false, json!({"error": error}));
+    }
 }
 
 /// Each session's desktop activity, and a count that moves on every
@@ -226,7 +261,9 @@ impl Activities {
         let Some(logged) = result.as_object_mut().and_then(|answer| answer.remove(desktop_core::server::LOGGED)) else { return };
         let activity = self.by_session.entry(session.to_owned()).or_default();
         let app = logged["app"].as_str().map(str::to_owned);
-        activity.using = app.clone();
+        // An act the person stopped ends the turn: the app is not in use.
+        let stopped = result["stopped"]["reason"] == desktop_core::server::STOPPED_BY_PERSON;
+        activity.using = if stopped { None } else { app.clone() };
         activity.app = app;
         if let Some(image) = logged["image"].as_str() {
             activity.image = Some(PathBuf::from(image));
@@ -313,7 +350,7 @@ impl DesktopTools {
     }
 
     fn with_limit(driver: DesktopDriver, runs: PathBuf, wake: futures::channel::mpsc::UnboundedSender<()>, limit: Duration) -> Self {
-        DesktopTools { driver, setup: Arc::default(), scripted_setup: Arc::default(), runs, limit, asked: Asked { calls: Arc::default(), again: Arc::default(), wake, activity: Arc::default() }, held: RefCell::default(), worker: RefCell::new(None), stopper: Arc::default() }
+        DesktopTools { driver, setup: Arc::default(), scripted_setup: Arc::default(), runs, limit, asked: Asked { calls: Arc::default(), again: Arc::default(), wake, activity: Arc::default(), arrived: Arc::default() }, held: RefCell::default(), worker: RefCell::new(None), stopper: Arc::default() }
     }
 
     /// What Settings › Desktop shows now.
@@ -450,13 +487,14 @@ impl DesktopTools {
     /// driver answers, unless it comes back through [`Self::take_asks`].
     /// Every call gets exactly one reply.
     pub(crate) fn call(&self, work: Work) {
+        self.asked.arrive(&work, Instant::now());
         let mut worker = self.worker.borrow_mut();
         let sender = worker.get_or_insert_with(|| spawn_worker(self.driver.clone(), self.runs.clone(), self.limit, self.asked.clone(), self.stopper.clone()));
         if let Err(mpsc::SendError(work)) = sender.send(work) {
             // The worker thread is gone: answer this call; the next starts
             // a fresh worker.
             *worker = None;
-            super::send(&work.reply, &work.id, false, json!({"error": STOPPED}));
+            self.asked.refuse(&work, STOPPED);
         }
     }
 
@@ -464,21 +502,36 @@ impl DesktopTools {
     /// session. Its turn ended, it stopped, or it is forgotten. With no
     /// driver running nothing is held, and none is started for it.
     pub(crate) fn end_session(&self, session: &str) {
-        if self.worker.borrow().is_none() {
-            return;
-        }
-        // An act running for it stops at its next step; a call of its on a
-        // card is answered: the turn that made it is over.
-        self.stopper.stop(session);
-        self.asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner).let_go(session);
+        // A call of its on a card, said yes to and not yet sent again, or
+        // about to go on a card is answered: the turn that made it is over.
         self.held.borrow_mut().retain(|(_, held)| {
             let mut slot = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if slot.as_ref().is_some_and(|work| work.session == session) {
                 let work = slot.take().expect("checked");
-                super::send(&work.reply, &work.id, false, json!({"error": TURN_ENDED}));
+                self.asked.refuse(&work, TURN_ENDED);
             }
             slot.is_some()
         });
+        self.asked.again.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|work| {
+            let mine = work.session == session;
+            if mine {
+                self.asked.refuse(work, TURN_ENDED);
+            }
+            !mine
+        });
+        self.asked.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(_, work)| {
+            let mine = work.session == session;
+            if mine {
+                self.asked.refuse(work, TURN_ENDED);
+            }
+            !mine
+        });
+        self.asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner).let_go(session);
+        if self.worker.borrow().is_none() {
+            return;
+        }
+        // An act running for it stops at its next step.
+        self.stopper.stop(session);
         let (reply, _) = mpsc::channel();
         self.call(Work { session: session.to_owned(), tool: END_SESSION.to_owned(), params: json!({}), id: Value::Null, reply, allow: Allow::default() });
     }
@@ -490,7 +543,7 @@ impl DesktopTools {
             let mut slot = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if slot.as_ref().is_some_and(|work| sessions.contains(&work.session)) {
                 let work = slot.take().expect("checked");
-                super::send(&work.reply, &work.id, false, json!({"error": "stopped: the session was closed; nothing was done"}));
+                self.asked.refuse(&work, "stopped: the session was closed; nothing was done");
             }
             slot.is_some()
         });
@@ -538,6 +591,7 @@ impl DesktopTools {
     /// Puts `work` on a card asking `ask` without sending it first: what
     /// Baaz asks itself ([`launch_outside`]).
     pub(crate) fn ask(&self, ask: Ask, work: Work) {
+        self.asked.arrive(&work, Instant::now());
         self.asked.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((ask, work));
         let _ = self.asked.wake.unbounded_send(());
     }
@@ -553,6 +607,8 @@ impl DesktopTools {
     /// the agent with the reason on a no, and does nothing once the limit
     /// has answered it ([`Self::poll`]).
     pub(crate) fn hold(&self, ask: &Ask, work: Work, deadline: Instant) -> Box<dyn FnOnce(Result<(), String>) + Send> {
+        // One limit for all of a call's cards, from when it came in.
+        let deadline = deadline.min(self.asked.arrive(&work, deadline.checked_sub(ASK_LIMIT).unwrap_or(deadline)) + ASK_LIMIT);
         let held: Held = Arc::new(Mutex::new(Some(work)));
         self.held.borrow_mut().push((deadline, held.clone()));
         let asked = self.asked.clone();
@@ -560,7 +616,7 @@ impl DesktopTools {
         Box::new(move |answer| {
             let Some(mut work) = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return };
             if let Err(why) = answer {
-                return super::send(&work.reply, &work.id, false, json!({"error": why}));
+                return asked.refuse(&work, &why);
             }
             match ask {
                 Ask::App { bundle_id, .. } => work.allow.apps.push(bundle_id),
@@ -586,7 +642,7 @@ impl DesktopTools {
             let mut slot = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if now >= *deadline {
                 if let Some(work) = slot.take() {
-                    super::send(&work.reply, &work.id, false, json!({"error": NOBODY_ANSWERED}));
+                    self.asked.refuse(&work, NOBODY_ANSWERED);
                 }
             }
             slot.is_some()
@@ -601,6 +657,10 @@ fn spawn_worker(driver: DesktopDriver, runs: PathBuf, limit: Duration, asked: As
         .spawn(move || {
             let mut answerer = Answerer::new(&driver, &runs, limit, &stopper);
             for work in rx {
+                if Instant::now() >= asked.arrive(&work, Instant::now()) + ASK_LIMIT {
+                    asked.refuse(&work, TOO_LATE);
+                    continue;
+                }
                 let request = Request { id: 0, session: work.session.clone(), tool: work.tool.clone(), params: work.params.clone(), allow: Some(work.allow.clone()) };
                 // A panic in the driver answers this call and starts over
                 // with a fresh one; the worker and the calls behind it carry on.
@@ -612,6 +672,15 @@ fn spawn_worker(driver: DesktopDriver, runs: PathBuf, limit: Duration, asked: As
                     asked.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((ask, work));
                     let _ = asked.wake.unbounded_send(());
                     continue;
+                }
+                asked.done(&work);
+                if work.tool == END_SESSION {
+                    // An act that was running when the turn ended answered
+                    // before this: the app is let go after it (its answer
+                    // woke the window), and the session's stop is cleared
+                    // for its next turn.
+                    asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner).let_go(&work.session);
+                    stopper.stops.clear(&work.session);
                 }
                 match answer {
                     Ok(mut result) => {
@@ -711,7 +780,12 @@ impl Native {
         let driver = self.child.as_mut().expect("just started");
         self.next += 1;
         request.id = self.next;
-        let reply = write_request(&mut driver.stdin, &request).and_then(|()| read_reply(&driver.lines, request.id, self.limit));
+        // Written under the stop line's lock: the two never interleave.
+        let written = {
+            let _pipe = self.stopper.pipe.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            write_request(&mut driver.stdin, &request)
+        };
+        let reply = written.and_then(|()| read_reply(&driver.lines, request.id, self.limit));
         match &reply {
             Err(error) if error == STOPPED || error.starts_with(NO_ANSWER) => {
                 self.child = None;
@@ -857,6 +931,22 @@ mod tests {
     }
 
     /// Forget removes the folder the driver keeps a session's screenshots in.
+    /// A call's cards and then its run in the driver end before the
+    /// bridge stops reading: nothing is done after the agent was told the
+    /// call failed.
+    #[test]
+    fn a_call_ends_before_the_bridge_gives_up() {
+        let bridge = include_str!("../../../../mcp-bridge/src/terminal.rs");
+        let ms: u64 = bridge
+            .split("set_read_timeout(Some(Duration::from_millis(")
+            .nth(1)
+            .and_then(|rest| rest.split(')').next())
+            .map(|n| n.replace('_', ""))
+            .and_then(|n| n.parse().ok())
+            .expect("the bridge's read timeout");
+        assert!(ASK_LIMIT + CALL_LIMIT + Duration::from_secs(20) <= Duration::from_millis(ms), "{ms} ms");
+    }
+
     #[test]
     fn forget_names_the_folder_the_driver_writes() {
         let root = Path::new("/state");

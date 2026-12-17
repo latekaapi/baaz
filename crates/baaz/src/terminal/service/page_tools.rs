@@ -78,7 +78,7 @@ pub struct AgentActivity {
 }
 
 /// How long a question waits before it reads as "no". The bridge's socket gives
-/// up at 660 s.
+/// up at 720 s.
 const ASK_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// A call to `browser_tabs`, answered by the harness, which owns the registry.

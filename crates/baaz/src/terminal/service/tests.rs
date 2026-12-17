@@ -465,6 +465,40 @@ fn stop_ends_an_act_part_way_and_frees_the_app(cx: &mut gpui::TestAppContext) {
     assert_eq!(err_text(&answered), super::desktop_tools::TURN_ENDED);
     let other = fx.service.desktop_call_for_test("desk-other", "desktop_read", json!({"app": "sh.baaz.fixture"}), &["sh.baaz.fixture"]);
     assert!(other.to_string().contains("Count: 1"), "free for another session, and Increment ran once: {other}");
+    assert_eq!(fx.service.desktop_using(), Vec::<(String, String)>::new(), "the stopped act does not leave the app in use");
+}
+
+/// All of a call's cards share one limit, counted from when the call came
+/// in: a yes on the first card just before it runs out leaves the next
+/// card only what is left, so nothing is done after the agent gave up.
+#[gpui::test]
+fn a_calls_cards_share_one_limit(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-chain");
+    let asks: Arc<Mutex<Vec<TerminalAsk>>> = Default::default();
+    let held = asks.clone();
+    fx.service.set_ask_hook(move |_, ask| held.lock().expect("asks").push(ask));
+    let read = fx.service.desktop_call_for_test("desk-chain", "desktop_read", json!({"app": "sh.baaz.fixture"}), &["sh.baaz.fixture"])["result"].clone();
+    let tree = read["tree"].as_str().expect("a tree");
+    let line = tree.lines().find(|line| line.contains("\"Delete all\"")).expect("the button").to_owned();
+    let delete = format!("{}:{}", read["snapshot"].as_str().expect("a snapshot"), line.trim_start().trim_start_matches('[').split(']').next().expect("an index"));
+    let (mut reader, id) = bsend(&fx, "desk-chain", "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": delete}]}));
+    let came_in = std::time::Instant::now();
+    drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+    let app = asks.lock().expect("asks").pop().expect("the app card");
+    assert!(matches!(app.kind, AskKind::DesktopApp(_)), "{:?}", app.kind);
+    (app.reply)(Ok(()));
+    // The yes lands at 590 s; the press card that follows has 10 s left.
+    cx.update(|cx| fx.service.ask_desktop_at(came_in + Duration::from_secs(590), cx));
+    drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+    cx.update(|cx| fx.service.ask_desktop_at(came_in + Duration::from_secs(590), cx));
+    let press = asks.lock().expect("asks").pop().expect("the press card");
+    assert_eq!(press.kind, AskKind::DesktopPress);
+    assert!(try_recv(&mut reader, id).is_none(), "still waiting at 590 s");
+    cx.update(|cx| fx.service.ask_desktop_at(came_in + Duration::from_secs(601), cx));
+    assert_eq!(err_text(&breceive(cx, &fx, &mut reader, id)), super::desktop_tools::NOBODY_ANSWERED);
+    (press.reply)(Ok(()));
+    let after = fx.service.desktop_call_for_test("desk-chain", "desktop_read", json!({"app": "sh.baaz.fixture", "query": "Delete"}), &["sh.baaz.fixture"]);
+    assert!(!after.to_string().contains("Delete everything?"), "nothing was pressed: {after}");
 }
 
 /// An act leaves what the right pane's Desktop screen and the sidebar row

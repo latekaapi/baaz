@@ -193,7 +193,7 @@ pub fn forward_call_with(
     }))
     .expect("request serializes");
     if stream.set_write_timeout(Some(Duration::from_secs(30))).is_err()
-        || stream.set_read_timeout(Some(Duration::from_millis(660_000))).is_err()
+        || stream.set_read_timeout(Some(Duration::from_millis(720_000))).is_err()
     {
         return Ok(ToolOutcome::text(unavailable_for(tool)));
     }

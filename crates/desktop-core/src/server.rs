@@ -39,6 +39,47 @@ fn share_of_window(nodes: &[Node], index: usize) -> Option<[f64; 2]> {
     Some([((x + w / 2.0 - wx) / ww).clamp(0.0, 1.0), ((y + h / 2.0 - wy) / wh).clamp(0.0, 1.0)])
 }
 
+/// What a click at pixel `x`,`y` of the latest screenshot (`shot`: its size,
+/// then the capture's) presses, to ask about: the title of the smallest
+/// element under it with a title; when the window's frames cannot say, any
+/// control in the window that always asks (the point may be on it).
+fn press_at_point(nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, x: f64, y: f64) -> Option<String> {
+    let hit = (|| {
+        let (w, h, _, _) = shot?;
+        let [wx, wy, ww, wh] = nodes.first()?.frame?;
+        let (px, py) = (wx + x / w.max(1) as f64 * ww, wy + y / h.max(1) as f64 * wh);
+        let under = nodes.iter().skip(1).filter_map(|n| {
+            let [fx, fy, fw, fh] = n.frame?;
+            (!n.title.is_empty() && px >= fx && px <= fx + fw && py >= fy && py <= fy + fh).then_some((fw * fh, n))
+        });
+        Some(under.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, n)| n.title.clone()))
+    })();
+    match hit {
+        Some(title) => title,
+        None => first_that_asks(nodes),
+    }
+}
+
+/// What a key presses, to ask about: Return or Enter presses the window's
+/// default button, so any control in the window that always asks; ⌘Delete
+/// deletes.
+fn press_of_key(nodes: &[Node], mods: &[&str], key: &str) -> Option<String> {
+    match key {
+        "return" | "enter" | "kpenter" => first_that_asks(nodes),
+        "delete" | "backspace" | "forwarddelete" if mods.contains(&"cmd") => Some("Delete".to_owned()),
+        _ => None,
+    }
+}
+
+/// The first enabled button or menu item in `nodes` whose title always asks.
+fn first_that_asks(nodes: &[Node]) -> Option<String> {
+    nodes
+        .iter()
+        .filter(|n| n.enabled && matches!(n.role.as_str(), "AXButton" | "AXMenuItem" | "AXLink"))
+        .find(|n| crate::consequential::classify(&n.title).is_some())
+        .map(|n| n.title.clone())
+}
+
 /// The next free run number in a session's folder.
 fn next_run(dir: &std::path::Path) -> u32 {
     let taken = std::fs::read_dir(dir)
@@ -363,14 +404,28 @@ impl<B: Backend> Server<B> {
     /// that is gone). Ends at the first step that does not land.
     pub fn replay(&mut self, session: &str, run: &[LoggedStep], allow: Option<&crate::wire::Allow>) -> Result<Value, String> {
         let of = run.len();
+        // The element the last step named: a `type` with no ref of its own
+        // typed into it, and replays into it.
+        let mut aimed: Option<&[crate::steplog::PathPart]> = None;
         for (i, logged) in run.iter().enumerate() {
             let app = AppRef::Bundle(logged.bundle_id.clone());
             let mut step = logged.step.clone();
+            let typing = matches!(step.action, StepAction::Type | StepAction::SetValue) && step.x.is_none() && step.y.is_none();
+            let path = match (logged.path.is_empty(), typing) {
+                (false, _) => Some(logged.path.as_slice()),
+                (true, true) => aimed,
+                (true, false) => None,
+            };
             if !logged.path.is_empty() {
+                aimed = Some(logged.path.as_slice());
+            } else if step.x.is_some() || step.y.is_some() {
+                aimed = None;
+            }
+            if let Some(path) = path {
                 let resolved = self.resolve(&app)?;
                 let window = self.window_of(resolved.pid, None)?;
                 let (snapshot, nodes) = self.snapshot(session, resolved.pid, window)?;
-                let Some(index) = resolve(&logged.path, &nodes) else {
+                let Some(index) = resolve(path, &nodes) else {
                     let reason = format!("the window no longer shows what step {} acted on ({})", i + 1, summary(logged));
                     return Ok(json!({"done": i, "of": of, "stopped": {"step": i, "reason": reason}}));
                 };
@@ -438,6 +493,16 @@ impl<B: Backend> Server<B> {
         Ok(out)
     }
 
+    /// The window's elements as last read, else as they are now, kept in
+    /// `cache` for the rest of the act's checks.
+    fn shown<'a>(&mut self, session: &str, pid: i32, window: u32, cache: &'a mut Option<Vec<Node>>) -> Result<&'a [Node], String> {
+        if cache.is_none() {
+            let seen: Vec<Node> = self.view(session, pid, window).elements.iter().map(|e| e.node.clone()).collect();
+            *cache = Some(if seen.is_empty() { self.backend.tree(session, pid, window)?.into_iter().map(|e| e.node).collect() } else { seen });
+        }
+        Ok(cache.as_deref().unwrap_or_default())
+    }
+
     fn view(&mut self, session: &str, pid: i32, window: u32) -> &mut View {
         self.sessions.entry(session.to_owned()).or_default().views.entry((pid, window)).or_default()
     }
@@ -455,8 +520,12 @@ impl<B: Backend> Server<B> {
         // The element an earlier step of this act aimed at: a `type` with no
         // ref of its own types into it.
         let mut aimed: Option<(String, String)> = None;
-        // The first control a step presses that always asks (Delete, Send, …).
+        // The control a step presses that always asks (Delete, Send, …):
+        // one per act, so one yes is one press.
         let mut presses: Option<(String, &'static str)> = None;
+        // The window as last read (or as it is now): what a pixel point or a
+        // Return key would press.
+        let mut shown: Option<Vec<Node>> = None;
         for step in &p.steps {
             let target = self.target_index(session, app.pid, window, step);
             if let Ok(Some(i)) = target {
@@ -485,12 +554,30 @@ impl<B: Backend> Server<B> {
                 return Err("pixel x,y are taken against the latest desktop_screenshot of this window; take one first, or use a ref".into());
             }
             let pressed = match step.action {
+                StepAction::Click | StepAction::DoubleClick if at_point => {
+                    let shot = self.view(session, app.pid, window).last_shot;
+                    let nodes = self.shown(session, app.pid, window, &mut shown)?;
+                    press_at_point(nodes, shot, step.x.unwrap_or(0.0), step.y.unwrap_or(0.0))
+                }
                 StepAction::Click | StepAction::DoubleClick => title.map(str::to_owned),
                 StepAction::Menu => step.menu.as_ref().and_then(|path| path.last().cloned()),
+                StepAction::Key => match step.keys.as_deref().map(crate::safety::chord_parts) {
+                    Some(Ok((mods, key))) => {
+                        let nodes = self.shown(session, app.pid, window, &mut shown)?;
+                        press_of_key(nodes, &mods, &key)
+                    }
+                    _ => None,
+                },
                 _ => None,
             };
-            if presses.is_none() {
-                presses = pressed.and_then(|title| Some((title.clone(), crate::consequential::classify(&title)?)));
+            if let Some(press) = pressed.and_then(|title| Some((title.clone(), crate::consequential::classify(&title)?))) {
+                if let Some((first, _)) = &presses {
+                    return Err(format!(
+                        "one act may press only one control that deletes, sends, pays, uploads or signs in (\"{first}\" and \"{}\"): send each as its own act, so each is asked about",
+                        press.0
+                    ));
+                }
+                presses = Some(press);
             }
             if named.is_some() {
                 aimed = named;
@@ -882,6 +969,77 @@ mod tests {
         let allow = Allow { apps: vec!["sh.baaz.fixture".into()], press: false, front: vec!["sh.baaz.fixture".into()] };
         let done = s.handle(&Request { id: 3, session: "s".into(), tool: "desktop_act".into(), params: act(json!([colour])), allow: Some(allow) }).unwrap();
         assert_eq!((done["done"].clone(), done["delivery"].clone()), (json!(1), json!("foreground")), "reported as foreground: {done}");
+    }
+
+    /// One yes is one press: an act with two controls that always ask is
+    /// refused before anything runs, and the agent sends each on its own.
+    #[test]
+    fn one_act_presses_at_most_one_control_that_asks() {
+        let mut s = server(vec![]);
+        let read = call(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Delete all\"")).unwrap().to_owned();
+        let delete = format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap());
+        let two = json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": delete}, {"action": "key", "keys": "cmd+backspace"}]});
+        let allow = Allow { apps: vec!["sh.baaz.fixture".into()], press: true, front: vec![] };
+        let refused = s.handle(&Request { id: 2, session: "s".into(), tool: "desktop_act".into(), params: two, allow: Some(allow) }).unwrap_err();
+        assert!(Ask::of(&refused).is_none() && refused.contains("its own act"), "{refused}");
+        assert!(!s.backend.state.alert_open, "nothing ran");
+    }
+
+    /// Return presses the window's default button and ⌘Delete deletes: both
+    /// ask as the control they press would.
+    #[test]
+    fn a_key_that_presses_a_control_that_asks_asks() {
+        let mut s = server(vec![]);
+        for (keys, title, word) in [("return", "Delete all", "Delete"), ("Enter", "Delete all", "Delete"), ("cmd+backspace", "Delete", "Delete")] {
+            let err = gated(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "key", "keys": keys}]}), &["sh.baaz.fixture"]).unwrap_err();
+            assert_eq!(
+                Ask::of(&err),
+                Some(Ask::Press { app: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into(), title: title.into(), word: word.into() }),
+                "{keys}: {err}"
+            );
+        }
+        let tab = gated(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "key", "keys": "tab"}]}), &["sh.baaz.fixture"]);
+        assert!(tab.is_ok(), "a key that presses nothing does not ask: {tab:?}");
+    }
+
+    /// A click at a pixel point asks about the control under it; with no
+    /// frames to say, about any control in the window that always asks.
+    #[test]
+    fn a_click_at_a_point_asks_about_the_control_under_it() {
+        let node = |role: &str, title: &str, frame: Option<[f64; 4]>| Node { index: 0, depth: 1, role: role.into(), title: title.into(), value: None, enabled: true, frame };
+        let window = vec![
+            node("AXWindow", "Mail", Some([100.0, 100.0, 400.0, 300.0])),
+            node("AXGroup", "Compose", Some([100.0, 100.0, 400.0, 300.0])),
+            node("AXButton", "Send", Some([110.0, 110.0, 60.0, 20.0])),
+            node("AXButton", "Attach", Some([180.0, 110.0, 60.0, 20.0])),
+        ];
+        // The screenshot is 800 x 600 for the 400 x 300 point window.
+        let shot = Some((800, 600, 1600, 1200));
+        assert_eq!(press_at_point(&window, shot, 40.0, 40.0).as_deref(), Some("Send"), "the smallest element under the point");
+        assert_eq!(press_at_point(&window, shot, 180.0, 40.0).as_deref(), Some("Attach"));
+        assert_eq!(press_at_point(&window, shot, 600.0, 500.0).as_deref(), Some("Compose"), "a point on no control");
+        let unframed: Vec<Node> = window.iter().map(|n| Node { frame: None, ..n.clone() }).collect();
+        assert_eq!(press_at_point(&unframed, shot, 600.0, 500.0).as_deref(), Some("Send"), "no frames: any control that asks");
+        assert_eq!(press_at_point(&window, None, 40.0, 40.0).as_deref(), Some("Send"), "no screenshot: any control that asks");
+    }
+
+    /// A `type` with no ref of its own replays into the element the step
+    /// before it named, as it typed when it was logged.
+    #[test]
+    fn a_type_with_no_ref_replays_into_the_field_before_it() {
+        let mut first = server(vec![]);
+        let read = call(&mut first, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Name\"")).unwrap().to_owned();
+        let name = format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap());
+        let act = call(&mut first, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": name}, {"action": "type", "text": "Baaz"}]})).unwrap();
+        assert_eq!(act["done"], 2, "{act}");
+        let log = act[LOGGED]["log"].as_str().unwrap().to_owned();
+        let run: Vec<LoggedStep> = std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let mut second = server(vec![]);
+        let replayed = second.replay("s", &run, None).unwrap();
+        assert_eq!(replayed["done"], 2, "{replayed}");
+        assert_eq!(second.backend.state.name, "Baaz");
     }
 
     /// A logged run replays on a relaunched app to the same end state: each

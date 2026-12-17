@@ -142,3 +142,29 @@ it does not survive a relaunch, and `steplog::resolve` re-finds a step by its pa
 act's answer to Baaz under `logged` and is taken off before the agent sees it. Stop is a line on the child's
 stdin read by its own thread, so it lands between steps (and inside a `wait`, in 20 ms slices) while the act
 runs; the turn's end and the pane's Stop both send it, then answer held calls of the session.
+
+## Stage review fixes (CU2–CU4, 2026-12-17)
+A rationale-blind review of the CU2–CU4 diff found eleven problems; nine are fixed with red-then-green tests:
+- One yes is one press: an act with two controls that always ask is refused before anything runs, and the agent
+  sends each as its own act (a single `press` flag on the yes cannot tell two presses apart).
+- A click at a pixel point asks about the smallest titled element under it, read from the window's frames
+  against the latest screenshot; with no frames, about any enabled button, menu item or link in the window that
+  always asks. Return/Enter asks the same way (it presses the default button, which AX does not name), and
+  ⌘Delete asks as "Delete". So in a window with a Delete or Send button, every Return asks: safe, but noisy if an
+  agent types into a search field there. Revisit if it comes up in the live walk.
+- One limit for all of a call's cards, counted from when the call came in, and a call not started in the driver
+  by then is answered and not started. The bridge's read timeout went from 660 s to 720 s, so 600 s of cards
+  plus a 90 s act still answer before it gives up. A test reads the bridge's timeout from its source.
+- The turn's end lets go of the app after an act that was running answers, not before, so the sidebar and the
+  pane no longer show "using" after a Stop. It also answers calls said yes to but not yet sent again, and calls
+  about to go on a card; held cards are answered even when no driver has started.
+- Replay types a no-ref `type` into the element the step before it named.
+- The stop line and requests are written under one lock (pipe writes over 512 bytes are not atomic).
+- The in-process stop set is cleared when the turn's end reaches the worker, with the native driver too.
+Left open:
+- Replay's path match takes the first element with that path, with no sibling index, and falls back to any
+  element with the same role and title. Two identical rows replay onto the first. Replay is run by hand
+  (`baaz-desktop replay`), not by agents, so this is noted rather than fixed.
+- A card still shows after Baaz answered its call (no answer in time). A late yes does nothing, but its
+  "This session" still allows the app for the session. Withdrawing a card needs a hook into the session
+  runtime's card list.
