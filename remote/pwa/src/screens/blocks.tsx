@@ -1,9 +1,63 @@
-// A transcript's blocks, as the phone shows them: text as written, tools
-// folded to one line (open for the output), cards for asks and plans.
+// A transcript's blocks, as the phone shows them: text read as markdown
+// (drawn as elements, never HTML), tools folded to one line (open for the
+// output), cards for asks and plans.
+import { parseMarkdown, type Inline } from "../markdown";
 import type { WireBlock, WireTool, WireTurn } from "../proto/wire";
 
 const TOOL_STATE: Record<string, string> = { pending: "Waiting", running: "Running", success: "Done", error: "Failed", cancelled: "Cancelled" };
 const CARD_STATE: Record<string, string> = { pending: "Waiting for you", allowed: "Allowed", denied: "Denied", cancelled: "Cancelled" };
+
+const TODO: Record<string, { mark: string; words: string }> = {
+  done: { mark: "✓", words: "Done" },
+  running: { mark: "▸", words: "In progress" },
+  pending: { mark: "○", words: "To do" },
+};
+
+function Spans({ inline }: { inline: Inline[] }) {
+  return (
+    <>
+      {inline.map((piece, i) => {
+        switch (piece.k) {
+          case "code":
+            return <code key={i} class="md-code">{piece.text}</code>;
+          case "strong":
+            return <strong key={i}>{piece.text}</strong>;
+          case "em":
+            return <em key={i}>{piece.text}</em>;
+          // A link keeps its address in view and is not followed from here.
+          case "link":
+            return <span key={i} class="md-link">{piece.text} <span class="muted">({piece.href})</span></span>;
+          default:
+            return piece.text;
+        }
+      })}
+    </>
+  );
+}
+
+/** Transcript text, read as markdown. */
+export function Markdown({ text }: { text: string }) {
+  return (
+    <div class="b-text">
+      {parseMarkdown(text).map((block, i) => {
+        switch (block.k) {
+          case "h":
+            return <p key={i} class={`md-h md-h${Math.min(block.level, 3)}`} role="heading" aria-level={Math.min(block.level + 2, 6)}><Spans inline={block.inline} /></p>;
+          case "quote":
+            return <blockquote key={i} class="md-quote"><Spans inline={block.inline} /></blockquote>;
+          case "code":
+            return <pre key={i} class="mono out md-pre" aria-label={block.lang ? `${block.lang} code` : "Code"}><code>{block.text}</code></pre>;
+          case "ul":
+            return <ul key={i} class="md-list">{block.items.map((item, j) => <li key={j}><Spans inline={item} /></li>)}</ul>;
+          case "ol":
+            return <ol key={i} class="md-list" start={block.start}>{block.items.map((item, j) => <li key={j}><Spans inline={item} /></li>)}</ol>;
+          default:
+            return <p key={i} class="md-p"><Spans inline={block.inline} /></p>;
+        }
+      })}
+    </div>
+  );
+}
 
 function Tool({ tool }: { tool: WireTool }) {
   return (
@@ -20,7 +74,7 @@ function Tool({ tool }: { tool: WireTool }) {
 export function Block({ block }: { block: WireBlock }) {
   switch (block.kind) {
     case "text":
-      return <p class="b-text">{block.text}</p>;
+      return <Markdown text={block.text} />;
     case "thinking":
       return (
         <details class="b-thinking">
@@ -68,7 +122,8 @@ export function Block({ block }: { block: WireBlock }) {
         <ul class="b-todo" aria-label="To-do">
           {block.items.map((it, i) => (
             <li key={i} data-state={it.state}>
-              <span class="todo-mark" aria-hidden="true">{it.state === "completed" ? "✓" : it.state === "in_progress" ? "▸" : "○"}</span> {it.label}
+              <span class="todo-mark" aria-hidden="true">{(TODO[it.state] ?? TODO.pending!).mark}</span>
+              <span class="sr-only">{(TODO[it.state] ?? TODO.pending!).words}: </span> {it.label}
             </li>
           ))}
         </ul>

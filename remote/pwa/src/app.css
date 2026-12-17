@@ -147,7 +147,15 @@ p { margin: 0; }
 .transcript { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-4); }
 .turn { display: flex; flex-direction: column; gap: var(--sp-3); }
 .turn-user { align-self: flex-end; max-width: 85%; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-lg); background: var(--surface-2); }
-.b-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--t-read-fs); line-height: var(--t-read-lh); }
+.b-text { overflow-wrap: anywhere; font-size: var(--t-read-fs); line-height: var(--t-read-lh); display: flex; flex-direction: column; gap: var(--sp-3); }
+.md-p, .md-quote { margin: 0; white-space: pre-wrap; }
+.md-h { margin: var(--sp-3) 0 0; font-weight: 600; }
+.md-h1 { font-size: var(--t-title-fs); line-height: var(--t-title-lh); }
+.md-h2, .md-h3 { font-size: var(--t-subtitle-fs); line-height: var(--t-subtitle-lh); }
+.md-quote { padding-left: var(--sp-4); border-left: var(--sp-1) solid var(--line-strong); color: var(--fg-muted); }
+.md-list { margin: 0; padding-left: var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-2); }
+.md-code { font-family: var(--font-mono); font-size: var(--t-mono-fs); padding: 0 var(--sp-2); border-radius: var(--r-xs); background: var(--surface-2); }
+.md-pre { margin: 0; overflow-x: auto; white-space: pre; }
 .b-thinking > summary, .tool > summary { cursor: pointer; color: var(--fg-muted); }
 .tool { border-inline-start: thin solid var(--line-strong); padding-inline-start: var(--sp-3); }
 .tool-line { display: flex; gap: var(--sp-2); align-items: baseline; }
