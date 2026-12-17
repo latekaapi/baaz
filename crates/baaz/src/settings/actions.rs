@@ -161,6 +161,8 @@ impl Harness {
             "desktop-grant-card-read" => card(self, AskKind::DesktopApp(Tier::Read), "Baaz Fixture", cx),
             "desktop-foreground-card" => card(self, AskKind::DesktopFront, "Baaz Fixture", cx),
             "desktop-ask-delete" => card(self, AskKind::DesktopPress, "Delete all", cx),
+            "desktop-launch-card" => card(self, AskKind::DesktopLaunch, "/Applications/Baaz Fixture.app --profile 'demo run'", cx),
+            "desktop-launch-card-project" => card(self, AskKind::DesktopLaunchInProject, "/work/fixture/build/BaazFixture.app --reset", cx),
             "right-desktop-empty" => {
                 self.select_right(crate::layout::RightKind::Desktop, cx);
                 Ok(())

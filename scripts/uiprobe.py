@@ -1799,6 +1799,8 @@ ENTRIES.update({
     "desktop-grant-card-read":  _populated("desktop-fake:desktop-grant-card-read", replay=True),
     "desktop-foreground-card":  _populated("desktop-fake:desktop-foreground-card", replay=True),
     "desktop-ask-delete":       _populated("desktop-fake:desktop-ask-delete", replay=True),
+    "desktop-launch-card":      _populated("desktop-fake:desktop-launch-card", replay=True),
+    "desktop-launch-card-project": _populated("desktop-fake:desktop-launch-card-project", replay=True),
     "right-desktop":            _populated("right-width:440;desktop-fake:right-desktop", replay=True),
     "right-desktop-empty":      _populated("right-width:440;desktop-fake:right-desktop-empty", replay=True),
     "right-desktop-stopped":    _populated("right-width:440;desktop-fake:right-desktop-stopped", replay=True),

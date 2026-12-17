@@ -91,6 +91,8 @@ desktop-foreground-card
 desktop-grant-card
 desktop-grant-card-click
 desktop-grant-card-read
+desktop-launch-card
+desktop-launch-card-project
 error-card
 field-bookmarks
 field-commands
