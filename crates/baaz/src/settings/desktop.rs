@@ -23,6 +23,8 @@ pub(crate) enum DesktopButton {
     /// System Settings at this privacy pane.
     OpenPrivacy(&'static str),
     Relaunch,
+    /// Copy the command that turns computer use on.
+    CopyFix,
     TestCapture { busy: bool },
 }
 
@@ -38,8 +40,22 @@ fn check_words(check: Check) -> &'static str {
 }
 
 /// The page's rows for `view`: before the first answer every status is
-/// "Checking…"; a check that failed says why on each row.
+/// "Checking…"; a check that failed says why on each row. When computer use
+/// is off this run, one row says why and gives the command that fixes it,
+/// in place of the checks.
 pub(crate) fn desktop_rows(view: &SetupView) -> Vec<DesktopRow> {
+    if let Some(off) = &view.off {
+        return vec![DesktopRow {
+            id: "desktop-off",
+            title: "Computer use",
+            status: match &off.fix {
+                Some(fix) => format!("{} Run this in Terminal, then open Baaz from /Applications: {fix}", off.reason),
+                None => off.reason.clone(),
+            },
+            description: "",
+            button: off.fix.as_ref().map(|_| DesktopButton::CopyFix),
+        }];
+    }
     let status = |check: fn(&crate::terminal::service::Checked) -> Check| -> (String, Option<Check>) {
         match &view.checked {
             Some(Ok(checked)) => (check_words(check(checked)).to_owned(), Some(check(checked))),
@@ -112,6 +128,13 @@ impl SettingsPage {
                             .on_click(move |_, _, cx| cx.open_url(&url))
                             .into_any_element()
                     }
+                    Some(DesktopButton::CopyFix) => {
+                        let fix = self.facts.desktop.off.as_ref().and_then(|off| off.fix.clone()).unwrap_or_default();
+                        button("desktop-copy-fix", "Copy command")
+                            .accessibility_label("Copy the command that installs Baaz where agents can't change it")
+                            .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(fix.clone())))
+                            .into_any_element()
+                    }
                     Some(DesktopButton::Relaunch) => {
                         let relaunch = cx.listener(|_: &mut Self, _: &(), _, cx| cx.emit(SettingsEvent::RelaunchForDesktop));
                         button("desktop-relaunch", "Relaunch Baaz")
@@ -127,13 +150,22 @@ impl SettingsPage {
                             .on_click(move |_, window, cx| take(&(), window, cx))
                             .into_any_element()
                     }
+                    // A row with no description says its status below its
+                    // title instead.
+                    None if row.description.is_empty() => div().into_any_element(),
                     None => div()
                         .text_role(TextRole::Body, cx)
                         .text_color(p.fg_muted)
                         .child(row.status.clone())
                         .into_any_element(),
                 };
-                let description = if row.button.is_some() { format!("{}. {}", row.status, row.description) } else { row.description.to_owned() };
+                let description = if row.description.is_empty() {
+                    row.status.clone()
+                } else if row.button.is_some() {
+                    format!("{}. {}", row.status, row.description)
+                } else {
+                    row.description.to_owned()
+                };
                 div()
                     .debug_selector(move || row.id.into())
                     .child(settings_row(row.title).description(description).control(control))

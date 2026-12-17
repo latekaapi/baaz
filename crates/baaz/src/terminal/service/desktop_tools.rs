@@ -108,6 +108,9 @@ pub(crate) enum Check {
 /// test capture is running.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct SetupView {
+    /// Why computer use is off this run, when it is; the checks below are
+    /// then not run.
+    pub(crate) off: Option<DesktopOffView>,
     pub(crate) checked: Option<Result<Checked, String>>,
     pub(crate) checking: bool,
     /// The last test capture taken since Baaz started.
@@ -134,11 +137,26 @@ impl Checked {
 }
 
 /// The scripted driver's setup: nothing allowed until a test sets it.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct ScriptedSetup {
     setup: Setup,
     own_screen_recording: bool,
     captures: u32,
+    off: Option<DesktopOffView>,
+}
+
+/// Why computer use is off, in the person's words, and the one command
+/// that fixes it ([`provider_runtime::helper_seal::DesktopOff`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DesktopOffView {
+    pub(crate) reason: String,
+    pub(crate) fix: Option<String>,
+}
+
+impl From<provider_runtime::helper_seal::DesktopOff> for DesktopOffView {
+    fn from(off: provider_runtime::helper_seal::DesktopOff) -> Self {
+        DesktopOffView { reason: off.to_string(), fix: off.fix() }
+    }
 }
 
 /// The variable that lets the driver's capture raise macOS's alert (cua's
@@ -393,6 +411,7 @@ impl DesktopTools {
     /// so macOS answers for Baaz) and never raises a prompt or alert.
     pub(crate) fn begin_setup_check(&self) -> Option<Box<dyn FnOnce() + Send>> {
         let check = self.setup_check();
+        let off = self.off_check();
         let view = self.setup.clone();
         {
             let mut view = view.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -404,14 +423,32 @@ impl DesktopTools {
         let changed = self.redraw();
         changed();
         Some(Box::new(move || {
-            let checked = check();
+            let off = off();
+            let checked = match &off {
+                Some(off) => Err(off.reason.clone()),
+                None => check(),
+            };
             {
                 let mut view = view.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 view.checking = false;
+                view.off = off;
                 view.checked = Some(checked);
             }
             changed();
         }))
+    }
+
+    /// Whether computer use is off this run, by driver: the real one asks
+    /// the launch checks (`helper_seal::desktop_ready`), the scripted one
+    /// says what its scenario set.
+    fn off_check(&self) -> Box<dyn FnOnce() -> Option<DesktopOffView> + Send> {
+        match &self.driver {
+            DesktopDriver::Native(_) => Box::new(|| provider_runtime::helper_seal::desktop_ready().err().map(DesktopOffView::from)),
+            DesktopDriver::Scripted => {
+                let scripted = self.scripted_setup.clone();
+                Box::new(move || scripted.lock().unwrap_or_else(std::sync::PoisonError::into_inner).off.clone())
+            }
+        }
     }
 
     /// Take a test capture: the one call that lets macOS 15+ show its
@@ -523,8 +560,8 @@ impl DesktopTools {
     /// The scripted driver's setup answers (tests and the probe's
     /// scripted scenarios); clears what the page last showed.
     #[cfg(any(test, feature = "probe"))]
-    pub(crate) fn script_setup(&self, setup: Setup, own_screen_recording: bool) {
-        *self.scripted_setup.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ScriptedSetup { setup, own_screen_recording, captures: 0 };
+    pub(crate) fn script_setup(&self, setup: Setup, own_screen_recording: bool, off: Option<DesktopOffView>) {
+        *self.scripted_setup.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ScriptedSetup { setup, own_screen_recording, captures: 0, off };
         *self.setup.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = SetupView::default();
     }
 

@@ -132,6 +132,15 @@ impl Harness {
             "settings-desktop" => (Setup::default(), false),
             "settings-desktop-ready" => (Setup { accessibility: true, screen_recording: true, capture_consented: true }, true),
             "settings-desktop-relaunch" => (Setup { accessibility: true, screen_recording: true, capture_consented: false }, false),
+            "settings-desktop-off" => {
+                // An app the person's user can change, outside /Applications.
+                let app = std::path::PathBuf::from("/Users/Shared/Baaz.app");
+                let off = provider_runtime::helper_seal::DesktopOff::Changeable { path: app.clone(), app };
+                self.terminal_service.script_desktop_off(off.into());
+                let check = self.terminal_service.begin_desktop_setup_check().ok_or("a check is running")?;
+                check();
+                return Ok(());
+            }
             other => return self.step_desktop_scene(other, cx),
         };
         self.terminal_service.script_desktop_setup(setup, own_screen_recording);

@@ -726,3 +726,27 @@ fn the_desktop_page_shows_three_checks() {
     let broken = SetupView { checked: Some(Err("the desktop driver gave no answer".into())), ..SetupView::default() };
     assert!(shown(&broken).iter().all(|(_, status, _)| status == "Couldn't check: the desktop driver gave no answer"));
 }
+
+/// When computer use is off this run, the page says why and gives the
+/// one command that fixes it, in place of the three checks; with no fix,
+/// only why.
+#[test]
+fn an_app_agents_could_change_turns_the_desktop_page_into_its_fix() {
+    use crate::terminal::service::{DesktopOffView, SetupView};
+    use desktop::{desktop_rows, DesktopButton};
+    let shown = |view: &SetupView| desktop_rows(view).into_iter().map(|row| (row.id, row.status, row.button)).collect::<Vec<_>>();
+    let app = std::path::PathBuf::from("/Users/Shared/Baaz.app");
+    let off: DesktopOffView = provider_runtime::helper_seal::DesktopOff::Changeable { path: app.clone(), app }.into();
+    let view = SetupView { off: Some(off), checked: Some(Err("unused".into())), ..SetupView::default() };
+    assert_eq!(
+        shown(&view),
+        vec![(
+            "desktop-off",
+            "Computer use needs Baaz installed where agents can't change it. Run this in Terminal, then open Baaz from /Applications: sudo ditto \"/Users/Shared/Baaz.app\" /Applications/Baaz.app && sudo chown -R root:wheel /Applications/Baaz.app".to_owned(),
+            Some(DesktopButton::CopyFix)
+        )]
+    );
+    let altered: DesktopOffView = provider_runtime::helper_seal::DesktopOff::Altered("Baaz Helper (GPU).app".into()).into();
+    let view = SetupView { off: Some(altered), ..SetupView::default() };
+    assert_eq!(shown(&view), vec![("desktop-off", "Computer use is off: part of Baaz's app (Baaz Helper (GPU).app) is not the one Baaz was signed with. Reinstall Baaz.".to_owned(), None)]);
+}

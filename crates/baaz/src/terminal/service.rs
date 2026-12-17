@@ -59,6 +59,8 @@ mod desktop_tools;
 use desktop_tools::{DesktopDriver, DesktopTools, Work};
 pub(crate) use desktop_tools::{Activity, ActivityLine, Check, Checked, SetupView};
 #[cfg(any(test, feature = "probe"))]
+pub(crate) use desktop_tools::DesktopOffView;
+#[cfg(any(test, feature = "probe"))]
 pub(crate) use desktop_tools::Setup;
 mod page_tools;
 use page_tools::PageTools;
@@ -1884,7 +1886,13 @@ impl TerminalService {
     /// The scripted driver's setup answers (tests and captures).
     #[cfg(any(test, feature = "probe"))]
     pub(crate) fn script_desktop_setup(&self, setup: Setup, own_screen_recording: bool) {
-        self.desktop_tools.script_setup(setup, own_screen_recording);
+        self.desktop_tools.script_setup(setup, own_screen_recording, None);
+    }
+
+    /// The scripted driver says computer use is off, as `off` explains.
+    #[cfg(any(test, feature = "probe"))]
+    pub(crate) fn script_desktop_off(&self, off: DesktopOffView) {
+        self.desktop_tools.script_setup(Setup::default(), false, Some(off));
     }
 
     #[cfg(test)]

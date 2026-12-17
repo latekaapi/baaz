@@ -1292,6 +1292,8 @@ ENTRIES.update({
 ENTRIES.update({
     "settings-desktop":          {"shot": ["--no-connect", "--login", "signed-in",
                                            "--steps", "desktop-fake:settings-desktop;settings:desktop"]},
+    "settings-desktop-off":      {"shot": ["--no-connect", "--login", "signed-in",
+                                           "--steps", "desktop-fake:settings-desktop-off;settings:desktop"]},
     "settings-desktop-ready":    {"shot": ["--no-connect", "--login", "signed-in",
                                            "--steps", "desktop-fake:settings-desktop-ready;settings:desktop"]},
     "settings-desktop-relaunch": {"shot": ["--no-connect", "--login", "signed-in",

@@ -211,6 +211,7 @@ settings-appearance-light
 settings-archived
 settings-browser
 settings-desktop
+settings-desktop-off
 settings-desktop-ready
 settings-desktop-relaunch
 settings-card-api-key
