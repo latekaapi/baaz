@@ -4,7 +4,7 @@ compatibility_date = "2026-08-01"
 
 # The owner's hostname (spec §6.1, D1). `npm run deploy` refuses while this
 # placeholder stands.
-routes = [{ pattern = "TODO-OWNER-HOST", custom_domain = true }]
+routes = [{ pattern = "baaz.latekaapi.dev", custom_domain = true }]
 
 # One origin for the app and the relay: the PWA build is served as static
 # assets, and the relay's routes under /v1 always reach the Worker.
