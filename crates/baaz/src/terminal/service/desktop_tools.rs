@@ -89,6 +89,10 @@ pub(crate) struct Checked {
     /// Whether Baaz's own process may record the screen: macOS keeps the
     /// answer it had at launch, so a grant made since needs a relaunch.
     pub(crate) own_screen_recording: bool,
+    /// A test capture from this app worked once: macOS's alert was allowed
+    /// (a capture it refused fails), even when the driver cannot read
+    /// macOS's record of the answer.
+    pub(crate) test_captured: bool,
 }
 
 /// One check on Settings › Desktop.
@@ -125,7 +129,7 @@ impl Checked {
     }
 
     pub(crate) fn capture(&self) -> Check {
-        if self.setup.capture_consented { Check::Allowed } else { Check::NotAllowed }
+        if self.setup.capture_consented || self.test_captured { Check::Allowed } else { Check::NotAllowed }
     }
 }
 
@@ -140,6 +144,21 @@ struct ScriptedSetup {
 /// The variable that lets the driver's capture raise macOS's alert (cua's
 /// `ALLOW_ALERT_ENV`); set only for the test capture.
 const CAPTURE_ALERT_ENV: &str = "CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT";
+
+/// Whether `note` lists `app`.
+fn test_captured(note: &Path, app: &str) -> bool {
+    std::fs::read_to_string(note).is_ok_and(|text| text.lines().any(|line| line == app))
+}
+
+/// Adds `app` to `note` once.
+fn remember_test_capture(note: &Path, app: &str) -> std::io::Result<()> {
+    if test_captured(note, app) {
+        return Ok(());
+    }
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(note)?;
+    writeln!(file, "{app}")
+}
 
 fn last_line(bytes: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(bytes);
@@ -411,8 +430,10 @@ impl DesktopTools {
                 let scripted = self.scripted_setup.clone();
                 Box::new(move || {
                     let mut scripted = scripted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    // Like the real driver, which often cannot read
+                    // macOS's record of the answer: the capture works and
+                    // the check still says no consent.
                     scripted.captures += 1;
-                    scripted.setup.capture_consented = true;
                     Ok(())
                 })
             }
@@ -427,8 +448,14 @@ impl DesktopTools {
         }
         let changed = self.redraw();
         changed();
+        let (note, app) = (self.capture_note(), self.app_key());
         Some(Box::new(move || {
             let captured = capture();
+            if captured.is_ok() {
+                if let Err(error) = remember_test_capture(&note, &app) {
+                    crate::baaz_log!("desktop: could not keep the test capture ({error})");
+                }
+            }
             let checked = check();
             {
                 let mut view = view.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -450,22 +477,38 @@ impl DesktopTools {
         }
     }
 
+    /// Where Baaz keeps the apps whose test capture worked: one app path a
+    /// line, as the check build and Baaz can share a support folder.
+    fn capture_note(&self) -> PathBuf {
+        self.runs.with_file_name("desktop-test-captures")
+    }
+
+    /// This app, as the note names it: its desktop driver's path, inside
+    /// the app bundle.
+    fn app_key(&self) -> String {
+        match &self.driver {
+            DesktopDriver::Native(path) => path.to_string_lossy().into_owned(),
+            DesktopDriver::Scripted => "scripted".to_owned(),
+        }
+    }
+
     /// The check itself, by driver.
     fn setup_check(&self) -> Box<dyn FnOnce() -> Result<Checked, String> + Send> {
+        let (note, app) = (self.capture_note(), self.app_key());
         match &self.driver {
             DesktopDriver::Native(path) => {
                 let path = path.clone();
                 Box::new(move || {
                     let out = Command::new(&path).arg("permissions").output().map_err(|e| format!("could not start the desktop driver: {e}"))?;
                     let setup: Setup = serde_json::from_slice(&out.stdout).map_err(|_| "the desktop driver gave no answer".to_owned())?;
-                    Ok(Checked { setup, own_screen_recording: own_screen_recording() })
+                    Ok(Checked { setup, own_screen_recording: own_screen_recording(), test_captured: test_captured(&note, &app) })
                 })
             }
             DesktopDriver::Scripted => {
                 let scripted = self.scripted_setup.clone();
                 Box::new(move || {
                     let scripted = scripted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    Ok(Checked { setup: scripted.setup, own_screen_recording: scripted.own_screen_recording })
+                    Ok(Checked { setup: scripted.setup, own_screen_recording: scripted.own_screen_recording, test_captured: test_captured(&note, &app) })
                 })
             }
         }

@@ -674,7 +674,7 @@ fn the_desktop_page_shows_three_checks() {
     use crate::terminal::service::{Checked, Setup, SetupView};
     use desktop::{desktop_rows, DesktopButton};
     let view = |accessibility, screen_recording, capture_consented, own| SetupView {
-        checked: Some(Ok(Checked { setup: Setup { accessibility, screen_recording, capture_consented }, own_screen_recording: own })),
+        checked: Some(Ok(Checked { setup: Setup { accessibility, screen_recording, capture_consented }, own_screen_recording: own, test_captured: false })),
         ..SetupView::default()
     };
     let shown = |view: &SetupView| desktop_rows(view).into_iter().map(|row| (row.title, row.status, row.button)).collect::<Vec<_>>();

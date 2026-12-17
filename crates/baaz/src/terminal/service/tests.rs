@@ -635,6 +635,26 @@ fn the_setup_check_never_captures_and_the_test_capture_does_once(cx: &mut gpui::
     assert_eq!(view.checked.expect("checked").expect("an answer").capture(), Check::Allowed);
 }
 
+/// A test capture that worked is the proof macOS's alert was allowed:
+/// the row says Done even when the driver cannot read macOS's record, and
+/// still does after Baaz starts again.
+#[gpui::test]
+fn a_test_capture_that_worked_shows_done_and_stays_done(cx: &mut gpui::TestAppContext) {
+    use super::{Check, Setup};
+    let fx = fixture(cx, "desk-capture-done");
+    let unseen = Setup { accessibility: true, screen_recording: true, capture_consented: false };
+    fx.service.script_desktop_setup(unseen, true);
+    fx.service.begin_desktop_test_capture().expect("a capture")();
+    let view = fx.service.desktop_setup();
+    assert_eq!(view.capture, Some(Ok(())));
+    assert_eq!(view.checked.expect("checked").expect("an answer").capture(), Check::Allowed, "a capture that worked is done");
+
+    fx.service.script_desktop_setup(unseen, true);
+    fx.service.begin_desktop_setup_check().expect("a check")();
+    let view = fx.service.desktop_setup();
+    assert_eq!(view.checked.expect("checked").expect("an answer").capture(), Check::Allowed, "and stays done after a restart");
+}
+
 /// a pane tool reaches the harness's hook with the
 /// bridge's own session and root and answers from there; with
 /// no hook it says the tools are not available.
