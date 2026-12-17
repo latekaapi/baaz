@@ -989,10 +989,10 @@
    "behaviour": "New session in any project on any Mac with provider/model/effort/mode; deep link /new?mac=&project=",
    "test_first": "e2e new-anywhere.spec",
    "check": "npm run e2e",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "81826fc3",
+   "evidence": "e2e new-anywhere.spec 2 tests; plant evidence/MC21; suite 42 green",
+   "notes": "router kept the query in the route (fixed)",
    "owner_gate": ""
   },
   {

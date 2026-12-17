@@ -89,3 +89,4 @@
 - 2026-12-17 MC17 VERIFIED 0deed735: history paging
 - 2026-12-17 MC18 VERIFIED cbb4378b: controls sheet
 - 2026-12-17 MC20 VERIFIED cbb4378b: manage + Undo
+- 2026-12-17 MC21 VERIFIED 81826fc3: new anywhere
