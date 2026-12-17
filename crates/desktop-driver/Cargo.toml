@@ -21,6 +21,9 @@ path = "src/main.rs"
 # (tests/licence_ratchet.rs).
 cua-driver-sdk = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
 cua-driver-contract = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
+# Already in this lock through the sdk: named here for the security-prompt check.
+platform-macos = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
+cua-driver-core = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
 cursor-overlay = { git = "https://github.com/trycua/cua", rev = "c41cbc0c629bcf7eafea959a6ed4919b9717eecf" }
 serde_json = "1"
 base64 = "0.22"

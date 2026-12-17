@@ -27,6 +27,11 @@ pub struct FixtureState {
     pub last_point: Option<(f64, f64)>,
 }
 
+/// A scripted app that has a system consent prompt up.
+pub const PROMPTING_PID: i32 = 4307;
+/// A scripted app whose parent is this process (Baaz, under tests).
+pub const BAAZ_CHILD_PID: i32 = 4308;
+
 pub struct Scripted {
     pub state: FixtureState,
 }
@@ -123,6 +128,10 @@ impl Backend for Scripted {
             app("Terminal", "com.apple.Terminal", 4301),
             app("Baaz", "sh.baaz.check", 4302),
             app("loginwindow", "com.apple.loginwindow", 4303),
+            // An app with a consent prompt up (see `shows_security_prompt`).
+            app("Installer", "com.example.installer", PROMPTING_PID),
+            // A helper Baaz itself started, under another bundle id.
+            app("Browser Helper", "org.example.browser-helper", BAAZ_CHILD_PID),
         ])
     }
 
@@ -157,7 +166,15 @@ impl Backend for Scripted {
 
     fn parent_of(&mut self, pid: i32) -> Option<i32> {
         // Apps opened by the user are children of launchd (pid 1).
-        Some(if pid == 4305 { 4306 } else { 1 })
+        Some(match pid {
+            4305 => 4306,
+            BAAZ_CHILD_PID => std::process::id() as i32,
+            _ => 1,
+        })
+    }
+
+    fn shows_security_prompt(&mut self, pid: i32) -> bool {
+        pid == PROMPTING_PID
     }
 
     fn tree(&mut self, _session: &str, pid: i32, _window: u32) -> Result<Vec<Element>, String> {

@@ -283,6 +283,11 @@ impl Backend for Native {
         plist_value(app_path, "CFBundleIdentifier", "raw").filter(|b| !b.is_empty()).ok_or_else(|| format!("no app bundle at {app_path}"))
     }
 
+    fn shows_security_prompt(&mut self, pid: i32) -> bool {
+        use cua_driver_core::security_prompt::PromptInput;
+        platform_macos::security_prompt::refuse_pid(PromptInput::Refuse, pid).is_err()
+    }
+
     fn parent_of(&mut self, pid: i32) -> Option<i32> {
         let out = Command::new("/bin/ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().ok()?;
         String::from_utf8_lossy(&out.stdout).trim().parse().ok()

@@ -52,6 +52,12 @@ pub trait Backend {
     /// The bundle id in a `.app`'s Info.plist, read without launching it.
     fn bundle_of(&mut self, app_path: &str) -> Result<String, String>;
     /// The pid's parent, when it can be found.
+    /// Whether `pid` draws a system security or consent prompt that is up
+    /// now (only the person may answer one).
+    fn shows_security_prompt(&mut self, _pid: i32) -> bool {
+        false
+    }
+
     fn parent_of(&mut self, _pid: i32) -> Option<i32> {
         None
     }

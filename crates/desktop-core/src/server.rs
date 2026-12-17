@@ -69,10 +69,11 @@ fn app_named(call: &Call) -> Option<&AppRef> {
     match call {
         Call::Windows(p) => Some(&p.app),
         Call::Read(p) => Some(&p.app),
-        Call::Act(p) => Some(&p.app),
         Call::Screenshot(p) => Some(&p.app),
         Call::Wait(p) => Some(&p.app),
-        Call::Apps(_) | Call::Launch(_) | Call::Release(_) => None,
+        // An act is asked about after its steps pass the hard checks, so a
+        // card never asks about what would be refused.
+        Call::Apps(_) | Call::Launch(_) | Call::Release(_) | Call::Act(_) => None,
     }
 }
 
@@ -162,7 +163,7 @@ impl<B: Backend> Server<B> {
                 to_value(self.backend.launch(&p)?)
             }
             Call::Read(p) => self.read(session, &p),
-            Call::Act(p) => self.act(session, &p),
+            Call::Act(p) => self.act(session, &p, request.allow.as_ref()),
             Call::Screenshot(p) => {
                 if p.target.is_some() {
                     return Err("desktop_screenshot cannot crop to a ref yet; leave ref out for the whole window".into());
@@ -222,7 +223,8 @@ impl<B: Backend> Server<B> {
         };
         // Baaz's descendants (its browser helpers) count as Baaz.
         let pid = if self.descends_from_own(found.pid) { self.own_pids.first().copied().unwrap_or(found.pid) } else { found.pid };
-        let facts = AppFacts { bundle_id: &found.bundle_id, pid, claims_http: found.claims_http, ..AppFacts::default() };
+        let security_prompt = self.backend.shows_security_prompt(found.pid);
+        let facts = AppFacts { bundle_id: &found.bundle_id, pid, claims_http: found.claims_http, security_prompt };
         let tier = check_app(&facts, &self.own_pids).map_err(|r| r.message().to_owned())?;
         Ok(Resolved { name: found.name, pid: found.pid, bundle_id: found.bundle_id, tier })
     }
@@ -305,10 +307,9 @@ impl<B: Backend> Server<B> {
         self.sessions.entry(session.to_owned()).or_default().views.entry((pid, window)).or_default()
     }
 
-    fn act(&mut self, session: &str, p: &ActParams) -> Result<Value, String> {
+    fn act(&mut self, session: &str, p: &ActParams, allow: Option<&crate::wire::Allow>) -> Result<Value, String> {
         let app = self.resolve(&p.app)?;
         let window = self.window_of(app.pid, p.window)?;
-        self.hold(session, &app);
         let of = p.steps.len();
 
         // Every step is checked before any runs: a refusal does nothing.
@@ -350,6 +351,12 @@ impl<B: Backend> Server<B> {
             }
             targets.push(target);
         }
+        if let Some(allow) = allow {
+            if !allow.apps.iter().any(|allowed| allowed.eq_ignore_ascii_case(&app.bundle_id)) {
+                return Err(Ask::App { app: app.name, bundle_id: app.bundle_id, tier: app.tier }.to_error());
+            }
+        }
+        self.hold(session, &app);
 
         let seen: Vec<Node> = self.view(session, app.pid, window).elements.iter().map(|e| e.node.clone()).collect();
         let before = if seen.is_empty() {
@@ -550,6 +557,9 @@ mod tests {
         let mut own = server(vec![FIXTURE_PID]);
         let refused = gated(&mut own, "desktop_read", fixture, &[]).unwrap_err();
         assert!(Ask::of(&refused).is_none(), "{refused}");
+        // A step no card can lift is refused before the app is asked about.
+        let quit = gated(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "key", "keys": "cmd+q"}]}), &[]).unwrap_err();
+        assert!(Ask::of(&quit).is_none() && quit.contains("cmd+q"), "{quit}");
         // Listing apps and letting go need no grant.
         gated(&mut s, "desktop_apps", json!({}), &[]).unwrap();
         gated(&mut s, "desktop_release", json!({}), &[]).unwrap();

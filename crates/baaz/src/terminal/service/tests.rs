@@ -316,6 +316,47 @@ fn an_apps_tier_limits_what_an_agent_may_do_there(cx: &mut gpui::TestAppContext)
     assert_eq!(clicked["done"], 1, "a click is allowed: {clicked}");
 }
 
+/// What no card can lift answers an error and asks nobody: Baaz itself
+/// and what it started, its other builds, the login window, an app with a
+/// security prompt up, a password field, the quit chord and a Quit item.
+#[gpui::test]
+fn hard_refusals_answer_an_error_and_draw_no_card(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-hard");
+    let asked: Arc<Mutex<Vec<String>>> = Default::default();
+    let seen = asked.clone();
+    fx.service.set_ask_hook(move |_, ask: TerminalAsk| {
+        seen.lock().expect("asked").push(ask.command.clone());
+        (ask.reply)(Ok(()));
+    });
+    let read = |app: &str| json!({"app": app});
+    for (app, says) in [
+        ("org.example.browser-helper", "Baaz cannot drive or read its own windows"),
+        ("sh.baaz.check", "Baaz cannot drive or read its own windows"),
+        ("com.apple.loginwindow", "never touch it"),
+        ("com.example.installer", "security prompt"),
+    ] {
+        let refused = err_text(&call(cx, &fx, "desktop_read", read(app)));
+        assert!(refused.contains(says), "{app}: {refused}");
+    }
+    let cards = || asked.lock().expect("asked").clone();
+    assert!(cards().is_empty(), "no card for a refusal: {:?}", cards());
+    // Inside an app the person allowed, the refusals still hold.
+    let tree = result(&call(cx, &fx, "desktop_read", read("sh.baaz.fixture")));
+    assert_eq!(cards(), ["Baaz Fixture"], "one card, for the app");
+    let snapshot = tree["snapshot"].as_str().expect("a snapshot");
+    let password = tree["tree"].as_str().expect("a tree").lines().find(|line| line.contains("AXSecureTextField")).expect("the field").to_owned();
+    let password = format!("{snapshot}:{}", password.trim_start().trim_start_matches('[').split(']').next().expect("an index"));
+    for (step, says) in [
+        (json!({"action": "type", "ref": password, "text": "hunter2"}), "password"),
+        (json!({"action": "key", "keys": "cmd+q"}), "cmd+q"),
+        (json!({"action": "menu", "menu": ["Baaz Fixture", "Quit Baaz Fixture"]}), "quits"),
+    ] {
+        let refused = err_text(&call(cx, &fx, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [step.clone()]})));
+        assert!(refused.contains(says), "{step}: {refused}");
+    }
+    assert_eq!(cards(), ["Baaz Fixture"], "a refused act draws no card either");
+}
+
 /// a pane tool reaches the harness's hook with the
 /// bridge's own session and root and answers from there; with
 /// no hook it says the tools are not available.

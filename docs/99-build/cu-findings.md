@@ -60,7 +60,7 @@ A rationale-blind review of `git diff 173bfcd9..HEAD` found these. Fixed in the 
 
 Not done in Phase A, for the rows that own them:
 
-- **Security prompts (CU2.4).** The "pid owning a system security prompt" refusal is not wired:
+- **Security prompts (CU2.4, wired 2026-12-17).** Was: the "pid owning a system security prompt" refusal not wired:
   `AppFacts.security_prompt` is never set. cua's `security_prompt` module has to be reached from the driver.
 - **Screenshot crop.** `desktop_screenshot.ref` (crop to one element) answers an error ("cannot crop to a ref
   yet") instead of being dropped silently. Cropping needs cua's element frames in capture pixels.
