@@ -47,7 +47,6 @@ macro_rules! eprintln {
 }
 
 mod account_usage;
-mod helper_check;
 mod app;
 mod relaunch;
 // Not yet reached from the app: the bridge that starts it comes next, and removes this allowance.

@@ -888,14 +888,26 @@ fn read_reply(lines: &mpsc::Receiver<String>, id: u64, limit: Duration) -> Resul
     }
 }
 
+/// The driver as Baaz, checked against the launch seal. The unit tests'
+/// stand-in drivers are scripts no seal can name, so there they start as
+/// themselves; `provider_runtime`'s tests cover the sealed start.
+#[cfg(not(test))]
+fn spawn_driver(command: &Command) -> std::io::Result<provider_runtime::Spawned> {
+    ChildProcess::spawn_as_baaz(command)
+}
+
+#[cfg(test)]
+fn spawn_driver(command: &Command) -> std::io::Result<provider_runtime::Spawned> {
+    ChildProcess::spawn(command)
+}
+
 fn start_driver(path: &Path, runs: &Path) -> Result<Driver, String> {
-    // It runs on the person's grants: only the driver Baaz was signed with.
-    crate::helper_check::verify(path)?;
     let mut command = Command::new(path);
     command.arg("serve").arg("--runs").arg(runs);
     // The one child that answers to macOS as Baaz: it acts on the person's
-    // grants for Baaz, behind Baaz's own cards.
-    let spawned = ChildProcess::spawn_as_baaz(&command).map_err(|e| format!("the desktop driver did not start ({}): {e}", path.display()))?;
+    // grants for Baaz, behind Baaz's own cards. It starts only as the driver
+    // the seal read at launch recorded (`provider_runtime::helper_seal`).
+    let spawned = spawn_driver(&command).map_err(|e| format!("the desktop driver did not start ({}): {e}", path.display()))?;
     let (tx, lines) = mpsc::channel();
     let stdout = spawned.stdout;
     std::thread::Builder::new()

@@ -154,3 +154,35 @@ fn the_scan_sees_test_modules_as_tests_and_code_as_code() {
     assert!(lines[3].is_empty(), "test code was scanned: {lines:?}");
     assert_eq!(lines[5], "fn c() {}");
 }
+
+/// Every as-Baaz spawn checks the seal first: in `session_spawn`, the one
+/// place a child is spawned as Baaz is `spawn_sealed`, and it checks the
+/// program against the seal before it spawns. Every other path to
+/// `Responsibility::Baaz` (`spawn_as_baaz`, `output_as_baaz`) goes through
+/// `spawn_in_new_session_as`, whose Baaz arm reads the launch seal.
+#[test]
+fn every_as_baaz_spawn_checks_the_seal_first() {
+    let path = crates_dir().join("provider-runtime/src/session_spawn.rs");
+    let text = std::fs::read_to_string(&path).expect("session_spawn.rs");
+    let lines = production_lines(&text);
+    let mut function = String::new();
+    let mut checked_in = Vec::new();
+    let mut raw_baaz = Vec::new();
+    for line in &lines {
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("fn ").or_else(|| trimmed.strip_prefix("pub fn ")) {
+            function = rest.split('(').next().unwrap_or_default().to_owned();
+        }
+        if line.contains(".check") && line.contains("seal") {
+            checked_in.push(function.clone());
+        }
+        if line.contains("spawn(") && line.contains("Responsibility::Baaz") {
+            raw_baaz.push((function.clone(), checked_in.contains(&function)));
+        }
+    }
+    assert_eq!(raw_baaz, vec![("spawn_sealed".to_owned(), true)], "the only as-Baaz spawn is spawn_sealed's, after its seal check");
+    let arm = lines.iter().position(|line| line.contains("Responsibility::Baaz =>")).expect("the Baaz arm");
+    let body: String = lines[arm..(arm + 4).min(lines.len())].concat();
+    assert!(body.contains("helper_seal::launch()") && body.contains("spawn_sealed("), "the Baaz arm reads the launch seal and spawns sealed: {body}");
+}
+

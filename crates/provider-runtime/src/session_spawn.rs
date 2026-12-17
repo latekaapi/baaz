@@ -130,8 +130,44 @@ pub fn spawn_in_new_session(
     spawn_in_new_session_as(program, args, env, files, Responsibility::Disclaimed)
 }
 
-/// [`spawn_in_new_session`] with the child's [`Responsibility`] chosen.
+/// [`spawn_in_new_session`] with the child's [`Responsibility`] chosen. A
+/// child that answers as Baaz must be a helper the seal Baaz read at launch
+/// recorded ([`crate::helper_seal`]); with no seal, or another program, none
+/// starts.
 pub fn spawn_in_new_session_as(
+    program: &OsStr,
+    args: &[OsString],
+    env: &[(OsString, OsString)],
+    files: &[FileAction],
+    responsibility: Responsibility,
+) -> std::io::Result<libc::pid_t> {
+    match responsibility {
+        Responsibility::Disclaimed => spawn(program, args, env, files, Responsibility::Disclaimed),
+        Responsibility::Baaz => {
+            let seal = crate::helper_seal::launch().map_err(denied)?;
+            spawn_sealed(seal, program, args, env, files)
+        }
+    }
+}
+
+/// The one way a child starts as Baaz: `program` is checked against `seal`
+/// first.
+fn spawn_sealed(
+    seal: &crate::helper_seal::Seal,
+    program: &OsStr,
+    args: &[OsString],
+    env: &[(OsString, OsString)],
+    files: &[FileAction],
+) -> std::io::Result<libc::pid_t> {
+    seal.check_file(std::path::Path::new(program)).map_err(denied)?;
+    spawn(program, args, env, files, Responsibility::Baaz)
+}
+
+fn denied(reason: String) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason)
+}
+
+fn spawn(
     program: &OsStr,
     args: &[OsString],
     env: &[(OsString, OsString)],
@@ -347,23 +383,36 @@ mod tests {
     /// The desktop driver's spawn keeps the child answering as its parent.
     #[test]
     fn a_child_spawned_as_baaz_answers_as_its_parent() {
-        let pid = spawn_in_new_session_as(
-            OsStr::new("/bin/sleep"),
-            &[OsString::from("2")],
-            &std::env::vars_os().collect::<Vec<_>>(),
-            &[],
-            Responsibility::Baaz,
-        )
-        .expect("spawn sleep");
+        let dir = std::env::temp_dir().join(format!("baaz-as-baaz-{}", std::process::id()));
+        let app = crate::helper_seal::tests::fake_app(&dir, "/bin/sleep");
+        let seal = crate::helper_seal::tests::seal_of(&app).expect("the seal");
+        let driver = app.join("Contents/MacOS/baaz-desktop");
+        let pid = spawn_sealed(&seal, driver.as_os_str(), &[OsString::from("2")], &std::env::vars_os().collect::<Vec<_>>(), &[]).expect("spawn the driver");
         let responsible = responsible_for(pid);
         // SAFETY: the child is still ours to signal.
         unsafe { libc::kill(pid, libc::SIGKILL) };
         reap(pid);
+        std::fs::remove_dir_all(&dir).ok();
         // SAFETY: plain getter.
         let ours = responsible_for(unsafe { libc::getpid() });
         assert_ne!(responsible, Some(pid));
         assert_eq!(responsible, ours, "the child answers as whatever this process answers as");
     }
+
+    /// No as-Baaz child starts without the seal read at launch (the tests
+    /// have none), nor any program the seal does not name.
+    #[test]
+    fn nothing_starts_as_baaz_unchecked() {
+        let error = spawn_in_new_session_as(OsStr::new("/bin/sleep"), &[OsString::from("2")], &[], &[], Responsibility::Baaz).expect_err("no seal");
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        let dir = std::env::temp_dir().join(format!("baaz-as-baaz-other-{}", std::process::id()));
+        let app = crate::helper_seal::tests::fake_app(&dir, "/bin/sleep");
+        let seal = crate::helper_seal::tests::seal_of(&app).expect("the seal");
+        let other = spawn_sealed(&seal, OsStr::new("/bin/sleep"), &[OsString::from("2")], &[], &[]).expect_err("not a sealed helper");
+        assert_eq!(other.kind(), std::io::ErrorKind::PermissionDenied);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
 
     /// `env` and `env_remove` on the command shape the child's environment.
     #[test]

@@ -90,7 +90,9 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
   whose SHA-256 it is, and the bundle's CodeResources, whose hash is that directory's resource slot. From it Baaz keeps
   the code-directory hash recorded for each helper. Before `baaz-desktop` starts, its own code-directory hash must be
   the recorded one; a swapped binary does not start,
-  even when the bundle was re-signed around it after launch. A probe build run outside an app bundle skips the check.
+  even when the bundle was re-signed around it after launch. Every as-Baaz spawn goes through
+  `session_spawn::spawn_in_new_session_as`, whose Baaz arm reads the launch seal and checks the program before it
+  spawns (`spawn_sealed`); the spawn ratchet holds the code to that. Outside an app bundle nothing starts as Baaz.
 - **The driver serves only Baaz.** `baaz-desktop serve` refuses to serve unless its parent runs the Baaz executable
   beside it and macOS counts the driver as that parent's
   (`crates/desktop-driver/src/launched.rs`). Baaz's pid joins its own-pid exclusions. Every request must carry

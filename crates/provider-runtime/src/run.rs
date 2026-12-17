@@ -300,7 +300,7 @@ mod tests {
     /// The point of this module: a child Baaz runs answers to macOS's
     /// privacy checks as itself.
     #[test]
-    fn a_run_child_is_responsible_for_itself_and_the_drivers_is_not() {
+    fn a_run_child_is_responsible_for_itself_and_an_unsealed_driver_never_runs() {
         let mut child = spawn(Command::new("/bin/sleep").arg("5"), Io::NULL).expect("runs");
         let pid = child.id() as libc::pid_t;
         let disclaimed = responsible_for(pid);
@@ -308,12 +308,10 @@ mod tests {
         child.wait().expect("reaps");
         assert_eq!(disclaimed, Some(pid));
 
-        let mut driver = spawn_as(Command::new("/bin/sleep").arg("5"), Io::NULL, Responsibility::Baaz).expect("runs");
-        let pid = driver.id() as libc::pid_t;
-        let kept = responsible_for(pid);
-        driver.kill().expect("kills");
-        driver.wait().expect("reaps");
-        // SAFETY: plain getter.
-        assert_eq!(kept, responsible_for(unsafe { libc::getpid() }));
+        // As Baaz, only a helper the launch seal names starts (the tests
+        // have no seal; `session_spawn`'s tests start a sealed one).
+        let refused = spawn_as(Command::new("/bin/sleep").arg("5"), Io::NULL, Responsibility::Baaz).expect_err("no seal");
+        assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
     }
+
 }
