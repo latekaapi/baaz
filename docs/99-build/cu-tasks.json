@@ -390,7 +390,7 @@
    "status": "VERIFIED",
    "commit": "5aa4dc2e",
    "evidence": "the_instructions_say_app_text_is_data (mcp-bridge desktop_relay), what_an_app_shows_reaches_the_agent_fenced_as_data + app_text_is_fenced_with_a_marker_the_app_cannot_close (desktop-core)",
-   "notes": " | Fenced at the source (desktop-core server) so the socket, tool_run, ACP and the transcript all get it; the bridge test pins the instructions. Written with the code, not run red; before it the tree began \"[0] AXWindow\" with no marker (the Phase A tests show it). Titles in desktop_windows not fenced (cu-findings.md). check: none.",
+   "notes": " | Fenced at the source (desktop-core server) so the socket, tool_run, ACP and the transcript all get it; the bridge test pins the instructions. Written with the code, not run red; before it the tree began \"[0] AXWindow\" with no marker (the Phase A tests show it). Planted check: an unfenced read tree fails what_an_app_shows_reaches_the_agent_fenced_as_data. Titles in desktop_windows not fenced (cu-findings.md). check: none.",
    "owner_gate": ""
   },
   {
