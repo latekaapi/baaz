@@ -3,8 +3,8 @@
 //! `baaz-desktop` child, which reads and drives other apps' windows in the
 //! background; Baaz's own window is never one of them.
 //!
-//! Same socket, same routing, same [`UNAVAILABLE`][super::terminal::UNAVAILABLE]
-//! rule as [`super::terminal`].
+//! Same socket, same routing, same [`UNAVAILABLE`][crate::terminal::UNAVAILABLE]
+//! rule as [`crate::terminal`].
 
 use crate::names;
 use serde_json::{Value, json};
