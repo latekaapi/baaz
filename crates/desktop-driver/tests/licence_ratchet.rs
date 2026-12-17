@@ -87,3 +87,32 @@ fn the_ratchet_catches_planted_entries() {
     ]});
     assert_eq!(copyleft_in(&metadata), ["agpl: AGPL-3.0-only", "gpl: MIT OR GPL-2.0", "nothing: no licence"]);
 }
+
+/// The app bundle carries the driver and cua's MIT notice beside it, and a
+/// release signs the driver as it signs the bridge; the notice names the
+/// same cua revision the driver pins.
+#[test]
+fn the_bundle_ships_the_driver_with_its_notice_and_release_signs_it() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap_or_else(|err| panic!("{path}: {err}"));
+    let bundle = read("../../scripts/bundle.sh");
+    for line in [
+        r#"cargo build --release --manifest-path "$ROOT/crates/desktop-driver/Cargo.toml" --target-dir "$ROOT/target" $LOCKED"#,
+        r#"cp "$ROOT/target/release/baaz-desktop" "$CONTENTS/MacOS/baaz-desktop""#,
+        r#"cp "$ROOT/crates/desktop-driver/THIRD_PARTY_NOTICES-cua.md" "$CONTENTS/Resources/THIRD_PARTY_NOTICES-cua.md""#,
+    ] {
+        assert!(bundle.lines().any(|have| have.trim() == line), "bundle.sh lacks: {line}");
+    }
+    // Built before the stage is filled, so the copy never finds a stale one.
+    let built = bundle.find("crates/desktop-driver/Cargo.toml").expect("built");
+    let copied = bundle.find("target/release/baaz-desktop").expect("copied");
+    assert!(built < copied);
+    let release = read("../../scripts/release.sh");
+    assert!(release.lines().any(|line| line.trim() == r#"sign "$contents/MacOS/baaz-desktop""#), "release.sh signs the driver");
+    let notice = read("THIRD_PARTY_NOTICES-cua.md");
+    assert!(notice.contains("MIT License") && notice.contains("Copyright (c) 2025 Cua AI, Inc."), "the MIT text");
+    let manifest = read("Cargo.toml");
+    let rev = manifest.split("rev = \"").nth(1).and_then(|rest| rest.split('"').next()).expect("a pinned rev");
+    assert!(manifest.matches(&format!("rev = \"{rev}\"")).count() >= 5, "one revision for every cua crate");
+    assert!(notice.contains(rev), "the notice names revision {rev}");
+}

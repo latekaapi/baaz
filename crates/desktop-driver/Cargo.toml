@@ -35,3 +35,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
 [dev-dependencies]
 serde_json = "1"
+
+# As the main workspace: dependencies optimised in dev builds, so tests time
+# the driver, not an unoptimised JPEG encoder.
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3

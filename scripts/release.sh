@@ -96,6 +96,7 @@ for role in "" " (Alerts)" " (Plugin)" " (GPU)" " (Renderer)"; do
     esac
 done
 sign "$contents/MacOS/mcp-bridge"
+sign "$contents/MacOS/baaz-desktop"
 sign --entitlements "$media" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 

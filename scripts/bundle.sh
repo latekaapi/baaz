@@ -11,7 +11,7 @@
 # `Baaz.icns` with `sips`/`iconutil`, writes `Info.plist`
 # (`sh.baaz.app`) and assembles `target/bundle/Baaz.app`:
 #
-#   Baaz.app/Contents/{Info.plist,MacOS/{Baaz,mcp-bridge},Resources/Baaz.icns}
+#   Baaz.app/Contents/{Info.plist,MacOS/{Baaz,mcp-bridge,baaz-desktop},Resources/{Baaz.icns,THIRD_PARTY_NOTICES-cua.md}}
 #   + Frameworks/{Chromium Embedded Framework.framework, Baaz Helper*.app}
 #     when CEF is on disk (see below)
 #
@@ -172,6 +172,11 @@ else
     cargo build --release -p baaz -p mcp-bridge --no-default-features ${PROBE_FEATURE:+--features "$PROBE_FEATURE"}
 fi
 
+# `baaz-desktop` rides beside them too: the desktop tools' driver, which
+# links cua-driver (MIT, its notice in Resources). It is its own workspace;
+# the shared target dir puts it in target/release.
+cargo build --release --manifest-path "$ROOT/crates/desktop-driver/Cargo.toml" --target-dir "$ROOT/target" $LOCKED
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK" "$STAGE"' EXIT INT TERM
 rm -rf "$STAGE"
@@ -189,6 +194,8 @@ iconutil -c icns "$SET" -o "$WORK/Baaz.icns"
 mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
 cp "$ROOT/target/release/baaz" "$CONTENTS/MacOS/Baaz"
 cp "$ROOT/target/release/mcp-bridge" "$CONTENTS/MacOS/mcp-bridge"
+cp "$ROOT/target/release/baaz-desktop" "$CONTENTS/MacOS/baaz-desktop"
+cp "$ROOT/crates/desktop-driver/THIRD_PARTY_NOTICES-cua.md" "$CONTENTS/Resources/THIRD_PARTY_NOTICES-cua.md"
 cp "$WORK/Baaz.icns" "$CONTENTS/Resources/Baaz.icns"
 
 # The CEF framework and its five helper apps, named the way CEF derives them
