@@ -298,3 +298,18 @@ Real provider turns needed: **0** (fixtures only). The screen is needed for M7 o
 3. **Move semantics:** Baaz moves the session's project label, never its folder (`move_session_to_project`). The
    phone follows the Mac. Claude's copy-and-archive is not adopted.
 4. **Pushes for "finished"**: unchanged (needs-you and done, as today). Per-project mute is later.
+
+## 10. Review (main session, 17 Dec): approved, with these folded in
+- **§9 answers:** Muse is decided in MC08 ("Open it on the Mac to read it here" if a read would cost a turn); no
+  Delete; Move changes the label only; push kinds unchanged.
+- **`BAAZ_NO_ACTIVATE`** goes through `crate::runtime` under `#[cfg(feature = "probe")]` ("a capture is the runtime"),
+  never a bare env check. `tests/probe_ratchet.rs` stays green, and the shipped build never honours it (MC25).
+- **`e2e:mac` refuses to start** if its support dir resolves to `~/Library/Application Support/baaz` (MC24).
+- **The Mac enforces every rule, whatever the phone sends.** Hand-crafted `SetMode(allow_all)` and
+  `NewSession(mode: allow_all)` frames are refused (MC11). A Browse limit of 10,000 and an Older request for 10,000
+  turns are clamped to the caps (MC04, MC07). The FTS5 query is quoted, so a crafted query raises no syntax error and
+  runs no expensive pattern (MC05). Each has a Rust test.
+- **The cache key is per pairing.** Removing the phone on the Mac, or "Forget this Mac" on the phone, wipes that Mac's
+  cache, and J7 tests the wipe (MC22, MC28).
+- **Screen:** ask before each `e2e:mac` run. Until cleared, use the sim e2e and Rust tests only.
+- **Hand back:** the gate output, the security review, and the e2e:mac results with screenshots of each journey.
