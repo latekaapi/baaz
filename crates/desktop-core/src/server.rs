@@ -72,6 +72,43 @@ fn title_at_point(nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, x: f64, y:
     under.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, n)| n.title.clone())
 }
 
+const FINDER: &str = "com.apple.finder";
+
+/// What Finder runs when it opens a file of this kind: apps, scripts,
+/// workflows, installers.
+const RUNS_WHEN_OPENED: &[&str] = &[
+    "app", "command", "sh", "bash", "zsh", "csh", "ksh", "fish", "tool", "terminal", "workflow", "action", "scpt", "scptd", "applescript", "shortcut", "pkg", "mpkg", "py", "rb", "pl", "jar",
+];
+
+fn runs_when_opened(name: &str) -> bool {
+    name.trim().rsplit_once('.').is_some_and(|(_, ext)| RUNS_WHEN_OPENED.contains(&ext.to_lowercase().as_str()))
+}
+
+/// In Finder, opening runs what it opens: a double-click on something that
+/// runs (or on a point no title names), an Open menu item, or ⌘O / ⌘↓ on a
+/// selection the tools cannot see asks.
+fn finder_opens(step: &Step, at_point: bool, title: Option<&str>, nodes: &[Node], shot: Option<(u32, u32, u32, u32)>) -> Option<Press> {
+    const OPEN: &str = "Open";
+    let opens_menu = |title: &str| title.trim().to_lowercase().starts_with("open");
+    match step.action {
+        StepAction::DoubleClick => {
+            let name = if at_point { title_at_point(nodes, shot, step.x.unwrap_or(0.0), step.y.unwrap_or(0.0)) } else { title.map(str::to_owned) };
+            match name {
+                Some(name) if runs_when_opened(&name) => Some((name, OPEN)),
+                Some(_) => None,
+                None => Some(("what is under the point".to_owned(), OPEN)),
+            }
+        }
+        StepAction::Click if title.is_some_and(opens_menu) => Some((format!("{} on the selection", title.unwrap_or_default()), OPEN)),
+        StepAction::Menu => step.menu.as_ref().and_then(|path| path.last()).filter(|t| opens_menu(t)).map(|t| (format!("{t} on the selection"), OPEN)),
+        StepAction::Key => {
+            let (mods, key) = crate::safety::chord_parts(step.keys.as_deref().unwrap_or_default()).ok()?;
+            (mods.contains(&"cmd") && matches!(key.as_str(), "o" | "down")).then(|| ("Open on the selection".to_owned(), OPEN))
+        }
+        _ => None,
+    }
+}
+
 /// ⌘ keys that copy, select, find, undo or move, alone or with Shift: they
 /// press nothing. Every other ⌘ shortcut asks (⌘S may replace a file, ⌘⇧D
 /// sends a mail, ⌘W may discard).
@@ -107,7 +144,12 @@ fn press_of_key(nodes: &[Node], keyboard: &Keyboard, chord: &str) -> Option<Pres
 /// What `step` presses that always asks, given the window and the keyboard
 /// as read just before it (`title`: the element its ref names) in the app
 /// `bundle`.
-fn press_of_step(_bundle: &str, step: &Step, at_point: bool, title: Option<&str>, nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, keyboard: &Keyboard) -> Option<Press> {
+fn press_of_step(bundle: &str, step: &Step, at_point: bool, title: Option<&str>, nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, keyboard: &Keyboard) -> Option<Press> {
+    if bundle.eq_ignore_ascii_case(FINDER) {
+        if let Some(press) = finder_opens(step, at_point, title, nodes, shot) {
+            return Some(press);
+        }
+    }
     match step.action {
         StepAction::Click | StepAction::DoubleClick if at_point => press_at_point(nodes, shot, step.x.unwrap_or(0.0), step.y.unwrap_or(0.0)),
         StepAction::Click | StepAction::DoubleClick => title.and_then(classified),
@@ -1190,6 +1232,34 @@ mod tests {
         assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\rb", StepAction::Type), false, None, &[], None, &risky)), Some("Delete"));
         assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::Type), false, None, &[], None, &dialog)), None);
         assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::SetValue), false, None, &[], None, &unknown)), None, "setting a value presses nothing");
+    }
+
+    /// In Finder, opening what runs asks: a double-click on an app or a
+    /// script, an Open menu item, ⌘O or ⌘↓; a folder or a document opens.
+    #[test]
+    fn finder_asks_before_it_opens_what_runs() {
+        let none = Keyboard::default();
+        let word = |press: Option<Press>| press.map(|(_, word)| word);
+        let double = Step { action: StepAction::DoubleClick, ..Step::default() };
+        for name in ["Installer.app", "build.command", "run.sh", "Tidy.workflow", "setup.pkg", "tool.PY"] {
+            assert_eq!(word(press_of_step(FINDER, &double, false, Some(name), &[], None, &none)), Some("Open"), "{name}");
+        }
+        for name in ["Photos", "notes.txt", "report.pdf", "app notes"] {
+            assert_eq!(word(press_of_step(FINDER, &double, false, Some(name), &[], None, &none)), None, "{name}");
+        }
+        // A point nothing titled is under: what it opens cannot be seen.
+        let at = Step { x: Some(10.0), y: Some(10.0), ..double.clone() };
+        assert_eq!(word(press_of_step(FINDER, &at, true, None, &[], None, &none)), Some("Open"));
+        let open_menu = Step { action: StepAction::Menu, menu: Some(vec!["File".into(), "Open".into()]), ..Step::default() };
+        assert_eq!(word(press_of_step(FINDER, &open_menu, false, None, &[], None, &none)), Some("Open"));
+        let open_item = Step { action: StepAction::Click, ..Step::default() };
+        assert_eq!(word(press_of_step(FINDER, &open_item, false, Some("Open With"), &[], None, &none)), Some("Open"));
+        for keys in ["cmd+o", "cmd+down"] {
+            let key = Step { action: StepAction::Key, keys: Some(keys.into()), ..Step::default() };
+            assert_eq!(word(press_of_step(FINDER, &key, false, None, &[], None, &none)), Some("Open"), "{keys}");
+        }
+        // Elsewhere a double-click on a name like that is not an open.
+        assert_eq!(word(press_of_step("com.apple.TextEdit", &double, false, Some("run.sh"), &[], None, &none)), None);
     }
 
     /// A key into the password field that has focus now is refused, and so

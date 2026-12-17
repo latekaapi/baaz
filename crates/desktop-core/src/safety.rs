@@ -63,33 +63,78 @@ const READ_TIER: &[&str] = &[
     "com.brave.browser*",
 ];
 
-/// Terminals and IDEs: left click and scroll only.
+/// Terminals and editors: left click and scroll only (typing there runs
+/// commands or writes code; the terminal tools do that, in the open).
 const CLICK_TIER: &[&str] = &[
+    // Terminals.
     "com.apple.terminal",
     "com.googlecode.iterm2",
     "com.mitchellh.ghostty",
     "dev.warp.*",
+    "net.kovidgoyal.kitty",
+    "org.alacritty",
+    "io.alacritty",
+    "com.github.wez.wezterm",
+    "co.zeit.hyper",
+    "org.tabby",
+    "com.raphaelamorim.rio",
+    "dev.commandline.waveterm",
+    "com.termius*",
+    // Editors and IDEs.
     "com.microsoft.vscode*",
+    "com.vscodium*",
     "com.todesktop.*",
+    "com.exafunction.windsurf",
     "dev.zed.zed*",
     "com.apple.dt.xcode",
     "com.jetbrains.*",
+    "com.google.android.studio*",
+    "com.sublimetext.*",
+    "com.sublimehq.*",
+    "com.panic.nova",
+    "com.barebones.bbedit",
+    "com.barebones.textwrangler",
+    "com.macromates.textmate*",
+    "com.coteditor.coteditor",
+    "org.gnu.emacs",
+    "org.vim.macvim",
+    "com.neovide.neovide",
 ];
 
 /// Never driven or read: the login and security agents, notifications,
-/// System Settings, the keychain, password managers.
+/// System Settings, the keychain, password managers, and what runs scripts
+/// or anything by name (script editors, automation, launchers).
 const REFUSED_APPS: &[&str] = &[
     "com.apple.loginwindow",
     "com.apple.securityagent",
     "com.apple.coreautha",
     "com.apple.usernotificationcenter",
+    "com.apple.notificationcenterui",
     "com.apple.systempreferences*",
     "com.apple.settings*",
     "com.apple.keychainaccess",
+    // Password managers.
     "com.apple.passwords*",
     "com.1password.*",
     "com.agilebits.*",
     "com.bitwarden.*",
+    "com.lastpass.*",
+    "com.dashlane.*",
+    "com.callpod.*",
+    "com.keepersecurity.*",
+    "org.keepassxc.*",
+    "me.proton.pass*",
+    "ch.protonmail.pass*",
+    "in.sinew.*",
+    // What runs scripts and workflows.
+    "com.apple.scripteditor*",
+    "com.apple.automator*",
+    "com.apple.shortcuts*",
+    // Launchers: they open or run anything by name.
+    "com.apple.spotlight",
+    "com.raycast.*",
+    "com.runningwithcrayons.alfred*",
+    "at.obdev.launchbar",
 ];
 
 /// Every Baaz build is refused (owner default for v1) except the fixture,
@@ -131,7 +176,7 @@ pub fn check_app(app: &AppFacts, baaz_pids: &[i32]) -> Result<Tier, Refusal> {
     }
     match tier_of(app.bundle_id) {
         Tier::Refused => Err(Refusal::Hard(format!(
-            "{} is a system security, settings or password app; desktop tools never touch it.",
+            "{} is a system security, settings, password, scripting or launcher app; desktop tools never touch it.",
             app.bundle_id
         ))),
         Tier::Full if app.claims_http => Ok(Tier::Read),
@@ -372,6 +417,18 @@ mod tests {
             ("dev.zed.Zed-Preview", Tier::Click),
             ("com.apple.dt.Xcode", Tier::Click),
             ("com.jetbrains.intellij", Tier::Click),
+            ("net.kovidgoyal.kitty", Tier::Click),
+            ("org.alacritty", Tier::Click),
+            ("com.github.wez.wezterm", Tier::Click),
+            ("co.zeit.hyper", Tier::Click),
+            ("com.sublimetext.4", Tier::Click),
+            ("com.panic.Nova", Tier::Click),
+            ("com.barebones.bbedit", Tier::Click),
+            ("com.google.android.studio", Tier::Click),
+            ("com.exafunction.windsurf", Tier::Click),
+            ("com.macromates.TextMate", Tier::Click),
+            ("org.gnu.Emacs", Tier::Click),
+            ("org.vim.MacVim", Tier::Click),
             ("sh.baaz.fixture", Tier::Full),
             ("com.apple.TextEdit", Tier::Full),
             ("com.example.MyApp", Tier::Full),
@@ -402,6 +459,21 @@ mod tests {
             "com.1password.1password",
             "com.agilebits.onepassword7",
             "com.bitwarden.desktop",
+            "com.apple.notificationcenterui",
+            "com.lastpass.LastPass",
+            "com.dashlane.dashlanephonefinal",
+            "com.callpod.keepermac.lite",
+            "com.keepersecurity.passwordmanager",
+            "org.keepassxc.keepassxc",
+            "me.proton.pass.electron",
+            "in.sinew.Enpass-Desktop",
+            "com.apple.ScriptEditor2",
+            "com.apple.Automator",
+            "com.apple.shortcuts",
+            "com.apple.Spotlight",
+            "com.raycast.macos",
+            "com.runningwithcrayons.Alfred",
+            "at.obdev.LaunchBar",
         ] {
             assert!(matches!(check_app(&app(bundle), &[]), Err(Refusal::Hard(_))), "{bundle}");
             assert_eq!(tier_of(bundle), Tier::Refused, "{bundle}");
