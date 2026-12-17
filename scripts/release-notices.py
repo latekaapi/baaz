@@ -62,11 +62,11 @@ def package_name(pkg):
     return f"{pkg['name']} v{pkg['version']}"
 
 
-def notices(app, helper, cef):
+def notices(app, bridge, helper, cef):
     texts = {}
     refs = defaultdict(set)
     packages = {}
-    for scan in (app, helper):
+    for scan in (app, bridge, helper):
         for entry in scan["crates"]:
             pkg = entry["package"]
             packages[package_name(pkg)] = pkg
@@ -125,9 +125,12 @@ def notices(app, helper, cef):
 if __name__ == "__main__":
     dest = Path(sys.argv[1])
     cef = Path(os.environ["CEF_PATH"])
-    app = graph("--workspace", "--no-default-features", "--features", "baaz/cef")
+    # The shipped binaries only, not the whole workspace: a member that never
+    # ships (baaz-remote-sim, a test tool) must not appear in the notices.
+    app = graph("--manifest-path", "crates/baaz/Cargo.toml", "--no-default-features", "--features", "cef")
+    bridge = graph("--manifest-path", "crates/mcp-bridge/Cargo.toml", "--no-default-features")
     helper = graph("--manifest-path", "crates/baaz-cef-helper/Cargo.toml")
-    content = "\n".join(notices(app, helper, cef))
+    content = "\n".join(notices(app, bridge, helper, cef))
     if "/Users/" in content:
         sys.exit("Local path in generated notices")
     (dest / "THIRD-PARTY-NOTICES").write_text(content)
