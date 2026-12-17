@@ -359,10 +359,10 @@
    "behaviour": "Settings › Desktop shows the three checks and raises the replayd alert only on 'Take a test capture'",
    "test_first": "settings test with scripted statuses; no capture call before the button",
    "check": "Tier V settings-desktop*; live: CU-O3",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "IN-PROGRESS",
+   "commit": "894c002e",
+   "evidence": "the_setup_check_never_captures_and_the_test_capture_does_once; the_desktop_page_shows_three_checks",
+   "notes": "planted: a check that captures fails 'no capture before the button' (left 1, right 0). Redraws ride the desktop print (no new cx.notify). Waits on Tier V settings-desktop* and CU-O3. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": "CU-O3"
   },
   {
@@ -401,10 +401,10 @@
    "behaviour": "Below macOS 15 the Desktop section and the desktop_* tools are hidden (rule 13)",
    "test_first": "unit test with an injected OS version 14.x: no Settings › Desktop section, tools/list has no desktop_*; 15.0 shows both",
    "check": "none",
-   "status": "IN-PROGRESS",
-   "commit": "1e8e66d5",
-   "evidence": "the_desktop_tools_are_offered_from_macos_15_only (mcp-bridge, injected 14/15/unknown), the_major_version_is_read_from_system_version",
-   "notes": " | Tools half done; planted check: supported_on always true fails the tools/list test (Some(14) lists desktop_*). The Settings › Desktop half lands with CU2.8.",
+   "status": "VERIFIED",
+   "commit": "1e8e66d5 1b345617",
+   "evidence": "the_desktop_tools_are_offered_from_macos_15_only; desktop_section_is_registered_from_macos_15_only (894c002e)",
+   "notes": " | Tools half done; planted check: supported_on always true fails the tools/list test (Some(14) lists desktop_*). The Settings › Desktop half lands with CU2.8. | Settings half in 894c002e (section_shown_on). 1b345617 reorders register_baaz_tools_on so browser_z7b's source check reads the body. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": ""
   },
   {
@@ -415,10 +415,10 @@
    "behaviour": "The Desktop pane shows the last window image, cursor, action log, Stop",
    "test_first": "view tests (Scripted) + a11y ratchet + flat gate",
    "check": "Tier V right-desktop right-desktop-empty right-desktop-stopped",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "RightKind",
+   "status": "IN-PROGRESS",
+   "commit": "894c002e",
+   "evidence": "an_act_leaves_the_panes_activity_and_the_agent_sees_none_of_it; the_tab_row_maps_to_the_kinds; a11y/copy/probe/notify ratchets green",
+   "notes": "RightKind | No view tests exist for pane screens; written with the code, not run red (the activity book did not exist). The agent never sees the 'logged' entry. Waits on Tier V right-desktop*. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": ""
   },
   {
@@ -429,10 +429,10 @@
    "behaviour": "Stop ends the turn mid-run and releases the app",
    "test_first": "harness test: Stop during a 10-step act => done<10; lock released; pending ask false",
    "check": "live: owner watches a fixture run and presses Stop (CU-O5)",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "IN-PROGRESS",
+   "commit": "894c002e",
+   "evidence": "stop_ends_an_act_part_way_and_frees_the_app; a_stop_lands_between_steps_and_end_session_clears_it; a_stop_line_ends_a_running_act",
+   "notes": "Written with the code; before it a stop could only land after the act (single-threaded serve). Waits on CU-O5 (owner presses Stop live). Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": "CU-O5"
   },
   {
@@ -443,10 +443,10 @@
    "behaviour": "The sidebar row says the app is in use",
    "test_first": "row test",
    "check": "Tier V sidebar-desktop-using",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "IN-PROGRESS",
+   "commit": "894c002e",
+   "evidence": "SessionEntry.using_app; sidebar Working status 'using {app} · {elapsed}'",
+   "notes": "Waits on Tier V sidebar-desktop-using. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": ""
   },
   {
@@ -471,10 +471,10 @@
    "behaviour": "desktop_launch starts a built .app in the background; outside-project paths ask",
    "test_first": "service tests (Scripted); live: launch BaazFixture.app",
    "check": "frontmost unchanged",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "IN-PROGRESS",
+   "commit": "894c002e",
+   "evidence": "launching_an_app_outside_the_project_asks_first",
+   "notes": "planted: never asking fails 'the condition never came true'. Paths resolve through their existing ancestors (/tmp is /private/tmp). Live check (frontmost unchanged, BaazFixture.app) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": "CU-O2b"
   },
   {
@@ -485,10 +485,10 @@
    "behaviour": "Each act is logged as a replayable step list with images",
    "test_first": "desktop-core: log line has AX path (role+title chain) not just index; replay matcher re-resolves after reorder",
    "check": "desktop-runs/<session>/<run>.jsonl + JPEGs exist",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "894c002e",
+   "evidence": "each_act_is_logged_with_paths_and_an_image_beside_the_run; steplog resolve tests",
+   "notes": "Written with the code, not run red (no log existed). The ref index is not logged; AX path (role+title chain) is, and resolve re-finds it after a reorder. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": ""
   },
   {
@@ -513,10 +513,10 @@
    "behaviour": "Screenshots of a run show in the transcript like browser shots",
    "test_first": "transcript card test reading the kept path (browser.rs:200-207 pattern)",
    "check": "Tier V transcript-desktop-shot",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "adds an entry",
+   "status": "IN-PROGRESS",
+   "commit": "c9f84639",
+   "evidence": "a_desktop_screenshot_is_the_same_card_with_the_picture (both providers); golden synthetic-desktop-shot",
+   "notes": "adds an entry | red (Claude Code): 'a Browser card, not Mcp { server: baaz, tool: desktop_screenshot }'; Codex half written with the same change, not run red separately. Waits on Tier V transcript-desktop-shot. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": ""
   },
   {
@@ -541,10 +541,10 @@
    "behaviour": "A skill packages build -> launch -> walk -> report",
    "test_first": "skill file + scripted test that the steps it names exist",
    "check": "none",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "97caa2b6",
+   "evidence": "desktop-core tests/walk_skill.rs",
+   "notes": "skills/desktop-app-walk/SKILL.md; planted: a made-up step action fails 'clack is not a step action'. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": ""
   },
   {
@@ -555,10 +555,10 @@
    "behaviour": "The bundle ships baaz-desktop and the MIT notice; check build keeps the probe",
    "test_first": "bundle test/ratchet: Contents/MacOS/baaz-desktop and Resources/THIRD_PARTY_NOTICES-cua.md present",
    "check": "build both bundles; scripts/release.sh (from Astra's merge) signs Contents/MacOS/baaz-desktop with the Developer ID identity, hardened runtime and a timestamp, and its signature check covers it (release.sh --dry-run passes)",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "after Astra's signing",
+   "status": "IN-PROGRESS",
+   "commit": "c86a2a06",
+   "evidence": "licence_ratchet the_bundle_ships_the_driver_with_its_notice_and_release_signs_it",
+   "notes": "after Astra's signing | planted: without release.sh's sign line the ratchet fails 'release.sh signs the driver'. Waiting on the check: build the bundle + release.sh --dry-run. Gap in cu-findings: release-notices.py does not read the driver's graph. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": "CU-O1"
   },
   {

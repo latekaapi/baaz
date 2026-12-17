@@ -125,3 +125,20 @@ Kept, with reasons:
 Trees, act diffs and wait diffs come between `<app-content NONCE>` markers with a fresh nonce per answer; a page's
 6,000 chars and a diff's 2,000 count the fence. Not fenced: window titles in `desktop_windows` and app names in
 `desktop_apps` (short single fields, shown as JSON values). Revisit if an app is seen putting instructions in a title.
+
+## Shipping the driver (CU4.7, 2026-12-17)
+`bundle.sh` builds `crates/desktop-driver` (its own workspace) into the shared target, copies `baaz-desktop` to
+`Contents/MacOS` and cua's MIT text to `Resources/THIRD_PARTY_NOTICES-cua.md`; `release.sh` signs it like the
+bridge, and its per-binary check (runtime flag, Developer ID, timestamp) already walks every Mach-O in the app.
+Open for the owner: `release-notices.py` reads the app, bridge and helper graphs only, so the driver's other
+crates (image, serde and the like, mostly already in the app's graph) are not listed from its own lock. Adding
+`--manifest-path crates/desktop-driver/Cargo.toml` there needs `cargo about` to accept the cua git packages;
+not done here because the release dry run needs CEF and the owner's identity.
+
+## Run log and Stop (CU4.2, CU3.2, 2026-12-17)
+Each `desktop_act` writes `desktop-runs/<session>/run-NNN.jsonl` (one line per step: time, app, step, its AX
+path of role+title pairs, delivery) and `run-NNN-MMM.jpg` beside it; the step's ref index is left out because
+it does not survive a relaunch, and `steplog::resolve` re-finds a step by its path. The log entry rides the
+act's answer to Baaz under `logged` and is taken off before the agent sees it. Stop is a line on the child's
+stdin read by its own thread, so it lands between steps (and inside a `wait`, in 20 ms slices) while the act
+runs; the turn's end and the pane's Stop both send it, then answer held calls of the session.

@@ -1,9 +1,9 @@
 # 99 cu lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase / stage / row: Phase B; CU1 done except CU1.9 (BLOCKED-OWNER: CU2.0 + CU-O2b first); next CU2.0
-- Next actions: 1) CU2.0 sign the check build + ship baaz-desktop inside it 2) CU2.1–CU2.7 grants, tiers, refusals, locks, forget 3) CU2.8 Settings › Desktop, then stop for CU-O2b/CU-O3
-- Rule 9 question sent to the owner session 17 Dec; default until answered: no new Harness field, none retired
+- Phase / stage / row: Phase B; CU2–CU4 code written; rows wait on the Tier V batch, the check build, CU2.0 (Keychain) and owner steps
+- Next actions: 1) CU2.0 once the Keychain prompt is answered 2) check build (CU4.7) + release.sh --dry-run 3) Tier V batch: settings-desktop*, desktop-*-card, desktop-ask-delete, right-desktop*, sidebar-desktop-using, transcript-desktop-shot 4) CU3.4, CU4.3 (live, after CU-O2b) 5) stage gates + review
+- Rule 9 answered 17 Dec by the owner ("No, methods only"): no new Harness field, none retired; fields.Harness stays 26. Desktop state lives in TerminalService, RightFacts, SettingsFacts, ListFacts and SessionEntry; Harness gains methods only
 - Half-done: none
 - Kit commit: ca0422d8 (was 8d9d411a before the rebase; frozen files unchanged) · based on main: c058641f
 - Real turns used: Codex 0 · Claude Code 0 · Muse 0
@@ -58,6 +58,16 @@
 - 2026-12-17 CU2.9 IN-PROGRESS 55236dbe — front card + reported delivery; waits on Tier V desktop-foreground-card
 
 - 2026-12-17 CU2.11 IN-PROGRESS 1e8e66d5 — tools hidden below macOS 15; Settings half with CU2.8
+- 2026-12-17 CU2.11 VERIFIED 1e8e66d5 1b345617 — Settings half landed; tools + section hidden below macOS 15
+- 2026-12-17 CU4.7 IN-PROGRESS c86a2a06 — bundle ships baaz-desktop + notice; release signs it; check build pending
+- 2026-12-17 CU4.6 VERIFIED 97caa2b6 — walk skill + test that every tool/action/param it names exists
+- 2026-12-17 CU4.4 IN-PROGRESS c9f84639 — desktop shots fold into the picture card; waits on Tier V
+- 2026-12-17 CU2.8 IN-PROGRESS 894c002e — Settings › Desktop; waits on Tier V + CU-O3
+- 2026-12-17 CU3.1 IN-PROGRESS 894c002e — Desktop pane screen; waits on Tier V
+- 2026-12-17 CU3.2 IN-PROGRESS 894c002e — Stop mid-act; waits on CU-O5
+- 2026-12-17 CU3.3 IN-PROGRESS 894c002e — sidebar row says the app in use; waits on Tier V
+- 2026-12-17 CU4.1 IN-PROGRESS 894c002e — outside-project launch asks; live waits on CU-O2b
+- 2026-12-17 CU4.2 VERIFIED 894c002e — run-NNN.jsonl + JPEG per act
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
