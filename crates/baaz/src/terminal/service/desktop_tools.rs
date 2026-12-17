@@ -21,7 +21,7 @@
 
 use desktop_core::scripted::Scripted;
 use desktop_core::server::Server;
-use desktop_core::wire::{write_request, Allow, Ask, Request, Response, STOPPED};
+use desktop_core::wire::{write_request, Allow, Ask, Request, Response, END_SESSION, STOPPED};
 use provider_runtime::ChildProcess;
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -117,6 +117,17 @@ impl DesktopTools {
             *worker = None;
             super::send(&work.reply, &work.id, false, json!({"error": STOPPED}));
         }
+    }
+
+    /// Ends `session`'s driver work: the apps it holds are free for another
+    /// session. Its turn ended, it stopped, or it is forgotten. With no
+    /// driver running nothing is held, and none is started for it.
+    pub(crate) fn end_session(&self, session: &str) {
+        if self.worker.borrow().is_none() {
+            return;
+        }
+        let (reply, _) = mpsc::channel();
+        self.call(Work { session: session.to_owned(), tool: END_SESSION.to_owned(), params: json!({}), id: Value::Null, reply, allow: Allow::default() });
     }
 
     /// The calls that came back with a question since the last look; each
@@ -258,6 +269,10 @@ impl Native {
             self.resting_until = None;
         }
         if self.child.is_none() {
+            // A child that is not running holds nothing to end.
+            if request.tool == END_SESSION {
+                return Ok(json!({"released": []}));
+            }
             self.child = Some(start_driver(&self.path, &self.runs)?);
         }
         let driver = self.child.as_mut().expect("just started");

@@ -401,6 +401,22 @@ fn a_delete_asks_and_waits_at_most_ten_minutes(cx: &mut gpui::TestAppContext) {
     assert!(after["tree"].as_str().expect("a tree").contains("Delete everything?"), "the sheet is still up: nothing was done: {after}");
 }
 
+/// One session uses an app at a time: another's call answers busy without
+/// naming it, until the first one's turn ends.
+#[gpui::test]
+fn an_app_in_use_is_busy_for_other_sessions_until_the_turn_ends(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-a");
+    fx.service.register_session("desk-b", fx.root.clone());
+    let read = json!({"app": "sh.baaz.fixture"});
+    result(&call_as(cx, &fx, "desk-a", "desktop_read", read.clone()));
+    let busy = err_text(&call_as(cx, &fx, "desk-b", "desktop_read", read.clone()));
+    assert!(busy.starts_with("busy: Baaz Fixture is being used by another session"), "{busy}");
+    assert!(!busy.contains("desk-a"), "{busy}");
+    fx.service.end_desktop_of("desk-a");
+    result(&call_as(cx, &fx, "desk-b", "desktop_read", read.clone()));
+    assert!(err_text(&call_as(cx, &fx, "desk-a", "desktop_read", read)).starts_with("busy:"));
+}
+
 /// a pane tool reaches the harness's hook with the
 /// bridge's own session and root and answers from there; with
 /// no hook it says the tools are not available.

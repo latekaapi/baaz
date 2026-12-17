@@ -128,6 +128,9 @@ impl<B: Backend> Server<B> {
         // is read or done; a hard refusal is an error and never asks.
         if let (Some(allow), Some(app)) = (&request.allow, app_named(&call)) {
             let app = self.resolve(app)?;
+            if matches!(call, Call::Read(_) | Call::Screenshot(_) | Call::Wait(_)) {
+                self.free(session, &app)?;
+            }
             if !allow.apps.iter().any(|allowed| allowed.eq_ignore_ascii_case(&app.bundle_id)) {
                 return Err(Ask::App { app: app.name, bundle_id: app.bundle_id, tier: app.tier }.to_error());
             }
@@ -170,7 +173,7 @@ impl<B: Backend> Server<B> {
                 }
                 let app = self.resolve(&p.app)?;
                 let window = self.window_of(app.pid, p.window)?;
-                self.hold(session, &app);
+                self.claim(session, &app)?;
                 self.screenshot(session, app.pid, window)
             }
             Call::Wait(p) => self.wait(session, &p),
@@ -257,10 +260,24 @@ impl<B: Backend> Server<B> {
         }
     }
 
-    fn hold(&mut self, session: &str, app: &Resolved) {
+    /// Busy when another session holds `app`: checked before anything is
+    /// asked, so a card never goes up for an app another session is using.
+    fn free(&self, session: &str, app: &Resolved) -> Result<(), String> {
+        let taken = self.sessions.iter().any(|(other, state)| other != session && state.held.iter().any(|held| held.eq_ignore_ascii_case(&app.bundle_id)));
+        if taken {
+            return Err(format!("busy: {} is being used by another session; try again after it is done", app.name));
+        }
+        Ok(())
+    }
+
+    /// Holds `app` for `session`; another session holding it answers busy
+    /// (naming no session) until that one lets go, ends its turn or stops.
+    fn claim(&mut self, session: &str, app: &Resolved) -> Result<(), String> {
+        self.free(session, app)?;
         let state = self.sessions.entry(session.to_owned()).or_default();
         state.held.insert(app.bundle_id.clone());
         state.pids.insert(app.bundle_id.clone(), app.pid);
+        Ok(())
     }
 
     /// Reads the window's tree into a new snapshot; returns its name and nodes.
@@ -283,7 +300,7 @@ impl<B: Backend> Server<B> {
     fn read(&mut self, session: &str, p: &ReadParams) -> Result<Value, String> {
         let app = self.resolve(&p.app)?;
         let window = self.window_of(app.pid, p.window)?;
-        self.hold(session, &app);
+        self.claim(session, &app)?;
         let (snapshot, nodes) = self.snapshot(session, app.pid, window)?;
         let view = self.view(session, app.pid, window);
         let previous = view.last_read.replace(nodes.clone());
@@ -361,6 +378,7 @@ impl<B: Backend> Server<B> {
             }
             targets.push(target);
         }
+        self.free(session, &app)?;
         if let Some(allow) = allow {
             if !allow.apps.iter().any(|allowed| allowed.eq_ignore_ascii_case(&app.bundle_id)) {
                 return Err(Ask::App { app: app.name, bundle_id: app.bundle_id, tier: app.tier }.to_error());
@@ -369,7 +387,7 @@ impl<B: Backend> Server<B> {
                 return Err(Ask::Press { app: app.name, bundle_id: app.bundle_id, title: title.clone(), word: (*word).to_owned() }.to_error());
             }
         }
-        self.hold(session, &app);
+        self.claim(session, &app)?;
 
         let seen: Vec<Node> = self.view(session, app.pid, window).elements.iter().map(|e| e.node.clone()).collect();
         let before = if seen.is_empty() {
@@ -465,7 +483,7 @@ impl<B: Backend> Server<B> {
     fn wait(&mut self, session: &str, p: &WaitParams) -> Result<Value, String> {
         let app = self.resolve(&p.app)?;
         let window = self.window_of(app.pid, p.window)?;
-        self.hold(session, &app);
+        self.claim(session, &app)?;
         // The element a ref names, by role and title, so it survives re-reads.
         if p.enabled.is_some() && p.target.is_none() {
             return Err("desktop_wait: `enabled` needs the ref of the element to watch".into());
@@ -590,6 +608,29 @@ mod tests {
         // Listing apps and letting go need no grant.
         gated(&mut s, "desktop_apps", json!({}), &[]).unwrap();
         gated(&mut s, "desktop_release", json!({}), &[]).unwrap();
+    }
+
+    #[test]
+    fn one_session_uses_an_app_at_a_time_until_it_lets_go() {
+        let mut s = server(vec![]);
+        let as_session = |s: &mut Server<Scripted>, session: &str, tool: &str| {
+            s.handle(&Request { id: 1, session: session.into(), tool: tool.into(), params: json!({"app": "sh.baaz.fixture"}), allow: None })
+        };
+        as_session(&mut s, "a", "desktop_read").unwrap();
+        let busy = as_session(&mut s, "b", "desktop_read").unwrap_err();
+        assert!(busy.starts_with("busy: Baaz Fixture is being used by another session"), "{busy}");
+        assert!(!busy.contains("\"a\""), "no session is named");
+        as_session(&mut s, "a", "desktop_screenshot").unwrap();
+        // Listing windows holds nothing and is never busy.
+        as_session(&mut s, "b", "desktop_windows").unwrap();
+        // Busy before any card: an app another session uses is not asked about.
+        let asked = s.handle(&Request { id: 4, session: "b".into(), tool: "desktop_read".into(), params: json!({"app": "sh.baaz.fixture"}), allow: Some(Allow::default()) }).unwrap_err();
+        assert!(asked.starts_with("busy:"), "{asked}");
+        s.handle(&Request { id: 2, session: "a".into(), tool: END_SESSION.into(), params: json!({}), allow: None }).unwrap();
+        as_session(&mut s, "b", "desktop_read").unwrap();
+        assert!(as_session(&mut s, "a", "desktop_read").unwrap_err().starts_with("busy:"));
+        s.handle(&Request { id: 3, session: "b".into(), tool: "desktop_release".into(), params: json!({"app": "sh.baaz.fixture"}), allow: None }).unwrap();
+        as_session(&mut s, "a", "desktop_read").unwrap();
     }
 
     #[test]

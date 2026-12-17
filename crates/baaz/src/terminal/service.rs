@@ -1815,6 +1815,22 @@ impl TerminalService {
         }
     }
 
+    /// docs/99 cu: the apps `session` holds through the desktop tools are
+    /// let go: its turn ended (Stop ends it too) or it is forgotten.
+    pub(crate) fn end_desktop_of(&self, session: &str) {
+        self.desktop_tools.end_session(&self.aliases.resolve_session(session));
+    }
+
+    /// One desktop call as `session` with `apps` allowed, answered by the
+    /// desktop tools' own thread: what a turn-end or forget test drives.
+    #[cfg(test)]
+    pub(crate) fn desktop_call_for_test(&self, session: &str, tool: &str, params: Value, apps: &[&str]) -> Value {
+        let (reply, answer) = mpsc::channel();
+        let allow = desktop_core::wire::Allow { apps: apps.iter().map(|app| app.to_string()).collect(), press: false };
+        self.desktop_tools.call(Work { session: self.aliases.resolve_session(session), tool: tool.to_owned(), params, id: json!(1), reply, allow });
+        serde_json::from_str(&answer.recv_timeout(std::time::Duration::from_secs(20)).expect("an answer")).expect("JSON")
+    }
+
     /// As the pump does, at `now` (tests move the clock past the limit).
     #[cfg(test)]
     pub(crate) fn ask_desktop_at(&self, now: Instant, cx: &mut App) {

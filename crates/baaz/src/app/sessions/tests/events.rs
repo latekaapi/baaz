@@ -787,6 +787,45 @@ fn a_renamed_browser_chat_keeps_its_pages(cx: &mut gpui::TestAppContext) {
 /// a parked session finishing a turn this window ran lands
 /// its own byline and title; the open session's row is untouched (the
 /// helpers used to read `self.active`).
+/// The end of a session's turn (Stop ends it too) lets go of the apps its
+/// agent was using through the desktop tools, so another session's call
+/// is no longer busy.
+#[gpui::test]
+fn a_turn_end_lets_go_of_the_apps_its_agent_used(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let state = hermetic_state("cu-turn-end-apps");
+    let vc = cx.add_empty_window();
+    let baaz = boot_harness(vc, &state.2);
+    vc.update(|window, cx| {
+        baaz.update(cx, |harness, cx| {
+            harness.providers = harness.providers.with_opens_of(&parking_factory());
+            mark_muse_up(harness);
+            let workspace = harness.workspace(cx);
+            harness.open_on_provider(ProviderId::Codex, None, workspace, window, cx);
+        });
+    });
+    vc.run_until_parked();
+    let view = vc.update(|_, cx| baaz.read(cx).active.clone().expect("a lane opened"));
+    let id = vc.update(|_, cx| view.read(cx).rt(cx).session_id.clone());
+    let read = |session: &str, cx: &mut gpui::App| {
+        baaz.read(cx).terminal_service.desktop_call_for_test(session, "desktop_read", serde_json::json!({"app": "sh.baaz.fixture"}), &["sh.baaz.fixture"])
+    };
+    vc.update(|_, cx| {
+        assert_eq!(read(&id, cx)["ok"], true);
+        let busy = read("someone-else", cx);
+        assert!(busy["error"]["error"].as_str().unwrap_or_default().starts_with("busy:"), "{busy}");
+        view.update(cx, |_, cx| {
+            cx.emit(SessionEvent::ProviderTurnFinished { session_id: id.clone(), turn_id: "a1".into(), meta: aui_protocol::TurnMeta::default() });
+        });
+    });
+    vc.run_until_parked();
+    vc.update(|_, cx| {
+        let free = read("someone-else", cx);
+        assert_eq!(free["ok"], true, "the app is free once the turn ended: {free}");
+    });
+    restore_state(state);
+}
+
 #[gpui::test]
 fn a_parked_finish_records_its_own_byline(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{Block, Session, Turn, TurnMeta};

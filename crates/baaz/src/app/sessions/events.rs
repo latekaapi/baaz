@@ -192,6 +192,8 @@ impl Harness {
                 // ends with it; the terminal pump's next pass sees the changed
                 // activity print and redraws the line.
                 self.terminal_service.page_tools.end_asks_of(session_id);
+                // The apps its agent was using are free for other sessions.
+                self.terminal_service.end_desktop_of(session_id);
                 self.terminal_service.page_tools.end_wide_pages_of(session_id, cx);
                 // The files on screen are what the
                 // turn left, whether or not a file event came.
