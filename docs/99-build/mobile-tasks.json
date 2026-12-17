@@ -821,9 +821,9 @@
    "behaviour": "SessHeader.controls from the live runtime, gated by capability (rule 13); never Full access",
    "test_first": "bridge tests: each capability off → that control absent; modes never include allow_all",
    "check": "cargo test -p baaz --bin baaz",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
+   "status": "VERIFIED",
+   "commit": "5d62324d",
+   "evidence": "golden header controls; sim_serves_controls_and_manage_ops; a_phone_cannot_set_full_access_on_a_live_session (controls never offer Full access)",
    "notes": "",
    "owner_gate": ""
   },
@@ -835,10 +835,10 @@
    "behaviour": "SetModel/SetEffort/SetMode/SetPlan ops through the gate to the runtime's own verbs",
    "test_first": "gate tests (refusals per §4.5) + bridge tests (verb reached, toast after)",
    "check": "cargo test",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "5d62324d",
+   "evidence": "sim_serves_controls_and_manage_ops (red: evidence/MC10/red-header-only-change.txt); controls.rs choices_must_be_offered_and_the_session_live",
+   "notes": "header-only changes now sent",
    "owner_gate": ""
   },
   {
@@ -849,10 +849,10 @@
    "behaviour": "SetMode and NewSession mode never allow_all, never wider than both the session's mode and the project default",
    "test_first": "gate + bridge tests incl. a project defaulting to Full access",
    "check": "cargo test",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "5d62324d",
+   "evidence": "controls.rs full_access_is_never_set_from_a_phone, a_mode_is_never_wider...; app tests a_phone_cannot_set_full_access_on_a_live_session, a_phone_cannot_start_a_session_in_full_access; plant evidence/MC11",
+   "notes": "three layers: gate, narrower(), phone_mode()",
    "owner_gate": ""
   },
   {
@@ -863,10 +863,10 @@
    "behaviour": "ProviderInfo carries models/efforts/modes; caps advertise `models` on the real Mac; NewSession takes effort and mode",
    "test_first": "bridge test: catalog per provider; NewSession with a model opens that model",
    "check": "cargo test",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "5d62324d",
+   "evidence": "golden list_snapshot provider catalog; live::catalog models cap from offline catalog",
+   "notes": "a live session's model list replaces the offline one",
    "owner_gate": ""
   },
   {
