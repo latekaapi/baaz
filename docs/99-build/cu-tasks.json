@@ -499,10 +499,10 @@
    "behaviour": "A run replays to the same end state",
    "test_first": "live: record 6 fixture steps; relaunch fixture; replay; state JSON equal",
    "check": "none",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "tool or desktop_act {replay}",
+   "status": "IN-PROGRESS",
+   "commit": "4ecaa4bb",
+   "evidence": "a_logged_run_replays_to_the_same_end_state; a_logged_run_replays_from_the_command_line; spike_live spike_run_replays_to_the_same_end_state (ignored)",
+   "notes": "tool or desktop_act {replay} | red: Server has no replay / the CLI printed its usage line. Scripted replay gives the same FixtureState. The live check (record 6 steps, relaunch, replay, state JSON equal) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": "CU-O2b"
   },
   {
