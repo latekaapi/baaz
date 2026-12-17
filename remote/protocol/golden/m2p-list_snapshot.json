@@ -15,13 +15,20 @@
       "last_ask": "Run the upload tests",
       "updated": 1765800000000,
       "pinned": false,
-      "archived": false
+      "archived": false,
+      "branch": "fix/upload",
+      "turns": 14,
+      "unread": true
     }
   ],
   "projects": [
     {
       "id": "p-1",
-      "name": "app"
+      "name": "app",
+      "folder": "app",
+      "sessions": 3,
+      "needs_you": 1,
+      "updated": 1765800000000
     }
   ],
   "providers": [

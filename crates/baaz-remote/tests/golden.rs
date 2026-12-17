@@ -26,7 +26,15 @@ fn row() -> Row {
         updated: 1_765_800_000_000,
         pinned: false,
         archived: false,
+        branch: Some("fix/upload".into()),
+        turns: 14,
+        readable: true,
+        unread: true,
     }
+}
+
+fn project() -> Project {
+    Project { id: "p-1".into(), name: "app".into(), folder: "app".into(), sessions: 3, needs_you: 1, updated: 1_765_800_000_000 }
 }
 
 fn header() -> SessHeader {
@@ -98,6 +106,7 @@ fn m2p() -> Vec<(&'static str, MacMsg)> {
             stream_epoch: 7,
             list_seq: 3,
             now: 1_765_800_000_000,
+            features: vec!["browse".into(), "older".into()],
         })),
         ("m2p-list_snapshot", MacMsg::ListSnapshot(ListSnapshot {
             stream_epoch: 7,
@@ -105,13 +114,13 @@ fn m2p() -> Vec<(&'static str, MacMsg)> {
             part: 0,
             parts: 1,
             rows: vec![row()],
-            projects: vec![Project { id: "p-1".into(), name: "app".into() }],
+            projects: vec![project()],
             providers: vec![ProviderInfo { id: "codex".into(), label: "Codex".into(), enabled: true, caps: vec!["plan".into(), "stop".into()] }],
         })),
         ("m2p-list_delta", MacMsg::ListDelta(ListDelta {
             stream_epoch: 7,
             seq: 4,
-            ops: vec![ListOp::RowUpsert { row: row() }, ListOp::RowRemoved { id: "s-0".into() }],
+            ops: vec![ListOp::RowUpsert { row: row() }, ListOp::RowRemoved { id: "s-0".into() }, ListOp::Projects { projects: vec![project()] }],
         })),
         ("m2p-sess_snapshot", MacMsg::SessSnapshot(SessSnapshot {
             sid: "s-1".into(),

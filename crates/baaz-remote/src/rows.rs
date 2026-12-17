@@ -21,6 +21,19 @@ pub fn project_row(entry: &SessionEntry) -> Option<Row> {
     if !shown(entry) {
         return None;
     }
+    Some(row_of(entry))
+}
+
+/// The wire row for a row the person can browse for: archived ones too, but
+/// never a hidden or throwaway side session.
+pub fn browse_row(entry: &SessionEntry) -> Option<Row> {
+    if entry.hidden || entry.side_marker {
+        return None;
+    }
+    Some(row_of(entry))
+}
+
+fn row_of(entry: &SessionEntry) -> Row {
     let (state, need) = match entry.session_state() {
         SessionState::Working => (RowState::Working, None),
         SessionState::NeedsYou(NeedKind::Approval) => (RowState::NeedsYou, Some(Need::Approval)),
@@ -29,7 +42,7 @@ pub fn project_row(entry: &SessionEntry) -> Option<Row> {
         SessionState::Failed => (RowState::Failed, None),
         SessionState::Idle => (RowState::Idle, None),
     };
-    Some(Row {
+    Row {
         id: entry.id.clone(),
         title: entry.label.trim().to_owned(),
         project_id: entry.project.clone(),
@@ -39,8 +52,12 @@ pub fn project_row(entry: &SessionEntry) -> Option<Row> {
         last_ask: entry.last_ask.clone(),
         updated: u64::try_from(entry.updated.timestamp_millis()).unwrap_or_default(),
         pinned: entry.pinned,
-        archived: false,
-    })
+        archived: entry.archived,
+        branch: entry.branch.clone().filter(|b| !b.is_empty()),
+        turns: entry.turns,
+        readable: true,
+        unread: entry.unread,
+    }
 }
 
 /// A row whose session has `asks` pending: a plan waiting on the person makes

@@ -123,8 +123,12 @@ impl TestPhone {
     fn receive(&mut self, msg: MacMsg) -> Vec<PhoneMsg> {
         match msg {
             MacMsg::ListSnapshot(list) => {
-                self.snapshots += 1;
-                self.rows = list.rows.into_iter().map(|r| (r.id.clone(), r)).collect();
+                // Part 0 starts the list over; later parts add to it.
+                if list.part == 0 {
+                    self.snapshots += 1;
+                    self.rows.clear();
+                }
+                self.rows.extend(list.rows.into_iter().map(|r| (r.id.clone(), r)));
                 self.list.reset(list.stream_epoch, list.seq);
             }
             MacMsg::ListDelta(delta) => match self.list.accept(delta.stream_epoch, delta.seq) {
@@ -138,7 +142,7 @@ impl TestPhone {
                             ListOp::RowRemoved { id } => {
                                 self.rows.remove(&id);
                             }
-                            ListOp::Unknown => {}
+                            ListOp::Projects { .. } | ListOp::Unknown => {}
                         }
                     }
                 }

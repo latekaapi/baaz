@@ -55,6 +55,8 @@ describe("streams", () => {
     const added = applyList(list, 1, 3, [{ op: "row_upsert", row }]);
     expect(added !== "gap" && added?.rows).toEqual([row]);
     const removed = applyList(added as ListState, 1, 4, [{ op: "row_removed", id: "r" }]);
+    const counted = applyList(removed as ListState, 1, 5, [{ op: "projects", projects: [{ id: "p", name: "P", sessions: 4 }] }]);
+    expect((counted as ListState).projects).toEqual([{ id: "p", name: "P", sessions: 4 }]);
     expect(removed !== "gap" && removed?.rows).toEqual([]);
     expect(applyList(list, 1, 9, [])).toBe("gap");
   });

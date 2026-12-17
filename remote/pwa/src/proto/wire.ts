@@ -26,8 +26,11 @@ export interface SessHave { epoch: number; sseq: number }
 export interface Row {
   id: string; title: string; project_id: string | null; provider: string; state: RowState;
   need: Need | null; last_ask: string | null; updated: number; pinned: boolean; archived: boolean;
+  /** Sent only when set (an older Mac sends none): readable is true when absent. */
+  branch?: string; turns?: number; readable?: boolean; unread?: boolean;
 }
-export interface Project { id: string; name: string }
+/** `folder` and the counts come from a Mac that lists them; absent means unknown. */
+export interface Project { id: string; name: string; folder?: string; sessions?: number; needs_you?: number; updated?: number }
 export interface ProviderInfo { id: string; label: string; enabled: boolean; caps: string[] }
 
 export interface WireTool { verb: string; title: string; status: ToolState; output_tail: string }
@@ -64,7 +67,7 @@ export interface SessHeader {
   cwd_name: string; branch: string | null; busy: boolean;
 }
 
-export type ListOp = { op: "row_upsert"; row: Row } | { op: "row_removed"; id: string } | { op: "unsupported" };
+export type ListOp = { op: "row_upsert"; row: Row } | { op: "row_removed"; id: string } | { op: "projects"; projects: Project[] } | { op: "unsupported" };
 export type SessOp =
   | { op: "turn_upsert"; turn: WireTurn }
   | { op: "turn_removed"; id: string }
@@ -76,7 +79,7 @@ export interface DiffLine { k: string; text: string }
 export interface DiffHunk { header: string; lines: DiffLine[] }
 
 export type MacMsg =
-  | { t: "hello"; proto: string; min: number; max: number; mac: { name: string; baaz_version: string }; stream_epoch: number; list_seq: number; now: number }
+  | { t: "hello"; proto: string; min: number; max: number; mac: { name: string; baaz_version: string }; stream_epoch: number; list_seq: number; now: number; features?: string[] }
   | { t: "list_snapshot"; stream_epoch: number; seq: number; part: number; parts: number; rows: Row[]; projects: Project[]; providers: ProviderInfo[] }
   | { t: "list_delta"; stream_epoch: number; seq: number; ops: ListOp[] }
   | { t: "sess_snapshot"; sid: string; stream_epoch: number; sseq: number; header: SessHeader; part: number; parts: number; turns: WireTurn[]; asks: Ask[] }
@@ -141,6 +144,21 @@ function row(v: unknown): Row {
     id: str(o.id), title: str(o.title), project_id: optStr(o.project_id), provider: str(o.provider),
     state: oneOf(o.state, ROW_STATES, "idle"), need: o.need == null ? null : oneOf(o.need, NEEDS, "other"),
     last_ask: optStr(o.last_ask), updated: num(o.updated), pinned: bool(o.pinned), archived: bool(o.archived),
+    ...(typeof o.branch === "string" ? { branch: o.branch } : {}),
+    ...(o.turns !== undefined ? { turns: num(o.turns) } : {}),
+    ...(o.readable !== undefined ? { readable: bool(o.readable) } : {}),
+    ...(o.unread !== undefined ? { unread: bool(o.unread) } : {}),
+  };
+}
+
+function project(v: unknown): Project {
+  const o = obj(v);
+  return {
+    id: str(o.id), name: str(o.name),
+    ...(typeof o.folder === "string" ? { folder: o.folder } : {}),
+    ...(o.sessions !== undefined ? { sessions: num(o.sessions) } : {}),
+    ...(o.needs_you !== undefined ? { needs_you: num(o.needs_you) } : {}),
+    ...(o.updated !== undefined ? { updated: num(o.updated) } : {}),
   };
 }
 
@@ -202,6 +220,7 @@ function listOp(v: unknown): ListOp {
   const o = obj(v);
   if (o.op === "row_upsert") return { op: "row_upsert", row: row(o.row) };
   if (o.op === "row_removed") return { op: "row_removed", id: str(o.id) };
+  if (o.op === "projects") return { op: "projects", projects: arr(o.projects, project) };
   return { op: "unsupported" };
 }
 
@@ -226,13 +245,14 @@ export function decodeMac(v: unknown): MacMsg {
         t: "hello", proto: str(o.proto), min: num(o.min), max: num(o.max),
         mac: { name: str(mac.name), baaz_version: str(mac.baaz_version) },
         stream_epoch: exact(o.stream_epoch), list_seq: exact(o.list_seq), now: num(o.now),
+        ...(Array.isArray(o.features) ? { features: arr(o.features, str) } : {}),
       };
     }
     case "list_snapshot":
       return {
         // An older Mac sends the list in one piece, with no part fields.
         t: "list_snapshot", stream_epoch: exact(o.stream_epoch), seq: exact(o.seq), part: o.part === undefined ? 0 : num(o.part), parts: o.parts === undefined ? 1 : Math.max(1, num(o.parts)), rows: arr(o.rows, row),
-        projects: arr(o.projects, (p) => ({ id: str(obj(p).id), name: str(obj(p).name) })),
+        projects: arr(o.projects, project),
         providers: arr(o.providers, (p) => {
           const x = obj(p);
           return { id: str(x.id), label: str(x.label), enabled: bool(x.enabled), caps: arr(x.caps, str) };

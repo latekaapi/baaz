@@ -9,5 +9,9 @@
   },
   "stream_epoch": 7,
   "list_seq": 3,
-  "now": 1765800000000
+  "now": 1765800000000,
+  "features": [
+    "browse",
+    "older"
+  ]
 }

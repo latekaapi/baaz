@@ -6,7 +6,7 @@ use baaz_remote::endpoint::{Applied, Endpoint, Model};
 use baaz_remote::wire::*;
 
 #[derive(Default)]
-struct Rows(Vec<Row>);
+struct Rows(Vec<Row>, Vec<Project>);
 
 impl MacView for Rows {
     fn session(&self, _: &str) -> Option<SessionFacts> {
@@ -28,7 +28,7 @@ impl Model for Rows {
         self.0.clone()
     }
     fn projects(&self) -> Vec<Project> {
-        Vec::new()
+        self.1.clone()
     }
     fn providers(&self) -> Vec<ProviderInfo> {
         Vec::new()
@@ -42,6 +42,9 @@ impl Model for Rows {
     fn apply(&mut self, _: &Cmd, _: u64) -> Applied {
         // A new session opens in the background: its ack waits for it.
         Applied::Later
+    }
+    fn features(&self) -> Vec<String> {
+        vec!["browse".into()]
     }
 }
 
@@ -64,7 +67,7 @@ fn ops(out: &[(u32, MacMsg)]) -> Vec<ListOp> {
 
 #[test]
 fn rows_that_leave_or_change_reach_the_phone_and_a_rejoin_replays_them() {
-    let mut model = Rows(vec![row("a", "One"), row("b", "Two")]);
+    let mut model = Rows(vec![row("a", "One"), row("b", "Two")], Vec::new());
     let mut mac = Endpoint::new(9);
     let first = mac.handle(&mut model, 1, hello(None), 0);
     let snapshot = first.iter().find_map(|(_, m)| match m {
@@ -234,7 +237,7 @@ fn a_large_mac_sends_a_bounded_live_list() {
         }
     };
     let live = |rows: &[Row]| rows.iter().filter(|r| r.state != RowState::Idle).count() + rows.iter().filter(|r| r.state == RowState::Idle).rev().take(50).count();
-    let mut model = Rows(many(3000, "Session"));
+    let mut model = Rows(many(3000, "Session"), Vec::new());
     let mut mac = Endpoint::new(9);
     let first = mac.handle(&mut model, 1, hello(None), 0);
     fits(&first);
@@ -249,4 +252,43 @@ fn a_large_mac_sends_a_bounded_live_list() {
     // Every row changes at once (a rename sweep): the deltas fit too.
     model.0 = many(3000, "Renamed");
     fits(&mac.list_changed(&model));
+}
+
+/// Each project says how many sessions it has, how many need the person and
+/// when it last moved; a count that changes reaches the phone. The hello
+/// lists what this Mac serves.
+#[test]
+fn projects_carry_their_counts_and_the_hello_its_features() {
+    let in_project = |id: &str, project: &str, updated: u64, state: RowState| Row { id: id.into(), project_id: Some(project.into()), updated, state, ..Row::default() };
+    let project = |id: &str| Project { id: id.into(), name: id.into(), folder: id.into(), ..Project::default() };
+    let mut model = Rows(
+        vec![in_project("a", "p1", 5, RowState::Idle), in_project("b", "p1", 9, RowState::NeedsYou), in_project("c", "p2", 7, RowState::Working)],
+        vec![project("p1"), project("p2"), project("p3")],
+    );
+    let mut mac = Endpoint::new(9);
+    let first = mac.handle(&mut model, 1, hello(None), 0);
+    let hello_features = first.iter().find_map(|(_, m)| match m {
+        MacMsg::Hello(h) => Some(h.features.clone()),
+        _ => None,
+    });
+    assert_eq!(hello_features, Some(vec!["browse".to_string()]));
+    let projects = first
+        .iter()
+        .find_map(|(_, m)| match m {
+            MacMsg::ListSnapshot(s) if s.part == 0 => Some(s.projects.clone()),
+            _ => None,
+        })
+        .expect("projects in part 0");
+    let counts: Vec<(&str, u32, u32, u64)> = projects.iter().map(|p| (p.id.as_str(), p.sessions, p.needs_you, p.updated)).collect();
+    assert_eq!(counts, vec![("p1", 2, 1, 9), ("p2", 1, 0, 7), ("p3", 0, 0, 0)]);
+    // The session that needed the person is answered: p1's count moves.
+    model.0[1].state = RowState::Idle;
+    let out = mac.list_changed(&model);
+    let sent = ops(&out).into_iter().find_map(|op| match op {
+        ListOp::Projects { projects } => Some(projects),
+        _ => None,
+    });
+    assert_eq!(sent.expect("the counts go out").iter().find(|p| p.id == "p1").map(|p| p.needs_you), Some(0));
+    // Nothing moved: no projects op.
+    assert!(mac.list_changed(&model).is_empty());
 }

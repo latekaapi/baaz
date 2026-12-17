@@ -1072,14 +1072,15 @@ impl Model for LiveModel<'_> {
 
     fn rows(&self) -> Vec<Row> {
         let Some(list) = self.list else { return Vec::new() };
-        list.read(self.cx)
-            .sessions
+        let list = list.read(self.cx);
+        list.sessions
             .iter()
             .filter_map(|entry| {
                 let row = project_row(entry)?;
                 Some(match self.runtime(&entry.id) {
                     Some(runtime) => with_asks(row, &live::facts(runtime).asks),
-                    None => row,
+                    // Not open: readable only from what transcript.db keeps.
+                    None => Row { readable: list.provider_sessions.get(&entry.id).is_some(), ..row },
                 })
             })
             .collect()

@@ -41,6 +41,28 @@ pub trait Model: MacView {
     }
     /// Apply a command the gate let through.
     fn apply(&mut self, cmd: &Cmd, now: u64) -> Applied;
+    /// What this Mac serves beyond the first protocol ([`FEATURES`]).
+    fn features(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+/// The projects with their counts, from every row the phone may see
+/// (archived ones are not among them).
+fn counted(projects: Vec<Project>, rows: &[Row]) -> Vec<Project> {
+    projects
+        .into_iter()
+        .map(|project| {
+            let mine = rows.iter().filter(|row| row.project_id.as_deref() == Some(project.id.as_str()));
+            let (mut sessions, mut needs_you, mut updated) = (0u32, 0u32, 0u64);
+            for row in mine {
+                sessions += 1;
+                needs_you += u32::from(row.state == RowState::NeedsYou);
+                updated = updated.max(row.updated);
+            }
+            Project { sessions, needs_you, updated, ..project }
+        })
+        .collect()
 }
 
 /// What applying a command came to.
@@ -64,6 +86,8 @@ struct SessStream {
 pub struct Endpoint {
     epoch: u64,
     rows: HashMap<String, Row>,
+    /// The projects as last sent, with their counts.
+    projects: Vec<Project>,
     list: Stream<Vec<ListOp>>,
     list_conns: BTreeSet<ConnId>,
     streams: HashMap<String, SessStream>,
@@ -98,6 +122,7 @@ impl Endpoint {
         Self {
             epoch,
             rows: HashMap::new(),
+            projects: Vec::new(),
             list: Stream::new(epoch),
             list_conns: BTreeSet::new(),
             streams: HashMap::new(),
@@ -172,6 +197,7 @@ impl Endpoint {
                 stream_epoch: self.epoch,
                 list_seq: self.list.head(),
                 now,
+                features: model.features(),
             }),
         ));
         self.list_conns.insert(conn);
@@ -188,7 +214,7 @@ impl Endpoint {
     fn list_snapshot(&self, model: &dyn Model) -> Vec<MacMsg> {
         let mut rows: Vec<Row> = self.rows.values().cloned().collect();
         rows.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
-        let (projects, providers) = (model.projects(), model.providers());
+        let (projects, providers) = (self.projects.clone(), model.providers());
         let head = serde_json::to_vec(&(&projects, &providers)).map_or(0, |b| b.len());
         let groups = fit_by_size(rows, TURN_CAP.saturating_sub(head));
         let parts = groups.len() as u32;
@@ -318,8 +344,14 @@ impl Endpoint {
     /// Every row against the last ones sent: an upsert for each new or
     /// changed row, a removal for each gone, one seq for all of them.
     pub fn list_changed(&mut self, model: &dyn Model) -> Vec<(ConnId, MacMsg)> {
-        let now: HashMap<String, Row> = live_window(model.rows()).into_iter().map(|r| (r.id.clone(), r)).collect();
+        let all = model.rows();
+        let projects = counted(model.projects(), &all);
+        let now: HashMap<String, Row> = live_window(all).into_iter().map(|r| (r.id.clone(), r)).collect();
         let mut ops: Vec<ListOp> = Vec::new();
+        if projects != self.projects {
+            ops.push(ListOp::Projects { projects: projects.clone() });
+            self.projects = projects;
+        }
         let mut gone: Vec<&String> = self.rows.keys().filter(|id| !now.contains_key(*id)).collect();
         gone.sort();
         ops.extend(gone.into_iter().map(|id| ListOp::RowRemoved { id: id.clone() }));

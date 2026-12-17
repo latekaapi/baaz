@@ -354,7 +354,7 @@ impl Model for SimModel {
     }
 
     fn projects(&self) -> Vec<Project> {
-        vec![Project { id: PROJECT_ID.into(), name: "demo".into() }]
+        vec![Project { id: PROJECT_ID.into(), name: "demo".into(), folder: "demo".into(), ..Project::default() }]
     }
 
     fn providers(&self) -> Vec<ProviderInfo> {

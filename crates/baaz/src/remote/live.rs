@@ -63,7 +63,11 @@ pub(crate) fn catalog(projects: &baaz_core::projects::Projects) -> (Vec<(baaz_re
     let projects = projects
         .projects
         .iter()
-        .map(|p| (baaz_remote::wire::Project { id: p.id.clone(), name: p.name.clone() }, p.root.clone()))
+        .map(|p| {
+            // The folder's own name only: a path never leaves the Mac.
+            let folder = p.root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            (baaz_remote::wire::Project { id: p.id.clone(), name: p.name.clone(), folder, ..baaz_remote::wire::Project::default() }, p.root.clone())
+        })
         .collect();
     let providers = crate::providers::ProviderId::all()
         .into_iter()

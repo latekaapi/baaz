@@ -2,7 +2,7 @@
 //! phone, and the row's state and need follow the sidebar's one state rule.
 
 use baaz_core::sidebar::{local_started_row, SessionEntry};
-use baaz_remote::rows::{project_row, with_asks};
+use baaz_remote::rows::{browse_row, project_row, with_asks};
 use baaz_remote::wire::{Ask, AskKind};
 use baaz_remote::wire::{Need, RowState};
 use chrono::{Local, TimeZone};
@@ -74,4 +74,29 @@ fn pending_plan_makes_the_row_need_you() {
     waiting.approval_command = Some("ls".into());
     let row = with_asks(project_row(&waiting).unwrap(), &[plan]);
     assert_eq!(row.need, Some(Need::Approval));
+}
+
+/// A browsed row: archived ones come too (marked), hidden and side ones
+/// never; the row carries its branch, turns and unread mark.
+#[test]
+fn browse_rows_carry_archived_branch_turns_and_unread() {
+    let mut archived = entry("a");
+    archived.archived = true;
+    archived.branch = Some("fix/login".into());
+    archived.turns = 12;
+    archived.unread = true;
+    let row = browse_row(&archived).expect("an archived row can be browsed for");
+    assert!(row.archived);
+    assert_eq!(row.branch.as_deref(), Some("fix/login"));
+    assert_eq!(row.turns, 12);
+    assert!(row.unread && row.readable);
+    let mut hidden = entry("h");
+    hidden.hidden = true;
+    let mut side = entry("s");
+    side.side_marker = true;
+    assert_eq!(browse_row(&hidden), None);
+    assert_eq!(browse_row(&side), None);
+    let mut blank = entry("b");
+    blank.branch = Some(String::new());
+    assert_eq!(browse_row(&blank).expect("row").branch, None, "an empty branch is no branch");
 }

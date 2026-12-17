@@ -51,11 +51,13 @@ export function applyList(list: ListState | null, epoch: number, seq: number, op
   if (step === "gap") return "gap";
   if (step === "stale" || !list) return list;
   let rows = list.rows;
+  let projects = list.projects;
   for (const op of ops) {
     if (op.op === "row_upsert") rows = [...rows.filter((r) => r.id !== op.row.id), op.row];
     else if (op.op === "row_removed") rows = rows.filter((r) => r.id !== op.id);
+    else if (op.op === "projects") projects = op.projects;
   }
-  return { ...list, seq, rows };
+  return { ...list, seq, rows, projects };
 }
 
 export interface SessState {

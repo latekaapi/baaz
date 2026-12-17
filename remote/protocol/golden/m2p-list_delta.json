@@ -15,12 +15,28 @@
         "last_ask": "Run the upload tests",
         "updated": 1765800000000,
         "pinned": false,
-        "archived": false
+        "archived": false,
+        "branch": "fix/upload",
+        "turns": 14,
+        "unread": true
       }
     },
     {
       "op": "row_removed",
       "id": "s-0"
+    },
+    {
+      "op": "projects",
+      "projects": [
+        {
+          "id": "p-1",
+          "name": "app",
+          "folder": "app",
+          "sessions": 3,
+          "needs_you": 1,
+          "updated": 1765800000000
+        }
+      ]
     }
   ]
 }

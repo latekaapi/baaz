@@ -76,7 +76,14 @@ pub struct MacHello {
     /// The Mac's clock in ms: the phone offsets its `issued_at` by the
     /// difference, so a skewed phone clock still works.
     pub now: u64,
+    /// What this Mac serves beyond the first protocol ([`FEATURES`]): the
+    /// phone shows a feature only when its Mac lists it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
+
+/// Features a Mac may list in its hello.
+pub const FEATURES: [&str; 5] = ["browse", "older", "manage", "controls", "diff"];
 
 /// What the phone holds of a stream: its epoch and last seq.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,7 +148,7 @@ pub enum Need {
 }
 
 /// One session row of the list.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Row {
     pub id: String,
@@ -155,7 +162,49 @@ pub struct Row {
     pub updated: u64,
     pub pinned: bool,
     pub archived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Completed turns.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub turns: u64,
+    /// Whether the phone can open it now: a session the Mac has no way to
+    /// read without running a turn says so instead.
+    #[serde(skip_serializing_if = "is_true")]
+    pub readable: bool,
+    /// Finished since the person last looked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
+
+impl Default for Row {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            title: String::new(),
+            project_id: None,
+            provider: String::new(),
+            state: RowState::Idle,
+            need: None,
+            last_ask: None,
+            updated: 0,
+            pinned: false,
+            archived: false,
+            branch: None,
+            turns: 0,
+            readable: true,
+            unread: false,
+        }
+    }
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
+}
+
 
 /// A project the phone can start a session in.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -163,6 +212,22 @@ pub struct Row {
 pub struct Project {
     pub id: String,
     pub name: String,
+    /// The folder's own name, never its path.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub folder: String,
+    /// Shown sessions in it, archived ones not counted.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub sessions: u32,
+    /// Of those, how many need the person.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub needs_you: u32,
+    /// Its last activity, ms since the epoch.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub updated: u64,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 /// A provider the phone can start a session on, and what it can do.
@@ -198,6 +263,8 @@ pub struct ListSnapshot {
 pub enum ListOp {
     RowUpsert { row: Row },
     RowRemoved { id: String },
+    /// Every project again, its counts changed.
+    Projects { projects: Vec<Project> },
     #[serde(other)]
     Unknown,
 }
