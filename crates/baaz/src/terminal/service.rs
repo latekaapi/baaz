@@ -1892,6 +1892,12 @@ impl TerminalService {
         self.desktop_tools.end_session(&self.aliases.resolve_session(session));
     }
 
+    /// `session`'s next turn began: the desktop calls its agent makes run
+    /// again (they are refused from its last turn's end or stop on).
+    pub(crate) fn desktop_turn_began(&self, session: &str) {
+        self.desktop_tools.turn_began(&self.aliases.resolve_session(session));
+    }
+
     /// One desktop call as `session` with `apps` allowed, answered by the
     /// desktop tools' own thread: what a turn-end or forget test drives,
     /// and the probe's scripted scenarios.

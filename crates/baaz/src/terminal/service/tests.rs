@@ -544,6 +544,9 @@ fn an_app_in_use_is_busy_for_other_sessions_until_the_turn_ends(cx: &mut gpui::T
     assert!(!busy.contains("desk-a"), "{busy}");
     fx.service.end_desktop_of("desk-a");
     result(&call_as(cx, &fx, "desk-b", "desktop_read", read.clone()));
+    // Its ended turn's calls are refused; its next turn finds the app busy.
+    assert_eq!(err_text(&call_as(cx, &fx, "desk-a", "desktop_read", read.clone())), super::desktop_tools::TURN_ENDED);
+    fx.service.desktop_turn_began("desk-a");
     assert!(err_text(&call_as(cx, &fx, "desk-a", "desktop_read", read)).starts_with("busy:"));
 }
 

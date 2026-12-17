@@ -892,6 +892,10 @@ impl<B: Backend> Server<B> {
             if met || start.elapsed() >= timeout {
                 break met;
             }
+            // A stop ends the wait now, not at its timeout.
+            if self.stops.stopped(session) {
+                return Err(STOPPED_BY_PERSON.into());
+            }
             std::thread::sleep(Duration::from_millis(100));
             let (n, nodes) = self.snapshot(session, app.pid, window)?;
             name = Some(n);
@@ -1109,6 +1113,23 @@ mod tests {
         }
         let tab = gated(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "key", "keys": "tab"}]}), &["sh.baaz.fixture"]);
         assert!(tab.is_ok(), "a key that presses nothing does not ask: {tab:?}");
+    }
+
+    /// A wait the person stopped ends at once, not at its timeout.
+    #[test]
+    fn a_stop_ends_a_wait_at_once() {
+        let mut s = server(vec![]);
+        call(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let stops = s.stops.clone();
+        let stopper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            stops.stop("s");
+        });
+        let started = Instant::now();
+        let waited = call(&mut s, "desktop_wait", json!({"app": "sh.baaz.fixture", "text": "never shown", "timeout_ms": 20000}));
+        stopper.join().unwrap();
+        assert_eq!(waited.unwrap_err(), STOPPED_BY_PERSON);
+        assert!(started.elapsed() < Duration::from_secs(3), "the wait ran on for {:?}", started.elapsed());
     }
 
     /// A step is decided on the window as it is when it runs: a sheet an

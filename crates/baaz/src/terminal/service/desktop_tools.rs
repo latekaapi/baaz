@@ -206,9 +206,18 @@ struct Asked {
     /// When each call (session and id) first came in: its cards and its
     /// start are timed from there, however many times it is asked again.
     arrived: Arc<Mutex<std::collections::HashMap<String, Instant>>>,
+    /// Sessions whose turn ended or was stopped, until their next turn
+    /// begins: nothing of theirs runs, not even a call queued behind a hung
+    /// act (only the end of their driver work).
+    ended: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 impl Asked {
+    /// Whether `work` belongs to a turn that is over.
+    fn after_its_turn(&self, work: &Work) -> bool {
+        work.tool != END_SESSION && self.ended.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&work.session)
+    }
+
     fn key(work: &Work) -> Option<String> {
         (!work.id.is_null()).then(|| format!("{}\u{0}{}", work.session, work.id))
     }
@@ -371,7 +380,7 @@ impl DesktopTools {
     }
 
     fn with_limit(driver: DesktopDriver, runs: PathBuf, wake: futures::channel::mpsc::UnboundedSender<()>, limit: Duration) -> Self {
-        DesktopTools { driver, setup: Arc::default(), scripted_setup: Arc::default(), runs, limit, asked: Asked { calls: Arc::default(), again: Arc::default(), wake, activity: Arc::default(), arrived: Arc::default() }, held: RefCell::default(), worker: RefCell::new(None), stopper: Arc::default() }
+        DesktopTools { driver, setup: Arc::default(), scripted_setup: Arc::default(), runs, limit, asked: Asked { calls: Arc::default(), again: Arc::default(), wake, activity: Arc::default(), arrived: Arc::default(), ended: Arc::default() }, held: RefCell::default(), worker: RefCell::new(None), stopper: Arc::default() }
     }
 
     /// What Settings › Desktop shows now.
@@ -529,6 +538,10 @@ impl DesktopTools {
     /// driver answers, unless it comes back through [`Self::take_asks`].
     /// Every call gets exactly one reply.
     pub(crate) fn call(&self, work: Work) {
+        if self.asked.after_its_turn(&work) {
+            self.asked.refuse(&work, TURN_ENDED);
+            return;
+        }
         self.asked.arrive(&work, Instant::now());
         let mut worker = self.worker.borrow_mut();
         let sender = worker.get_or_insert_with(|| spawn_worker(self.driver.clone(), self.runs.clone(), self.limit, self.asked.clone(), self.stopper.clone()));
@@ -544,6 +557,7 @@ impl DesktopTools {
     /// session. Its turn ended, it stopped, or it is forgotten. With no
     /// driver running nothing is held, and none is started for it.
     pub(crate) fn end_session(&self, session: &str) {
+        self.asked.ended.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(session.to_owned());
         // A call of its on a card, said yes to and not yet sent again, or
         // about to go on a card is answered: the turn that made it is over.
         self.held.borrow_mut().retain(|(_, held)| {
@@ -576,6 +590,11 @@ impl DesktopTools {
         self.stopper.stop(session);
         let (reply, _) = mpsc::channel();
         self.call(Work { session: session.to_owned(), tool: END_SESSION.to_owned(), params: json!({}), id: Value::Null, reply, allow: Allow::default() });
+    }
+
+    /// `session`'s next turn began: its desktop calls run again.
+    pub(crate) fn turn_began(&self, session: &str) {
+        self.asked.ended.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
     }
 
     /// Forgets `sessions`: their driver work ends (their apps are free) and
@@ -699,6 +718,12 @@ fn spawn_worker(driver: DesktopDriver, runs: PathBuf, limit: Duration, asked: As
         .spawn(move || {
             let mut answerer = Answerer::new(&driver, &runs, limit, &stopper);
             for work in rx {
+                // Queued before its turn ended or was stopped (behind a hung
+                // act, say): it never runs, nor starts a driver.
+                if asked.after_its_turn(&work) {
+                    asked.refuse(&work, TURN_ENDED);
+                    continue;
+                }
                 if Instant::now() >= asked.arrive(&work, Instant::now()) + ASK_LIMIT {
                     asked.refuse(&work, TOO_LATE);
                     continue;
@@ -1037,6 +1062,54 @@ mod tests {
         let third = ask(&tools);
         assert_eq!(third["ok"], true, "a new child answers: {third}");
         assert_ne!(first["result"]["pid"], third["result"]["pid"]);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// Stop while an act hangs with another queued behind it: when the hung
+    /// one times out, the queued one is refused and never reaches a driver,
+    /// not even a fresh one; the session's next turn runs again.
+    #[test]
+    fn a_call_queued_behind_a_hung_act_never_runs_after_stop() {
+        let dir = scratch();
+        let seen = dir.join("seen");
+        let recorder = dir.join("driver-recorder");
+        let script = format!(
+            "#!/usr/bin/env python3\nimport json, os, sys, time\nfor line in sys.stdin:\n    req = json.loads(line)\n    open('{}', 'a').write('%s %s\\n' % (req['tool'], req['id']))\n    if req['tool'] == 'desktop_act':\n        time.sleep(60)\n    print(json.dumps({{'id': req['id'], 'ok': {{'pid': os.getpid()}}}}), flush=True)\n",
+            seen.display()
+        );
+        std::fs::write(&recorder, script).expect("script writes");
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&recorder, std::fs::Permissions::from_mode(0o755)).expect("script runs");
+        let tools = DesktopTools::with_limit(DesktopDriver::Native(recorder), dir.clone(), bell(), Duration::from_millis(1500));
+        let act = |id: u64| {
+            let (tx, rx) = mpsc::channel();
+            let params = json!({"app": "sh.baaz.fixture", "steps": [{"action": "key", "keys": "tab"}], "marker": id});
+            tools.call(Work { session: "s-1".into(), tool: ACT.into(), params, id: json!(id), reply: tx, allow: Allow::default() });
+            rx
+        };
+        let a = act(1);
+        let started = Instant::now();
+        while !std::fs::read_to_string(&seen).unwrap_or_default().contains("desktop_act") {
+            assert!(started.elapsed() < Duration::from_secs(10), "the driver never got the first act");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let b = act(2);
+        // The person stops the turn.
+        tools.end_session("s-1");
+        let a_reply: Value = serde_json::from_str(&a.recv_timeout(Duration::from_secs(20)).expect("A answers")).expect("JSON");
+        assert!(error(&a_reply).starts_with(NO_ANSWER), "{a_reply}");
+        let b_reply: Value = serde_json::from_str(&b.recv_timeout(Duration::from_secs(20)).expect("B answers")).expect("JSON");
+        assert_eq!(error(&b_reply), TURN_ENDED);
+        // Later calls of the stopped turn are refused too, without a driver.
+        let late = act(3);
+        let late: Value = serde_json::from_str(&late.recv_timeout(Duration::from_secs(5)).expect("answers")).expect("JSON");
+        assert_eq!(error(&late), TURN_ENDED);
+        std::thread::sleep(Duration::from_millis(300));
+        let log = std::fs::read_to_string(&seen).unwrap_or_default();
+        assert_eq!(log.matches("desktop_act").count(), 1, "only A ever reached a driver: {log}");
+        // The next turn runs.
+        tools.turn_began("s-1");
+        assert_eq!(ask(&tools)["ok"], true);
         std::fs::remove_dir_all(dir).ok();
     }
 

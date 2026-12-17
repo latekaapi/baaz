@@ -158,6 +158,8 @@ impl Harness {
             // the session may earn a generated title, and the record moves
             // to now — the lane's `turn/started`.
             SessionEvent::ProviderTurnAccepted { session_id, prompt, turn_id, .. } => {
+                // A turn the person sent: its agent's desktop calls run again.
+                self.terminal_service.desktop_turn_began(session_id);
                 self.on_turn_accepted(runtime, session_id, prompt, turn_id, cx)
             }
             // A provider lane landed or settled an approval card: the
@@ -169,7 +171,11 @@ impl Harness {
             // The row's change notifies the list (`invalidate_row`); the
             // view redraws on the runtime's own event for the same change.
             SessionEvent::ReplyComplete { session_id } => self.sync_row_live(session_id, false, cx),
-            SessionEvent::TurnBegan { session_id } => self.sync_row_live(session_id, true, cx),
+            SessionEvent::TurnBegan { session_id } => {
+                // A turn the agent began itself: likewise.
+                self.terminal_service.desktop_turn_began(session_id);
+                self.sync_row_live(session_id, true, cx);
+            }
             SessionEvent::ProviderApprovalsChanged { session_id } => {
                 self.sync_row_live(session_id, false, cx);
                 // A worker's card or tap reaches its lead's row.
