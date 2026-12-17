@@ -373,10 +373,10 @@
    "behaviour": "Foreground needs its own card and is reported",
    "test_first": "service test: act needing foreground without grant => stopped; with grant delivery==foreground",
    "check": "Tier V desktop-foreground-card",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "IN-PROGRESS",
+   "commit": "55236dbe",
+   "evidence": "a_step_that_needs_the_front_asks_first_and_is_reported (desktop-core), bringing_an_app_to_the_front_needs_its_own_card_and_is_reported (service), bringing_an_app_forward_is_asked_once_per_app (session)",
+   "notes": " | Written with the code. Planted check: a pop-up that opens from the background fails the desktop-core test (unwrap_err on Ok, delivery foreground). Native: cua escalation.recommended == foreground triggers it (live behaviour unchecked until CU-O2b). Waits on Tier V desktop-foreground-card.",
    "owner_gate": ""
   },
   {
