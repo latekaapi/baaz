@@ -2,6 +2,7 @@
 import { useSignal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { ownBuild, shortHash } from "../buildhash";
+import { readNotifyApprove, writeNotifyApprove } from "../store";
 import { setUnlockRequired, unlockRequired } from "../unlock";
 import { evicted, links, openPairLink, pairings, removedFrom } from "../model";
 import { presenceText } from "../time";
@@ -62,10 +63,19 @@ function ThisApp() {
   // and takes no second tap, and no redraw in between puts the box back.
   const setting = useSignal<boolean | null>(null);
   const failed = useSignal(false);
+  const notify = useSignal<boolean | null>(null);
+  const notifySetting = useSignal<boolean | null>(null);
   useEffect(() => {
     void ownBuild().then((h) => (build.value = h));
     void unlockRequired().then((on) => (unlock.value = on));
+    void readNotifyApprove().then((on) => (notify.value = on));
   }, []);
+  const toggleNotify = async (on: boolean) => {
+    notifySetting.value = on;
+    await writeNotifyApprove(on);
+    notify.value = on;
+    notifySetting.value = null;
+  };
   const toggle = async (box: HTMLInputElement) => {
     const on = box.checked;
     failed.value = false;
@@ -89,6 +99,21 @@ function ThisApp() {
       </label>
       <p class="muted">Approving asks for this phone's screen lock, and notifications offer no Approve.</p>
       {failed.value && <p class="error" role="alert">This phone couldn't set up its screen lock for Baaz.</p>}
+      <label class="toggle">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={notifySetting.value ?? notify.value === true}
+          disabled={notify.value === null || notifySetting.value !== null || unlock.value === true}
+          onChange={(e) => void toggleNotify((e.target as HTMLInputElement).checked)}
+        />
+        <span>Approve from notifications</span>
+      </label>
+      <p class="muted">
+        {unlock.value === true
+          ? "Off while approving needs the screen lock."
+          : "Approve and Deny on a notification work from the lock screen, without unlocking. Off: notifications only open the app."}
+      </p>
       <p class="muted">Version {__BAAZ_VERSION__}</p>
       <p class="muted">
         Build <span class="mono" data-build={build.value ?? ""}>{build.value === undefined ? "…" : build.value === null ? "unknown" : shortHash(build.value)}</span>

@@ -51,9 +51,14 @@ export interface Shown {
   options: NotificationOptions & { actions?: { action: string; title: string }[]; renotify?: boolean };
 }
 
-/** With `unlock` on ("Require unlock to approve"), a notification offers Open only. */
-export function notificationFor(p: PushPayload, unlock = false): Shown {
-  const approvable = !unlock && fits(p.ask);
+/**
+ * Approve and Deny are offered only when `allowed`: the person turned on
+ * "Approve from notifications" and "Require unlock to approve" is off. On
+ * Android a notification's buttons work from the lock screen, so by default
+ * a notification offers Open only.
+ */
+export function notificationFor(p: PushPayload, allowed = false): Shown {
+  const approvable = allowed && fits(p.ask);
   return {
     title: p.title,
     options: {
@@ -84,6 +89,8 @@ export interface PushDeps {
   skew(pairId: string): Promise<number>;
   /** Whether approvals need the screen lock: then no action answers from a notification. */
   unlockRequired(): Promise<boolean>;
+  /** Whether the person turned on "Approve from notifications" (off by default). */
+  approveFromNotification(): Promise<boolean>;
   fetch: typeof fetch;
   now(): number;
 }
@@ -154,14 +161,17 @@ function keep(e: { waitUntil(p: Promise<unknown>): void }, work: Promise<unknown
   }
 }
 
+/** Whether a notification may answer: opted in, and no screen lock asked for. */
+const actionsAllowed = async (deps: PushDeps) => (await deps.approveFromNotification()) && !(await deps.unlockRequired());
+
 export function installPush(scope: PushScope, deps: PushDeps): void {
   scope.addEventListener("push", (e) => {
     const p = e.data ? parsePayload(e.data.text()) : null;
     if (!p) return;
     keep(
       e,
-      deps.unlockRequired().then((unlock) => {
-        const shown = notificationFor(p, unlock);
+      actionsAllowed(deps).then((allowed) => {
+        const shown = notificationFor(p, allowed);
         return scope.registration.showNotification(shown.title, shown.options);
       }),
     );
@@ -176,8 +186,8 @@ export function installPush(scope: PushScope, deps: PushDeps): void {
       keep(
         e,
         (async () => {
-          // A notification shown before "Require unlock to approve" was turned on opens the session instead.
-          if (await deps.unlockRequired()) return openSession(scope, p);
+          // One shown before the setting changed opens the session instead.
+          if (!(await actionsAllowed(deps))) return openSession(scope, p);
           const said = await act(p, action, deps);
           await scope.registration.showNotification(p.title, { body: said, tag: p.tag, data: { ...p, done: said !== RESULT.unreachable } });
         })(),

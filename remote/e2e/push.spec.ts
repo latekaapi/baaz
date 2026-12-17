@@ -4,7 +4,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { open } from "../pwa/src/proto/seal";
 import { KeyHolder } from "./support/attacker";
-import { pairPhone } from "./support/phone";
+import { allowNotificationApprove, pairPhone } from "./support/phone";
 import { deliver, notifications, registrationId, tapInWorker } from "./support/push";
 import { APP, Sim } from "./support/sim";
 
@@ -16,6 +16,25 @@ test("push_approve_goes_through_the_relay", async ({ context, page }) => {
     // A push delivered before the worker is activated is lost.
     await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.ready).active?.state)).toBe("activated");
     const registration = await registrationId(context, page);
+    const macOf = (pid: string) =>
+      page.evaluate(async (pid) => {
+        const db = await new Promise<IDBDatabase>((res) => {
+          const r = indexedDB.open("baaz", 1);
+          r.onsuccess = () => res(r.result);
+        });
+        const p = await new Promise<{ mac_id: string }>((res) => {
+          const g = db.transaction("pairs").objectStore("pairs").get(pid);
+          g.onsuccess = () => res(g.result);
+        });
+        db.close();
+        return p.mac_id;
+      }, pid);
+    // Until the person turns it on, a notification only opens the app: on
+    // Android its buttons work from the lock screen.
+    const fresh = { mac_id: await macOf(pairId), pair_id: pairId, sid: "sim-approval", title: "Studio Mac · Ping", body: "Allow Ping", tag: "fresh" };
+    await deliver(page, registration, { ...fresh, ask: { id: "a-0", kind: "approval", approve_choice: "x", deny_choice: "y", detail: "baaz · ping" } });
+    await expect.poll(() => notifications(page, "fresh"), { timeout: 15_000 }).toEqual([{ title: fresh.title, body: fresh.body, actions: ["open"] }]);
+    await allowNotificationApprove(page);
     // The real ask the Mac is waiting on.
     await page.goto(`/s/${pairId}/sim-approval`);
     const card = page.locator("section.ask[data-kind=approval]");

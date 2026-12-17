@@ -54,6 +54,9 @@ export const dropCache = (key: string) => run(CACHE, "readwrite", (s) => s.delet
 export const readUnlock = () => readCache<string>("unlock");
 export const writeUnlock = (credentialId: string) => writeCache("unlock", credentialId);
 export const dropUnlock = () => dropCache("unlock");
+/** "Approve from notifications": off (absent) until the person turns it on. */
+export const readNotifyApprove = async () => (await readCache<boolean>("notify-approve")) === true;
+export const writeNotifyApprove = (on: boolean) => (on ? writeCache("notify-approve", true) : dropCache("notify-approve"));
 
 export const readSkew = (pairId: string) => readCache<number>(`skew:${pairId}`);
 export const writeSkew = (pairId: string, skew: number) => writeCache(`skew:${pairId}`, skew);

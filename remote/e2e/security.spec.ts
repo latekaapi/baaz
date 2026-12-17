@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { open as openFrame } from "../pwa/src/proto/seal";
 import { decide, epochAt, filesUnder, found, KeyHolder, keySpellings, shownAsk, simFile, storedPairing } from "./support/attacker";
-import { pairPhone } from "./support/phone";
+import { pairPhone, allowNotificationApprove } from "./support/phone";
 import { deliver, notifications, registrationId, tapInWorker, workerActive } from "./support/push";
 import { APP, READ_PAIRINGS, RELAY, Sim } from "./support/sim";
 
@@ -73,6 +73,7 @@ test("relay_cannot_read_content", async ({ context, page }) => {
     });
     await expect.poll(() => workerActive(page)).toBe("activated");
     const registration = await registrationId(context, page);
+    await allowNotificationApprove(page);
     await page.goto(`/s/${pairId}/sim-approval`);
     const ask = await shownAsk(page);
     const mac_id = (await storedPairing(page, pairId)).mac_id;

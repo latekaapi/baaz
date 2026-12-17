@@ -19,3 +19,12 @@ export async function pairPhone(page: Page, sim: Sim): Promise<string> {
   await expect(page.getByRole("status")).toContainText("Paired with");
   return sim.line("paired ");
 }
+
+/** Turns on "Approve from notifications" (off on a fresh phone). */
+export async function allowNotificationApprove(page: Page): Promise<void> {
+  await page.goto("/macs");
+  const setting = page.getByRole("switch", { name: "Approve from notifications" });
+  await setting.check();
+  await expect(setting).toBeChecked();
+  await expect(setting).toBeEnabled();
+}

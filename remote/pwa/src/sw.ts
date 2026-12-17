@@ -3,7 +3,7 @@
 // All data comes over the socket, so nothing else is cached here. Push and
 // its notification actions are in sw-push.ts.
 import { installPush, type PushScope } from "./sw-push";
-import { listPairings, readSkew, readUnlock } from "./store";
+import { listPairings, readNotifyApprove, readSkew, readUnlock } from "./store";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -12,6 +12,7 @@ installPush(self as unknown as PushScope, {
   fetch: (input, init) => fetch(input, init),
   skew: async (pairId) => (await readSkew(pairId)) ?? 0,
   unlockRequired: async () => (await readUnlock()) !== undefined,
+  approveFromNotification: readNotifyApprove,
   now: () => Date.now(),
 });
 
