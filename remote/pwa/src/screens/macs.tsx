@@ -55,7 +55,7 @@ function Notifications() {
   );
 }
 
-/** The app's version and build hash: a build someone altered shows a different hash. */
+/** The app's version and build hash: which build this phone runs (a label, not a tamper check). */
 function ThisApp() {
   const build = useSignal<string | null | undefined>(undefined);
   const unlock = useSignal<boolean | null>(null);

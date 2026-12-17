@@ -75,8 +75,8 @@ pub(crate) struct PairMeta {
     pub token_hash: String,
     /// The frames taken from it so far.
     pub window: ReplayWindow,
-    /// The phone app's build hash, as its last hello said: an app served
-    /// altered shows a hash the person does not expect.
+    /// The phone app's build hash, as its last hello said: which build the
+    /// phone runs. Self-reported, so a label, never proof the app is unaltered.
     pub build: String,
 }
 

@@ -414,7 +414,8 @@ Screen etiquette and focus rules: contract §4 (`wait-idle`, `owner-gate`, never
 - **aui-protocol drift**: the projection insulates the phone; golden tests catch a renamed block. A new `Block` variant
   falls to `generic` until projected.
 - **Altered PWA code** (whoever controls the Cloudflare account can ship JS that reads keys): accepted for owner-only
-  (plan.md); MB43 makes an altered build visible; native app later if shared.
+  (plan.md); native app later if shared. MB43's build hash is a version label, not tamper evidence: the altered JS
+  reports it (changed after the merge audit, 17 Dec).
 - **No forward secrecy**: `K_pair` is static; a stolen phone storage + recorded traffic reveals past frames. Mitigation:
   re-pair rotates; optional later: per-connection ephemeral X25519 mixed into the frame keys.
 - **Android delivery**: battery optimisation can delay pushes (`Urgency: high`, TTL 10 min); storage eviction forces

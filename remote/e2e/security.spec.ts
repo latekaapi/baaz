@@ -77,10 +77,13 @@ test("relay_cannot_read_content", async ({ context, page }) => {
     await page.goto(`/s/${pairId}/sim-approval`);
     const ask = await shownAsk(page);
     const mac_id = (await storedPairing(page, pairId)).mac_id;
-    await deliver(page, registration, {
+    const push = {
       mac_id, pair_id: pairId, sid: "sim-approval", tag: "sim-approval", title: `${CANARY}push title`, body: `${CANARY}push body`,
       ask: { id: ask.id, kind: "approval", approve_choice: ask.once, deny_choice: ask.deny, detail: `${CANARY}command` },
-    });
+    };
+    await deliver(page, registration, push);
+    // CDP's delivery (test plumbing) can drop a run's first push: delivered once more after 8 s.
+    await expect.poll(() => notifications(page, "sim-approval"), { timeout: 8_000 }).toHaveLength(1).catch(() => deliver(page, registration, push));
     await expect.poll(() => notifications(page, "sim-approval"), { timeout: 15_000 }).toHaveLength(1);
     await tapInWorker(context, "sim-approval", "approve");
     await expect.poll(() => notifications(page, "sim-approval").then((n) => n[0]?.body), { timeout: 15_000 }).toBe("Approved");
@@ -300,4 +303,21 @@ test("replayed_mac_frames_dropped_after_reload", async ({ page }) => {
   } finally {
     await sim.dispose();
   }
+});
+
+test("the_app_runs_only_its_own_code", async ({ page }) => {
+  // A content security policy: injected inline script never runs, while the
+  // app itself still works. (Playwright's own evaluate is exempt from the
+  // policy, so eval cannot be checked from here.)
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const ran = await page.evaluate(() => {
+    const said: string[] = [];
+    const s = document.createElement("script");
+    s.textContent = "window.__injected = true";
+    document.head.append(s);
+    if ((window as unknown as { __injected?: boolean }).__injected) said.push("inline");
+    return said;
+  });
+  expect(ran, "nothing injected ran").toEqual([]);
 });

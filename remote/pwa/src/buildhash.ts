@@ -2,7 +2,9 @@
 // app serves, path and bytes, sorted by path. The build records it
 // (pwa/dist/build-hash.txt) and lists the files (/build.json); the phone
 // hashes what it actually serves and shows the result, and tells each Mac
-// in its hello, so an altered build shows as a different hash.
+// in its hello. It is a version label, not tamper evidence: the code that
+// works it out is the code being described, so an altered app can report
+// any hash it likes.
 
 export interface ServedFile {
   path: string;

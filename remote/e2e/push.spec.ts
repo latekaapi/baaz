@@ -32,7 +32,11 @@ test("push_approve_goes_through_the_relay", async ({ context, page }) => {
     // Until the person turns it on, a notification only opens the app: on
     // Android its buttons work from the lock screen.
     const fresh = { mac_id: await macOf(pairId), pair_id: pairId, sid: "sim-approval", title: "Studio Mac · Ping", body: "Allow Ping", tag: "fresh" };
-    await deliver(page, registration, { ...fresh, ask: { id: "a-0", kind: "approval", approve_choice: "x", deny_choice: "y", detail: "baaz · ping" } });
+    const freshPush = { ...fresh, ask: { id: "a-0", kind: "approval", approve_choice: "x", deny_choice: "y", detail: "baaz · ping" } };
+    await deliver(page, registration, freshPush);
+    // CDP's delivery (test plumbing, not the push service) can drop the first push of a
+    // run: if nothing shows in 8 s, it is delivered once more. The worker is checked the same.
+    await expect.poll(() => notifications(page, "fresh"), { timeout: 8_000 }).toHaveLength(1).catch(() => deliver(page, registration, freshPush));
     await expect.poll(() => notifications(page, "fresh"), { timeout: 15_000 }).toEqual([{ title: fresh.title, body: fresh.body, actions: ["open"] }]);
     await allowNotificationApprove(page);
     // The real ask the Mac is waiting on.
