@@ -10,10 +10,10 @@ description = "Baaz's tools spoken as MCP: a stdio JSON-RPC bridge any MCP-speak
 
 [dependencies]
 aui-protocol = { workspace = true }
+# `--tty-shell`: the ioctl that hands a tab's pty to its session.
+libc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# The terminal shell's disclaiming trampoline (`disclaim.rs`).
-libc = { workspace = true }
 
 [dev-dependencies]
 provider = { workspace = true }

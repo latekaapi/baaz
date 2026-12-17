@@ -69,12 +69,10 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
     `run::output_as_baaz` are the only ways to keep Baaz responsible, and only the driver uses them;
   - plain commands (git, curl, lsof, caffeinate, sample, editors, `open`, sign-in helpers, checks) go through
     `provider_runtime::run` (`spawn`/`output`/`status`), the same helper with `std::process` handles;
-  - terminal tabs fork through the pty library, which cannot disclaim. Their shell starts through `mcp-bridge`'s
-    trampoline instead (`crates/mcp-bridge/src/disclaim.rs`, started by its own absolute path as the pty's
-    launcher, `PtyConfig::with_launcher`, from `crates/baaz/src/terminal/disclaim.rs`; no link or copy stands in for
-    it, so nothing the user can write sits between Baaz's choice and the exec): it keeps the pty's session and
-    posix_spawns the real shell disclaimed (an exec cannot drop responsibility). Baaz records the shell's pid, the
-    trampoline's child;
+  - terminal tabs: the pty library forks, which cannot disclaim, so Baaz starts the shell itself through the pty's
+    spawner (`PtyConfig::with_spawner`, `crates/baaz/src/terminal/disclaim.rs`): the shared posix_spawn helper,
+    disclaimed, in a new session whose leader opens the pty's terminal device by name, which so becomes its
+    controlling terminal. No helper runs as Baaz on the way;
   - a ratchet (`crates/provider-runtime/tests/spawn_ratchet.rs`) fails on any `std::process` spawn, `exec`,
     `pre_exec`, as-Baaz call or `spawn_config` outside those paths.
 - **No second Baaz on the person's grants.** An agent can start another copy (`open -g -n --env … Baaz.app`), and
@@ -90,8 +88,8 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
 - **Only the helpers Baaz was signed with run as Baaz.** At launch Baaz reads the seal of the code that is running
   (`provider_runtime::helper_seal`): the kernel's code-directory hash for Baaz (`SecCodeCopySelf`), the code directory
   whose SHA-256 it is, and the bundle's CodeResources, whose hash is that directory's resource slot. From it Baaz keeps
-  the code-directory hash recorded for each helper. Before `baaz-desktop` starts, and before a tab's shell starts
-  through `mcp-bridge`, the helper's own code-directory hash must be the recorded one; a swapped binary does not start,
+  the code-directory hash recorded for each helper. Before `baaz-desktop` starts, its own code-directory hash must be
+  the recorded one; a swapped binary does not start,
   even when the bundle was re-signed around it after launch. A probe build run outside an app bundle skips the check.
 - **The driver serves only Baaz.** `baaz-desktop serve` refuses to serve unless its parent runs the Baaz executable
   beside it and macOS counts the driver as that parent's

@@ -385,7 +385,7 @@ impl SetupHost {
                     config = config
                         .without_user_rc()
                         .with_env("PATH", provider::env_path::login_path().to_string_lossy().into_owned());
-                    if let Err(error) = crate::terminal::disclaim::spawn(&mut pty, &config, true) {
+                    if let Err(error) = crate::terminal::disclaim::spawn(&mut pty, &config) {
                         crate::baaz_log!("setup: the shell did not start: {error}");
                     }
                     config.nonce().to_owned()

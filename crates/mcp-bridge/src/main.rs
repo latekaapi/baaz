@@ -6,7 +6,7 @@
 //! mcp-bridge # one built-in `ping` tool on real stdin/stdout
 //! mcp-bridge --terminal --socket <path> --session <id> # session tools
 //! mcp-bridge --open -- <open args…> # the `open` shim's decision
-//! <link named like a shell> <args…> # a terminal shell, disclaimed (BAAZ_DISCLAIM_PROGRAM)
+//! mcp-bridge --tty-shell -- <shell> <args…> # a terminal tab's shell on its pty
 //! ```
 //!
 //! Pipe NDJSON requests in, read NDJSON replies out. Session tools forward to Baaz's socket and
@@ -24,7 +24,7 @@ fn usage(error: &str) -> ! {
     if !error.is_empty() {
         eprintln!("error: {error}");
     }
-    eprintln!("usage: mcp-bridge [--terminal --socket <path> --session <id> [--tool-search]] | --open -- <args…>");
+    eprintln!("usage: mcp-bridge [--terminal --socket <path> --session <id> [--tool-search]] | --open -- <args…> | --tty-shell -- <shell> <args…>");
     std::process::exit(if error.is_empty() { 0 } else { 2 });
 }
 
@@ -54,10 +54,34 @@ fn open(args: Vec<std::ffi::OsString>) -> ! {
     std::process::exit(1);
 }
 
+/// `TIOCSCTTY` on macOS (`_IO('t', 97)`), absent from `libc` there.
+const TIOCSCTTY: libc::c_ulong = 0x2000_7461;
+
+/// `--tty-shell`: a terminal tab's first process, which Baaz spawns
+/// disclaimed as the leader of a new session with the pty on its stdin. The
+/// pty becomes the session's controlling terminal (`TIOCSCTTY`), then this
+/// process becomes the shell (an `exec`, the same pid): zsh opens its
+/// terminal without taking it, so it must already be the session's. Nothing
+/// here is trusted: it runs as itself, never as Baaz.
+fn tty_shell(args: Vec<std::ffi::OsString>) -> ! {
+    use std::os::unix::process::CommandExt as _;
+    let args = match args.first().and_then(|arg| arg.to_str()) {
+        Some("--") => &args[1..],
+        _ => &args[..],
+    };
+    let Some((shell, rest)) = args.split_first() else { usage("--tty-shell needs a shell") };
+    // SAFETY: an ioctl on stdin, the pty Baaz opened for this session.
+    if unsafe { libc::ioctl(0, TIOCSCTTY, 0) } != 0 {
+        eprintln!("mcp-bridge: the terminal could not be taken: {}", std::io::Error::last_os_error());
+    }
+    let error = std::process::Command::new(shell).args(rest).exec();
+    eprintln!("mcp-bridge: {}: {error}", std::path::Path::new(shell).display());
+    std::process::exit(127);
+}
+
 fn main() {
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    if let Some(program) = mcp_bridge::disclaim::requested(args.first().map(|arg| arg.as_os_str())) {
-        mcp_bridge::disclaim::run(program, args);
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--tty-shell") {
+        tty_shell(std::env::args_os().skip(2).collect());
     }
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--open") {
         open(std::env::args_os().skip(2).collect());

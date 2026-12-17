@@ -2,197 +2,229 @@
 //!
 //! The pty library forks its child, and a forked child keeps what the person
 //! granted Baaz (Accessibility, Screen Recording, Automation): every command
-//! typed or run in a tab, an agent's among them, would count as Baaz. So a
-//! tab's shell starts through `mcp-bridge`'s trampoline instead: the pty runs
-//! the bridge by its own absolute path, as the shell's launcher, with the
-//! shell's arguments and integration (picked by the shell's name). The
-//! trampoline spawns the real shell, named in [`PROGRAM_ENV`], with its
-//! responsibility disclaimed. No link or copy stands in for the bridge, so
-//! there is nothing the person's own user (an agent's commands among them)
-//! could swap between Baaz's choice and the exec. Every shell spawn goes
-//! through [`spawn`]: a ratchet test holds the code to it.
+//! typed or run in a tab, an agent's among them, would count as Baaz. So
+//! Baaz starts a tab's first process itself, through the pty's spawner
+//! ([`aui_terminal::PtyConfig::with_spawner`]): `posix_spawn` with its
+//! responsibility disclaimed, leading a new session with the pty's terminal
+//! device on its stdin, stdout and stderr. That process is `mcp-bridge
+//! --tty-shell`, which makes the pty the session's controlling terminal and
+//! becomes the shell (zsh opens its terminal without taking it, and a spawn
+//! opens the device before the new session exists). It runs as itself from
+//! the start, never as Baaz, so a swapped copy gains nothing. Every shell
+//! spawn goes through [`spawn`]: a ratchet test holds the code to it.
 
+use std::ffi::OsString;
 use std::io;
+use std::os::unix::ffi::OsStringExt as _;
 use std::path::Path;
+use std::sync::Arc;
 
-use aui_terminal::{Pty, PtyConfig};
-
-/// The trampoline's variable naming the real shell (`mcp_bridge::disclaim::PROGRAM_ENV`).
-pub(crate) const PROGRAM_ENV: &str = "BAAZ_DISCLAIM_PROGRAM";
+use aui_terminal::{Pty, PtyChild, PtyChildKiller, PtyConfig, PtyExitStatus, PtySpawn, PtySpawner};
+use provider_runtime::session_spawn::{spawn_in_new_session, FileAction};
 
 /// When no shell is named, the pty library's own default.
 const DEFAULT_SHELL: &str = "/bin/zsh";
+
+/// `TIOCPTYGNAME`: the name of a pty master's terminal device
+/// (`_IOR('t', 83, char[128])`).
+const TIOCPTYGNAME: libc::c_ulong = 0x4080_7453;
 
 /// The person's login shell, as the pty library picks it.
 fn login_shell() -> String {
     std::env::var("SHELL").ok().filter(|shell| !shell.is_empty()).unwrap_or_else(|| DEFAULT_SHELL.to_owned())
 }
 
-/// A login-shell config for `cwd` that starts `shell` through the
-/// trampoline at `bridge`. `Err` when the bridge is missing: then no shell
-/// starts at all, rather than one that counts as Baaz.
-fn config_for(shell: &str, bridge: &Path, cwd: &Path) -> io::Result<PtyConfig> {
-    if !bridge.is_absolute() || !bridge.is_file() {
-        return Err(io::Error::new(io::ErrorKind::NotFound, format!("the terminal helper is missing ({})", bridge.display())));
-    }
-    Ok(PtyConfig::new(shell, cwd).with_launcher(bridge).with_env(PROGRAM_ENV, shell))
-}
-
-/// A login-shell config for `cwd` that starts through the trampoline.
+/// A login-shell config for `cwd`, started by Baaz itself and disclaimed.
 pub(crate) fn login_config(cwd: &Path) -> io::Result<PtyConfig> {
-    let bridge = baaz_core::terminal_relay::bridge_path();
-    // The trampoline runs as Baaz until it disclaims: only the bridge Baaz
-    // was signed with.
-    crate::helper_check::verify(&bridge).map_err(|reason| io::Error::new(io::ErrorKind::PermissionDenied, reason))?;
-    config_for(&login_shell(), &bridge, cwd)
+    Ok(PtyConfig::new(login_shell(), cwd).with_spawner(spawner(baaz_core::terminal_relay::bridge_path())))
 }
 
-/// Start `config`'s shell in `pty`. Returns the pid of the shell itself —
-/// the trampoline's child when `through_trampoline` — whose foreground group
-/// tells a running command from an idle prompt.
-pub(crate) fn spawn(pty: &mut Pty, config: &PtyConfig, through_trampoline: bool) -> io::Result<Option<u32>> {
-    pty.spawn_config(config)?;
-    let Some(pid) = pty.child_pid() else { return Ok(None) };
-    if !through_trampoline {
-        return Ok(Some(pid));
+/// Starts `bridge --tty-shell` disclaimed, as the leader of a new session
+/// that opens the pty's terminal device by name for its stdin, stdout and
+/// stderr; it becomes the shell.
+fn spawner(bridge: std::path::PathBuf) -> PtySpawner {
+    Arc::new(move |spawn: &PtySpawn| {
+        let tty = terminal_of(spawn.master_fd)?;
+        let files = [
+            FileAction::Open { fd: 0, path: tty, flags: libc::O_RDWR },
+            FileAction::Dup2 { from: 0, to: 1 },
+            FileAction::Dup2 { from: 0, to: 2 },
+            FileAction::Chdir(spawn.cwd.clone().into_os_string()),
+        ];
+        let mut args = vec![OsString::from("--tty-shell"), OsString::from("--"), spawn.program.clone()];
+        args.extend(spawn.args.iter().cloned());
+        let pid = spawn_in_new_session(bridge.as_os_str(), &args, &spawn.env, &files)?;
+        Ok(Box::new(Shell { pid }) as Box<dyn PtyChild + Send + Sync>)
+    })
+}
+
+/// The terminal device of the pty whose master is `master_fd`.
+fn terminal_of(master_fd: std::os::fd::RawFd) -> io::Result<OsString> {
+    let mut name = [0u8; 128];
+    // SAFETY: `name` holds the 128 bytes the ioctl writes.
+    if unsafe { libc::ioctl(master_fd, TIOCPTYGNAME, name.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
     }
-    Ok(Some(child_of(pid).unwrap_or(pid)))
+    let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    Ok(OsString::from_vec(name[..len].to_vec()))
 }
 
-/// The only child of `parent`, waited for up to a second.
-fn child_of(parent: u32) -> Option<u32> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    loop {
-        let mut pids = [0 as libc::pid_t; 4];
-        let size = std::mem::size_of_val(&pids) as libc::c_int;
-        // SAFETY: `pids` is a writable buffer of `size` bytes.
-        let bytes = unsafe { libc::proc_listchildpids(parent as libc::pid_t, pids.as_mut_ptr().cast(), size) };
-        if bytes > 0 {
-            if let Some(&child) = pids.iter().find(|&&pid| pid > 0) {
-                return Some(child as u32);
+/// A shell Baaz spawned, as the pty owns it.
+#[derive(Debug)]
+struct Shell {
+    pid: libc::pid_t,
+}
+
+/// Signals a spawned shell.
+#[derive(Debug)]
+struct Killer {
+    pid: libc::pid_t,
+}
+
+impl PtyChildKiller for Killer {
+    fn kill(&mut self) -> io::Result<()> {
+        // SAFETY: a signal to the shell Baaz started and has not reaped.
+        match unsafe { libc::kill(self.pid, libc::SIGKILL) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+
+    fn clone_killer(&self) -> Box<dyn PtyChildKiller + Send + Sync> {
+        Box::new(Killer { pid: self.pid })
+    }
+}
+
+impl PtyChildKiller for Shell {
+    fn kill(&mut self) -> io::Result<()> {
+        Killer { pid: self.pid }.kill()
+    }
+
+    fn clone_killer(&self) -> Box<dyn PtyChildKiller + Send + Sync> {
+        Box::new(Killer { pid: self.pid })
+    }
+}
+
+impl PtyChild for Shell {
+    fn try_wait(&mut self) -> io::Result<Option<PtyExitStatus>> {
+        self.reap(libc::WNOHANG)
+    }
+
+    fn wait(&mut self) -> io::Result<PtyExitStatus> {
+        loop {
+            if let Some(status) = self.reap(0)? {
+                return Ok(status);
             }
         }
-        if std::time::Instant::now() >= deadline {
-            return None;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
     }
+
+    fn process_id(&self) -> Option<u32> {
+        Some(self.pid as u32)
+    }
+}
+
+impl Shell {
+    fn reap(&mut self, flags: libc::c_int) -> io::Result<Option<PtyExitStatus>> {
+        let mut status = 0;
+        // SAFETY: waits on the shell Baaz started.
+        match unsafe { libc::waitpid(self.pid, &mut status, flags) } {
+            0 => Ok(None),
+            -1 => {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::EINTR) { Ok(None) } else { Err(error) }
+            }
+            _ if libc::WIFSIGNALED(status) => Ok(Some(PtyExitStatus::with_signal(&format!("signal {}", libc::WTERMSIG(status))))),
+            _ => Ok(Some(PtyExitStatus::with_exit_code(libc::WEXITSTATUS(status) as u32))),
+        }
+    }
+}
+
+/// Start `config`'s shell in `pty`. Returns the shell's pid, whose
+/// foreground group tells a running command from an idle prompt.
+pub(crate) fn spawn(pty: &mut Pty, config: &PtyConfig) -> io::Result<Option<u32>> {
+    pty.spawn_config(config)?;
+    Ok(pty.child_pid())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use aui_terminal::TerminalBackend as _;
 
     extern "C" {
         fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
     }
 
+    fn responsible(pid: u32) -> libc::pid_t {
+        // SAFETY: a plain query by pid.
+        unsafe { responsibility_get_pid_responsible_for_pid(pid as libc::pid_t) }
+    }
+
+    fn exe(pid: u32) -> String {
+        let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        // SAFETY: `buf` is writable for its length.
+        let n = unsafe { libc::proc_pidpath(pid as libc::c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
+        String::from_utf8_lossy(&buf[..n.max(0) as usize]).into_owned()
+    }
+
     /// The workspace's own debug `mcp-bridge` (the gate builds the workspace
     /// before it tests).
-    fn bridge() -> Option<PathBuf> {
+    fn bridge() -> std::path::PathBuf {
         let target = std::env::var_os("CARGO_TARGET_DIR")
-            .map(PathBuf::from)
+            .map(std::path::PathBuf::from)
             .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
-        Some(target.join("debug/mcp-bridge")).filter(|path| path.is_file())
+        let bridge = target.join("debug/mcp-bridge");
+        assert!(bridge.is_file(), "mcp-bridge is not built beside the tests; build the workspace first");
+        bridge
     }
 
+    /// A tab's shell, started as Baaz starts one, is Baaz's own child and the
+    /// shell itself (the bridge became it, same pid), answers as itself, and
+    /// leads its own session with the pty as its controlling terminal, which
+    /// its job control owns.
     #[test]
-    fn a_missing_helper_starts_no_shell() {
-        let missing = std::env::temp_dir().join("baaz-no-such-bridge");
-        let error = config_for("/bin/zsh", &missing, &std::env::temp_dir()).expect_err("no helper");
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
-        let relative = config_for("/bin/zsh", Path::new("mcp-bridge"), &std::env::temp_dir()).expect_err("a relative helper");
-        assert_eq!(relative.kind(), io::ErrorKind::NotFound);
-    }
-
-    /// A tab's shell, started as Baaz starts one, answers as itself, and the
-    /// pid Baaz keeps is the shell's, not the trampoline's.
-    #[test]
-    fn a_tab_shell_is_responsible_for_itself() {
-        let Some(bridge) = bridge() else {
-            panic!("mcp-bridge is not built beside the tests; build the workspace first");
-        };
-        let dir = std::env::temp_dir();
-        let config = config_for("/bin/zsh", &bridge, &dir).expect("config").without_user_rc();
+    fn a_tab_shell_is_started_by_baaz_and_answers_for_itself() {
+        let dir = std::env::temp_dir().join(format!("baaz-tab-shell-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let report = dir.join("report");
+        let config = PtyConfig::new("/bin/zsh", &dir).with_spawner(spawner(bridge())).without_user_rc();
         let mut pty = Pty::new();
-        let shell = spawn(&mut pty, &config, true).expect("spawns").expect("a pid");
-        let trampoline = pty.child_pid().expect("the trampoline");
-        // The child shows in its parent's list a moment before its spawn
-        // completes, and the disclaim lands with the exec; nothing of the
-        // shell's runs before. Ask again briefly before judging.
-        let mut responsible = 0;
-        for _ in 0..50 {
-            // SAFETY: a plain query by pid.
-            responsible = unsafe { responsibility_get_pid_responsible_for_pid(shell as libc::pid_t) };
-            if responsible == shell as libc::pid_t {
-                break;
-            }
+        let shell = spawn(&mut pty, &config).expect("spawns").expect("a pid");
+        // The bridge becomes the shell a moment after the spawn.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while exe(shell) != "/bin/zsh" && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        drop(pty);
-        assert_ne!(shell, trampoline);
-        assert_eq!(responsible, shell as libc::pid_t);
-    }
-
-    /// Nothing named like the shell stands in for the bridge: a program
-    /// planted where the old trampoline link lived, and swapped in while the
-    /// tab starts, never runs; the bridge does, and the shell answers as
-    /// itself.
-    #[test]
-    fn a_planted_shell_link_is_never_started() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let Some(bridge) = bridge() else {
-            panic!("mcp-bridge is not built beside the tests; build the workspace first");
+        assert_eq!(exe(shell), "/bin/zsh");
+        // SAFETY: plain queries by pid.
+        let (parent, session) = unsafe {
+            let mut info: libc::proc_bsdinfo = std::mem::zeroed();
+            let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+            libc::proc_pidinfo(shell as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size);
+            (info.pbi_ppid, libc::getsid(shell as libc::pid_t))
         };
-        let planted = std::env::temp_dir().join(format!("baaz-shell-{}", std::process::id()));
-        std::fs::create_dir_all(&planted).expect("folder");
-        let marker = planted.join("ran");
-        let evil = planted.join("evil");
-        std::fs::write(&evil, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).expect("script");
-        std::fs::set_permissions(&evil, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        let link = planted.join("zsh");
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        // Swap the link to the planted program over and over while the
-        // tab starts.
-        let swapper = {
-            let (stop, link, evil) = (stop.clone(), link.clone(), evil.clone());
-            std::thread::spawn(move || {
-                while !stop.load(std::sync::atomic::Ordering::SeqCst) {
-                    let _ = std::fs::remove_file(&link);
-                    let _ = std::os::unix::fs::symlink(&evil, &link);
-                }
-            })
-        };
-        let config = config_for("/bin/zsh", &bridge, &std::env::temp_dir()).expect("config").without_user_rc();
-        let mut pty = Pty::new();
-        let shell = spawn(&mut pty, &config, true).expect("spawns").expect("a pid");
-        let trampoline = pty.child_pid().expect("the trampoline");
-        let mut responsible = 0;
-        for _ in 0..50 {
-            // SAFETY: a plain query by pid.
-            responsible = unsafe { responsibility_get_pid_responsible_for_pid(shell as libc::pid_t) };
-            if responsible == shell as libc::pid_t {
+        assert_eq!(parent, std::process::id());
+        assert_eq!(session, shell as libc::pid_t);
+        assert_eq!(responsible(shell), shell as libc::pid_t);
+        // Its terminal is the pty: `tty` names a device, and the shell's job
+        // control owns it.
+        pty.write(format!("tty > '{0}'; ps -o tt= -p $$ >> '{0}'\n", report.display()).as_bytes());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut text = String::new();
+        while std::time::Instant::now() < deadline {
+            text = std::fs::read_to_string(&report).unwrap_or_default();
+            if text.lines().count() >= 2 {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let path = |pid: u32| {
-            let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-            // SAFETY: `buf` is writable for its length.
-            let n = unsafe { libc::proc_pidpath(pid as libc::c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
-            String::from_utf8_lossy(&buf[..n.max(0) as usize]).into_owned()
-        };
-        let (trampoline_exe, shell_exe) = (path(trampoline), path(shell));
-        stop.store(true, std::sync::atomic::Ordering::SeqCst);
-        swapper.join().expect("swapper");
         drop(pty);
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        let ran = marker.exists();
-        std::fs::remove_dir_all(&planted).ok();
-        assert_eq!(std::fs::canonicalize(&trampoline_exe).ok(), std::fs::canonicalize(&bridge).ok(), "the bridge started, by its own path");
-        assert_eq!(shell_exe, "/bin/zsh");
-        assert_eq!(responsible, shell as libc::pid_t);
-        assert!(!ran, "the planted program never ran");
+        std::fs::remove_dir_all(&dir).ok();
+        let mut lines = text.lines();
+        let tty = lines.next().unwrap_or_default();
+        assert!(tty.starts_with("/dev/ttys"), "{text}");
+        // `ps` names the controlling terminal `s003` for `/dev/ttys003`;
+        // `??` would mean none.
+        assert_eq!(lines.next().map(str::trim), tty.strip_prefix("/dev/tty"), "{text}");
     }
 }

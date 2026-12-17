@@ -12,8 +12,8 @@ const OTHER_PROCESSES: &[&str] = &[
     // `baaz-desktop` is the driver itself: it is meant to answer as Baaz,
     // and its own children (`plutil`, `ps`) are fixed commands.
     "desktop-driver",
-    // Started by a provider CLI (already disclaimed), never by Baaz; it
-    // holds the disclaiming trampoline for terminal shells.
+    // Started by a provider CLI (already disclaimed), or by Baaz disclaimed
+    // as a tab's `--tty-shell`; never as Baaz.
     "mcp-bridge",
     // A test harness binary for the phone relay, not shipped.
     "baaz-remote-sim",
@@ -131,7 +131,7 @@ fn violations() -> Vec<Site> {
                 flag("only the desktop driver may answer as Baaz");
             }
             if line.contains(".spawn_config(") && !rel.ends_with("terminal/disclaim.rs") {
-                flag("a terminal shell spawned without the disclaiming trampoline: use terminal::disclaim");
+                flag("a terminal shell spawned without Baaz's disclaiming spawner: use terminal::disclaim");
             }
         }
     }

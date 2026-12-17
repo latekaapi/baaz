@@ -2,9 +2,8 @@
 //! Baaz that is running, read at launch
 //! ([`provider_runtime::helper_seal`]).
 //!
-//! `baaz-desktop` (the desktop driver) and `mcp-bridge` (a terminal tab's
-//! trampoline, for the moment before it disclaims) run on the person's
-//! grants for Baaz, from `Contents/MacOS` inside the app, a folder the
+//! `baaz-desktop` (the desktop driver), the one helper Baaz starts as itself,
+//! runs on the person's grants for Baaz, from `Contents/MacOS` inside the app, a folder the
 //! person's own user (an agent's commands among them) can write. The seal
 //! Baaz read at launch is vouched for by the running code's own signature,
 //! not by the files on disk: a helper whose code-directory hash is not the

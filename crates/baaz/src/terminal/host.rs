@@ -378,8 +378,8 @@ impl TerminalHost {
         cx: &mut Context<Self>,
     ) -> String {
         let mut pty = aui_terminal::Pty::new();
-        // The shell answers to macOS as itself, not as Baaz; with no
-        // trampoline no shell starts (the tab shows nothing).
+        // The shell answers to macOS as itself, not as Baaz: Baaz spawns it
+        // disclaimed (`disclaim`).
         let (nonce, shell_pid) = match super::disclaim::login_config(cwd) {
             Ok(mut config) => {
                 // A session in one of Baaz's worktrees (its root is the worktree):
@@ -388,7 +388,7 @@ impl TerminalHost {
                     config = config.with_env(key, value);
                 }
                 let nonce = config.nonce().to_owned();
-                let shell_pid = super::disclaim::spawn(&mut pty, &config, true)
+                let shell_pid = super::disclaim::spawn(&mut pty, &config)
                     .inspect_err(|error| crate::baaz_log!("terminal: the shell did not start: {error}"))
                     .ok()
                     .flatten();
@@ -468,7 +468,7 @@ impl TerminalHost {
         cx: &mut Context<Self>,
     ) -> String {
         let mut pty = aui_terminal::Pty::new();
-        let shell_pid = super::disclaim::spawn(&mut pty, config, false).ok().flatten();
+        let shell_pid = super::disclaim::spawn(&mut pty, config).ok().flatten();
         let session = tab_session(Box::new(pty), config.nonce());
         self.push(project_root, project_root, "shell".to_owned(), owner, origin_session, session, shell_pid, cx)
     }

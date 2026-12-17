@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The helpers Baaz may start as itself, as the seal names them.
-pub const HELPERS: &[&str] = &["MacOS/baaz-desktop", "MacOS/mcp-bridge"];
+pub const HELPERS: &[&str] = &["MacOS/baaz-desktop"];
 
 /// A code-directory hash: SHA-256 truncated to 20 bytes.
 pub type CdHash = [u8; 20];
