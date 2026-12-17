@@ -35,6 +35,7 @@ pub enum MacMsg {
     Ack(Ack),
     Error(WireError),
     BrowsePage(BrowsePage),
+    SessOlder(SessOlder),
     /// A `t` this build does not know: ignored and counted.
     #[serde(other)]
     Unknown,
@@ -51,6 +52,7 @@ pub enum PhoneMsg {
     PushSub(PushSub),
     Bye(Bye),
     Browse(Browse),
+    Older(Older),
     /// A `t` this build does not know: ignored and counted.
     #[serde(other)]
     Unknown,
@@ -506,13 +508,23 @@ pub struct SessSnapshot {
     pub part: u32,
     pub parts: u32,
     pub asks: Vec<Ask>,
+    /// The session-wide index of the first turn sent: 0 means nothing
+    /// older is left to ask for ([`Older`]).
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub first: u32,
 }
 
 /// One change to a session.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum SessOp {
-    TurnUpsert { turn: WireTurn },
+    TurnUpsert {
+        turn: WireTurn,
+        /// Its place in the whole session. A phone holding only the newest
+        /// turns ignores one below the first it holds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<u32>,
+    },
     TurnRemoved { id: String },
     Header(SessHeader),
     Asks { asks: Vec<Ask> },
@@ -637,6 +649,36 @@ impl From<Have> for SessHave {
 pub struct Subscribe {
     pub sid: String,
     pub have: Option<SessHave>,
+    /// Only the newest this many turns (at most [`PAGE_TURNS`]); none
+    /// means all of them, as the first protocol sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tail: Option<u32>,
+}
+
+/// The most turns a session page holds: a tail on subscribe, or an
+/// [`Older`] page.
+pub const PAGE_TURNS: u32 = 30;
+
+/// Ask for the turns just before `before` (a session-wide index), at most
+/// [`PAGE_TURNS`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Older {
+    pub req: String,
+    pub sid: String,
+    pub before: u32,
+    pub limit: u32,
+}
+
+/// Older turns of a session, in order, ending just before the asked index
+/// and fitting one frame; `first` is the index of the first one.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessOlder {
+    pub req: String,
+    pub sid: String,
+    pub first: u32,
+    pub turns: Vec<WireTurn>,
 }
 
 /// The most rows one browse page holds.

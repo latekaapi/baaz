@@ -4,5 +4,6 @@
   "have": {
     "epoch": 7,
     "sseq": 1
-  }
+  },
+  "tail": 30
 }

@@ -463,7 +463,7 @@ fn a_session_not_open_on_the_mac_is_served_from_its_kept_turns(cx: &mut TestAppC
         l.provider_sessions.insert("s-kept".into(), record);
     });
     bridge.update(cx, |b, cx| b.observe_list(list.clone(), cx));
-    let heard = phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "s-kept".into(), have: None }));
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "s-kept".into(), have: None, tail: None }));
     let snapshot = heard.iter().find_map(|m| if let MacMsg::SessSnapshot(s) = m { Some(s) } else { None }).expect("a snapshot, not an error");
     let ids: Vec<&str> = snapshot.turns.iter().map(|t| t.id.as_str()).collect();
     assert_eq!(ids, ["u1", "a1"]);

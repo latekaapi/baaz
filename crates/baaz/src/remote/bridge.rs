@@ -1069,7 +1069,7 @@ impl LiveModel<'_> {
 }
 
 /// What this Mac serves beyond the first protocol, switched on as each lands.
-const FEATURES_SERVED: &[&str] = &["browse"];
+const FEATURES_SERVED: &[&str] = &["browse", "older"];
 
 /// The sessions a phone's query finds through the search index, best first,
 /// each once. The query is quoted word by word before FTS5 reads it

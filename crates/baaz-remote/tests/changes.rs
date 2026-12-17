@@ -60,7 +60,7 @@ fn stress(turns: usize) -> Session {
 fn upserted(ops: &[SessOp]) -> Vec<String> {
     ops.iter()
         .filter_map(|op| match op {
-            SessOp::TurnUpsert { turn } => Some(turn.id.clone()),
+            SessOp::TurnUpsert { turn, .. } => Some(turn.id.clone()),
             _ => None,
         })
         .collect()
@@ -170,7 +170,7 @@ fn a_renamed_turn_keeps_its_place() {
         .iter()
         .map(|op| match op {
             SessOp::TurnRemoved { id } => format!("-{id}"),
-            SessOp::TurnUpsert { turn } => format!("+{}", turn.id),
+            SessOp::TurnUpsert { turn, .. } => format!("+{}", turn.id),
             other => format!("{other:?}"),
         })
         .collect();
@@ -190,7 +190,7 @@ fn an_inserted_turn_keeps_its_place() {
         .iter()
         .map(|op| match op {
             SessOp::TurnRemoved { id } => format!("-{id}"),
-            SessOp::TurnUpsert { turn } => format!("+{}", turn.id),
+            SessOp::TurnUpsert { turn, .. } => format!("+{}", turn.id),
             other => format!("{other:?}"),
         })
         .collect();

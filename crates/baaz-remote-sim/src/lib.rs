@@ -375,7 +375,7 @@ impl Model for SimModel {
     }
 
     fn features(&self) -> Vec<String> {
-        vec!["browse".into()]
+        vec!["browse".into(), "older".into()]
     }
 }
 

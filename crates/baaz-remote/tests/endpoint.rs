@@ -171,14 +171,14 @@ fn set_text(model: &mut OneSession, index: usize, words: &str) {
 }
 
 fn subscribe(sid: &str) -> PhoneMsg {
-    PhoneMsg::Subscribe(Subscribe { sid: sid.into(), have: None })
+    PhoneMsg::Subscribe(Subscribe { sid: sid.into(), have: None, tail: None })
 }
 
 fn upserts_to(out: &[(u32, MacMsg)], conn: u32) -> Vec<String> {
     out.iter()
         .filter(|(to, _)| *to == conn)
         .flat_map(|(_, m)| match m {
-            MacMsg::SessDelta(d) => d.ops.iter().filter_map(|op| if let SessOp::TurnUpsert { turn } = op { Some(turn.id.clone()) } else { None }).collect(),
+            MacMsg::SessDelta(d) => d.ops.iter().filter_map(|op| if let SessOp::TurnUpsert { turn, .. } = op { Some(turn.id.clone()) } else { None }).collect(),
             _ => Vec::new(),
         })
         .collect()
@@ -291,4 +291,101 @@ fn projects_carry_their_counts_and_the_hello_its_features() {
     assert_eq!(sent.expect("the counts go out").iter().find(|p| p.id == "p1").map(|p| p.needs_you), Some(0));
     // Nothing moved: no projects op.
     assert!(mac.list_changed(&model).is_empty());
+}
+
+fn n_turns(n: usize, words: usize) -> OneSession {
+    let mut session = Session::new("s", aui_protocol::Provider::Codex, "gpt", "/tmp/w");
+    for i in 0..n {
+        let text = format!("turn {i} {}", "w".repeat(words));
+        session.turns.push(aui_protocol::Turn::User { id: format!("u{i}"), text, attachments: vec![], mentions: vec![], timestamp: Some(i as u64) });
+    }
+    OneSession(session)
+}
+
+fn snapshot_turns(out: &[(u32, MacMsg)]) -> (Vec<String>, u32) {
+    let mut ids = Vec::new();
+    let mut first = u32::MAX;
+    for (_, m) in out {
+        if let MacMsg::SessSnapshot(s) = m {
+            ids.extend(s.turns.iter().map(|t| t.id.clone()));
+            first = first.min(s.first);
+        }
+    }
+    (ids, first)
+}
+
+fn older(endpoint: &mut Endpoint, model: &mut OneSession, before: u32, limit: u32) -> SessOlder {
+    let out = endpoint.handle(model, 1, PhoneMsg::Older(Older { req: "o".into(), sid: "s".into(), before, limit }), 1);
+    match &out[..] {
+        [(1, MacMsg::SessOlder(page))] => {
+            let bytes = serde_json::to_vec(&MacMsg::SessOlder(page.clone())).expect("encodes").len();
+            assert!(bytes <= baaz_remote::project::FRAME_CAP, "one frame ({bytes} bytes)");
+            page.clone()
+        }
+        other => panic!("one page back: {other:?}"),
+    }
+}
+
+/// A phone that asks for a tail gets the newest 30 turns and where they
+/// start; a tail of 10,000 is clamped; older pages walk back to 0, at most
+/// 30 at a time, never past the start, never past the end.
+#[test]
+fn a_session_opens_at_its_tail_and_pages_back_to_its_start() {
+    let mut model = n_turns(75, 10);
+    let mut endpoint = Endpoint::new(7);
+    endpoint.handle(&mut model, 1, hello(None), 1);
+    let out = endpoint.handle(&mut model, 1, PhoneMsg::Subscribe(Subscribe { sid: "s".into(), have: None, tail: Some(10_000) }), 1);
+    let (ids, first) = snapshot_turns(&out);
+    assert_eq!((ids.len(), first), (30, 45), "clamped to 30, starting at 45");
+    assert_eq!(ids.first().map(String::as_str), Some("u45"));
+
+    let page = older(&mut endpoint, &mut model, 45, 10_000);
+    assert_eq!((page.first, page.turns.len()), (15, 30), "exactly 30");
+    assert_eq!(page.turns.last().map(|t| t.id.as_str()), Some("u44"));
+    let page = older(&mut endpoint, &mut model, 15, 30);
+    assert_eq!((page.first, page.turns.len()), (0, 15), "fewer: the start");
+    let page = older(&mut endpoint, &mut model, 0, 30);
+    assert_eq!((page.first, page.turns.len()), (0, 0), "nothing before the start");
+    let page = older(&mut endpoint, &mut model, 4_000_000, 2);
+    assert_eq!((page.first, page.turns.len()), (73, 2), "a `before` past the end means the end");
+
+    // A phone sending no tail still gets everything, from 0.
+    let out = endpoint.handle(&mut model, 2, hello(None), 1);
+    drop(out);
+    let (ids, first) = snapshot_turns(&endpoint.handle(&mut model, 2, subscribe("s"), 1));
+    assert_eq!((ids.len(), first), (75, 0));
+    // An unknown session is refused, not answered empty.
+    let out = endpoint.handle(&mut model, 1, PhoneMsg::Older(Older { req: "o".into(), sid: "nope".into(), before: 3, limit: 3 }), 1);
+    assert!(matches!(&out[..], [(1, MacMsg::Error(e))] if e.code == ErrorCode::UnknownSession), "{out:?}");
+}
+
+/// Older pages of big turns are trimmed to one frame, nearest turns kept.
+#[test]
+fn an_older_page_of_big_turns_fits_one_frame() {
+    let mut model = n_turns(40, 20_000);
+    let mut endpoint = Endpoint::new(7);
+    let page = older(&mut endpoint, &mut model, 40, 30);
+    assert!(page.turns.len() < 30 && !page.turns.is_empty(), "{}", page.turns.len());
+    assert_eq!(page.turns.last().map(|t| t.id.as_str()), Some("u39"), "the nearest kept");
+    assert_eq!(page.first as usize, 40 - page.turns.len());
+}
+
+/// Every upsert says where its turn sits, so a phone holding the tail can
+/// tell a changed old turn (below its first) from a new one.
+#[test]
+fn upserts_carry_their_index_and_an_old_change_is_marked_old() {
+    let mut model = n_turns(75, 1);
+    let mut endpoint = Endpoint::new(7);
+    endpoint.handle(&mut model, 1, hello(None), 1);
+    endpoint.handle(&mut model, 1, PhoneMsg::Subscribe(Subscribe { sid: "s".into(), have: None, tail: Some(30) }), 1);
+    set_text(&mut model, 3, "turn 3, edited");
+    let out = endpoint.changed_with(&model, "s", true);
+    let indexes: Vec<(String, Option<u32>)> = out
+        .iter()
+        .flat_map(|(_, m)| match m {
+            MacMsg::SessDelta(d) => d.ops.iter().filter_map(|op| if let SessOp::TurnUpsert { turn, index } = op { Some((turn.id.clone(), *index)) } else { None }).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(indexes, [("u3".to_owned(), Some(3))], "below the phone's first (45)");
 }

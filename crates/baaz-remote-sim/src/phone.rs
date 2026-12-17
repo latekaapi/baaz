@@ -76,7 +76,7 @@ impl TestPhone {
     /// Open a session, holding what the phone already has of it.
     pub fn subscribe(&mut self, mac: &mut SimMac, sid: &str, now: u64) {
         let have = self.sessions.get(sid).and_then(|s| s.follower.have()).map(SessHave::from);
-        self.send(mac, PhoneMsg::Subscribe(Subscribe { sid: sid.into(), have }), now);
+        self.send(mac, PhoneMsg::Subscribe(Subscribe { sid: sid.into(), have, tail: None }), now);
     }
 
     /// Send a command; the Mac's reply to it.
@@ -171,7 +171,7 @@ impl TestPhone {
                         self.replayed += 1;
                         for op in delta.ops {
                             match op {
-                                SessOp::TurnUpsert { turn } => match open.turns.iter_mut().find(|t| t.id == turn.id) {
+                                SessOp::TurnUpsert { turn, .. } => match open.turns.iter_mut().find(|t| t.id == turn.id) {
                                     Some(held) => *held = turn,
                                     None => open.turns.push(turn),
                                 },
@@ -186,7 +186,7 @@ impl TestPhone {
                     Follow::Resubscribe => {
                         self.gaps += 1;
                         self.sessions.remove(&delta.sid);
-                        return vec![PhoneMsg::Subscribe(Subscribe { sid: delta.sid, have: None })];
+                        return vec![PhoneMsg::Subscribe(Subscribe { sid: delta.sid, have: None, tail: None })];
                     }
                 }
             }

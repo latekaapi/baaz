@@ -20,8 +20,8 @@ function withoutDefaults(v: unknown): unknown {
 
 describe("golden messages", () => {
   it("covers both directions", () => {
-    expect(named("m2p-").length).toBe(10);
-    expect(named("p2m-").length).toBe(14);
+    expect(named("m2p-").length).toBe(11);
+    expect(named("p2m-").length).toBe(15);
   });
 
   it("decodes every Mac message to exactly what was sent", () => {
@@ -36,7 +36,7 @@ describe("golden messages", () => {
     for (const [path, msg] of named("p2m-")) {
       // A compile-time and run-time check that the file is a PhoneMsg.
       const typed = msg as PhoneMsg;
-      expect(["hello", "subscribe", "unsubscribe", "cmd", "push_sub", "bye", "browse"], path).toContain(typed.t);
+      expect(["hello", "subscribe", "unsubscribe", "cmd", "push_sub", "bye", "browse", "older"], path).toContain(typed.t);
       expect(JSON.parse(JSON.stringify(typed)), path).toEqual(msg);
     }
   });

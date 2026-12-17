@@ -69,7 +69,7 @@ export interface SessHeader {
 
 export type ListOp = { op: "row_upsert"; row: Row } | { op: "row_removed"; id: string } | { op: "projects"; projects: Project[] } | { op: "unsupported" };
 export type SessOp =
-  | { op: "turn_upsert"; turn: WireTurn }
+  | { op: "turn_upsert"; turn: WireTurn; index?: number }
   | { op: "turn_removed"; id: string }
   | ({ op: "header" } & SessHeader)
   | { op: "asks"; asks: Ask[] }
@@ -82,12 +82,13 @@ export type MacMsg =
   | { t: "hello"; proto: string; min: number; max: number; mac: { name: string; baaz_version: string }; stream_epoch: number; list_seq: number; now: number; features?: string[] }
   | { t: "list_snapshot"; stream_epoch: number; seq: number; part: number; parts: number; rows: Row[]; projects: Project[]; providers: ProviderInfo[] }
   | { t: "list_delta"; stream_epoch: number; seq: number; ops: ListOp[] }
-  | { t: "sess_snapshot"; sid: string; stream_epoch: number; sseq: number; header: SessHeader; part: number; parts: number; turns: WireTurn[]; asks: Ask[] }
+  | { t: "sess_snapshot"; sid: string; stream_epoch: number; sseq: number; header: SessHeader; part: number; parts: number; turns: WireTurn[]; asks: Ask[]; first?: number }
   | { t: "sess_delta"; sid: string; stream_epoch: number; sseq: number; ops: SessOp[] }
   | { t: "diff_files"; req: string; files: WireFileChange[] }
   | { t: "diff_file"; req: string; path: string; hunks: DiffHunk[] }
   | { t: "ack"; cmd_id: string; ok: boolean; result: unknown }
   | { t: "error"; cmd_id: string | null; code: ErrorCode; message: string }
+  | { t: "sess_older"; req: string; sid: string; first: number; turns: WireTurn[] }
   | { t: "browse_page"; req: string; rows: Row[]; next: Cursor | null; total: number | null }
   | { t: "unknown" };
 
@@ -108,7 +109,8 @@ export type Cmd = { t: "cmd"; cmd_id: string; issued_at: number } & Op;
 
 export type PhoneMsg =
   | { t: "hello"; proto: string; min: number; max: number; device: { name: string; build?: string }; have: { list: Have | null } }
-  | { t: "subscribe"; sid: string; have: SessHave | null }
+  | { t: "subscribe"; sid: string; have: SessHave | null; tail?: number }
+  | { t: "older"; req: string; sid: string; before: number; limit: number }
   | { t: "unsubscribe"; sid: string }
   | Cmd
   | { t: "push_sub"; endpoint: string; p256dh: string; auth: string }
@@ -232,7 +234,7 @@ function listOp(v: unknown): ListOp {
 function sessOp(v: unknown): SessOp {
   const o = obj(v);
   switch (o.op) {
-    case "turn_upsert": return { op: "turn_upsert", turn: turn(o.turn) };
+    case "turn_upsert": return { op: "turn_upsert", turn: turn(o.turn), ...(o.index != null ? { index: num(o.index) } : {}) };
     case "turn_removed": return { op: "turn_removed", id: str(o.id) };
     case "header": return { op: "header", ...header(o) };
     case "asks": return { op: "asks", asks: arr(o.asks, ask) };
@@ -268,7 +270,9 @@ export function decodeMac(v: unknown): MacMsg {
       return {
         t: "sess_snapshot", sid: str(o.sid), stream_epoch: exact(o.stream_epoch), sseq: exact(o.sseq), header: header(o.header),
         part: num(o.part), parts: num(o.parts) || 1, turns: arr(o.turns, turn), asks: arr(o.asks, ask),
+        ...(o.first !== undefined ? { first: num(o.first) } : {}),
       };
+    case "sess_older": return { t: "sess_older", req: str(o.req), sid: str(o.sid), first: num(o.first), turns: arr(o.turns, turn) };
     case "sess_delta": return { t: "sess_delta", sid: str(o.sid), stream_epoch: exact(o.stream_epoch), sseq: exact(o.sseq), ops: arr(o.ops, sessOp) };
     case "diff_files": return { t: "diff_files", req: str(o.req), files: arr(o.files, fileChange) };
     case "diff_file":

@@ -77,7 +77,7 @@ impl TurnTracker {
             }
             let (changed, wire) = self.look(turn);
             if changed {
-                ops.push(SessOp::TurnUpsert { turn: wire });
+                ops.push(SessOp::TurnUpsert { turn: wire, index: Some(index as u32) });
             }
         }
         ops

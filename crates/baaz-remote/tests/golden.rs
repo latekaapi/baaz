@@ -131,13 +131,14 @@ fn m2p() -> Vec<(&'static str, MacMsg)> {
             part: 0,
             parts: 1,
             asks: vec![ask()],
+            first: 4,
         })),
         ("m2p-sess_delta", MacMsg::SessDelta(SessDelta {
             sid: "s-1".into(),
             stream_epoch: 7,
             sseq: 2,
             ops: vec![
-                SessOp::TurnUpsert { turn: turn() },
+                SessOp::TurnUpsert { turn: turn(), index: Some(4) },
                 SessOp::TurnRemoved { id: "t-0".into() },
                 SessOp::Header(header()),
                 SessOp::Asks { asks: vec![ask()] },
@@ -161,6 +162,7 @@ fn m2p() -> Vec<(&'static str, MacMsg)> {
         })),
         ("m2p-ack", MacMsg::Ack(Ack { cmd_id: "c-1".into(), ok: true, result: Some(serde_json::json!({"sid": "s-9"})) })),
         ("m2p-error", MacMsg::Error(WireError { cmd_id: Some("c-1".into()), code: ErrorCode::AskSettled, message: "Answered on the Mac".into() })),
+        ("m2p-sess_older", MacMsg::SessOlder(SessOlder { req: "o-1".into(), sid: "s-1".into(), first: 3, turns: vec![turn()] })),
         ("m2p-browse_page", MacMsg::BrowsePage(BrowsePage {
             req: "b-1".into(),
             rows: vec![Row { archived: true, ..row() }],
@@ -179,7 +181,7 @@ fn p2m() -> Vec<(&'static str, PhoneMsg)> {
             device: DeviceInfo { name: "Pixel".into(), build: "6ffb56a7748e9dac0fe3a2687fc325201ceaad2769157d07b3cd385d0a35b274".into() },
             have: HaveList { list: Some(Have { epoch: 7, seq: 3 }) },
         })),
-        ("p2m-subscribe", PhoneMsg::Subscribe(Subscribe { sid: "s-1".into(), have: Some(SessHave { epoch: 7, sseq: 1 }) })),
+        ("p2m-subscribe", PhoneMsg::Subscribe(Subscribe { sid: "s-1".into(), have: Some(SessHave { epoch: 7, sseq: 1 }), tail: Some(30) })),
         ("p2m-unsubscribe", PhoneMsg::Unsubscribe(Unsubscribe { sid: "s-1".into() })),
         ("p2m-cmd-send", cmd(Op::Send { sid: "s-1".into(), text: "Also run clippy".into() })),
         ("p2m-cmd-decide", cmd(Op::Decide { sid: "s-1".into(), ask_id: "a-1".into(), choice: "allow_once".into() })),
@@ -200,6 +202,7 @@ fn p2m() -> Vec<(&'static str, PhoneMsg)> {
             auth: "YXV0aA".into(),
         })),
         ("p2m-bye", PhoneMsg::Bye(Bye {})),
+        ("p2m-older", PhoneMsg::Older(Older { req: "o-1".into(), sid: "s-1".into(), before: 4, limit: 30 })),
         ("p2m-browse", PhoneMsg::Browse(Browse {
             req: "b-2".into(),
             project_id: Some("p-1".into()),

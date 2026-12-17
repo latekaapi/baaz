@@ -182,6 +182,7 @@ impl Endpoint {
                 Vec::new()
             }
             PhoneMsg::Cmd(cmd) => self.command(model, conn, cmd, now),
+            PhoneMsg::Older(older) => self.older(model, conn, older),
             PhoneMsg::Browse(browse) => vec![(conn, MacMsg::BrowsePage(browse_page(model, browse)))],
             PhoneMsg::PushSub(_) | PhoneMsg::Bye(_) => Vec::new(),
             PhoneMsg::Unknown => {
@@ -273,7 +274,7 @@ impl Endpoint {
         stream.subscribers.insert(conn);
         let catch_up = if fresh { CatchUp::Snapshot } else { stream.stream.catch_up(sub.have.map(Have::from)) };
         match catch_up {
-            CatchUp::Snapshot => out.extend(self.sess_snapshot(model, &sub.sid).into_iter().map(|m| (conn, m))),
+            CatchUp::Snapshot => out.extend(self.sess_snapshot(model, &sub.sid, sub.tail).into_iter().map(|m| (conn, m))),
             CatchUp::Replay(changes) => out.extend(
                 changes.into_iter().map(|(sseq, ops)| (conn, MacMsg::SessDelta(SessDelta { sid: sub.sid.clone(), stream_epoch: epoch, sseq, ops }))),
             ),
@@ -281,11 +282,15 @@ impl Endpoint {
         out
     }
 
-    /// The session's snapshot, paged so each part fits the frame cap.
-    fn sess_snapshot(&mut self, model: &dyn Model, sid: &str) -> Vec<MacMsg> {
+    /// The session's snapshot, paged so each part fits the frame cap: its
+    /// newest `tail` turns (at most [`PAGE_TURNS`]), or every turn for a
+    /// phone that sends no tail.
+    fn sess_snapshot(&mut self, model: &dyn Model, sid: &str, tail: Option<u32>) -> Vec<MacMsg> {
         let (Some(header), Some(session)) = (model.header(sid), model.transcript(sid)) else { return Vec::new() };
         let Some(stream) = self.streams.get_mut(sid) else { return Vec::new() };
-        let turns = stream.tracker.seed(session);
+        let mut turns = stream.tracker.seed(session);
+        let first = tail.map_or(0, |tail| turns.len().saturating_sub(tail.clamp(1, PAGE_TURNS) as usize));
+        turns.drain(..first);
         stream.asks = if model.live(sid) { pending_asks(session) } else { Vec::new() };
         // Part 0 also carries the asks and the header; every part carries
         // its wrapper.
@@ -316,9 +321,38 @@ impl Endpoint {
                     parts: count,
                     // Later parts carry the header too; the phone reads part 0's.
                     asks: if i == 0 { stream.asks.clone() } else { Vec::new() },
+                    first: first as u32,
                 })
             })
             .collect()
+    }
+
+    /// The turns just before `older.before`, at most [`PAGE_TURNS`], as many
+    /// of the nearest as fit one frame. The phone's numbers are clamped to
+    /// the session.
+    fn older(&mut self, model: &dyn Model, conn: ConnId, older: Older) -> Vec<(ConnId, MacMsg)> {
+        let Some(session) = model.transcript(&older.sid) else {
+            let error = WireError { cmd_id: None, code: ErrorCode::UnknownSession, message: "That session is gone".into() };
+            return vec![(conn, MacMsg::Error(error))];
+        };
+        let req: String = older.req.chars().take(64).collect();
+        let before = (older.before as usize).min(session.turns.len());
+        let from = before.saturating_sub(older.limit.clamp(1, PAGE_TURNS) as usize);
+        let mut room = TURN_CAP.saturating_sub(req.len() + older.sid.len() + 128);
+        let mut turns: Vec<WireTurn> = Vec::new();
+        for turn in session.turns[from..before].iter().rev() {
+            let wire = crate::project::project_turn(turn);
+            let bytes = serde_json::to_vec(&wire).map_or(0, |b| b.len()) + 1;
+            // The nearest turn always goes, even alone; it fits TURN_CAP.
+            if bytes > room && !turns.is_empty() {
+                break;
+            }
+            room = room.saturating_sub(bytes);
+            turns.push(wire);
+        }
+        turns.reverse();
+        let first = (before - turns.len()) as u32;
+        vec![(conn, MacMsg::SessOlder(SessOlder { req, sid: older.sid, first, turns }))]
     }
 
     fn command(&mut self, model: &mut dyn Model, conn: ConnId, cmd: Cmd, now: u64) -> Vec<(ConnId, MacMsg)> {

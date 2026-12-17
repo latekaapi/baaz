@@ -68,6 +68,8 @@ export interface SessState {
   asks: Ask[];
   /** Snapshot parts still to come; the view waits until 0. */
   missing: number;
+  /** The session-wide index of `turns[0]`: 0 when nothing older is left. */
+  first: number;
 }
 
 /** A session delta applied, or `gap` when the phone must re-subscribe. */
@@ -80,7 +82,16 @@ export function applySess(sess: SessState | null, epoch: number, sseq: number, o
     switch (op.op) {
       case "turn_upsert": {
         const at = turns.findIndex((t) => t.id === op.turn.id);
-        turns = at < 0 ? [...turns, op.turn] : turns.map((t, i) => (i === at ? op.turn : t));
+        if (at >= 0) {
+          turns = turns.map((t, i) => (i === at ? op.turn : t));
+        } else if (op.index === undefined) {
+          turns = [...turns, op.turn];
+        } else if (op.index >= sess.first) {
+          // Placed where the Mac has it; a turn older than the first one
+          // held was never loaded here, so it is not news.
+          const place = Math.min(op.index - sess.first, turns.length);
+          turns = [...turns.slice(0, place), op.turn, ...turns.slice(place)];
+        }
         break;
       }
       case "turn_removed":
@@ -114,7 +125,7 @@ export interface SessStep {
 export function reduceSess(state: SessState | null, msg: MacMsg): SessStep {
   if (msg.t === "sess_snapshot") {
     if (msg.part === 0 || !state || state.epoch !== msg.stream_epoch || state.sseq !== msg.sseq) {
-      const fresh: SessState = { epoch: msg.stream_epoch, sseq: msg.sseq, header: msg.header, turns: msg.turns, asks: msg.asks, missing: msg.parts - 1 };
+      const fresh: SessState = { epoch: msg.stream_epoch, sseq: msg.sseq, header: msg.header, turns: msg.turns, asks: msg.asks, missing: msg.parts - 1, first: msg.first ?? 0 };
       // A later part without its first: wait for a whole snapshot.
       if (msg.part !== 0) return { state: null, resubscribe: true };
       return { state: fresh, resubscribe: false };
@@ -128,4 +139,15 @@ export function reduceSess(state: SessState | null, msg: MacMsg): SessStep {
     return { state: next, resubscribe: false };
   }
   return { state, resubscribe: false };
+}
+
+/**
+ * Older turns put in front of the ones held, when they end where the held
+ * ones start; any other page (a stale answer, a session that changed under
+ * it) is dropped, and the phone asks again from its own `first`.
+ */
+export function prependOlder(state: SessState, msg: Extract<MacMsg, { t: "sess_older" }>): SessState {
+  if (msg.first + msg.turns.length !== state.first || msg.turns.length === 0) return state;
+  const held = new Set(state.turns.map((t) => t.id));
+  return { ...state, first: msg.first, turns: [...msg.turns.filter((t) => !held.has(t.id)), ...state.turns] };
 }

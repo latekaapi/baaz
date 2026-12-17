@@ -2,7 +2,7 @@
 // state and re-subscribes, snapshots arrive in parts.
 import { describe, expect, it } from "vitest";
 import type { MacMsg, SessHeader, WireTurn } from "../src/proto/wire";
-import { applyList, follow, gatherList, reduceSess, type ListState } from "../src/streams";
+import { applyList, follow, gatherList, prependOlder, reduceSess, type ListState, type SessState } from "../src/streams";
 
 const header: SessHeader = { title: "T", provider: "codex", model: "", mode: "on_request", plan: false, cwd_name: "demo", branch: null, busy: false };
 const turn = (id: string, text = id): WireTurn => ({ id, role: "assistant", at: null, finished: true, failed: false, truncated: false, blocks: [{ kind: "text", text }] });
@@ -81,5 +81,33 @@ describe("streams", () => {
     step = gatherList(gatherList(null, part(0, 2, ["a"])).pending, part(0, 2, ["z"], 8));
     step = gatherList(step.pending, part(1, 2, ["y"], 8));
     expect(step.done?.rows.map((r) => r.id)).toEqual(["z", "y"]);
+  });
+
+  it("a tail holds its first index; upserts go where the Mac has them, old ones are not news", () => {
+    const tail: MacMsg = { t: "sess_snapshot", sid: "s", stream_epoch: 9, sseq: 4, header, part: 0, parts: 1, turns: [turn("t45"), turn("t46"), turn("t47")], asks: [], first: 45 };
+    let state = reduceSess(null, tail).state as SessState;
+    expect(state.first).toBe(45);
+    const upsert = (sseq: number, id: string, index: number): MacMsg => ({ t: "sess_delta", sid: "s", stream_epoch: 9, sseq, ops: [{ op: "turn_upsert", turn: turn(id, "edited"), index }] });
+    // A changed turn below the first held is not appended as new.
+    state = reduceSess(state, upsert(5, "t3", 3)).state as SessState;
+    expect(state.turns.map((t) => t.id)).toEqual(["t45", "t46", "t47"]);
+    // A turn drawn between two held ones lands between them.
+    state = reduceSess(state, upsert(6, "t46b", 46)).state as SessState;
+    expect(state.turns.map((t) => t.id)).toEqual(["t45", "t46b", "t46", "t47"]);
+    // A new turn at the end, and an index past the end, append.
+    state = reduceSess(state, upsert(7, "t99", 99)).state as SessState;
+    expect(state.turns.map((t) => t.id).at(-1)).toBe("t99");
+    // An old snapshot with no first starts at 0.
+    expect((reduceSess(null, snapshot(0, 1, [turn("a")])).state as SessState).first).toBe(0);
+  });
+
+  it("older pages go in front only when they end where the held turns start", () => {
+    const state = reduceSess(null, { t: "sess_snapshot", sid: "s", stream_epoch: 9, sseq: 4, header, part: 0, parts: 1, turns: [turn("t3"), turn("t4")], asks: [], first: 3 }).state as SessState;
+    const page = (first: number, ids: string[]) => ({ t: "sess_older" as const, req: "o", sid: "s", first, turns: ids.map((id) => turn(id)) });
+    const joined = prependOlder(state, page(0, ["t0", "t1", "t2"]));
+    expect(joined.first).toBe(0);
+    expect(joined.turns.map((t) => t.id)).toEqual(["t0", "t1", "t2", "t3", "t4"]);
+    expect(prependOlder(state, page(0, ["t0", "t1"]))).toBe(state);
+    expect(prependOlder(state, page(3, []))).toBe(state);
   });
 });

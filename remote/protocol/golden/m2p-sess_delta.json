@@ -106,7 +106,8 @@
             "title": "Web search"
           }
         ]
-      }
+      },
+      "index": 4
     },
     {
       "op": "turn_removed",

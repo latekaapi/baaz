@@ -43,7 +43,7 @@ fn sim_approves_fixture_ask() {
     assert!(list.rows.iter().any(|r| r.need == Some(Need::Plan)));
     let sid = row.id.clone();
 
-    let reply = phone.send(&mut mac, PhoneMsg::Subscribe(Subscribe { sid: sid.clone(), have: None }));
+    let reply = phone.send(&mut mac, PhoneMsg::Subscribe(Subscribe { sid: sid.clone(), have: None, tail: None }));
     let [MacMsg::SessSnapshot(snap)] = reply.as_slice() else { panic!("{reply:?}") };
     assert!(!snap.turns.is_empty());
     let ask = snap.asks.first().expect("the snapshot carries the ask").clone();
@@ -73,7 +73,7 @@ fn sim_approves_fixture_ask() {
     assert_eq!(sess.sseq, snap.sseq + 1);
     assert!(sess.ops.iter().any(|op| matches!(op, SessOp::Asks { asks } if asks.is_empty())), "the ask is gone");
     let settled = sess.ops.iter().any(|op| match op {
-        SessOp::TurnUpsert { turn } => turn.blocks.iter().any(|b| matches!(b, WireBlock::Approval { id, state: CardState::Allowed, .. } if *id == ask.id)),
+        SessOp::TurnUpsert { turn, .. } => turn.blocks.iter().any(|b| matches!(b, WireBlock::Approval { id, state: CardState::Allowed, .. } if *id == ask.id)),
         _ => false,
     });
     assert!(settled, "the card settles as allowed");
@@ -97,7 +97,7 @@ fn sim_scripts_send_answer_plan_and_new_session() {
     let q = rows.iter().find(|r| r.need == Some(Need::Question)).unwrap().id.clone();
     let p = rows.iter().find(|r| r.need == Some(Need::Plan)).unwrap().id.clone();
     let snap_ask = |mac: &mut SimMac, sid: &str| {
-        let r = phone.send(mac, PhoneMsg::Subscribe(Subscribe { sid: sid.into(), have: None }));
+        let r = phone.send(mac, PhoneMsg::Subscribe(Subscribe { sid: sid.into(), have: None, tail: None }));
         let MacMsg::SessSnapshot(s) = &r[0] else { panic!("{r:?}") };
         s.asks[0].id.clone()
     };
@@ -110,7 +110,7 @@ fn sim_scripts_send_answer_plan_and_new_session() {
     assert!(ok(&phone.send(&mut mac, cmd("2", Op::Plan { sid: p.clone(), ask_id: p_ask, action: PlanAction::Accept }))));
     let sent = phone.send(&mut mac, cmd("3", Op::Send { sid: q.clone(), text: "Thanks".into() }));
     assert!(ok(&sent));
-    assert!(sent.iter().any(|m| matches!(m, MacMsg::SessDelta(d) if d.ops.iter().any(|op| matches!(op, SessOp::TurnUpsert { turn } if turn.role == Role::User)))));
+    assert!(sent.iter().any(|m| matches!(m, MacMsg::SessDelta(d) if d.ops.iter().any(|op| matches!(op, SessOp::TurnUpsert { turn, .. } if turn.role == Role::User)))));
 
     let before = mac.session_ids().len();
     let new = phone.send(&mut mac, cmd("4", Op::NewSession { project_id: "p-demo".into(), provider: "codex".into(), model: None, prompt: "Run ls and stop".into() }));
@@ -153,7 +153,7 @@ fn every_message_fits_the_frame_cap() {
 
     let phone = Loopback { conn: 1 };
     phone.send(&mut mac, hello());
-    let snapshot = phone.send(&mut mac, PhoneMsg::Subscribe(Subscribe { sid: "big".into(), have: None }));
+    let snapshot = phone.send(&mut mac, PhoneMsg::Subscribe(Subscribe { sid: "big".into(), have: None, tail: None }));
     assert!(snapshot.len() >= 2, "paged: {} parts", snapshot.len());
     for msg in &snapshot {
         assert!(serde_json::to_vec(msg).unwrap().len() <= FRAME_CAP);
