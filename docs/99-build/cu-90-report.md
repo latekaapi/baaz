@@ -6,7 +6,7 @@ Agents in Baaz can now read and drive other Mac apps: computer use for the owner
 tested against an in-memory fixture app, checked on screen with Tier V captures, and run live on the granted, signed
 check build. Live, one Codex turn and one Claude Code turn each launched the fixture, read it and clicked it. One more
 Codex turn walked the agentic-ui gallery end to end with pictures.
-44 of 46 rows are VERIFIED, CU0.6 is DEFERRED, and 1 is BLOCKED-OWNER: CU4.5, where the owner reviews the walk's report.
+45 of 46 rows are VERIFIED, CU0.6 is DEFERRED, and none are blocked. The owner reviewed the gallery walk (CU4.5): "gallery looks right".
 The owner pressed Stop live (CU-O5): the run ended within a second ("Yes, stopped"). The owner's own app switch held during a live run
 (CU3.4, "no, nothing jumped in front of finder").
 
@@ -51,16 +51,13 @@ The owner pressed Stop live (CU-O5): the run ended within a second ("Yes, stoppe
 - **Not done:** nothing was pushed, tagged, merged, notarised or released. Baselines for the new entries are for main
   after the merge (contract rule 3).
 
-## What the owner does next (the BLOCKED-OWNER rows)
+## What the owner does next
 
-1. **CU4.5, review the walk.** The report and its seven pictures are in
-   `~/Projects/c91-wt/p99cu/evidence/CU4.5/` (`tool-calls.txt`, `shot-*.jpg`). The agent walked the agentic-ui
-   gallery, as you allowed. Say whether it is good enough.
-2. **Optional, `--distribute`:** a real notarised release (`scripts/release.sh --distribute`) runs only on your word.
+Nothing is blocked. Optional: a real notarised release (`scripts/release.sh --distribute`) runs only on your word.
 
 Done on the owner's side: CU-O1 (Developer ID), CU-O2b (grant), CU-O3 (screen alert), CU-O5 (Stop live, 2026-12-17:
-pressed at about 20:48; the last press landed 20:48:14 and the turn was aborted 20:48:15), and CU-O6 (the app: the
-agentic-ui gallery).
+pressed at about 20:48; the last press landed 20:48:14 and the turn was aborted 20:48:15), CU-O6 (the app: the
+agentic-ui gallery), and the review of the CU4.5 walk ("gallery looks right").
 
 DEFERRED: **CU0.6** (gpui AX tree). The gallery walk answered it: a gpui app shows only its window controls to
 `desktop_read`, so agents use screenshots and pixel clicks, which work in the background.
@@ -106,7 +103,7 @@ DEFERRED: **CU0.6** (gpui AX tree). The gallery walk answered it: a gpui app sho
 | CU4.2 | MUST | VERIFIED | acdded17 | each_act_is_logged_with_paths_and_an_image_beside_the_run; steplog resolve tests |
 | CU4.3 | MUST | VERIFIED | 1ce5e10c | live 2026-12-17: spike_run_replays_to_the_same_end_state passed on the granted spike rebuilt from 7eb94cb4 (six steps, fixture relaunched, replay, equal state JSON); ~/P… |
 | CU4.4 | MUST | VERIFIED | 65b88e0a | Tier V transcript-desktop-shot captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu) |
-| CU4.5 | MUST | BLOCKED-OWNER | 5d0ae957 | live 2026-12-17, one Codex turn on the check build: launched AuiGallery in the background, read it, then (its AX tree shows only the window controls) used screenshots an… |
+| CU4.5 | MUST | VERIFIED | 5d0ae957 | live 2026-12-17, one Codex turn on the check build: launched AuiGallery in the background, read it, then (its AX tree shows only the window controls) used screenshots an… |
 | CU4.6 | SHOULD | VERIFIED | 5d0ae957 | desktop-core tests/walk_skill.rs |
 | CU4.7 | MUST | VERIFIED | 7b98cc4e | 2026-12-17 on main 3a2499f8 + c3d31e5e: scripts/release.sh --dry-run exits 0 (notices 654 crates, payload path check: baaz-desktop 0 home path strings, dmg verified); in… |
 | CU-O1 | MUST | VERIFIED | — | security find-identity -v -p codesigning lists 2 valid identities, Apple Development and Developer ID Application, whose certificates carry the same Team ID (OU compared… |

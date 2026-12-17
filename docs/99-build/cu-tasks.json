@@ -527,10 +527,10 @@
    "behaviour": "An agent walks one owner app end to end and reports with images",
    "test_first": "live (CU-O6 app): build -> launch -> walk -> report; Codex turns",
    "check": "owner reviews report",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "5d0ae957",
    "evidence": "live 2026-12-17, one Codex turn on the check build: launched AuiGallery in the background, read it, then (its AX tree shows only the window controls) used screenshots and seven background pixel clicks to visit Typography, Icons and marks, Card, Control states, Command palette, Worktree rows, Header identity and markers, and reported one line per entry with its screenshot. ~/Projects/c91-wt/p99cu/evidence/CU4.5/{tool-calls.txt,shot-*.jpg}. Waits for the owner to review the report.",
-   "notes": "Waits on CU-O6: owner names the one app to walk and reviews the report. Rule 9: methods only. | 2026-12-17: walked; an earlier attempt was cut by a ';' in the prompt (--steps splits on it), costing one Codex turn. Real turns now: Codex 3, Claude Code 1.",
+   "notes": "Waits on CU-O6: owner names the one app to walk and reviews the report. Rule 9: methods only. | 2026-12-17: walked; an earlier attempt was cut by a ';' in the prompt (--steps splits on it), costing one Codex turn. Real turns now: Codex 3, Claude Code 1. | owner reviewed the walk, relayed 2026-12-17: \"gallery looks right\"",
    "owner_gate": "CU-O6"
   },
   {

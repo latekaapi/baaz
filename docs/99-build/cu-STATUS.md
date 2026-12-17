@@ -106,6 +106,7 @@
 - 2026-12-17 CU-O5 VERIFIED  — owner confirmed: Yes, stopped
 - 2026-12-17 CU3.4 VERIFIED 9be4dc9b — owner confirmed nothing jumped in front
 - 2026-12-17 CU3.2 VERIFIED fd705e79 — Stop checked live (CU-O5)
+- 2026-12-17 CU4.5 VERIFIED 5d0ae957 — owner reviewed the gallery walk: looks right
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
