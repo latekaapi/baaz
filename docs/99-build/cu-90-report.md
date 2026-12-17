@@ -61,8 +61,9 @@ its own commit with tests, on the branch rebased on main 170dcfc4:
    provider CLIs and their tool children, ACP agents, run commands and checks, and every plain command
    (`provider_runtime::run`). Terminal-tab shells start through an mcp-bridge trampoline that posix_spawns the real
    shell disclaimed. A ratchet test (`provider-runtime/tests/spawn_ratchet.rs`) fails on any other spawn in
-   production code. Only `baaz-desktop` answers as Baaz. It serves only when its parent is the Baaz beside it that
-   sent a fresh token on an inherited fd 3 and macOS counts it as that Baaz's; Baaz's pid joins its exclusions, and
+   production code. Only `baaz-desktop` answers as Baaz. It serves only when its parent is the Baaz beside it and
+   macOS counts it as that Baaz's (a per-launch token on fd 3, never compared, was removed in audit round 2); Baaz's
+   pid joins its exclusions, and
    a request without `allow` is refused. cu-spec §5.1 says so. Live proof: see below.
 2. **High: the destructive-action ask could be skipped** (Row CU2.5). The window and the keyboard (focus, the
    default button) are read fresh before a pixel click, a key or a typed line is decided, and again before every

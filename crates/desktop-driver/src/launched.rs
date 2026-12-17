@@ -2,32 +2,17 @@
 //!
 //! The driver acts on what the person granted Baaz, so nothing else may run
 //! it as a server: not a shell, not an agent's command, not a copy of Baaz's
-//! own children. Baaz spawns it directly, keeping it on Baaz's grants, and
-//! hands it a one-line hello on fd 3 (an inherited pipe, never the
-//! environment, which an agent can read): a fresh per-launch token and Baaz's
-//! pid. `serve` refuses unless that hello is there, the pid it names is its
-//! parent, that parent runs the Baaz executable beside this binary, and macOS
-//! counts this process as the parent's (its responsibility was not
-//! disclaimed). Everything Baaz starts other than the driver runs disclaimed,
-//! so a driver started from one of those would act on no grants at all.
+//! own children. Baaz spawns it directly, keeping it on Baaz's grants.
+//! `serve` refuses unless its parent runs the Baaz executable beside this
+//! binary and macOS counts this process as that parent's (its responsibility
+//! was not disclaimed). Everything Baaz starts other than the driver runs
+//! disclaimed, so a driver started from one of those would act on no grants
+//! at all; one started by anything else has another parent.
 
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
-
-/// The fd Baaz hands the hello on.
-pub const HELLO_FD: i32 = 3;
-
-/// What Baaz says on [`HELLO_FD`].
-#[derive(serde::Deserialize)]
-struct Hello {
-    token: String,
-    baaz: i32,
-}
 
 /// The facts the check reads from the system, gathered by [`facts`].
 pub struct Facts {
-    /// The hello as read from fd 3; empty when there was none.
-    pub hello: String,
     pub parent: i32,
     pub parent_exe: Option<PathBuf>,
     pub own_exe: Option<PathBuf>,
@@ -51,13 +36,6 @@ pub fn check(facts: &Facts) -> Result<Option<i32>, String> {
     if spike && facts.responsible == Some(own_pid) {
         return Ok(None);
     }
-    let hello: Hello = serde_json::from_str(facts.hello.trim()).map_err(|_| format!("{NOT}: no launch hello on fd 3"))?;
-    if hello.token.len() < 32 || !hello.token.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("{NOT}: the launch token is malformed"));
-    }
-    if hello.baaz != facts.parent {
-        return Err(format!("{NOT}: its parent is not the Baaz that sent the hello"));
-    }
     let (Some(parent_exe), Some(own_exe)) = (&facts.parent_exe, &facts.own_exe) else {
         return Err(format!("{NOT}: the parent's executable cannot be read"));
     };
@@ -68,7 +46,7 @@ pub fn check(facts: &Facts) -> Result<Option<i32>, String> {
     if facts.responsible != Some(facts.parent) {
         return Err(format!("{NOT}: macOS does not count it as Baaz's (it was started disclaimed)"));
     }
-    Ok(Some(hello.baaz))
+    Ok(Some(facts.parent))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -91,36 +69,18 @@ fn exe_of(pid: i32) -> Option<PathBuf> {
     (n > 0).then(|| PathBuf::from(String::from_utf8_lossy(&buf[..n as usize]).into_owned()))
 }
 
-/// Reads fd 3 to its end (at most 4 KiB) and the rest from the system.
+/// The parent, its executable, this executable and who macOS holds
+/// responsible for this process.
 pub fn facts() -> Facts {
-    use std::os::fd::FromRawFd as _;
-    let mut hello = String::new();
-    // Read only a pipe (what Baaz hands over): any other fd 3 a hand-run
-    // inherits is left alone.
-    // SAFETY: `stat` is a plain out-parameter; the File takes fd 3 over and
-    // closes it, so nothing else here uses it afterwards.
-    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-    if unsafe { libc::fstat(HELLO_FD, &mut stat) } == 0 && (stat.st_mode & libc::S_IFMT) == libc::S_IFIFO {
-        let file = unsafe { std::fs::File::from_raw_fd(HELLO_FD) };
-        let _ = file.take(4096).read_to_string(&mut hello);
-    }
     let parent = std::os::unix::process::parent_id() as i32;
     // SAFETY: plain queries by pid.
     let responsible = unsafe { responsibility_get_pid_responsible_for_pid(std::process::id() as libc::pid_t) };
-    Facts {
-        hello,
-        parent,
-        parent_exe: exe_of(parent),
-        own_exe: std::env::current_exe().ok(),
-        responsible: (responsible > 0).then_some(responsible),
-    }
+    Facts { parent, parent_exe: exe_of(parent), own_exe: std::env::current_exe().ok(), responsible: (responsible > 0).then_some(responsible) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 
     /// A folder with a `Baaz` and a `baaz-desktop` side by side.
     fn bundle() -> (PathBuf, PathBuf, PathBuf) {
@@ -134,15 +94,14 @@ mod tests {
         (dir, baaz, driver)
     }
 
-    fn facts(hello: &str, parent_exe: &Path, own_exe: &Path, responsible: i32) -> Facts {
-        Facts { hello: hello.into(), parent: 500, parent_exe: Some(parent_exe.into()), own_exe: Some(own_exe.into()), responsible: Some(responsible) }
+    fn facts(parent_exe: &Path, own_exe: &Path, responsible: i32) -> Facts {
+        Facts { parent: 500, parent_exe: Some(parent_exe.into()), own_exe: Some(own_exe.into()), responsible: Some(responsible) }
     }
 
     #[test]
     fn baaz_starting_it_as_baaz_does_is_served() {
         let (_dir, baaz, driver) = bundle();
-        let hello = format!(r#"{{"token":"{TOKEN}","baaz":500}}"#);
-        assert_eq!(check(&facts(&hello, &baaz, &driver, 500)), Ok(Some(500)));
+        assert_eq!(check(&facts(&baaz, &driver, 500)), Ok(Some(500)));
     }
 
     #[test]
@@ -151,26 +110,27 @@ mod tests {
         let launchd = dir.join("launchd");
         let spike = dir.join(SPIKE);
         let own = std::process::id() as i32;
-        assert_eq!(check(&facts("", &launchd, &spike, own)), Ok(None));
+        assert_eq!(check(&facts(&launchd, &spike, own)), Ok(None));
         // The same binary under the driver's own name gets no such pass.
         let driver = dir.join("baaz-desktop");
-        assert!(check(&facts("", &launchd, &driver, own)).is_err());
+        assert!(check(&facts(&launchd, &driver, own)).is_err());
         // Nor does the spike while it would act on someone else's grants.
-        assert!(check(&facts("", &launchd, &spike, 500)).is_err());
+        assert!(check(&facts(&launchd, &spike, 500)).is_err());
     }
 
     #[test]
     fn anything_else_is_refused() {
         let (dir, baaz, driver) = bundle();
-        let good = format!(r#"{{"token":"{TOKEN}","baaz":500}}"#);
         let shell = dir.join("zsh");
         std::fs::write(&shell, b"").unwrap();
+        let elsewhere = dir.join("other");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let other_baaz = elsewhere.join("Baaz");
+        std::fs::write(&other_baaz, b"").unwrap();
         let cases = [
-            ("no hello", facts("", &baaz, &driver, 500)),
-            ("a short token", facts(r#"{"token":"abc","baaz":500}"#, &baaz, &driver, 500)),
-            ("another pid", facts(&format!(r#"{{"token":"{TOKEN}","baaz":501}}"#), &baaz, &driver, 500)),
-            ("a shell for a parent", facts(&good, &shell, &driver, 500)),
-            ("disclaimed", facts(&good, &baaz, &driver, 777)),
+            ("a shell for a parent", facts(&shell, &driver, 500)),
+            ("a Baaz that is not the one beside it", facts(&other_baaz, &driver, 500)),
+            ("disclaimed", facts(&baaz, &driver, 777)),
         ];
         for (case, facts) in cases {
             let refused = check(&facts).expect_err(case);

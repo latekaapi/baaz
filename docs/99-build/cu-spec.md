@@ -91,9 +91,8 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
   starts through `mcp-bridge`, Baaz verifies its own bundle once (`codesign --verify --strict`) and checks the helper
   against the requirement its seal recorded (the signing identity, or an ad hoc build's code hash); a swapped binary
   does not start (`crates/baaz/src/helper_check.rs`). A probe build run outside an app bundle skips the check.
-- **The driver serves only Baaz.** `baaz-desktop serve` reads a hello on an inherited fd 3 (a per-launch token and
-  Baaz's pid; never the environment, which an agent can read) and refuses to serve unless that pid is its parent,
-  the parent runs the Baaz executable beside it, and macOS counts the driver as that parent's
+- **The driver serves only Baaz.** `baaz-desktop serve` refuses to serve unless its parent runs the Baaz executable
+  beside it and macOS counts the driver as that parent's
   (`crates/desktop-driver/src/launched.rs`). Baaz's pid joins its own-pid exclusions. Every request must carry
   `allow`: one without it is refused (`NO_ALLOW`), never treated as unchecked. `--scripted` reaches no real app and
   is exempt from the launch check; the spike app (`BaazDesktopSpike`) serves on its own grants.

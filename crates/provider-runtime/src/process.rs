@@ -278,10 +278,10 @@ impl ChildProcess {
         Self::spawn_inner(command, input, crate::session_spawn::Responsibility::Disclaimed)
     }
 
-    /// [`Self::spawn_with_input`] for the desktop driver alone: the child
-    /// answers to macOS's privacy checks as Baaz, whose grants it acts on.
-    pub fn spawn_as_baaz(command: &Command, input: Option<Vec<u8>>) -> std::io::Result<Spawned> {
-        Self::spawn_inner(command, input, crate::session_spawn::Responsibility::Baaz)
+    /// [`Self::spawn`] for the desktop driver alone: the child answers to
+    /// macOS's privacy checks as Baaz, whose grants it acts on.
+    pub fn spawn_as_baaz(command: &Command) -> std::io::Result<Spawned> {
+        Self::spawn_inner(command, None, crate::session_spawn::Responsibility::Baaz)
     }
 
     fn spawn_inner(

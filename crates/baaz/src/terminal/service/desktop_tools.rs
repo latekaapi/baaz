@@ -888,18 +888,6 @@ fn read_reply(lines: &mpsc::Receiver<String>, id: u64, limit: Duration) -> Resul
     }
 }
 
-/// What the driver reads on fd 3 before it serves: a fresh token and this
-/// process's pid (it serves only the Baaz that started it; see the driver's
-/// `launched.rs`). An inherited pipe, not the environment, which any child
-/// can read.
-fn launch_hello() -> Result<Vec<u8>, String> {
-    use std::io::Read as _;
-    let mut bytes = [0u8; 16];
-    File::open("/dev/urandom").and_then(|mut random| random.read_exact(&mut bytes)).map_err(|e| format!("no launch token: {e}"))?;
-    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    Ok(format!("{}\n", json!({"token": token, "baaz": std::process::id()})).into_bytes())
-}
-
 fn start_driver(path: &Path, runs: &Path) -> Result<Driver, String> {
     // It runs on the person's grants: only the driver Baaz was signed with.
     crate::helper_check::verify(path)?;
@@ -907,7 +895,7 @@ fn start_driver(path: &Path, runs: &Path) -> Result<Driver, String> {
     command.arg("serve").arg("--runs").arg(runs);
     // The one child that answers to macOS as Baaz: it acts on the person's
     // grants for Baaz, behind Baaz's own cards.
-    let spawned = ChildProcess::spawn_as_baaz(&command, Some(launch_hello()?)).map_err(|e| format!("the desktop driver did not start ({}): {e}", path.display()))?;
+    let spawned = ChildProcess::spawn_as_baaz(&command).map_err(|e| format!("the desktop driver did not start ({}): {e}", path.display()))?;
     let (tx, lines) = mpsc::channel();
     let stdout = spawned.stdout;
     std::thread::Builder::new()
