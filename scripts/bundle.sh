@@ -327,8 +327,10 @@ if [ "${1:-}" = "--assemble" ]; then
     exit 0
 fi
 
-# Ad-hoc sign so Gatekeeper lets `open` launch it on this machine.
-codesign --force --deep --sign - "$STAGE" >/dev/null 2>&1 || true
+# Sign for this Mac: with BAAZ_SIGN_IDENTITY (an Apple Development
+# identity) the app, baaz-desktop and the helpers keep their privacy grants
+# across rebuilds; without it, ad hoc so Gatekeeper lets `open` launch it.
+"$ROOT/scripts/sign-local.sh" "$STAGE"
 
 # Swap — unless a Baaz runs from OUT: then park the build at NEXT and leave
 # the running app's files (and the helpers it launches by path) alone.
