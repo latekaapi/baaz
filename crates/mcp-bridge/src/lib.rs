@@ -324,12 +324,6 @@ fn tool_run_def() -> Value {
     })
 }
 
-/// Every Baaz tool family for the session `target` names, with their
-/// steering as the bridge's `instructions` (`mcp-bridge --terminal`).
-pub fn register_baaz_tools(registry: &mut ToolRegistry, target: &terminal::TerminalTarget) {
-    register_baaz_tools_on(registry, target, desktop::macos_major());
-}
-
 /// [`register_baaz_tools`] on macOS `macos` (its major version): the
 /// desktop tools are offered from macOS 15 only.
 pub fn register_baaz_tools_on(registry: &mut ToolRegistry, target: &terminal::TerminalTarget, macos: Option<u32>) {
@@ -353,6 +347,12 @@ pub fn register_baaz_tools_on(registry: &mut ToolRegistry, target: &terminal::Te
     if desktop {
         desktop::register_desktop_tools(registry, target);
     }
+}
+
+/// Every Baaz tool family for the session `target` names, with their
+/// steering as the bridge's `instructions` (`mcp-bridge --terminal`).
+pub fn register_baaz_tools(registry: &mut ToolRegistry, target: &terminal::TerminalTarget) {
+    register_baaz_tools_on(registry, target, desktop::macos_major());
 }
 
 /// The standalone bridge diagnostic.
