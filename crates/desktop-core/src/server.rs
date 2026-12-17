@@ -569,8 +569,8 @@ impl<B: Backend> Server<B> {
     }
 
     /// Step `i`'s checks again, just before it runs (the earlier steps may
-    /// have opened a sheet): what it presses now that the person has not
-    /// been asked about.
+    /// have opened a sheet or moved focus): a refusal, or what it presses
+    /// now that the person has not been asked about.
     #[allow(clippy::too_many_arguments)]
     fn recheck(&mut self, session: &str, app: &Resolved, window: u32, step: &Step, named: Option<&(String, String)>, presses: Option<&Press>, allow: Option<&crate::wire::Allow>) -> Result<(), String> {
         let at_point = step.target.is_none() && (step.x.is_some() || step.y.is_some());
@@ -578,6 +578,8 @@ impl<B: Backend> Server<B> {
             return Ok(());
         }
         let (nodes, keyboard) = self.read_now(session, app.pid, window)?;
+        let role = named.map(|(role, _)| role.as_str());
+        crate::safety::check_keyboard(&keyboard, step, role).map_err(|(Refusal::Hard(m) | Refusal::Tier(m))| m)?;
         let shot = self.view(session, app.pid, window).last_shot;
         let Some(now) = press_of_step(&app.bundle_id, step, at_point, named.map(|(_, title)| title.as_str()), &nodes, shot, &keyboard) else { return Ok(()) };
         let Some(allow) = allow else { return Ok(()) };
@@ -644,6 +646,9 @@ impl<B: Backend> Server<B> {
                     now = Some(self.read_now(session, app.pid, window)?);
                 }
                 let (nodes, keyboard) = now.as_ref().expect("read above");
+                // Focus moves with this act's own steps: a step aimed by an
+                // earlier one is checked again when it runs.
+                crate::safety::check_keyboard(keyboard, step, role).map_err(|(Refusal::Hard(m) | Refusal::Tier(m))| m)?;
                 let shot = self.view(session, app.pid, window).last_shot;
                 press_of_step(&app.bundle_id, step, at_point, title, nodes, shot, keyboard)
             } else {
@@ -1185,6 +1190,30 @@ mod tests {
         assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\rb", StepAction::Type), false, None, &[], None, &risky)), Some("Delete"));
         assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::Type), false, None, &[], None, &dialog)), None);
         assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::SetValue), false, None, &[], None, &unknown)), None, "setting a value presses nothing");
+    }
+
+    /// A key into the password field that has focus now is refused, and so
+    /// is a paste, whatever was named before.
+    #[test]
+    fn keys_into_a_focused_password_field_and_pastes_are_refused() {
+        let mut s = server(vec![]);
+        let read = call(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Password\"")).unwrap().to_owned();
+        let password = format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap());
+        call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": password}]})).unwrap();
+        assert_eq!(s.backend.state.focus.as_deref(), Some("password"));
+        for keys in ["h", "shift+h", "space"] {
+            let refused = call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "key", "keys": keys}]})).unwrap_err();
+            assert!(refused.contains("password field"), "{keys}: {refused}");
+        }
+        // Nothing reached it.
+        assert!(s.backend.state.password.is_empty());
+        // Tab moves on.
+        call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "key", "keys": "tab"}]})).unwrap();
+        for paste in [json!({"action": "key", "keys": "cmd+v"}), json!({"action": "menu", "menu": ["Edit", "Paste"]})] {
+            let refused = call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [paste]})).unwrap_err();
+            assert_eq!(refused, crate::safety::PASTE);
+        }
     }
 
     /// A click at a pixel point asks about the control under it; with no

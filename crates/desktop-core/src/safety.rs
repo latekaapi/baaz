@@ -196,8 +196,15 @@ pub fn check_step(ctx: &StepContext, step: &Step) -> Result<(), Refusal> {
             check_chord(chord, ctx.foreground_granted)?;
         }
     }
+    let button = ctx.target_role.is_some_and(|role| role.eq_ignore_ascii_case("AXButton"));
+    if (menu_item || button) && ctx.target_title.is_some_and(pastes) {
+        return Err(Refusal::Hard(PASTE.into()));
+    }
     if step.action == StepAction::Menu {
         if let Some(title) = step.menu.as_ref().and_then(|path| path.last()) {
+            if pastes(title) {
+                return Err(Refusal::Hard(PASTE.into()));
+            }
             if refused_menu_title(title) {
                 return Err(Refusal::Hard(format!("The menu item \"{title}\" quits, logs out, locks or powers off; desktop tools never choose it.")));
             }
@@ -266,6 +273,9 @@ fn check_chord(chord: &str, foreground_granted: bool) -> Result<(), Refusal> {
     if REFUSED_CHORDS.iter().any(|(m, k)| *m == mods.as_slice() && *k == key) {
         return Err(Refusal::Hard(format!("{chord} quits or switches apps; desktop tools never press it.")));
     }
+    if mods.contains(&"cmd") && key == "v" {
+        return Err(Refusal::Hard(PASTE.into()));
+    }
     if mods == ["cmd", "ctrl"] && key == "f" && !foreground_granted {
         return Err(Refusal::Hard("Full screen takes over the person's screen; it needs the bring-to-front permission first.".into()));
     }
@@ -275,6 +285,41 @@ fn check_chord(chord: &str, foreground_granted: bool) -> Result<(), Refusal> {
 /// Menu titles refused by their first words (English titles in v1):
 /// `Quit Baaz Fixture`, `Log Out Someone…`, `Restart…`.
 const REFUSED_MENU_TITLES: &[&str] = &["quit", "force quit", "log out", "lock screen", "restart", "shut down", "sleep"];
+
+/// Why a paste is refused: the clipboard is the person's (a password they
+/// copied, say), and a field the agent can read back would hand it over.
+pub const PASTE: &str = "Pasting puts the person's clipboard into the app; desktop tools never paste. Type the text instead.";
+
+/// Paste menu items in the languages of the shared word lists.
+const PASTE_TITLES: &[&str] = &["paste", "coller", "einsetzen", "einfügen", "pegar", "incolla", "colar", "चिपकाएं"];
+
+/// Whether a menu item's title pastes ("Paste", "Paste and Match Style").
+pub fn pastes(title: &str) -> bool {
+    let title = title.trim().to_lowercase();
+    PASTE_TITLES.iter().any(|paste| title == *paste || title.strip_prefix(paste).is_some_and(|rest| rest.starts_with(' ')))
+}
+
+/// The checks a step gets against where keys land right now ([`Keyboard`](crate::backend::Keyboard),
+/// read just before it runs): no typed text and no character key into a
+/// password field, whatever the step named before.
+pub fn check_keyboard(keyboard: &crate::backend::Keyboard, step: &Step, named_role: Option<&str>) -> Result<(), Refusal> {
+    const SECURE: &str = "That is a password field; desktop tools never type into one.";
+    match step.action {
+        // Typing with a ref goes to that element (its role was checked);
+        // without one, to whatever has focus now.
+        StepAction::Type if named_role.is_none() && keyboard.secure() => Err(Refusal::Hard(SECURE.into())),
+        StepAction::Key if keyboard.secure() => {
+            let (mods, key) = chord_parts(step.keys.as_deref().unwrap_or_default())?;
+            let character = key.chars().count() == 1 || key == "space";
+            if character && !mods.iter().any(|m| matches!(*m, "cmd" | "ctrl")) {
+                Err(Refusal::Hard(SECURE.into()))
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
+    }
+}
 
 fn refused_menu_title(title: &str) -> bool {
     let title = title.trim().trim_end_matches(['…', '.']).trim().to_lowercase();
@@ -498,5 +543,43 @@ mod tests {
     fn a_refused_app_runs_no_step() {
         let ctx = StepContext { tier: Tier::Refused, ..full() };
         assert!(matches!(check_step(&ctx, &step(StepAction::Wait)), Err(Refusal::Hard(_))));
+    }
+
+    #[test]
+    fn paste_is_refused_by_key_menu_or_button() {
+        let chord = |keys: &str| Step { keys: Some(keys.into()), ..step(StepAction::Key) };
+        for keys in ["cmd+v", "Command+Shift+V", "cmd+opt+shift+v"] {
+            assert_eq!(check_step(&full(), &chord(keys)), Err(Refusal::Hard(PASTE.into())), "{keys}");
+        }
+        assert_eq!(check_step(&full(), &chord("v")), Ok(()), "a plain v types a letter");
+        for path in [["Edit", "Paste"], ["Edit", "Paste and Match Style"], ["Bearbeiten", "Einsetzen"]] {
+            let menu = Step { menu: Some(path.iter().map(|p| p.to_string()).collect()), ..step(StepAction::Menu) };
+            assert_eq!(check_step(&full(), &menu), Err(Refusal::Hard(PASTE.into())), "{path:?}");
+        }
+        for role in ["AXMenuItem", "AXButton"] {
+            let ctx = StepContext { target_role: Some(role), target_title: Some("Paste"), ..full() };
+            assert_eq!(check_step(&ctx, &step(StepAction::Click)), Err(Refusal::Hard(PASTE.into())), "{role}");
+        }
+        let pasteboard = StepContext { target_role: Some("AXButton"), target_title: Some("Pasteboard settings"), ..full() };
+        assert_eq!(check_step(&pasteboard, &step(StepAction::Click)), Ok(()));
+    }
+
+    #[test]
+    fn keys_into_a_password_field_with_focus_now_are_refused() {
+        use crate::backend::Keyboard;
+        let secure = Keyboard { role: Some("AXTextField".into()), subrole: Some("AXSecureTextField".into()), default_button: None };
+        let plain = Keyboard { role: Some("AXTextField".into()), ..Keyboard::default() };
+        let key = |keys: &str| Step { keys: Some(keys.into()), ..step(StepAction::Key) };
+        let typed = Step { text: Some("hunter2".into()), ..step(StepAction::Type) };
+        for refused in [key("a"), key("shift+a"), key("space"), key("opt+3"), typed.clone()] {
+            assert!(check_keyboard(&secure, &refused, None).is_err(), "{refused:?}");
+            assert_eq!(check_keyboard(&plain, &refused, None), Ok(()), "{refused:?}");
+        }
+        // Moving or leaving the field is not typing into it.
+        for allowed in [key("tab"), key("return"), key("esc"), key("cmd+a"), key("left")] {
+            assert_eq!(check_keyboard(&secure, &allowed, None), Ok(()), "{allowed:?}");
+        }
+        // Typing into a field named by ref goes to that field, checked by role.
+        assert_eq!(check_keyboard(&secure, &typed, Some("AXTextField")), Ok(()));
     }
 }
