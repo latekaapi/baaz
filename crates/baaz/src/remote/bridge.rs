@@ -1195,13 +1195,15 @@ fn kept_key(list: &SessionList, sid: &str, muse: &HashMap<String, String>) -> Op
     if let Some(record) = list.provider_sessions.get(sid) {
         return Some((record.provider.clone(), record.session_id.clone(), record.workspace.clone().unwrap_or_default(), entry.provider));
     }
-    if entry.provider != ProviderId::Muse {
+    // The provider that keeps its own session list: its sessions are kept under their own id.
+    let lister = ProviderId::native_lister();
+    if entry.provider != lister {
         return None;
     }
     let stamp = list.index.get(sid).and_then(|index| index.updated_at_us)?;
-    let fresh = muse.get(sid).is_some_and(|source| *source == baaz_core::transcripts::source_now("muse", sid, Some(stamp)));
+    let fresh = muse.get(sid).is_some_and(|source| *source == baaz_core::transcripts::source_now(lister.as_str(), sid, Some(stamp)));
     let workspace = list.index.get(sid).and_then(|index| index.workspace_root.clone()).unwrap_or_default();
-    fresh.then(|| ("muse".to_owned(), sid.to_owned(), workspace, entry.provider))
+    fresh.then(|| (lister.as_str().to_owned(), sid.to_owned(), workspace, entry.provider))
 }
 
 /// What this Mac serves beyond the first protocol, switched on as each lands.

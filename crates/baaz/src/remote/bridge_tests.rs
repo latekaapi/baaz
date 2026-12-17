@@ -680,7 +680,7 @@ fn a_kept_muse_session_reads_only_while_fresh(cx: &mut TestAppContext) {
     let mut phone = TestPhone::pair(cx, &bridge);
     phone.says(cx, &bridge, &hello());
     let mut entry = crate::sidebar::tests::entry("m-kept");
-    entry.provider = baaz_core::providers::ProviderId::Muse;
+    entry.provider = baaz_core::providers::ProviderId::native_lister();
     let turns = vec![Turn::User { id: "u0".into(), text: "Kept words".into(), attachments: vec![], mentions: vec![], timestamp: Some(1) }];
     baaz_core::transcripts::record_settled(&state.2, "muse", "m-kept", Some(77), 0, &turns);
     let stamp = |at: i64| {
@@ -710,11 +710,12 @@ fn a_kept_muse_session_reads_only_while_fresh(cx: &mut TestAppContext) {
 
     // Muse moved on (a turn in another client): the copy is stale.
     bridge.update(cx, |b, _| b.stored.sessions.clear());
-    list.update(cx, |l, cx| {
-        l.index = stamp(78);
-        cx.notify();
+    list.update(cx, |l, _| l.index = stamp(78));
+    // As the list's observer does when the window says the list changed.
+    bridge.update(cx, |b, cx| {
+        b.list_dirty = true;
+        b.flush_now(cx);
     });
-    bridge.update(cx, |b, cx| b.flush_now(cx));
     assert_eq!(readable(cx), Some(false), "stale: open it on the Mac");
     let heard = phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "m-kept".into(), have: None, tail: Some(30) }));
     assert!(heard.iter().any(|m| matches!(m, MacMsg::Error(e) if e.code == ErrorCode::UnknownSession)), "{heard:?}");
