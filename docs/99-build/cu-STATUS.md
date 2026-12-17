@@ -53,6 +53,8 @@
 - 2026-12-17 CU2.6 VERIFIED f1fba8d7 — one session per app, turn end releases
 - 2026-12-17 CU2.7 VERIFIED c12cd27a — forget clears driver state, held calls, desktop-runs
 
+- 2026-12-17 CU2.10 VERIFIED 5aa4dc2e — app text fenced at the source
+
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
 - Known red by agreement: crates/baaz tool_words (every_tool_baaz_gives_an_agent_has_words) until CU1.7 (Phase B).
