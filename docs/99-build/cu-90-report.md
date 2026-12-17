@@ -163,12 +163,18 @@ Images opened and judged, on the final code:
   - Three of the seven gallery pictures the CU4.5 agent took (Typography, Command palette, Header identity and
     markers), each matching what the agent reported.
 
-**Not captured on the final build.** The owner was at the Mac, and the pointer moved through the capture area. In the
-last full pass only 9 entries (right-changes-*) came through, and they matched their baselines. Screen work stops
-under the contract's screen rule, so these 111 entries need a pass on an idle screen, before the merge or
-with the baseline pass on main: agents-md-suggestion, billing-chip, billing-hold, child-lost-banner, child-lost-twice, connect-import, crash-notice, desktop-ask-delete, desktop-foreground-card, desktop-grant-card, desktop-grant-card-click, desktop-grant-card-read, import-done, import-progress, import-sheet, jump-pill, jump-pill-plan-banner, jump-pill-signed-out, kept-notice, launch-failure, launch-failure-signed-out, memory-rows, right-browser, right-browser-page, right-changes, right-changes-track-sheet, right-changes-untick, right-closed, right-desktop, right-desktop-empty, right-desktop-stopped, right-file-preview, right-file-preview-rs, right-files, right-files-preview, right-files-preview-light, right-files-reveal, right-files-scrolled, right-maximised, right-maximised-collapsed, right-maximised-files, right-maximised-page, right-maximised-peek, right-maximised-split, right-maximised-worker, right-md-at-line, right-md-comment, right-page, right-page-expand, right-page-narrow, right-page-recent, right-page-terminal, right-pr-details, right-pr-fix-ci, right-pr-merged, right-preview-select, right-tasks, right-tasks-empty, right-terminal, session-folder-missing, session-landed, settings-acp-add, settings-acp-card, settings-acp-remove-armed, settings-acp-removed, settings-acp-saved, settings-acp-signin, settings-appearance, settings-appearance-compact, settings-appearance-large, settings-appearance-light, settings-archived, settings-browser, settings-card-api-key, settings-card-details, settings-card-import, settings-claude-account-add, settings-claude-accounts, settings-data, settings-data-crash, settings-data-kept, settings-default-menu, settings-desktop, settings-desktop-ready, settings-desktop-relaunch, settings-devices, settings-devices-emoji, settings-devices-keep-awake-offer, settings-devices-light, settings-devices-list, settings-devices-qr, settings-devices-remove-confirm, settings-general, settings-general-light, settings-git, settings-mcp, settings-mcp-add, settings-mcp-added, settings-memory, settings-notifications, settings-notifications-off, settings-provider-codex, settings-providers, settings-shortcuts, settings-shot-picker, settings-sidebar, settings-site-permissions, settings-usage, sidebar-desktop-using, signed-in, transcript-desktop-shot.
-The same pass reported an idle-budget miss (renders from `sidebar_host.rs` while the pointer hovered). It was
-measured with the pointer moving, so it is not a finding until an idle pass repeats it.
+**Full pass on the final build (2026-12-17, idle screen).** Every entry was captured on the gate's final build and
+compared with its baseline. Results:
+- **Matched:** 9 (right-changes-*) + 22 + 40 entries.
+- **New Desktop screens, no baseline yet (expected, rule 3):** 13 entries, all opened and judged.
+- **Shifted Settings list:** the three import-* entries and 44 settings-* entries differ only in the Settings list column
+  (x < 256), because the list now has Devices (the mobile lane) and Desktop (this lane). A pixel diff of the rest of
+  each image against its baseline found 0 changed pixels. These baselines need regenerating on main.
+- **Opened by hand:** settings-general (shifted list), settings-desktop-ready, right-desktop, sidebar-desktop-using,
+  desktop-grant-card, desktop-ask-delete, jump-pill, and the import-sheet crop.
+
+No regressions. One earlier pass reported idle-budget misses, but it was measured while the pointer moved and they did
+not repeat in the idle pass.
 
 ## Findings (docs/99-build/cu-findings.md)
 
