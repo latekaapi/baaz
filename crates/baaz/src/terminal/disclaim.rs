@@ -40,7 +40,11 @@ fn config_for(shell: &str, bridge: &Path, cwd: &Path) -> io::Result<PtyConfig> {
 
 /// A login-shell config for `cwd` that starts through the trampoline.
 pub(crate) fn login_config(cwd: &Path) -> io::Result<PtyConfig> {
-    config_for(&login_shell(), &baaz_core::terminal_relay::bridge_path(), cwd)
+    let bridge = baaz_core::terminal_relay::bridge_path();
+    // The trampoline runs as Baaz until it disclaims: only the bridge Baaz
+    // was signed with.
+    crate::helper_check::verify(&bridge).map_err(|reason| io::Error::new(io::ErrorKind::PermissionDenied, reason))?;
+    config_for(&login_shell(), &bridge, cwd)
 }
 
 /// Start `config`'s shell in `pty`. Returns the pid of the shell itself —

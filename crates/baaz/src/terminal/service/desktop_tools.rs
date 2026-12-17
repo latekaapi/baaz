@@ -901,6 +901,8 @@ fn launch_hello() -> Result<Vec<u8>, String> {
 }
 
 fn start_driver(path: &Path, runs: &Path) -> Result<Driver, String> {
+    // It runs on the person's grants: only the driver Baaz was signed with.
+    crate::helper_check::verify(path)?;
     let mut command = Command::new(path);
     command.arg("serve").arg("--runs").arg(runs);
     // The one child that answers to macOS as Baaz: it acts on the person's

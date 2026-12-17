@@ -87,6 +87,10 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
   copy's Info.plist); and local and check builds are signed with the hardened runtime like the release
   (`scripts/sign-local.sh`), so `--env DYLD_*` loads nothing. The check build keeps the probe and so its overrides;
   it is a developer's build, never the person's.
+- **Only the helpers Baaz was signed with run as Baaz.** Before `baaz-desktop` starts, and before a tab's shell
+  starts through `mcp-bridge`, Baaz verifies its own bundle once (`codesign --verify --strict`) and checks the helper
+  against the requirement its seal recorded (the signing identity, or an ad hoc build's code hash); a swapped binary
+  does not start (`crates/baaz/src/helper_check.rs`). A probe build run outside an app bundle skips the check.
 - **The driver serves only Baaz.** `baaz-desktop serve` reads a hello on an inherited fd 3 (a per-launch token and
   Baaz's pid; never the environment, which an agent can read) and refuses to serve unless that pid is its parent,
   the parent runs the Baaz executable beside it, and macOS counts the driver as that parent's
