@@ -1003,10 +1003,10 @@
    "behaviour": "Cache encrypted at rest (AES-GCM, per-pairing non-extractable key from K_pair); old plaintext dropped; removed with the pairing; budget 30 sessions",
    "test_first": "vitest: stored bytes are not the JSON; e2e offline-cache.spec reads IndexedDB",
    "check": "npm test; npm run e2e",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "50c95642",
+   "evidence": "vitest cache.test 5 tests; e2e offline-cache.spec reads IndexedDB; plant evidence/MC22",
+   "notes": "key memo held by K_pair, not pair id",
    "owner_gate": ""
   },
   {
@@ -1017,10 +1017,10 @@
    "behaviour": "Asleep/saved-copy line, relay-unreachable line, controls and composer disabled with the reason",
    "test_first": "e2e offline-cache.spec",
    "check": "npm run e2e",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "50c95642",
+   "evidence": "e2e offline-cache.spec 2 tests, offline.spec, a11y; plant evidence/MC23",
+   "notes": "requests stop waiting when asleep or relay down",
    "owner_gate": ""
   },
   {

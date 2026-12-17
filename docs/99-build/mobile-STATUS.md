@@ -90,3 +90,5 @@
 - 2026-12-17 MC18 VERIFIED cbb4378b: controls sheet
 - 2026-12-17 MC20 VERIFIED cbb4378b: manage + Undo
 - 2026-12-17 MC21 VERIFIED 81826fc3: new anywhere
+- 2026-12-17 MC22 VERIFIED 50c95642: encrypted cache
+- 2026-12-17 MC23 VERIFIED 50c95642: asleep lines
