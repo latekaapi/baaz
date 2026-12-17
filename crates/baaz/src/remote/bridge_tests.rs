@@ -720,3 +720,91 @@ fn a_kept_muse_session_reads_only_while_fresh(cx: &mut TestAppContext) {
     assert!(heard.iter().any(|m| matches!(m, MacMsg::Error(e) if e.code == ErrorCode::UnknownSession)), "{heard:?}");
     crate::test_support::restore_state(state);
 }
+
+/// Kept sessions for the hold tests: `n` sessions of `turns` turns each,
+/// listed, with their provider records.
+#[cfg(feature = "probe")]
+fn kept_sessions(cx: &mut TestAppContext, bridge: &Entity<RemoteBridge>, state: &std::path::Path, n: usize, turns: usize, hide: &[&str]) -> Entity<crate::session_list::SessionList> {
+    use aui_protocol::Turn;
+    let mut entries = Vec::new();
+    let mut records = Vec::new();
+    for i in 0..n {
+        let sid = format!("s-held-{i}");
+        let mut entry = crate::sidebar::tests::entry(&sid);
+        entry.hidden = hide.contains(&sid.as_str());
+        let provider = entry.provider.as_str().to_owned();
+        let history: Vec<Turn> = (0..turns).map(|t| Turn::User { id: format!("u{t}"), text: format!("turn {t}"), attachments: vec![], mentions: vec![], timestamp: Some(t as u64) }).collect();
+        baaz_core::transcripts::record_settled(state, &provider, &format!("native-{i}"), None, 0, &history);
+        records.push((sid.clone(), baaz_core::provider_sessions::ProviderSessionRecord { provider, session_id: format!("native-{i}"), workspace: Some("/tmp/held".into()), created_ms: 1, updated_ms: 2, turns: turns as u64, origin: None }));
+        entries.push(entry);
+    }
+    let list = cx.new(|_| crate::session_list::SessionList::new());
+    list.update(cx, |l, _| {
+        l.sessions = entries;
+        l.provider_sessions.extend(records);
+    });
+    bridge.update(cx, |b, cx| {
+        b.observe_list(list.clone(), cx);
+        b.flush_now(cx);
+    });
+    list
+}
+
+/// A phone reads a kept session a page at a time, and however many it
+/// opens or asks a diff of, the Mac holds only a few in memory; a session
+/// that leaves the list leaves nothing held.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn the_mac_holds_a_page_of_a_few_kept_sessions_whatever_a_phone_asks(cx: &mut TestAppContext) {
+    let state = crate::test_support::hermetic_state("remote-held");
+    let (bridge, _dir) = bridge(cx);
+    let mut phone = TestPhone::pair(cx, &bridge);
+    phone.says(cx, &bridge, &hello());
+    let _list = kept_sessions(cx, &bridge, &state.2, 12, 80, &[]);
+    let held = |cx: &mut TestAppContext| bridge.read_with(cx, |b, _| (b.stored.sessions.len(), b.stored.sessions.values().map(|k| k.session.turns.len()).max().unwrap_or(0)));
+
+    // No tail asked: still one page, never the whole session.
+    phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "s-held-0".into(), have: None, tail: None }));
+    assert_eq!(held(cx), (1, baaz_remote::wire::PAGE_TURNS as usize));
+
+    let op = |id: String, sid: String| PhoneMsg::Cmd(Cmd { cmd_id: id, issued_at: now(), op: Op::DiffFiles { sid, turn_id: None } });
+    for i in 0..12 {
+        phone.says(cx, &bridge, &op(format!("d{i}"), format!("s-held-{i}")));
+    }
+    let (count, _) = held(cx);
+    assert!(count <= super::KEPT_HELD, "{count} kept sessions held");
+    // The one asked last is still held whole for its diff.
+    assert!(bridge.read_with(cx, |b, _| b.stored.sessions.get("s-held-11").is_some_and(|k| k.first == 0 && k.session.turns.len() == 80)));
+    // An evicted one reads again on its next Older.
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Older(Older { req: "o1".into(), sid: "s-held-0".into(), before: 50, limit: 10 }));
+    let page = heard.iter().find_map(|m| if let MacMsg::SessOlder(p) = m { Some(p.clone()) } else { None }).unwrap_or_else(|| panic!("{heard:?}"));
+    assert_eq!((page.first, page.turns.len()), (40, 10));
+
+    bridge.update(cx, |b, _| b.forget("s-held-11"));
+    assert!(bridge.read_with(cx, |b, _| !b.stored.sessions.contains_key("s-held-11")), "a forgotten session leaves nothing held");
+    crate::test_support::restore_state(state);
+}
+
+/// A session the person cannot browse to (hidden, a side session) is not
+/// read to a phone, kept or live, however its id was learnt.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_hidden_session_is_never_read_to_a_phone(cx: &mut TestAppContext) {
+    let state = crate::test_support::hermetic_state("remote-hidden");
+    let (bridge, _dir) = bridge(cx);
+    let mut phone = TestPhone::pair(cx, &bridge);
+    phone.says(cx, &bridge, &hello());
+    let _list = kept_sessions(cx, &bridge, &state.2, 2, 10, &["s-held-1"]);
+    let gone = |heard: &[MacMsg]| heard.iter().any(|m| matches!(m, MacMsg::Error(e) if e.code == ErrorCode::UnknownSession));
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "s-held-1".into(), have: None, tail: Some(30) }));
+    assert!(gone(&heard), "{heard:?}");
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Older(Older { req: "o".into(), sid: "s-held-1".into(), before: 10, limit: 5 }));
+    assert!(gone(&heard), "{heard:?}");
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Cmd(Cmd { cmd_id: "d".into(), issued_at: now(), op: Op::DiffFiles { sid: "s-held-1".into(), turn_id: None } }));
+    assert!(!heard.iter().any(|m| matches!(m, MacMsg::DiffFiles(_))), "{heard:?}");
+    assert!(bridge.read_with(cx, |b, _| !b.stored.sessions.contains_key("s-held-1")), "nothing of it is read");
+    // The visible one still reads.
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "s-held-0".into(), have: None, tail: Some(30) }));
+    assert!(!gone(&heard), "{heard:?}");
+    crate::test_support::restore_state(state);
+}

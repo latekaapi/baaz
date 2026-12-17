@@ -438,28 +438,42 @@ impl RemoteBridge {
     }
 
     /// A session no runtime holds, read from the transcript store so a
-    /// phone can read it (spec §1.1): its newest page for a phone that asks
-    /// for a tail, all of it for one that does not. Nothing kept: the phone
-    /// hears the session is gone.
-    fn load_stored(&mut self, sid: &str, tail: Option<u32>, cx: &mut Context<Self>) {
-        if self.runtimes.contains_key(sid) || self.stored.sessions.contains_key(sid) {
+    /// phone can read it (spec §1.1): its newest page, whatever the phone
+    /// asks; older pages come as it scrolls ([`Self::extend_stored`]).
+    /// Nothing kept, or a row the person cannot browse to: the phone hears
+    /// the session is gone. At most [`KEPT_HELD`] are held; the one read
+    /// longest ago goes first.
+    fn load_stored(&mut self, sid: &str, cx: &mut Context<Self>) {
+        if self.runtimes.contains_key(sid) {
+            return;
+        }
+        self.stored.tick += 1;
+        if let Some(kept) = self.stored.sessions.get_mut(sid) {
+            kept.read_at = self.stored.tick;
             return;
         }
         let Some((list, _)) = &self.list else { return };
-        let Some((provider, session_id, workspace, kind)) = kept_key(list.read(cx), sid, &self.stored.muse) else { return };
-        let limit = tail.map_or(usize::MAX, |_| PAGE_TURNS as usize);
-        let read = baaz_core::transcripts::with_store(&baaz_core::store::support_dir(), |conn| baaz_core::transcripts::read_range(conn, &provider, &session_id, None, limit));
+        let list = list.read(cx);
+        if !list.sessions.iter().any(|e| e.id == sid && baaz_remote::rows::browse_row(e).is_some()) {
+            return;
+        }
+        let Some((provider, session_id, workspace, kind)) = kept_key(list, sid, &self.stored.muse) else { return };
+        let read = baaz_core::transcripts::with_store(&baaz_core::store::support_dir(), |conn| baaz_core::transcripts::read_range(conn, &provider, &session_id, None, PAGE_TURNS as usize));
         let Ok(Ok(Some((first, turns, _)))) = read else { return };
         let mut session = Session::new(sid, baaz_core::handoff::wire_provider(kind), "", &workspace);
         session.turns = turns;
-        self.stored.sessions.insert(sid.to_owned(), KeptSession { session, first: first as u32, provider, session_id });
+        while self.stored.sessions.len() >= KEPT_HELD {
+            let Some(oldest) = self.stored.sessions.iter().min_by_key(|(_, k)| k.read_at).map(|(id, _)| id.clone()) else { break };
+            self.stored.sessions.remove(&oldest);
+        }
+        self.stored.sessions.insert(sid.to_owned(), KeptSession { session, first: first as u32, provider, session_id, read_at: self.stored.tick });
     }
 
     /// Before a diff of a kept session: all its turns, since a diff is of
     /// the whole session or of a turn the phone may hold and the Mac not.
     /// The read stays on the Mac; the reply is bounded.
     fn whole_stored(&mut self, sid: &str, cx: &mut Context<Self>) {
-        self.load_stored(sid, None, cx);
+        self.load_stored(sid, cx);
         let Some(kept) = self.stored.sessions.get(sid) else { return };
         let before = kept.first;
         if before > 0 {
@@ -469,7 +483,8 @@ impl RemoteBridge {
 
     /// Before an older page of a kept session: read the turns it needs
     /// that are not held yet, and only those.
-    fn extend_stored(&mut self, older: &Older) {
+    fn extend_stored(&mut self, older: &Older, cx: &mut Context<Self>) {
+        self.load_stored(&older.sid, cx);
         self.read_before(&older.sid, older.before, older.limit.clamp(1, PAGE_TURNS));
     }
 
@@ -678,8 +693,10 @@ impl RemoteBridge {
             _ => {}
         }
         match &msg {
-            PhoneMsg::Subscribe(sub) => self.load_stored(&sub.sid, sub.tail, cx),
-            PhoneMsg::Older(older) => self.extend_stored(older),
+            PhoneMsg::Subscribe(sub) => self.load_stored(&sub.sid, cx),
+            PhoneMsg::Older(older) => self.extend_stored(older, cx),
+            // Bounded however often a phone asks: a held session is not
+            // read again, and at most KEPT_HELD are held.
             PhoneMsg::Cmd(Cmd { op: Op::DiffFiles { sid, .. } | Op::DiffFile { sid, .. }, .. }) => self.whole_stored(sid, cx),
             _ => {}
         }
@@ -959,6 +976,7 @@ impl RemoteBridge {
     /// The session is gone from the list: its row leaves the phones.
     pub(crate) fn forget(&mut self, sid: &str) {
         self.runtimes.remove(sid);
+        self.stored.sessions.remove(sid);
         self.dirty.remove(sid);
         self.pushed.remove(sid);
         let out = self.endpoint.forget(sid);
@@ -1143,9 +1161,15 @@ impl LiveModel<'_> {
 #[derive(Default)]
 pub(crate) struct Kept {
     sessions: HashMap<String, KeptSession>,
+    /// Counts reads, so the one read longest ago is known.
+    tick: u64,
     /// Muse session id → the fingerprint its kept copy was written at.
     muse: HashMap<String, String>,
 }
+
+/// The most kept sessions the Mac holds read for phones at once; the one
+/// read longest ago goes first, and reads again when a phone next asks.
+pub(super) const KEPT_HELD: usize = 8;
 
 /// One kept session as far as a phone has read it.
 struct KeptSession {
@@ -1154,6 +1178,8 @@ struct KeptSession {
     first: u32,
     provider: String,
     session_id: String,
+    /// [`Kept::tick`] when a phone last read it.
+    read_at: u64,
 }
 
 /// Where the transcript store keeps a session no runtime holds: a
@@ -1284,6 +1310,11 @@ impl Model for LiveModel<'_> {
     }
 
     fn transcript(&self, sid: &str) -> Option<&Session> {
+        // A row the person cannot browse to (hidden, a side session) is
+        // never read to a phone, however its id was learnt.
+        if self.entry(sid).is_some_and(|e| baaz_remote::rows::browse_row(e).is_none()) {
+            return None;
+        }
         match self.runtime(sid) {
             Some(runtime) => runtime.session(),
             None => self.stored.sessions.get(sid).map(|kept| &kept.session),
