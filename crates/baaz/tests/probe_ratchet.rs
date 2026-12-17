@@ -390,7 +390,8 @@ fn the_desktop_backend_is_chosen_once_and_faked_only_under_the_probe() {
             if line.contains("DesktopDriver::") && !in_mapping && !rel.ends_with("desktop_tools.rs") {
                 panic!("{rel}:{}: picks a desktop driver itself; ask runtime::desktop_backend()", n + 1);
             }
-            if line.contains("desktop-fake") && !gated(&lines, n) {
+            // A probe-only file is gated whole, by its `mod` line.
+            if line.contains("desktop-fake") && !gated(&lines, n) && !PROBE_FILES.contains(&rel.as_str()) {
                 panic!("{rel}:{}: desktop-fake outside the probe", n + 1);
             }
         }

@@ -93,6 +93,8 @@ impl TerminalService {
             // Who waited on the person at a page then: a session that starts
             // or stops waiting updates its row.
             let mut waiting: Vec<String> = Vec::new();
+            // Who used another app then (docs/99 cu): the same for its row.
+            let mut using: Vec<(String, String)> = Vec::new();
             loop {
                 let pace = match this.update(cx, |this, _| this.terminal_service.pace()) {
                     Ok(pace) => pace,
@@ -113,11 +115,13 @@ impl TerminalService {
                     _ => cx.background_executor().timer(pace.unwrap_or(std::time::Duration::from_millis(15))).await,
                 }
                 let alive = this.update(cx, |this, cx| {
-                    let before = seen.unwrap_or_else(|| this.terminal_service.page_tools.activity_print());
+                    let print = |this: &crate::app::Harness| this.terminal_service.page_tools.activity_print().wrapping_add(this.terminal_service.desktop_activity_print().rotate_left(32));
+                    let before = seen.unwrap_or_else(|| print(this));
                     this.drain_agent_tools(cx);
-                    // The line and the task folders follow the agent's page work:
-                    // a window at rest draws nothing until told.
-                    let now = this.terminal_service.page_tools.activity_print();
+                    // The line and the task folders follow the agent's page
+                    // and desktop work: a window at rest draws nothing until
+                    // told.
+                    let now = print(this);
                     if now != before {
                         cx.notify();
                     }
@@ -128,6 +132,14 @@ impl TerminalService {
                             this.sync_row_live(session, false, cx);
                         }
                         waiting = asking;
+                    }
+                    let now_using = this.terminal_service.desktop_using();
+                    if now_using != using {
+                        let changed: std::collections::BTreeSet<String> = using.iter().chain(&now_using).map(|(session, _)| session.clone()).collect();
+                        for session in &changed {
+                            this.sync_row_live(session, false, cx);
+                        }
+                        using = now_using;
                     }
                 });
                 if alive.is_err() {

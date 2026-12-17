@@ -77,6 +77,7 @@ mod devices;
 mod general;
 mod appearance;
 mod browser;
+mod desktop;
 mod data;
 mod sidebar;
 mod notifications;
@@ -197,6 +198,7 @@ pub(crate) const SETTINGS_SECTIONS: &[(&str, &str)] = &[
     ("devices", "Devices"),
     ("git", "Git & worktrees"),
     ("browser", "Browser"),
+    ("desktop", "Desktop"),
     ("providers", "Providers"),
     ("usage", "Usage"),
     ("mcp", "MCP"),
@@ -205,6 +207,18 @@ pub(crate) const SETTINGS_SECTIONS: &[(&str, &str)] = &[
     ("data", "Data"),
     ("archived", "Archived"),
 ];
+
+/// Whether section `id` is listed on this Mac: Desktop only from the
+/// macOS its tools run on.
+pub(crate) fn section_shown(id: &str) -> bool {
+    static MACOS: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    section_shown_on(id, *MACOS.get_or_init(mcp_bridge::desktop::macos_major))
+}
+
+/// [`section_shown`] on macOS `macos` (its major version).
+pub(crate) fn section_shown_on(id: &str, macos: Option<u32>) -> bool {
+    id != "desktop" || mcp_bridge::desktop::supported_on(macos)
+}
 
 /// One-line descriptions per page: the H1's muted line.
 pub(crate) fn settings_blurb(section: &str) -> &'static str {
@@ -216,6 +230,7 @@ pub(crate) fn settings_blurb(section: &str) -> &'static str {
         "devices" => "Pair a phone to read and answer this Mac's sessions while you are away.",
         "git" => "Worktrees and pull requests. Changes apply live.",
         "browser" => "How Baaz browses: the assistant, tabs, search, downloads.",
+        "desktop" => "What macOS must allow before agents can read and drive your other apps.",
         "providers" => "Turn providers on or off and manage their accounts.",
         "usage" => aui::screens::USAGE_BLURB,
         "mcp" => "The MCP servers your sessions can reach: the ones you add here, then what each provider's own files name.",
@@ -259,7 +274,7 @@ pub(crate) fn normalize_settings_target(raw: &str, last_visited: &str) -> String
     if lower == "providers/acp" {
         return "providers".into();
     }
-    if SETTINGS_SECTIONS.iter().any(|(id, _)| *id == lower) {
+    if SETTINGS_SECTIONS.iter().any(|(id, _)| *id == lower && section_shown(id)) {
         return lower;
     }
     if provider_subpage_id(&lower).is_some() || site_subpage_origin(&lower).is_some() {
@@ -288,7 +303,7 @@ pub(crate) fn settings_target_known(raw: &str) -> bool {
         return true;
     }
     let lower = target.to_lowercase();
-    SETTINGS_SECTIONS.iter().any(|(id, _)| *id == lower)
+    SETTINGS_SECTIONS.iter().any(|(id, _)| *id == lower && section_shown(id))
         || provider_subpage_id(&lower).is_some()
         || site_subpage_origin(&lower).is_some()
         || setting_home(&lower).is_some()
@@ -331,6 +346,7 @@ pub(crate) fn settings_breadcrumb(section: &str) -> Vec<String> {
         "devices" => crumbs.push("Devices".to_owned()),
         "git" => crumbs.push("Git & worktrees".to_owned()),
         "browser" => crumbs.push("Browser".to_owned()),
+        "desktop" => crumbs.push("Desktop".to_owned()),
         "providers" => crumbs.push("Providers".to_owned()),
         "usage" => crumbs.push("Usage".to_owned()),
         "mcp" => crumbs.push("MCP".to_owned()),
@@ -653,6 +669,8 @@ pub(crate) struct SettingsFacts {
     pub memory: Vec<MemoryGroup>,
     /// Usage: each provider's limits and the ledger table.
     pub usage: Option<aui::screens::UsagePageModel>,
+    /// Desktop: the last permission check and test capture.
+    pub desktop: crate::terminal::service::SetupView,
 }
 
 /// Notes for a project, an unfiled folder or the person on the Memory page.
@@ -733,6 +751,11 @@ pub(crate) enum SettingsEvent {
     ClearSite(String),
     /// Browser › Default browser: Make default.
     MakeDefaultBrowser,
+    /// Desktop: Take a test capture (the one place macOS's capture alert
+    /// may come up).
+    DesktopTestCapture,
+    /// Desktop: Relaunch Baaz, so a Screen Recording grant takes effect.
+    RelaunchForDesktop,
     /// Browser › Chromium: open `chrome://settings` in Browse.
     OpenChromiumSettings,
     /// Browser › Agents: clear the sessions' sign-ins; a confirm asks first.
@@ -1322,7 +1345,7 @@ impl SettingsPage {
             .gap(px(ROW_GAP))
             .role(gpui::Role::TabList)
             .aria_label("Settings sections");
-        for (id, label) in SETTINGS_SECTIONS {
+        for (id, label) in SETTINGS_SECTIONS.iter().filter(|(id, _)| section_shown(id)) {
             // A rule before Archived.
             if *id == "archived" {
                 section_list = section_list.child(rule().my(px(scale::SP_2)));
@@ -1418,6 +1441,7 @@ impl SettingsPage {
             "devices" => self.settings_devices_page(window, cx),
             "git" => self.settings_git_page(window, cx),
             "browser" => self.settings_browser_page(cx),
+            "desktop" => self.settings_desktop_page(cx),
             "providers" => self.settings_providers_overview(window, cx),
             "mcp" => self.settings_mcp_page(cx),
             "shortcuts" => self.settings_shortcuts_page(window, cx),

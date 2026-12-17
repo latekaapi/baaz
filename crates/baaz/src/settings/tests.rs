@@ -80,7 +80,7 @@ fn every_sidebar_switch_flips_by_id() {
 #[test]
 fn browser_section_is_registered() {
     let ids: Vec<&str> = SETTINGS_SECTIONS.iter().map(|(id, _)| *id).collect();
-    assert_eq!(ids, ["general", "appearance", "sidebar", "notifications", "devices", "git", "browser", "providers", "usage", "mcp", "shortcuts", "memory", "data", "archived"]);
+    assert_eq!(ids, ["general", "appearance", "sidebar", "notifications", "devices", "git", "browser", "desktop", "providers", "usage", "mcp", "shortcuts", "memory", "data", "archived"]);
     assert_eq!(normalize_settings_target("browser", ""), "browser");
     assert_eq!(normalize_settings_target("BROWSER", ""), "browser");
     assert_eq!(normalize_settings_target("search-engine", ""), "browser");
@@ -651,4 +651,59 @@ fn automatic_naming_discloses_the_limit_and_each_provider_model() {
         assert!(detail.lines().any(|line| line.starts_with(provider.label()) && line.contains(words)),
             "missing {} model policy in {detail}", provider.label());
     }
+}
+
+/// docs/99 cu: Desktop is a section after Browser, listed only from
+/// macOS 15 (its tools need it).
+#[test]
+fn desktop_section_is_registered_from_macos_15_only() {
+    assert!(SETTINGS_SECTIONS.iter().any(|(id, label)| *id == "desktop" && *label == "Desktop"));
+    assert_eq!(settings_breadcrumb("desktop"), vec!["Settings".to_owned(), "Desktop".to_owned()]);
+    assert!(settings_blurb("desktop").contains("macOS must allow"));
+    assert!(!section_shown_on("desktop", Some(14)));
+    assert!(section_shown_on("desktop", Some(15)) && section_shown_on("desktop", Some(26)));
+    assert!(!section_shown_on("desktop", None));
+    assert!(section_shown_on("browser", Some(14)), "only Desktop is gated");
+}
+
+/// docs/99 cu: the three checks read from scripted statuses: a missing
+/// grant opens System Settings, a grant that needs a relaunch offers it,
+/// and only the capture row raises macOS's alert, from its own button.
+#[test]
+fn the_desktop_page_shows_three_checks() {
+    use crate::terminal::service::{Checked, Setup, SetupView};
+    use desktop::{desktop_rows, DesktopButton};
+    let view = |accessibility, screen_recording, capture_consented, own| SetupView {
+        checked: Some(Ok(Checked { setup: Setup { accessibility, screen_recording, capture_consented }, own_screen_recording: own })),
+        ..SetupView::default()
+    };
+    let shown = |view: &SetupView| desktop_rows(view).into_iter().map(|row| (row.title, row.status, row.button)).collect::<Vec<_>>();
+
+    let checking = shown(&SetupView::default());
+    assert!(checking.iter().all(|(_, status, button)| status == "Checking…" && button.is_none()), "{checking:?}");
+
+    assert_eq!(
+        shown(&view(false, false, false, false)),
+        [
+            ("Accessibility", "Not allowed".to_owned(), Some(DesktopButton::OpenPrivacy("Privacy_Accessibility"))),
+            ("Screen Recording", "Not allowed".to_owned(), Some(DesktopButton::OpenPrivacy("Privacy_ScreenCapture"))),
+            ("Test capture", "Not taken yet".to_owned(), Some(DesktopButton::TestCapture { busy: false })),
+        ]
+    );
+    let relaunch = shown(&view(true, true, false, false));
+    assert_eq!(relaunch[1], ("Screen Recording", "Needs a relaunch".to_owned(), Some(DesktopButton::Relaunch)));
+    assert_eq!(
+        shown(&view(true, true, true, true)),
+        [
+            ("Accessibility", "Allowed".to_owned(), None),
+            ("Screen Recording", "Allowed".to_owned(), None),
+            ("Test capture", "Done".to_owned(), None),
+        ]
+    );
+    let failed = SetupView { capture: Some(Err("Baaz has no window to capture".into())), capturing: false, ..view(true, true, false, true) };
+    assert_eq!(shown(&failed)[2].1, "Didn't work: Baaz has no window to capture");
+    let busy = SetupView { capturing: true, ..view(true, true, false, true) };
+    assert_eq!(shown(&busy)[2].2, Some(DesktopButton::TestCapture { busy: true }));
+    let broken = SetupView { checked: Some(Err("the desktop driver gave no answer".into())), ..SetupView::default() };
+    assert!(shown(&broken).iter().all(|(_, status, _)| status == "Couldn't check: the desktop driver gave no answer"));
 }

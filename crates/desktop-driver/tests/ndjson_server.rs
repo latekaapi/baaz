@@ -331,3 +331,29 @@ fn an_app_that_claims_http_is_read_only() {
     let vivaldi = apps.as_array().unwrap().iter().find(|a| a["bundle_id"] == "com.vivaldi.Vivaldi").unwrap();
     assert_eq!(vivaldi["tier"], "read");
 }
+
+/// A stop line, written while an act runs, ends it at its next step: the
+/// child reads its input on its own thread.
+#[test]
+fn a_stop_line_ends_a_running_act() {
+    use std::io::Write;
+    let mut d = Driver::start();
+    let read = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let increment = ref_of(&read, "Increment");
+    let mut steps = vec![json!({"action": "click", "ref": increment})];
+    steps.extend((0..9).map(|_| json!({"action": "wait", "ms": 100})));
+    let started = std::time::Instant::now();
+    let id = d.send("desktop_act", json!({"app": FIXTURE, "steps": steps}));
+    std::thread::sleep(std::time::Duration::from_millis(250));
+    d.stdin.write_all(desktop_core::wire::stop_line("session-a").as_bytes()).unwrap();
+    d.stdin.flush().unwrap();
+    let act = read_reply(&mut d.stdout, id).unwrap();
+    let done = act["done"].as_u64().unwrap();
+    assert!((1..10).contains(&done), "{act}");
+    assert_eq!(act["stopped"]["reason"], desktop_core::server::STOPPED_BY_PERSON);
+    assert!(started.elapsed() < std::time::Duration::from_millis(800), "{:?}", started.elapsed());
+    // The stop line answers nothing: the next reply is the next call's.
+    d.call(desktop_core::wire::END_SESSION, json!({})).unwrap();
+    let again = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    assert!(again["tree"].as_str().unwrap().contains("Count: 1"), "{again}");
+}

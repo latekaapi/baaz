@@ -3,6 +3,7 @@
 //! ```text
 //! baaz-desktop serve [--scripted] [--runs <dir>] [--timings]
 //! baaz-desktop permissions
+//! baaz-desktop test-capture
 //! ```
 //!
 //! `serve` answers the line protocol of `desktop_core::wire` on stdin and
@@ -14,8 +15,14 @@
 //! long each call took to stderr.
 //!
 //! `permissions` prints whether this process may use Accessibility and
-//! Screen Recording. It only asks macOS, never prompts. Run from a shell,
-//! the answer belongs to whichever app launched the shell.
+//! Screen Recording, and whether macOS 15+'s one-time capture alert has
+//! been answered for the app it runs in. It only asks macOS, never
+//! prompts. Run from a shell, the answer belongs to whichever app launched
+//! the shell.
+//!
+//! `test-capture` captures a window of the process that started it (Baaz)
+//! and lets macOS show that alert now, while the person is looking at
+//! Settings › Desktop; the caller sets the environment that allows it.
 
 mod native;
 
@@ -33,8 +40,16 @@ fn main() {
                 serde_json::json!({
                     "accessibility": status.accessibility,
                     "screen_recording": status.screen_recording,
+                    "capture_consented": platform_macos::capture_consent::direct_capture_consented(),
                 })
             );
+        }
+        Some("test-capture") => {
+            if let Err(e) = test_capture(parent_pid()) {
+                eprintln!("baaz-desktop: {e}");
+                std::process::exit(1);
+            }
+            println!("{}", serde_json::json!({"captured": true}));
         }
         Some("serve") => {
             let scripted = args.iter().any(|a| a == "--scripted");
@@ -46,7 +61,7 @@ fn main() {
                 .unwrap_or_else(|| std::env::temp_dir().join("baaz-desktop-runs"));
             let timings = args.iter().any(|a| a == "--timings");
             let own = vec![std::process::id() as i32, parent_pid()];
-            let input = BufReader::new(stdin().lock());
+            let input = BufReader::new(stdin());
             let result = if scripted {
                 server::Server::new(scripted::Scripted::default(), runs, own).with_timings(timings).serve(input, stdout().lock())
             } else {
@@ -64,10 +79,19 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: baaz-desktop serve [--scripted] [--runs <dir>] [--timings] | baaz-desktop permissions");
+            eprintln!("usage: baaz-desktop serve [--scripted] [--runs <dir>] [--timings] | baaz-desktop permissions | baaz-desktop test-capture");
             std::process::exit(2);
         }
     }
+}
+
+/// One screenshot of `pid`'s first window that is on screen.
+fn test_capture(pid: i32) -> Result<(), String> {
+    use desktop_core::backend::Backend;
+    let mut backend = native::Native::start(false)?;
+    let windows = backend.windows(pid)?;
+    let window = windows.iter().find(|w| w.on_screen && !w.minimized).or(windows.first()).ok_or("Baaz has no window to capture")?;
+    backend.screenshot("setup", pid, window.window).map(drop)
 }
 
 /// The pid of the process that spawned this one (Baaz).

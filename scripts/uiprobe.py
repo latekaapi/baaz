@@ -1250,6 +1250,12 @@ ENTRIES.update({
                                          "--replay", "fixtures/claude-code/synthetic-browser-shot.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-browser-shot-state-")}},
+    # docs/99 cu: another app's window from desktop_screenshot folds into the
+    # same card; its picture is fixtures/claude-code/synthetic-desktop-shot.jpg.
+    "transcript-desktop-shot": {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--replay", "fixtures/claude-code/synthetic-desktop-shot.jsonl",
+                                         "--steps", "wait:1500;end"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-desktop-shot-state-")}},
 })
 
 #  (provider #4): a hand-written ACP recording replayed into the
@@ -1269,6 +1275,19 @@ ENTRIES.update({
                                          "--replay", "fixtures/acp/permission-pending.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-acp-approval-state-")}},
+})
+
+# docs/99 cu: Settings › Desktop on the scripted desktop driver (never real
+# macOS permissions): nothing allowed (two Open System Settings and Take a
+# test capture), all three passing, and a Screen Recording grant waiting on
+# a relaunch. Offline, idempotent.
+ENTRIES.update({
+    "settings-desktop":          {"shot": ["--no-connect", "--login", "signed-in",
+                                           "--steps", "desktop-fake:settings-desktop;settings:desktop"]},
+    "settings-desktop-ready":    {"shot": ["--no-connect", "--login", "signed-in",
+                                           "--steps", "desktop-fake:settings-desktop-ready;settings:desktop"]},
+    "settings-desktop-relaunch": {"shot": ["--no-connect", "--login", "signed-in",
+                                           "--steps", "desktop-fake:settings-desktop-relaunch;settings:desktop"]},
 })
 
 def _acp_screen(screen, steps=None, login="signed-in"):
@@ -1766,6 +1785,24 @@ ENTRIES.update({
     "transcript-full-mid-light": _populated("mid", replay=True, sidebar=False, theme="light"),
     "browse-newtab-light":       _light("browse-newtab"),
     "browse-peek-light":         _light("browse-peek"),
+})
+
+# docs/99 cu: the desktop tools' cards and screens on the scripted fixture
+# app (no other app, no macOS permission, no turn): Baaz's card to use an
+# app at each tier, to bring it to the front, and to press "Delete all";
+# the right pane's Desktop screen after four steps, before any, and after
+# the person stopped one; and the running session's row while its agent
+# uses the app (the summary line on, where the row's state reads).
+ENTRIES.update({
+    "desktop-grant-card":       _populated("desktop-fake:desktop-grant-card", replay=True),
+    "desktop-grant-card-click": _populated("desktop-fake:desktop-grant-card-click", replay=True),
+    "desktop-grant-card-read":  _populated("desktop-fake:desktop-grant-card-read", replay=True),
+    "desktop-foreground-card":  _populated("desktop-fake:desktop-foreground-card", replay=True),
+    "desktop-ask-delete":       _populated("desktop-fake:desktop-ask-delete", replay=True),
+    "right-desktop":            _populated("right-width:440;desktop-fake:right-desktop", replay=True),
+    "right-desktop-empty":      _populated("right-width:440;desktop-fake:right-desktop-empty", replay=True),
+    "right-desktop-stopped":    _populated("right-width:440;desktop-fake:right-desktop-stopped", replay=True),
+    "sidebar-desktop-using":    _populated("settings-set:summary-line=on;desktop-fake:sidebar-desktop-using", replay=True),
 })
 
 def _files_tree():

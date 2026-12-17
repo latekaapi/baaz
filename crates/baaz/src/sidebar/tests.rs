@@ -586,6 +586,7 @@ pub fn entry(id: &str) -> SessionEntry {
         unread: false,
         branch: None,
         tasks_running: 0,
+        using_app: None,
         pages: 0,
         pull_request: None,
         message: None,

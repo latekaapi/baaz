@@ -234,6 +234,9 @@ pub(crate) struct RightCache {
     /// The open session's terminal tasks, copied from the host's book each
     /// render the Tasks screen shows ([`RightPane::sync_tasks`]).
     pub tasks: Vec<crate::terminal::tasks::TaskRow>,
+    /// The open session's desktop activity, copied from the pane's facts
+    /// each render the Desktop screen shows.
+    pub desktop: Option<crate::terminal::service::Activity>,
     /// The last git status read, by root (`Some(None)`: not a repo).
     pub git: Option<Stamped<Option<crate::git_ops::GitTree>>>,
     /// D6: each opened row's diff, read when the row opens (docs/51 P1 #8:
@@ -407,7 +410,7 @@ impl RightCache {
     /// The refresh path paces the steady-state interval off this.
     pub(crate) fn fetched_at(&self, kind: RightKind, root: &Path) -> Option<Instant> {
         match kind {
-            RightKind::Browser | RightKind::Terminal | RightKind::Tasks => None,
+            RightKind::Browser | RightKind::Terminal | RightKind::Tasks | RightKind::Desktop => None,
             RightKind::Changes => self
                 .git
                 .as_ref()
@@ -563,16 +566,19 @@ pub(crate) fn screen_index(kind: RightKind) -> usize {
         RightKind::Browser => 2,
         RightKind::Terminal => 3,
         RightKind::Tasks => 4,
+        RightKind::Desktop => 5,
     }
 }
 
 /// The pane's tabs in Browse: Changes · Files · Page ·
-/// Terminal, then Tasks when `tasks` (it shows, or the session has tasks),
-/// each keyed by its kind's slug. Sessions has no tab row: the centre header's toggles pick the screen.
-pub(crate) fn pane_tab_list(kind: RightKind, tasks: bool) -> Vec<aui::workbench::PaneTab> {
+/// Terminal, then Tasks when `tasks` (it shows, or the session has tasks)
+/// and Desktop when `desktop` (it shows, or the session's agent used
+/// another app), each keyed by its kind's slug. Sessions has no tab row: the centre header's toggles pick the screen.
+pub(crate) fn pane_tab_list(kind: RightKind, tasks: bool, desktop: bool) -> Vec<aui::workbench::PaneTab> {
     RightKind::ALL
         .into_iter()
         .filter(|k| *k != RightKind::Tasks || tasks)
+        .filter(|k| *k != RightKind::Desktop || desktop)
         .map(|k| aui::workbench::PaneTab::new(k.slug(), k.label(), k == kind))
         .collect()
 }
@@ -585,6 +591,7 @@ pub(crate) fn screen_glyph(kind: RightKind) -> IconName {
         RightKind::Browser => IconName::Globe,
         RightKind::Terminal => IconName::Terminal,
         RightKind::Tasks => IconName::Terminal,
+        RightKind::Desktop => IconName::Cursor,
     }
 }
 
@@ -678,6 +685,7 @@ pub(crate) fn render_screen(
             // sub-header, inside the dock's body.
             (RightKind::Terminal, _) => (None, terminal.update(cx, |dock, cx| dock.pane_screen("right-terminal", &mut controls, browser.window, cx)), false),
             (RightKind::Tasks, _) => (None, crate::right_tasks::tasks_body(&cache.tasks, cx), false),
+            (RightKind::Desktop, _) => (None, crate::right_desktop::desktop_body(cache.desktop.as_ref(), width, cx), false),
             (RightKind::Changes, None) => (
                 None,
                 aui::workbench::state_block("right-changes-noproject", IconName::Git, "No project").line("Open or add a project to see its changes.").into_any_element(),
@@ -751,7 +759,8 @@ impl RightPane {
     /// centre is the page, and maximise belongs to Sessions (switching to Browse restores the chat). What
     /// [`Region::actions`](crate::region::Region::actions) hands the shell.
     pub(crate) fn render_tabs(&self, kind: RightKind, tasks: bool, cx: &mut Context<Self>) -> AnyElement {
-        let tabs = pane_tab_list(kind, tasks);
+        let desktop = kind == RightKind::Desktop || self.facts.desktop.is_some();
+        let tabs = pane_tab_list(kind, tasks, desktop);
         let (select, seat) = (cx.weak_entity(), cx.weak_entity());
         let menu_open = self.overlays.read(cx).is_open(crate::overlays::MenuKind::RightViews);
         aui::workbench::pane_tabs("right-tabs", tabs)

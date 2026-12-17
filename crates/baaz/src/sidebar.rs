@@ -81,7 +81,11 @@ impl SessionRow for SessionEntry {
             }
             SessionState::Working => {
                 let start = self.turn_started.unwrap_or(self.updated);
-                RowStatus::new(RowStatusKind::Working, elapsed_at(start, now))
+                // docs/99 cu: the app its agent is driving, named.
+                match self.using_app.as_deref() {
+                    Some(app) => RowStatus::new(RowStatusKind::Working, format!("using {app} · {}", elapsed_at(start, now))),
+                    None => RowStatus::new(RowStatusKind::Working, elapsed_at(start, now)),
+                }
             }
             SessionState::Failed => RowStatus::new(RowStatusKind::Failed, elapsed_at(self.updated, now)),
             SessionState::DoneUnread | SessionState::Idle if self.turns > 0 => {

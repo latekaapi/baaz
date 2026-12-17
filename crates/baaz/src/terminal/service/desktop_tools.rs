@@ -21,12 +21,12 @@
 
 use desktop_core::scripted::Scripted;
 use desktop_core::server::Server;
-use desktop_core::wire::{write_request, Allow, Ask, Request, Response, END_SESSION, STOPPED};
+use desktop_core::wire::{stop_line, write_request, Allow, Ask, Request, Response, Stops, END_SESSION, STOPPED};
 use provider_runtime::ChildProcess;
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{mpsc, Arc, Mutex};
@@ -43,6 +43,13 @@ pub(crate) const ASK_LIMIT: Duration = Duration::from_secs(600);
 /// What a call that waited out [`ASK_LIMIT`] answers.
 pub(crate) const NOBODY_ANSWERED: &str = "stopped: nobody answered on Baaz's card within 10 minutes; nothing was done";
 
+/// The act and release tools' names.
+const ACT: &str = "desktop_act";
+const RELEASE: &str = "desktop_release";
+
+/// What a call waiting on a card answers when its session's turn ends.
+pub(crate) const TURN_ENDED: &str = "stopped: the turn ended; nothing was done";
+
 /// How long a child that stopped twice in a row is left alone.
 pub(crate) const REST: Duration = Duration::from_secs(60);
 
@@ -56,6 +63,96 @@ pub(crate) enum DesktopDriver {
     Native(PathBuf),
     /// The scripted fixture app, in this process.
     Scripted,
+}
+
+/// What `baaz-desktop permissions` answers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+pub(crate) struct Setup {
+    pub(crate) accessibility: bool,
+    pub(crate) screen_recording: bool,
+    /// macOS 15+'s one-time capture alert was answered for Baaz.
+    #[serde(default)]
+    pub(crate) capture_consented: bool,
+}
+
+/// One setup check's answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Checked {
+    pub(crate) setup: Setup,
+    /// Whether Baaz's own process may record the screen: macOS keeps the
+    /// answer it had at launch, so a grant made since needs a relaunch.
+    pub(crate) own_screen_recording: bool,
+}
+
+/// One check on Settings › Desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Check {
+    Allowed,
+    NotAllowed,
+    /// Allowed in System Settings, taking effect when Baaz starts again.
+    NeedsRelaunch,
+}
+
+/// What Settings › Desktop shows: the last check, and whether one or a
+/// test capture is running.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SetupView {
+    pub(crate) checked: Option<Result<Checked, String>>,
+    pub(crate) checking: bool,
+    /// The last test capture taken since Baaz started.
+    pub(crate) capture: Option<Result<(), String>>,
+    pub(crate) capturing: bool,
+}
+
+impl Checked {
+    pub(crate) fn accessibility(&self) -> Check {
+        if self.setup.accessibility { Check::Allowed } else { Check::NotAllowed }
+    }
+
+    pub(crate) fn screen_recording(&self) -> Check {
+        match (self.setup.screen_recording, self.own_screen_recording) {
+            (true, true) => Check::Allowed,
+            (true, false) => Check::NeedsRelaunch,
+            (false, _) => Check::NotAllowed,
+        }
+    }
+
+    pub(crate) fn capture(&self) -> Check {
+        if self.setup.capture_consented { Check::Allowed } else { Check::NotAllowed }
+    }
+}
+
+/// The scripted driver's setup: nothing allowed until a test sets it.
+#[derive(Clone, Copy, Debug, Default)]
+struct ScriptedSetup {
+    setup: Setup,
+    own_screen_recording: bool,
+    captures: u32,
+}
+
+/// The variable that lets the driver's capture raise macOS's alert (cua's
+/// `ALLOW_ALERT_ENV`); set only for the test capture.
+const CAPTURE_ALERT_ENV: &str = "CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT";
+
+fn last_line(bytes: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    text.lines().rev().find(|line| !line.trim().is_empty()).map(|line| line.trim().trim_start_matches("baaz-desktop: ").to_owned())
+}
+
+/// Baaz's own Screen Recording answer, as macOS gave it this process.
+fn own_screen_recording() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGPreflightScreenCaptureAccess() -> bool;
+        }
+        // SAFETY: no arguments; only reads this process's answer, never
+        // prompts.
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// One call on its way to the worker, or back from it with a question.
@@ -77,6 +174,94 @@ struct Asked {
     /// Calls the person said yes to, to send again.
     again: Arc<Mutex<Vec<Work>>>,
     wake: futures::channel::mpsc::UnboundedSender<()>,
+    /// What each session's agent did in other apps, for the pane and the
+    /// sidebar row.
+    activity: Arc<Mutex<Activities>>,
+}
+
+/// Each session's desktop activity, and a count that moves on every
+/// change so the window redraws only then.
+#[derive(Debug, Default)]
+struct Activities {
+    by_session: std::collections::HashMap<String, Activity>,
+    generation: u64,
+}
+
+/// What the right pane's Desktop screen and the sidebar row show of one
+/// session's work in other apps.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Activity {
+    /// The app the session is using: from its first act until its turn
+    /// ends, it lets go, or it is forgotten.
+    pub(crate) using: Option<String>,
+    /// The app the last act was in.
+    pub(crate) app: Option<String>,
+    /// The window after the last act, and its size in pixels.
+    pub(crate) image: Option<PathBuf>,
+    pub(crate) size: Option<[u32; 2]>,
+    /// Where the last step that named an element landed, as a share of the
+    /// window's width and height.
+    pub(crate) point: Option<[f64; 2]>,
+    /// One line per step, oldest first, at most [`ACTIVITY_LINES`].
+    pub(crate) lines: Vec<ActivityLine>,
+    /// The person stopped the last act part way.
+    pub(crate) stopped: bool,
+}
+
+/// One step on the pane's log.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ActivityLine {
+    pub(crate) at_ms: u64,
+    pub(crate) line: String,
+    pub(crate) foreground: bool,
+}
+
+/// How many steps the pane's log keeps per session.
+pub(crate) const ACTIVITY_LINES: usize = 200;
+
+impl Activities {
+    /// An act answered: take its log entry off the answer (the agent never
+    /// sees it) and keep what the pane shows.
+    fn act_answered(&mut self, session: &str, result: &mut Value) {
+        let Some(logged) = result.as_object_mut().and_then(|answer| answer.remove(desktop_core::server::LOGGED)) else { return };
+        let activity = self.by_session.entry(session.to_owned()).or_default();
+        let app = logged["app"].as_str().map(str::to_owned);
+        activity.using = app.clone();
+        activity.app = app;
+        if let Some(image) = logged["image"].as_str() {
+            activity.image = Some(PathBuf::from(image));
+            activity.size = logged["size"].as_array().and_then(|size| Some([size.first()?.as_u64()? as u32, size.get(1)?.as_u64()? as u32]));
+        }
+        if let Some([x, y]) = logged["point"].as_array().and_then(|point| Some([point.first()?.as_f64()?, point.get(1)?.as_f64()?])) {
+            activity.point = Some([x, y]);
+        }
+        for step in logged["steps"].as_array().into_iter().flatten() {
+            activity.lines.push(ActivityLine {
+                at_ms: step["at_ms"].as_u64().unwrap_or_default(),
+                line: step["line"].as_str().unwrap_or_default().to_owned(),
+                foreground: step["delivery"] == "foreground",
+            });
+        }
+        let over = activity.lines.len().saturating_sub(ACTIVITY_LINES);
+        activity.lines.drain(..over);
+        activity.stopped = result["stopped"]["reason"] == desktop_core::server::STOPPED_BY_PERSON;
+        self.generation += 1;
+    }
+
+    /// The session let go of its apps (its turn ended, or it released them).
+    fn let_go(&mut self, session: &str) {
+        if let Some(activity) = self.by_session.get_mut(session) {
+            if activity.using.take().is_some() {
+                self.generation += 1;
+            }
+        }
+    }
+
+    fn forget(&mut self, session: &str) {
+        if self.by_session.remove(session).is_some() {
+            self.generation += 1;
+        }
+    }
 }
 
 /// A call held on a card: taken by the person's answer or by the limit,
@@ -85,6 +270,11 @@ type Held = Arc<Mutex<Option<Work>>>;
 
 pub(crate) struct DesktopTools {
     driver: DesktopDriver,
+    /// What Settings › Desktop shows, written by its checks off the UI
+    /// thread.
+    setup: Arc<Mutex<SetupView>>,
+    /// The scripted driver's answers to those checks (tests and captures).
+    scripted_setup: Arc<Mutex<ScriptedSetup>>,
     /// Where kept screenshots go, one folder per session, and the child's log.
     runs: PathBuf,
     limit: Duration,
@@ -93,6 +283,27 @@ pub(crate) struct DesktopTools {
     held: RefCell<Vec<(Instant, Held)>>,
     /// The worker, started on the first call.
     worker: RefCell<Option<mpsc::Sender<Work>>>,
+    /// Stops a session's act at once, while the worker waits on it.
+    stopper: Arc<Stopper>,
+}
+
+/// Stops one session's act between steps from outside the worker: the
+/// in-process server reads the flags, the child gets a stop line on a
+/// second handle to its input (a line is written whole, so it never
+/// splits a request the worker writes).
+#[derive(Default)]
+struct Stopper {
+    stops: Arc<Stops>,
+    pipe: Mutex<Option<File>>,
+}
+
+impl Stopper {
+    fn stop(&self, session: &str) {
+        self.stops.stop(session);
+        if let Some(pipe) = self.pipe.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+            let _ = pipe.write_all(stop_line(session).as_bytes());
+        }
+    }
 }
 
 impl DesktopTools {
@@ -102,7 +313,137 @@ impl DesktopTools {
     }
 
     fn with_limit(driver: DesktopDriver, runs: PathBuf, wake: futures::channel::mpsc::UnboundedSender<()>, limit: Duration) -> Self {
-        DesktopTools { driver, runs, limit, asked: Asked { calls: Arc::default(), again: Arc::default(), wake }, held: RefCell::default(), worker: RefCell::new(None) }
+        DesktopTools { driver, setup: Arc::default(), scripted_setup: Arc::default(), runs, limit, asked: Asked { calls: Arc::default(), again: Arc::default(), wake, activity: Arc::default() }, held: RefCell::default(), worker: RefCell::new(None), stopper: Arc::default() }
+    }
+
+    /// What Settings › Desktop shows now.
+    pub(crate) fn setup(&self) -> SetupView {
+        self.setup.lock().expect("desktop setup").clone()
+    }
+
+    /// The setup check, to run off the UI thread; `None` while one is
+    /// already running. It asks a new `baaz-desktop permissions` (a child,
+    /// so macOS answers for Baaz) and never raises a prompt or alert.
+    pub(crate) fn begin_setup_check(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        let check = self.setup_check();
+        let view = self.setup.clone();
+        {
+            let mut view = view.lock().expect("desktop setup");
+            if view.checking {
+                return None;
+            }
+            view.checking = true;
+        }
+        let changed = self.redraw();
+        changed();
+        Some(Box::new(move || {
+            let checked = check();
+            {
+                let mut view = view.lock().expect("desktop setup");
+                view.checking = false;
+                view.checked = Some(checked);
+            }
+            changed();
+        }))
+    }
+
+    /// Take a test capture: the one call that lets macOS 15+ show its
+    /// capture alert, of Baaz's own window, then checks again. `None`
+    /// while one is running.
+    pub(crate) fn begin_test_capture(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        let check = self.setup_check();
+        let capture: Box<dyn FnOnce() -> Result<(), String> + Send> = match &self.driver {
+            DesktopDriver::Native(path) => {
+                let path = path.clone();
+                Box::new(move || {
+                    let out = Command::new(&path)
+                        .arg("test-capture")
+                        .env(CAPTURE_ALERT_ENV, "1")
+                        .output()
+                        .map_err(|e| format!("could not start the desktop driver: {e}"))?;
+                    if out.status.success() {
+                        Ok(())
+                    } else {
+                        Err(last_line(&out.stderr).unwrap_or_else(|| "the test capture failed".to_owned()))
+                    }
+                })
+            }
+            DesktopDriver::Scripted => {
+                let scripted = self.scripted_setup.clone();
+                Box::new(move || {
+                    let mut scripted = scripted.lock().expect("scripted setup");
+                    scripted.captures += 1;
+                    scripted.setup.capture_consented = true;
+                    Ok(())
+                })
+            }
+        };
+        let view = self.setup.clone();
+        {
+            let mut view = view.lock().expect("desktop setup");
+            if view.capturing {
+                return None;
+            }
+            view.capturing = true;
+        }
+        let changed = self.redraw();
+        changed();
+        Some(Box::new(move || {
+            let captured = capture();
+            let checked = check();
+            {
+                let mut view = view.lock().expect("desktop setup");
+                view.capturing = false;
+                view.capture = Some(captured);
+                view.checked = Some(checked);
+            }
+            changed();
+        }))
+    }
+
+    /// Moves the activity print and wakes the pump, which redraws the
+    /// window: what Settings › Desktop calls when its view changes.
+    fn redraw(&self) -> impl Fn() + Send + Sync + 'static {
+        let (activity, wake) = (self.asked.activity.clone(), self.asked.wake.clone());
+        move || {
+            activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner).generation += 1;
+            let _ = wake.unbounded_send(());
+        }
+    }
+
+    /// The check itself, by driver.
+    fn setup_check(&self) -> Box<dyn FnOnce() -> Result<Checked, String> + Send> {
+        match &self.driver {
+            DesktopDriver::Native(path) => {
+                let path = path.clone();
+                Box::new(move || {
+                    let out = Command::new(&path).arg("permissions").output().map_err(|e| format!("could not start the desktop driver: {e}"))?;
+                    let setup: Setup = serde_json::from_slice(&out.stdout).map_err(|_| "the desktop driver gave no answer".to_owned())?;
+                    Ok(Checked { setup, own_screen_recording: own_screen_recording() })
+                })
+            }
+            DesktopDriver::Scripted => {
+                let scripted = self.scripted_setup.clone();
+                Box::new(move || {
+                    let scripted = scripted.lock().expect("scripted setup");
+                    Ok(Checked { setup: scripted.setup, own_screen_recording: scripted.own_screen_recording })
+                })
+            }
+        }
+    }
+
+    /// The scripted driver's setup answers (tests and the probe's
+    /// scripted scenarios); clears what the page last showed.
+    #[cfg(any(test, feature = "probe"))]
+    pub(crate) fn script_setup(&self, setup: Setup, own_screen_recording: bool) {
+        *self.scripted_setup.lock().expect("scripted setup") = ScriptedSetup { setup, own_screen_recording, captures: 0 };
+        *self.setup.lock().expect("desktop setup") = SetupView::default();
+    }
+
+    /// How many test captures the scripted driver took.
+    #[cfg(test)]
+    pub(crate) fn scripted_captures(&self) -> u32 {
+        self.scripted_setup.lock().expect("scripted setup").captures
     }
 
     /// Hands one call to the worker; its reply goes to `work.reply` when the
@@ -110,7 +451,7 @@ impl DesktopTools {
     /// Every call gets exactly one reply.
     pub(crate) fn call(&self, work: Work) {
         let mut worker = self.worker.borrow_mut();
-        let sender = worker.get_or_insert_with(|| spawn_worker(self.driver.clone(), self.runs.clone(), self.limit, self.asked.clone()));
+        let sender = worker.get_or_insert_with(|| spawn_worker(self.driver.clone(), self.runs.clone(), self.limit, self.asked.clone(), self.stopper.clone()));
         if let Err(mpsc::SendError(work)) = sender.send(work) {
             // The worker thread is gone: answer this call; the next starts
             // a fresh worker.
@@ -126,6 +467,18 @@ impl DesktopTools {
         if self.worker.borrow().is_none() {
             return;
         }
+        // An act running for it stops at its next step; a call of its on a
+        // card is answered: the turn that made it is over.
+        self.stopper.stop(session);
+        self.asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner).let_go(session);
+        self.held.borrow_mut().retain(|(_, held)| {
+            let mut slot = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot.as_ref().is_some_and(|work| work.session == session) {
+                let work = slot.take().expect("checked");
+                super::send(&work.reply, &work.id, false, json!({"error": TURN_ENDED}));
+            }
+            slot.is_some()
+        });
         let (reply, _) = mpsc::channel();
         self.call(Work { session: session.to_owned(), tool: END_SESSION.to_owned(), params: json!({}), id: Value::Null, reply, allow: Allow::default() });
     }
@@ -143,7 +496,36 @@ impl DesktopTools {
         });
         for session in sessions {
             self.end_session(session);
+            self.asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forget(session);
         }
+    }
+
+    /// What `session`'s agent did in other apps, if anything.
+    pub(crate) fn activity(&self, session: &str) -> Option<Activity> {
+        self.asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner).by_session.get(session).cloned()
+    }
+
+    #[cfg(feature = "probe")]
+    pub(crate) fn mark_stopped(&self, session: &str) {
+        let mut activity = self.asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(one) = activity.by_session.get_mut(session) {
+            one.stopped = true;
+        }
+        activity.generation += 1;
+    }
+
+    /// Moves whenever any session's activity changes.
+    pub(crate) fn activity_print(&self) -> u64 {
+        self.asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner).generation
+    }
+
+    /// The sessions using an app now, with the app.
+    pub(crate) fn using(&self) -> Vec<(String, String)> {
+        let activity = self.asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut using: Vec<(String, String)> =
+            activity.by_session.iter().filter_map(|(session, a)| Some((session.clone(), a.using.clone()?))).collect();
+        using.sort();
+        using
     }
 
     /// Whether a call of `session` is waiting on a card: what a forget is
@@ -151,6 +533,13 @@ impl DesktopTools {
     #[cfg(test)]
     pub(crate) fn holds(&self, session: &str) -> bool {
         self.held.borrow().iter().any(|(_, held)| held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|work| work.session == session))
+    }
+
+    /// Puts `work` on a card asking `ask` without sending it first: what
+    /// Baaz asks itself ([`launch_outside`]).
+    pub(crate) fn ask(&self, ask: Ask, work: Work) {
+        self.asked.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((ask, work));
+        let _ = self.asked.wake.unbounded_send(());
     }
 
     /// The calls that came back with a question since the last look; each
@@ -177,6 +566,9 @@ impl DesktopTools {
                 Ask::App { bundle_id, .. } => work.allow.apps.push(bundle_id),
                 Ask::Press { .. } => work.allow.press = true,
                 Ask::Front { bundle_id, .. } => work.allow.front.push(bundle_id),
+                // Asked by Baaz, not the driver: the call goes again
+                // straight to the driver, past the project check.
+                Ask::Launch { .. } => {}
             }
             asked.again.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(work);
             let _ = asked.wake.unbounded_send(());
@@ -202,18 +594,18 @@ impl DesktopTools {
     }
 }
 
-fn spawn_worker(driver: DesktopDriver, runs: PathBuf, limit: Duration, asked: Asked) -> mpsc::Sender<Work> {
+fn spawn_worker(driver: DesktopDriver, runs: PathBuf, limit: Duration, asked: Asked, stopper: Arc<Stopper>) -> mpsc::Sender<Work> {
     let (tx, rx) = mpsc::channel::<Work>();
     std::thread::Builder::new()
         .name("baaz-desktop-tools".into())
         .spawn(move || {
-            let mut answerer = Answerer::new(&driver, &runs, limit);
+            let mut answerer = Answerer::new(&driver, &runs, limit, &stopper);
             for work in rx {
                 let request = Request { id: 0, session: work.session.clone(), tool: work.tool.clone(), params: work.params.clone(), allow: Some(work.allow.clone()) };
                 // A panic in the driver answers this call and starts over
                 // with a fresh one; the worker and the calls behind it carry on.
                 let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| answerer.answer(request))).unwrap_or_else(|_| {
-                    answerer = Answerer::new(&driver, &runs, limit);
+                    answerer = Answerer::new(&driver, &runs, limit, &stopper);
                     Err(STOPPED.to_owned())
                 });
                 if let Some(ask) = answer.as_ref().err().and_then(|error| Ask::of(error)) {
@@ -222,7 +614,19 @@ fn spawn_worker(driver: DesktopDriver, runs: PathBuf, limit: Duration, asked: As
                     continue;
                 }
                 match answer {
-                    Ok(result) => super::send(&work.reply, &work.id, true, result),
+                    Ok(mut result) => {
+                        if work.tool == ACT || work.tool == RELEASE {
+                            let mut activity = asked.activity.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if work.tool == RELEASE {
+                                activity.let_go(&work.session);
+                            } else {
+                                activity.act_answered(&work.session, &mut result);
+                            }
+                            drop(activity);
+                            let _ = asked.wake.unbounded_send(());
+                        }
+                        super::send(&work.reply, &work.id, true, result)
+                    }
                     Err(error) => super::send(&work.reply, &work.id, false, json!({"error": error})),
                 }
             }
@@ -238,12 +642,12 @@ enum Answerer {
 }
 
 impl Answerer {
-    fn new(driver: &DesktopDriver, runs: &Path, limit: Duration) -> Self {
+    fn new(driver: &DesktopDriver, runs: &Path, limit: Duration, stopper: &Arc<Stopper>) -> Self {
         match driver {
             // Baaz's own pid is refused, as the child refuses its parent.
-            DesktopDriver::Scripted => {
-                Answerer::Scripted(Box::new(Server::new(Scripted::default(), runs.to_owned(), vec![std::process::id() as i32])))
-            }
+            DesktopDriver::Scripted => Answerer::Scripted(Box::new(
+                Server::new(Scripted::default(), runs.to_owned(), vec![std::process::id() as i32]).with_stops(stopper.stops.clone()),
+            )),
             DesktopDriver::Native(path) => Answerer::Native(Native {
                 path: path.clone(),
                 runs: runs.to_owned(),
@@ -252,6 +656,7 @@ impl Answerer {
                 next: 0,
                 stops_in_a_row: 0,
                 resting_until: None,
+                stopper: stopper.clone(),
             }),
         }
     }
@@ -274,6 +679,8 @@ struct Native {
     /// Children that stopped since the last answer.
     stops_in_a_row: u32,
     resting_until: Option<Instant>,
+    /// Gets a second handle to each child's input, for stop lines.
+    stopper: Arc<Stopper>,
 }
 
 /// A running `baaz-desktop serve` child. Dropping it ends the child.
@@ -297,7 +704,9 @@ impl Native {
             if request.tool == END_SESSION {
                 return Ok(json!({"released": []}));
             }
-            self.child = Some(start_driver(&self.path, &self.runs)?);
+            let child = start_driver(&self.path, &self.runs)?;
+            *self.stopper.pipe.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = child.stdin.try_clone().ok();
+            self.child = Some(child);
         }
         let driver = self.child.as_mut().expect("just started");
         self.next += 1;
@@ -370,6 +779,37 @@ fn start_driver(path: &Path, runs: &Path) -> Result<Driver, String> {
         })
         .map_err(|e| format!("the desktop driver's log: {e}"))?;
     Ok(Driver { _process: spawned.process, stdin: spawned.stdin, lines })
+}
+
+/// `path` with links resolved as far as it exists (`/tmp` is
+/// `/private/tmp`), the rest as written: a bundle not built yet still reads
+/// as inside its project.
+fn resolved(path: &Path) -> PathBuf {
+    for base in path.ancestors() {
+        if let Ok(real) = std::fs::canonicalize(base) {
+            return real.join(path.strip_prefix(base).unwrap_or(Path::new("")));
+        }
+    }
+    path.to_path_buf()
+}
+
+/// The card a `desktop_launch` of an app outside `root` (the session's
+/// project) waits on; `None` for any other call, and for an app built in the
+/// project. A path that is not an absolute `.app` goes on to the driver,
+/// which refuses it.
+pub(crate) fn launch_outside(work: &Work, root: &Path) -> Option<Ask> {
+    if work.tool != mcp_bridge::names::DESKTOP_LAUNCH {
+        return None;
+    }
+    let path = work.params.get("path").and_then(Value::as_str)?.trim_end_matches('/');
+    if !path.starts_with('/') || !path.ends_with(".app") {
+        return None;
+    }
+    if resolved(Path::new(path)).starts_with(resolved(root)) {
+        return None;
+    }
+    let app = Path::new(path).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(Ask::Launch { app, path: path.to_owned() })
 }
 
 #[cfg(test)]

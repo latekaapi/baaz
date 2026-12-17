@@ -40,6 +40,7 @@ impl Harness {
             pending,
             tasks: self.terminal_dock.read(cx).host().read(cx).tasks.running_counts(),
             pages: self.session_page_counts(cx),
+            using: self.terminal_service.desktop_using(),
         }
     }
 

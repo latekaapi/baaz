@@ -17,6 +17,7 @@ pub mod consequential;
 pub mod safety;
 pub mod scripted;
 pub mod server;
+pub mod steplog;
 pub mod tools;
 pub mod tree;
 pub mod wire;

@@ -86,6 +86,11 @@ connect-too-old
 crash-notice
 dialog
 dialog-light
+desktop-ask-delete
+desktop-foreground-card
+desktop-grant-card
+desktop-grant-card-click
+desktop-grant-card-read
 error-card
 field-bookmarks
 field-commands
@@ -151,6 +156,9 @@ right-changes-scope-last
 right-changes-select
 right-changes-track-sheet
 right-changes-untick
+right-desktop
+right-desktop-empty
+right-desktop-stopped
 right-closed
 right-file-preview
 right-file-preview-rs
@@ -199,6 +207,9 @@ settings-appearance-large
 settings-appearance-light
 settings-archived
 settings-browser
+settings-desktop
+settings-desktop-ready
+settings-desktop-relaunch
 settings-card-api-key
 settings-card-details
 settings-card-import
@@ -251,6 +262,7 @@ sidebar-projects-compact
 sidebar-projects-light
 sidebar-row-menu
 sidebar-tasks-running
+sidebar-desktop-using
 signed-in
 signed-out-banner
 skills-add-link
@@ -268,6 +280,7 @@ terminal-dock
 terminal-dock-light
 toast-header
 transcript-browser-shot
+transcript-desktop-shot
 transcript-find
 transcript-find-next
 transcript-folded

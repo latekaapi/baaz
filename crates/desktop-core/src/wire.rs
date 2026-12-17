@@ -21,6 +21,37 @@ pub const STOPPED: &str = "the desktop driver stopped";
 /// Ends one session's driver work: queued steps, snapshots, the apps it held.
 pub const END_SESSION: &str = "end_session";
 
+/// Stops one session's act between steps, at once: the child reads it on
+/// its own thread while a call runs, and answers nothing. The
+/// [`END_SESSION`] that follows clears it.
+pub const STOP: &str = "desktop_stop";
+
+/// Sessions whose acts stop at their next step: set by [`STOP`], cleared
+/// by [`END_SESSION`].
+#[derive(Debug, Default)]
+pub struct Stops(std::sync::Mutex<std::collections::HashSet<String>>);
+
+impl Stops {
+    pub fn stop(&self, session: &str) {
+        self.0.lock().expect("stops").insert(session.to_owned());
+    }
+
+    pub fn stopped(&self, session: &str) -> bool {
+        self.0.lock().expect("stops").contains(session)
+    }
+
+    pub fn clear(&self, session: &str) {
+        self.0.lock().expect("stops").remove(session);
+    }
+}
+
+/// The [`STOP`] line for `session`.
+pub fn stop_line(session: &str) -> String {
+    let mut line = serde_json::json!({"id": 0, "session": session, "tool": STOP, "params": {}}).to_string();
+    line.push('\n');
+    line
+}
+
 /// One call, Baaz to child.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Request {
@@ -65,6 +96,9 @@ pub enum Ask {
     Press { app: String, bundle_id: String, title: String, word: String },
     /// A step that lands only with the app in front.
     Front { app: String, bundle_id: String },
+    /// Starting the `.app` at `path`, outside the session's project. Baaz
+    /// asks this itself, before the call reaches the driver.
+    Launch { app: String, path: String },
 }
 
 impl Ask {

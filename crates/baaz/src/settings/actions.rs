@@ -80,6 +80,10 @@ impl Harness {
         if self.settings_page.read(cx).state.section == "notifications" {
             crate::attention::refresh_authorization();
         }
+        // Settings › Desktop checks afresh each time it opens.
+        if self.settings_page.read(cx).state.section == "desktop" {
+            self.refresh_desktop_setup(cx);
+        }
         // Settings replaces the Skills page as it does the transcript.
         self.leave_skills(cx);
         self.overlays.update(cx, |overlays, cx| {
@@ -93,6 +97,102 @@ impl Harness {
             // behind it, never on the render path.
             self.refresh_import_scan_if_stale(cx);
         }
+    }
+
+    /// Settings › Desktop's permission check, off the UI thread; the page
+    /// redraws when it lands. Raises no prompt or alert.
+    pub(crate) fn refresh_desktop_setup(&mut self, cx: &mut Context<Self>) {
+        if let Some(check) = self.terminal_service.begin_desktop_setup_check() {
+            self.run_desktop_setup(check, cx);
+        }
+    }
+
+    #[cfg(feature = "probe")]
+    /// `desktop-fake:<scenario>`: script the desktop tools' state and
+    /// settle it at once (idempotent: it sets, never toggles).
+    pub(crate) fn step_desktop_fake(&mut self, scenario: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        use crate::terminal::service::Setup;
+        if crate::runtime::desktop_backend() != crate::runtime::DesktopBackend::Scripted {
+            return Err("the scripted desktop driver only".into());
+        }
+        let (setup, own_screen_recording) = match scenario {
+            "settings-desktop" => (Setup::default(), false),
+            "settings-desktop-ready" => (Setup { accessibility: true, screen_recording: true, capture_consented: true }, true),
+            "settings-desktop-relaunch" => (Setup { accessibility: true, screen_recording: true, capture_consented: false }, false),
+            other => return self.step_desktop_scene(other, cx),
+        };
+        self.terminal_service.script_desktop_setup(setup, own_screen_recording);
+        let check = self.terminal_service.begin_desktop_setup_check().ok_or("a check is running")?;
+        // The check moves the desktop print, so the pump redraws.
+        check();
+        Ok(())
+    }
+
+    #[cfg(feature = "probe")]
+    /// `desktop-fake` scenes past Settings: the right pane's Desktop
+    /// screen (with four steps, empty, stopped), the sidebar row of a
+    /// session using an app, and Baaz's desktop cards on the open session.
+    fn step_desktop_scene(&mut self, scenario: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
+        use crate::terminal::service::{AskKind, Runs};
+        use desktop_core::safety::Tier;
+        let fixture = || Runs::App { name: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into() };
+        let card = |this: &mut Self, kind: AskKind, command: &str, cx: &mut Context<Self>| -> crate::steps::StepResult {
+            let view = this.active.clone().ok_or("no session is open")?;
+            let runtime = view.read(cx).runtime().clone();
+            runtime.update(cx, |rt, cx| rt.ask_terminal(kind, command, fixture(), false, Box::new(|_| {}), cx));
+            Ok(())
+        };
+        match scenario {
+            "desktop-grant-card" => card(self, AskKind::DesktopApp(Tier::Full), "Baaz Fixture", cx),
+            "desktop-grant-card-click" => card(self, AskKind::DesktopApp(Tier::Click), "Baaz Fixture", cx),
+            "desktop-grant-card-read" => card(self, AskKind::DesktopApp(Tier::Read), "Baaz Fixture", cx),
+            "desktop-foreground-card" => card(self, AskKind::DesktopFront, "Baaz Fixture", cx),
+            "desktop-ask-delete" => card(self, AskKind::DesktopPress, "Delete all", cx),
+            "right-desktop-empty" => {
+                self.select_right(crate::layout::RightKind::Desktop, cx);
+                Ok(())
+            }
+            "right-desktop" | "right-desktop-stopped" | "sidebar-desktop-using" => {
+                // The populated sidebar's running session holds the app;
+                // the pane scenes use the open one.
+                let session = if scenario == "sidebar-desktop-using" { "p-web-1".to_owned() } else { self.active_id(cx).ok_or("no session is open")? };
+                let apps = ["sh.baaz.fixture"];
+                let read = self.terminal_service.desktop_call_for_test(&session, "desktop_read", serde_json::json!({"app": "sh.baaz.fixture"}), &apps);
+                let read = &read["result"];
+                let tree = read["tree"].as_str().ok_or_else(|| format!("the fixture gave no tree: {read}"))?;
+                let snapshot = read["snapshot"].as_str().unwrap_or_default();
+                let ref_of = |title: &str| -> Result<String, String> {
+                    let line = tree.lines().find(|line| line.contains(&format!("\"{title}\""))).ok_or_else(|| format!("no {title}"))?;
+                    Ok(format!("{snapshot}:{}", line.trim_start().trim_start_matches('[').split(']').next().unwrap_or_default()))
+                };
+                let steps = serde_json::json!([
+                    {"action": "click", "ref": ref_of("Increment")?},
+                    {"action": "click", "ref": ref_of("Increment")?},
+                    {"action": "type", "ref": ref_of("Name")?, "text": "Baaz"},
+                    {"action": "click", "ref": ref_of("Enabled")?},
+                ]);
+                let acted = self.terminal_service.desktop_call_for_test(&session, "desktop_act", serde_json::json!({"app": "sh.baaz.fixture", "steps": steps}), &apps);
+                if acted["result"]["done"] != 4 {
+                    return Err(format!("the act did not run: {acted}"));
+                }
+                if scenario == "right-desktop-stopped" {
+                    self.terminal_service.end_desktop_of(&session);
+                    self.terminal_service.mark_desktop_stopped(&session);
+                }
+                // The act moved the desktop print: the pump redraws.
+                if scenario != "sidebar-desktop-using" {
+                    self.select_right(crate::layout::RightKind::Desktop, cx);
+                }
+                Ok(())
+            }
+            other => Err(format!("unknown scenario {other:?}")),
+        }
+    }
+
+    /// Runs a Settings › Desktop job off the UI thread; the view it writes
+    /// moves the desktop print, so the pump redraws at its start and end.
+    fn run_desktop_setup(&mut self, job: Box<dyn FnOnce() + Send>, cx: &mut Context<Self>) {
+        cx.background_executor().spawn(async move { job() }).detach();
     }
 
     /// Close the Settings page, restoring the saved session. Scroll,
@@ -421,6 +521,7 @@ impl Harness {
                 facts.last_crash = baaz_core::crash::latest(&crate::store::support_dir());
                 facts.kept = baaz_core::restore::kept_cached();
             }
+            "desktop" => facts.desktop = self.terminal_service.desktop_setup(),
             "browser" => {
                 facts.default_browser = self.default_browser_handler(cx).map(str::to_owned);
                 facts.default_browser_pending = self.browser.read(cx).default_browser.default_browser_confirm_pending;
@@ -533,6 +634,25 @@ impl Harness {
                 self.apply_site_zoom_to_open_pages(origin, 100, cx);
                 if site_subpage_origin(&self.settings_page.read(cx).state.section) == Some(origin.as_str()) {
                     self.open_settings_page("browser", cx);
+                }
+            }
+            SettingsEvent::DesktopTestCapture => {
+                if let Some(capture) = self.terminal_service.begin_desktop_test_capture() {
+                    self.run_desktop_setup(capture, cx);
+                }
+            }
+            SettingsEvent::RelaunchForDesktop => {
+                if crate::runtime::captures() {
+                    return;
+                }
+                match crate::relaunch::relaunch() {
+                    Ok(()) => cx.quit(),
+                    Err(error) => {
+                        crate::baaz_log!("desktop: could not relaunch ({error})");
+                        self.overlays.update(cx, |overlays, cx| {
+                            overlays.toast("Couldn't restart Baaz", "Quit and open Baaz again for Screen Recording to take effect.", cx)
+                        });
+                    }
                 }
             }
             SettingsEvent::MakeDefaultBrowser => {

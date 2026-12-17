@@ -2703,14 +2703,15 @@ fn a_screenshot_opens_off_the_page(cx: &mut gpui::TestAppContext) {
 
 /// the tab row carries Changes · Files · Page · Terminal, each id
 /// parsing back to its kind and sitting at its strip index, the active
-/// one lit; Tasks joins them while it shows or the session has tasks
+/// one lit; Tasks joins them while it shows or the session has tasks, and
+/// Desktop while it shows or the session's agent used another app.
 /// Browse only: Sessions has no tab row.
 #[test]
 fn the_tab_row_maps_to_the_kinds() {
     use crate::layout::RightKind;
-    let tabs = crate::right::pane_tab_list(RightKind::Files, false);
-    assert_eq!(tabs.len(), 4, "Changes, Files, Page, Terminal — no more without an open file or tasks");
-    let with_tasks = crate::right::pane_tab_list(RightKind::Tasks, true);
+    let tabs = crate::right::pane_tab_list(RightKind::Files, false, false);
+    assert_eq!(tabs.len(), 4, "Changes, Files, Page, Terminal — no more without an open file, tasks or another app");
+    let with_tasks = crate::right::pane_tab_list(RightKind::Tasks, true, false);
     for (index, tab) in with_tasks.iter().enumerate() {
         let kind = RightKind::parse(&tab.id).unwrap_or_else(|| panic!("tab {:?} parses back to no kind", tab.id));
         assert_eq!(crate::right::screen_index(kind), index, "tab {:?} sits at its own index", tab.id);
@@ -2720,6 +2721,9 @@ fn the_tab_row_maps_to_the_kinds() {
     assert_eq!(with_tasks.iter().map(|t| t.label.as_ref()).collect::<Vec<_>>(), ["Changes", "Files", "Page", "Terminal", "Tasks"]);
     assert_eq!(tabs.iter().map(|t| t.label.as_ref()).collect::<Vec<_>>(), ["Changes", "Files", "Page", "Terminal"]);
     assert!(!with_tasks.iter().any(|tab| tab.closable), "the views' tabs are fixed");
+    let with_desktop = crate::right::pane_tab_list(RightKind::Desktop, false, true);
+    assert_eq!(with_desktop.iter().map(|t| t.label.as_ref()).collect::<Vec<_>>(), ["Changes", "Files", "Page", "Terminal", "Desktop"]);
+    assert!(with_desktop.last().is_some_and(|tab| tab.active && RightKind::parse(&tab.id) == Some(RightKind::Desktop)));
 }
 
 /// A true maximise: Maximise fills the window right
@@ -3951,6 +3955,7 @@ fn list_reply_after_a_live_turn_keeps_the_row_working(cx: &mut gpui::TestAppCont
             last_ask: None,
             branch: None,
             tasks_running: 0,
+            using_app: None,
             pages: 0,
             pull_request: None,
             message: None,

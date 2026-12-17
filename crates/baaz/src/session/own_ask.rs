@@ -34,13 +34,14 @@ impl AskKind {
             (AskKind::DesktopApp(tier), Runs::App { name, bundle_id }) => return Question::desktop_app(name, bundle_id, tier),
             (AskKind::DesktopPress, Runs::App { name, .. }) => return Question::desktop_press(name, command),
             (AskKind::DesktopFront, Runs::App { name, bundle_id }) => return Question::desktop_front(name, bundle_id),
+            (AskKind::DesktopLaunch, Runs::App { name, .. }) => return Question::desktop_launch(name, command),
             _ => {}
         }
         let (reason, headline, allows) = match self {
             AskKind::Command => ("Baaz's terminal is your own shell: this runs with your access to this Mac.", "Run a command in the terminal?", Some(Allowed::Command)),
             AskKind::Push(Push::Plain) => (Push::Plain.reason(), "Send work to a remote?", Some(Allowed::Push)),
             AskKind::Push(Push::Force) => (Push::Force.reason(), "Replace or delete work on a remote?", None),
-            AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront => unreachable!("an app is asked about with its app"),
+            AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront | AskKind::DesktopLaunch => unreachable!("an app is asked about with its app"),
         };
         if runs == Runs::Check {
             // One yes covers the check for as long as its work runs.
@@ -48,7 +49,7 @@ impl AskKind {
                 AskKind::Command => ("Baaz runs this itself to check the agent's work, with your access to this Mac.", "Run a command to check the work?"),
                 AskKind::Push(Push::Plain) => ("This check sends work to a remote, each time Baaz runs it for this work.", headline),
                 AskKind::Push(Push::Force) => ("This check replaces or deletes work on a remote, each time Baaz runs it for this work.", headline),
-                AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront => unreachable!("a check runs no app"),
+                AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront | AskKind::DesktopLaunch => unreachable!("a check runs no app"),
             };
             return Question::check(command, reason, headline, allows, "the check was not run and no task was made");
         }
@@ -97,6 +98,8 @@ pub(crate) enum Allowed {
     DesktopApp(String),
     /// Bringing the app with this bundle id to the front.
     DesktopFront(String),
+    /// Starting the app at this path, outside the project.
+    DesktopLaunch(String),
 }
 
 impl Allowed {
@@ -170,6 +173,22 @@ impl Question {
             headline: format!("Let the agent bring {app} to the front?"),
             allows: Some(Allowed::DesktopFront(bundle_id.to_owned())),
             undone: "the app stayed where it was and the step was not done",
+        }
+    }
+
+    /// Starting an app from outside the session's project: it runs with
+    /// the person's access, like any app they open; "This session" covers
+    /// that path.
+    fn desktop_launch(app: &str, path: &str) -> Self {
+        Self {
+            terminal: None,
+            tool: crate::transcript::DESKTOP_LAUNCH,
+            body: ApprovalBodyKind::Other,
+            line: path.to_owned(),
+            reason: format!("{app} is not built in this project. It starts in the background and runs with your access to this Mac."),
+            headline: format!("Let the agent start {app}?"),
+            allows: Some(Allowed::DesktopLaunch(path.to_owned())),
+            undone: "nothing was started",
         }
     }
 
@@ -285,7 +304,7 @@ impl SessionRuntime {
         // through on that, a push never does.
         // Another app is asked about in every mode and on every provider:
         // no provider's card covers it.
-        if matches!(kind, AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront) {
+        if matches!(kind, AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront | AskKind::DesktopLaunch) {
             return self.ask_person(kind.question(command, runs), reply, cx);
         }
         let asks = match self.mode() {

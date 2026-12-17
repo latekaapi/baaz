@@ -252,6 +252,36 @@ fn desktop_calls_reach_the_desktop_tools_and_nothing_else(cx: &mut gpui::TestApp
     }
 }
 
+/// `desktop_launch` starts an app built in the session's project without
+/// asking; one anywhere else waits on its own card naming the path, and a
+/// no starts nothing.
+#[gpui::test]
+fn launching_an_app_outside_the_project_asks_first(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-launch");
+    let asks: Arc<Mutex<Vec<TerminalAsk>>> = Default::default();
+    let held = asks.clone();
+    fx.service.set_ask_hook(move |_, ask| held.lock().expect("asks").push(ask));
+    let inside = fx.root.join("build/BaazFixture.app");
+    let launched = result(&call(cx, &fx, "desktop_launch", json!({"path": inside})));
+    assert_eq!(launched["bundle_id"], "sh.baaz.fixture", "{launched}");
+    assert!(asks.lock().expect("asks").is_empty(), "an app of the project starts without a card");
+    let outside = "/Applications/BaazFixture.app";
+    for (answer, started) in [(Err("the person said no".to_owned()), false), (Ok(()), true)] {
+        let (mut reader, id) = bsend(&fx, "desk-launch", "desktop_launch", json!({"path": outside}));
+        drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+        let ask = asks.lock().expect("asks").pop().expect("an ask");
+        assert_eq!((ask.kind, ask.command.as_str(), ask.session.as_str()), (AskKind::DesktopLaunch, outside, "desk-launch"));
+        assert_eq!(ask.runs, Runs::App { name: "BaazFixture".into(), bundle_id: String::new() });
+        (ask.reply)(answer);
+        let reply = breceive(cx, &fx, &mut reader, id);
+        if started {
+            assert_eq!(result(&reply)["bundle_id"], "sh.baaz.fixture", "{reply}");
+        } else {
+            assert_eq!(err_text(&reply), "the person said no");
+        }
+    }
+}
+
 /// The first use of an app in a session waits on Baaz's card, naming the
 /// app and its tier; a no answers the agent and nothing is read or done,
 /// a yes sends the same call on. Listing apps asks nothing.
@@ -401,6 +431,72 @@ fn a_delete_asks_and_waits_at_most_ten_minutes(cx: &mut gpui::TestAppContext) {
     assert!(after["tree"].as_str().expect("a tree").contains("Delete everything?"), "the sheet is still up: nothing was done: {after}");
 }
 
+/// Stop ends the turn part way through an act: the steps after the one
+/// running are not done, the app is free for another session, and a call
+/// of the session waiting on a card is answered without running.
+#[gpui::test]
+fn stop_ends_an_act_part_way_and_frees_the_app(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-stop");
+    let asks: Arc<Mutex<Vec<TerminalAsk>>> = Default::default();
+    let held = asks.clone();
+    fx.service.set_ask_hook(move |_, ask| match ask.kind {
+        AskKind::DesktopApp(_) => (ask.reply)(Ok(())),
+        _ => held.lock().expect("asks").push(ask),
+    });
+    let tree = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture"})));
+    let ref_of = |title: &str| {
+        let line = tree["tree"].as_str().expect("a tree").lines().find(|line| line.contains(&format!("\"{title}\""))).expect("the control").to_owned();
+        format!("{}:{}", tree["snapshot"].as_str().expect("a snapshot"), line.trim_start().trim_start_matches('[').split(']').next().expect("an index"))
+    };
+    let (mut waiting, waiting_id) = bsend(&fx, "desk-stop", "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": ref_of("Delete all")}]}));
+    drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+    let mut steps = vec![json!({"action": "click", "ref": ref_of("Increment")})];
+    steps.extend((0..9).map(|_| json!({"action": "wait", "ms": 100})));
+    let (mut acting, acting_id) = bsend(&fx, "desk-stop", "desktop_act", json!({"app": "sh.baaz.fixture", "steps": steps}));
+    let started = std::time::Instant::now();
+    drain_until(cx, &fx, || started.elapsed() > Duration::from_millis(300));
+    fx.service.end_desktop_of("desk-stop");
+    let acted = result(&breceive(cx, &fx, &mut acting, acting_id));
+    let done = acted["done"].as_u64().expect("done");
+    assert!((1..10).contains(&done), "stopped part way: {acted}");
+    assert_eq!(acted["stopped"]["reason"], desktop_core::server::STOPPED_BY_PERSON);
+    assert!(started.elapsed() < Duration::from_millis(900), "not run to the end: {:?}", started.elapsed());
+    let answered = breceive(cx, &fx, &mut waiting, waiting_id);
+    assert_eq!(err_text(&answered), super::desktop_tools::TURN_ENDED);
+    let other = fx.service.desktop_call_for_test("desk-other", "desktop_read", json!({"app": "sh.baaz.fixture"}), &["sh.baaz.fixture"]);
+    assert!(other.to_string().contains("Count: 1"), "free for another session, and Increment ran once: {other}");
+}
+
+/// An act leaves what the right pane's Desktop screen and the sidebar row
+/// show: the app in use, a line per step, the window after it, where the
+/// pointer last landed. The agent's answer carries none of it, and the
+/// turn's end lets go of the app but keeps the log.
+#[gpui::test]
+fn an_act_leaves_the_panes_activity_and_the_agent_sees_none_of_it(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-activity");
+    fx.service.set_ask_hook(move |_, ask| (ask.reply)(Ok(())));
+    assert_eq!(fx.service.desktop_activity("desk-activity"), None, "nothing before the first act");
+    let tree = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture"})));
+    let line = tree["tree"].as_str().expect("a tree").lines().find(|line| line.contains("\"Increment\"")).expect("the button").to_owned();
+    let increment = format!("{}:{}", tree["snapshot"].as_str().expect("a snapshot"), line.trim_start().trim_start_matches('[').split(']').next().expect("an index"));
+    let before = fx.service.desktop_activity_print();
+    let acted = result(&call(cx, &fx, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": increment}]})));
+    assert!(acted.get("logged").is_none(), "the log entry never reaches the agent: {acted}");
+    assert_ne!(fx.service.desktop_activity_print(), before, "the window redraws");
+    let activity = fx.service.desktop_activity("desk-activity").expect("activity");
+    assert_eq!(activity.using.as_deref(), Some("Baaz Fixture"));
+    assert_eq!(activity.lines.iter().map(|line| line.line.as_str()).collect::<Vec<_>>(), ["click \"Increment\""]);
+    assert!(activity.image.as_ref().is_some_and(|image| image.exists()), "{activity:?}");
+    assert!(activity.size.is_some() && activity.point.is_some(), "{activity:?}");
+    assert!(crate::right_desktop::log_line(&activity.lines[0]).ends_with("click \"Increment\" · background"));
+    assert_eq!(fx.service.desktop_using(), [("desk-activity".to_owned(), "Baaz Fixture".to_owned())]);
+    fx.service.end_desktop_of("desk-activity");
+    let after = fx.service.desktop_activity("desk-activity").expect("kept");
+    assert_eq!(after.using, None, "the turn's end lets go");
+    assert_eq!(after.lines.len(), 1, "the log stays");
+    assert!(fx.service.desktop_using().is_empty());
+}
+
 /// One session uses an app at a time: another's call answers busy without
 /// naming it, until the first one's turn ends.
 #[gpui::test]
@@ -476,6 +572,33 @@ fn bringing_an_app_to_the_front_needs_its_own_card_and_is_reported(cx: &mut gpui
         let tree = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture"})));
         assert!(tree["tree"].as_str().expect("a tree").contains(&format!("\"Colour\" = \"{colour_after}\"")), "{tree}");
     }
+}
+
+/// Settings › Desktop: checking never captures (so it never raises
+/// macOS's capture alert); Take a test capture captures once and checks
+/// again; a second press while one runs does nothing.
+#[gpui::test]
+fn the_setup_check_never_captures_and_the_test_capture_does_once(cx: &mut gpui::TestAppContext) {
+    use super::{Check, Setup};
+    let fx = fixture(cx, "desk-setup");
+    fx.service.script_desktop_setup(Setup { accessibility: true, screen_recording: true, capture_consented: false }, true);
+    let check = fx.service.begin_desktop_setup_check().expect("a check");
+    assert!(fx.service.begin_desktop_setup_check().is_none(), "one at a time");
+    check();
+    let view = fx.service.desktop_setup();
+    let checked = view.checked.clone().expect("checked").expect("an answer");
+    assert_eq!((checked.accessibility(), checked.screen_recording(), checked.capture()), (Check::Allowed, Check::Allowed, Check::NotAllowed));
+    assert_eq!(fx.service.scripted_desktop_captures(), 0, "no capture before the button");
+
+    let capture = fx.service.begin_desktop_test_capture().expect("a capture");
+    assert!(fx.service.desktop_setup().capturing);
+    assert!(fx.service.begin_desktop_test_capture().is_none(), "one at a time");
+    capture();
+    let view = fx.service.desktop_setup();
+    assert_eq!(fx.service.scripted_desktop_captures(), 1);
+    assert_eq!(view.capture, Some(Ok(())));
+    assert!(!view.capturing);
+    assert_eq!(view.checked.expect("checked").expect("an answer").capture(), Check::Allowed);
 }
 
 /// a pane tool reaches the harness's hook with the
@@ -1928,7 +2051,7 @@ fn a_push_waits_for_an_answer_and_a_line_is_checked_whole(cx: &mut gpui::TestApp
     let held = asks.clone();
     fx.service.set_ask_hook(move |_, ask| match ask.kind {
         AskKind::Push(_) => held.lock().expect("asks").push(ask),
-        AskKind::Command | AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront => (ask.reply)(Ok(())),
+        AskKind::Command | AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront | AskKind::DesktopLaunch => (ask.reply)(Ok(())),
     });
     let wait_ask = |cx: &mut gpui::TestAppContext, command: &str| {
         drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());

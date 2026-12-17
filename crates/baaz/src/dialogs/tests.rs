@@ -640,6 +640,7 @@ fn palette_arrows_move_the_selection_with_a_query_field(cx: &mut gpui::TestAppCo
                         unread: false,
                         branch: None,
                         tasks_running: 0,
+                        using_app: None,
                         pages: 0,
                         pull_request: None,
                         message: None,

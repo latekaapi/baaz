@@ -9,13 +9,52 @@ use crate::tools::{
     ActParams, ActResult, AppRef, AppRow, Call, Delivery, Observe, ReadParams, ReadResult, ReleaseResult, Since,
     Step, StepAction, Stopped, WaitParams, WaitResult, DIFF_CHARS, READ_PAGE_CHARS,
 };
+use crate::steplog::{path_of, summary, LoggedStep};
 use crate::tree::{self, Node, Snapshots};
-use crate::wire::{Ask, Request, Response, END_SESSION};
+use crate::wire::{Ask, Request, Response, Stops, END_SESSION, STOP};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// The key of an act's answer that carries its step-log entry for Baaz's
+/// pane; Baaz takes it off before the agent sees the answer.
+pub const LOGGED: &str = "logged";
+
+/// Unix time in milliseconds.
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The centre of node `index` as a share of its window's frame (the
+/// first node), when both have frames.
+fn share_of_window(nodes: &[Node], index: usize) -> Option<[f64; 2]> {
+    let [wx, wy, ww, wh] = nodes.first()?.frame?;
+    let [x, y, w, h] = nodes.get(index)?.frame?;
+    if ww <= 0.0 || wh <= 0.0 {
+        return None;
+    }
+    Some([((x + w / 2.0 - wx) / ww).clamp(0.0, 1.0), ((y + h / 2.0 - wy) / wh).clamp(0.0, 1.0)])
+}
+
+/// The next free run number in a session's folder.
+fn next_run(dir: &std::path::Path) -> u32 {
+    let taken = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter_map(|name| name.strip_prefix("run-")?.strip_suffix(".jsonl")?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    taken + 1
+}
+
+/// Why an act stopped when its session was stopped.
+pub const STOPPED_BY_PERSON: &str = "stopped: the person stopped the turn; the steps after this one were not done";
 
 /// One window as one session last saw it.
 #[derive(Default)]
@@ -38,6 +77,10 @@ struct Session {
     /// pid of each held bundle id.
     pids: HashMap<String, i32>,
     shots: u32,
+    /// This session's step log, `run-NNN.jsonl`, numbered on its first act.
+    run: Option<u32>,
+    /// Acts logged in that run (each keeps one after-image).
+    acts: u32,
     /// The last snapshot number handed out, across every window, so a name
     /// such as `s7` means one window only.
     snapshot_count: u32,
@@ -61,6 +104,8 @@ pub struct Server<B: Backend> {
     own_pids: Vec<i32>,
     /// Writes `timing <id> <tool> <ms>` to stderr after each call.
     timings: bool,
+    /// Sessions whose acts stop at their next step.
+    stops: Arc<Stops>,
 }
 
 /// The app a call reads or drives, if it names one. Listing apps, launching
@@ -82,7 +127,14 @@ impl<B: Backend> Server<B> {
         // launchd is the parent of a driver started by `open`, and of every
         // app: it is never Baaz.
         own_pids.retain(|&pid| pid > 1);
-        Server { backend, runs, sessions: HashMap::new(), own_pids, timings: false }
+        Server { backend, runs, sessions: HashMap::new(), own_pids, timings: false, stops: Arc::default() }
+    }
+
+    /// Shares `stops` with whoever stops sessions from outside a call (Baaz's
+    /// own thread, for the in-process server).
+    pub fn with_stops(mut self, stops: Arc<Stops>) -> Server<B> {
+        self.stops = stops;
+        self
     }
 
     pub fn with_timings(mut self, on: bool) -> Server<B> {
@@ -90,9 +142,28 @@ impl<B: Backend> Server<B> {
         self
     }
 
-    /// Answers requests from `input` until it closes.
-    pub fn serve(&mut self, input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
-        for line in input.lines() {
+    /// Answers requests from `input` until it closes. Lines are read on
+    /// their own thread, so a [`STOP`] lands while an act runs.
+    pub fn serve(&mut self, input: impl BufRead + Send + 'static, mut output: impl Write) -> std::io::Result<()> {
+        let (tx, lines) = std::sync::mpsc::channel::<std::io::Result<String>>();
+        let stops = self.stops.clone();
+        std::thread::Builder::new().name("desktop-input".into()).spawn(move || {
+            for line in input.lines() {
+                if let Ok(text) = &line {
+                    if let Ok(request) = serde_json::from_str::<Request>(text) {
+                        if request.tool == STOP {
+                            stops.stop(&request.session);
+                            continue;
+                        }
+                    }
+                }
+                let failed = line.is_err();
+                if tx.send(line).is_err() || failed {
+                    break;
+                }
+            }
+        })?;
+        for line in lines {
             let line = line?;
             if line.trim().is_empty() {
                 continue;
@@ -119,6 +190,7 @@ impl<B: Backend> Server<B> {
     pub fn handle(&mut self, request: &Request) -> Result<Value, String> {
         let session = request.session.as_str();
         if request.tool == END_SESSION {
+            self.stops.clear(session);
             self.backend.end_session(session);
             let released = self.sessions.remove(session).map(|s| s.held.into_iter().collect()).unwrap_or_default();
             return to_value(ReleaseResult { released });
@@ -403,11 +475,34 @@ impl<B: Backend> Server<B> {
         let mut done = 0;
         let mut delivery = Delivery::Background;
         let mut stopped = None;
+        let mut logged: Vec<LoggedStep> = Vec::new();
+        // Where the last step that named an element landed, as a share of
+        // the window's width and height (the pane draws the agent's
+        // pointer there on the after-image).
+        let mut last_point: Option<[f64; 2]> = None;
         for (i, (step, target)) in p.steps.iter().zip(targets).enumerate() {
+            let index = target.as_ref().ok().copied().flatten();
+            if self.stops.stopped(session) {
+                stopped = Some(Stopped { step: i, reason: STOPPED_BY_PERSON.into() });
+                break;
+            }
             let result = match target {
                 Err(reason) => Err(reason),
                 Ok(index) => self.run_step(session, app.pid, window, step, index, front),
             };
+            if let Ok(how) = result {
+                if let Some(at) = index.and_then(|i| share_of_window(&before, i)) {
+                    last_point = Some(at);
+                }
+                logged.push(LoggedStep {
+                    at_ms: unix_ms(),
+                    bundle_id: app.bundle_id.clone(),
+                    step: Step { target: None, ..step.clone() },
+                    path: index.map(|i| path_of(&before, i)).unwrap_or_default(),
+                    delivery: how,
+                    image: None,
+                });
+            }
             match result {
                 Ok(Delivery::Foreground) => delivery = Delivery::Foreground,
                 Ok(Delivery::Background) => {}
@@ -440,6 +535,11 @@ impl<B: Backend> Server<B> {
             (text, Some(name))
         };
         let mut out = to_value(ActResult { done, of, delivery, diff: tree::fence(&diff), stopped })?;
+        if !logged.is_empty() {
+            if let Some(log) = self.log_act(session, &app, window, logged, last_point) {
+                out[LOGGED] = log;
+            }
+        }
         if let Some(name) = snapshot {
             out["snapshot"] = json!(name);
         }
@@ -466,7 +566,11 @@ impl<B: Backend> Server<B> {
 
     fn run_step(&mut self, session: &str, pid: i32, window: u32, step: &Step, index: Option<usize>, front: bool) -> Result<Delivery, String> {
         if step.action == StepAction::Wait {
-            std::thread::sleep(Duration::from_millis(step.ms.unwrap_or(250).min(5000)));
+            // In slices, so a stop lands mid-wait.
+            let until = std::time::Instant::now() + Duration::from_millis(step.ms.unwrap_or(250).min(5000));
+            while std::time::Instant::now() < until && !self.stops.stopped(session) {
+                std::thread::sleep(Duration::from_millis(20).min(until.saturating_duration_since(std::time::Instant::now())));
+            }
             return Ok(Delivery::Background);
         }
         let view = self.view(session, pid, window);
@@ -478,6 +582,45 @@ impl<B: Backend> Server<B> {
             _ => Target::None,
         };
         self.backend.act(session, pid, window, step, target, front)
+    }
+
+    /// Appends an act's steps to the session's run log with one image of
+    /// the window after it, and answers what Baaz's pane shows of it
+    /// ([`LOGGED`]). The image is taken without moving the latest
+    /// screenshot the agent's pixel points are read against; a capture
+    /// macOS refuses leaves the steps without one. `None` when the log
+    /// cannot be written.
+    fn log_act(&mut self, session: &str, app: &Resolved, window: u32, mut steps: Vec<LoggedStep>, point: Option<[f64; 2]>) -> Option<Value> {
+        let pid = app.pid;
+        let dir = self.runs.join(safe_name(session));
+        std::fs::create_dir_all(&dir).ok()?;
+        let state = self.sessions.entry(session.to_owned()).or_default();
+        let run = *state.run.get_or_insert_with(|| next_run(&dir));
+        state.acts += 1;
+        let act = state.acts;
+        let mut size = None;
+        let image = self.backend.screenshot(session, pid, window).ok().and_then(|shot| {
+            let name = format!("run-{run:03}-{act:03}.jpg");
+            size = Some([shot.width, shot.height]);
+            std::fs::write(dir.join(&name), &shot.jpeg).ok().map(|()| name)
+        });
+        let mut lines = String::new();
+        for step in &mut steps {
+            step.image = image.clone();
+            lines.push_str(&serde_json::to_string(step).ok()?);
+            lines.push('\n');
+        }
+        let log = dir.join(format!("run-{run:03}.jsonl"));
+        use std::io::Write as _;
+        std::fs::OpenOptions::new().create(true).append(true).open(&log).and_then(|mut file| file.write_all(lines.as_bytes())).ok()?;
+        Some(json!({
+            "app": app.name,
+            "log": log,
+            "image": image.map(|name| dir.join(name)),
+            "size": size,
+            "point": point,
+            "steps": steps.iter().map(|step| json!({"at_ms": step.at_ms, "line": summary(step), "delivery": step.delivery})).collect::<Vec<_>>(),
+        }))
     }
 
     fn screenshot(&mut self, session: &str, pid: i32, window: u32) -> Result<Value, String> {
@@ -569,8 +712,12 @@ mod tests {
     use crate::scripted::{Scripted, FIXTURE_PID};
     use crate::wire::Allow;
 
+    /// A server with its own runs folder: tests run in parallel and the
+    /// step log appends.
     fn server(own: Vec<i32>) -> Server<Scripted> {
-        Server::new(Scripted::default(), std::env::temp_dir().join(format!("baaz-desktop-unit-{}", std::process::id())), own)
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Server::new(Scripted::default(), std::env::temp_dir().join(format!("baaz-desktop-unit-{}-{n}", std::process::id())), own)
     }
 
     fn call(s: &mut Server<Scripted>, tool: &str, params: Value) -> Result<Value, String> {
@@ -690,6 +837,65 @@ mod tests {
         let allow = Allow { apps: vec!["sh.baaz.fixture".into()], press: false, front: vec!["sh.baaz.fixture".into()] };
         let done = s.handle(&Request { id: 3, session: "s".into(), tool: "desktop_act".into(), params: act(json!([colour])), allow: Some(allow) }).unwrap();
         assert_eq!((done["done"].clone(), done["delivery"].clone()), (json!(1), json!("foreground")), "reported as foreground: {done}");
+    }
+
+    #[test]
+    fn a_stop_lands_between_steps_and_end_session_clears_it() {
+        let stops = Arc::new(Stops::default());
+        let mut s = server(vec![]).with_stops(stops.clone());
+        let read = call(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Increment\"")).unwrap().to_owned();
+        let increment = format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap());
+        let mut steps = vec![json!({"action": "click", "ref": increment})];
+        steps.extend((0..9).map(|_| json!({"action": "wait", "ms": 100})));
+        let stopper = std::thread::spawn({
+            let stops = stops.clone();
+            move || {
+                std::thread::sleep(Duration::from_millis(250));
+                stops.stop("s");
+            }
+        });
+        let started = Instant::now();
+        let act = call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": steps})).unwrap();
+        stopper.join().unwrap();
+        let done = act["done"].as_u64().unwrap();
+        assert!((1..10).contains(&done), "stopped part way: {act}");
+        assert_eq!(act["stopped"]["reason"], STOPPED_BY_PERSON);
+        assert!(started.elapsed() < Duration::from_millis(700), "{:?}", started.elapsed());
+        s.handle(&Request { id: 9, session: "s".into(), tool: END_SESSION.into(), params: json!({}), allow: None }).unwrap();
+        assert!(!stops.stopped("s"), "end_session clears it");
+    }
+
+    #[test]
+    fn each_act_is_logged_with_paths_and_an_image_beside_the_run() {
+        let mut s = server(vec![]);
+        let read = call(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let ref_of = |title: &str| {
+            let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains(&format!("\"{title}\""))).unwrap().to_owned();
+            format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap())
+        };
+        let (inc, name) = (ref_of("Increment"), ref_of("Name"));
+        let act = call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [
+            {"action": "click", "ref": inc}, {"action": "type", "ref": name, "text": "Baaz"}]})).unwrap();
+        let logged = &act[LOGGED];
+        let lines: Vec<&str> = logged["steps"].as_array().unwrap().iter().map(|s| s["line"].as_str().unwrap()).collect();
+        assert_eq!(lines, ["click \"Increment\"", "type \"Name\" \"Baaz\""]);
+        let point = logged["point"].as_array().expect("a point");
+        assert!(point.iter().all(|v| (0.0..=1.0).contains(&v.as_f64().unwrap())), "{point:?}");
+        let image = std::path::PathBuf::from(logged["image"].as_str().expect("an image"));
+        assert!(image.exists() && image.extension().is_some_and(|e| e == "jpg"), "{image:?}");
+        let log = std::path::PathBuf::from(logged["log"].as_str().unwrap());
+        assert_eq!(log.file_name().unwrap(), "run-001.jsonl");
+        let text = std::fs::read_to_string(&log).unwrap();
+        let first: LoggedStep = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!(first.path.last().map(|p| p.title.as_str()), Some("Increment"));
+        assert!(first.path.len() > 1, "the chain from the window, not just the target: {:?}", first.path);
+        assert!(!text.contains("\"ref\""), "no snapshot refs in the log");
+        assert_eq!(first.image.as_deref(), image.file_name().and_then(|n| n.to_str()));
+        // A second act joins the same run.
+        let again = call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "wait", "ms": 1}]})).unwrap();
+        assert_eq!(again[LOGGED]["log"], logged["log"]);
+        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 3);
     }
 
     #[test]

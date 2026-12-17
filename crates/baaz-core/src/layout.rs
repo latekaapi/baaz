@@ -159,6 +159,9 @@ pub enum RightKind {
     Terminal,
     /// What the session's agent started in Baaz's terminal.
     Tasks,
+    /// The other Mac app the session's agent reads and drives: its last
+    /// window image, the agent's pointer, a line per action, and Stop.
+    Desktop,
 }
 
 impl Default for RightKind {
@@ -170,16 +173,17 @@ impl Default for RightKind {
 
 impl RightKind {
     /// Every kind the pane offers, in strip order: Changes · Files · Page ·
-    /// Terminal · Tasks. The tab row always carries the first four; Tasks
-    /// rides it while it shows or while the session has a task (the app
-    /// decides).
-    pub const ALL: [RightKind; 5] =
-        [RightKind::Changes, RightKind::Files, RightKind::Browser, RightKind::Terminal, RightKind::Tasks];
+    /// Terminal · Tasks · Desktop. The tab row always carries the first
+    /// four; Tasks rides it while it shows or while the session has a task,
+    /// Desktop while it shows or while the session's agent used another app
+    /// (the app decides).
+    pub const ALL: [RightKind; 6] =
+        [RightKind::Changes, RightKind::Files, RightKind::Browser, RightKind::Terminal, RightKind::Tasks, RightKind::Desktop];
 
     /// The kinds a second pane may show below the first, in
     /// the views menu's order. The Page is top-only: its native view is
     /// placed where the strip puts it, and only the strip slides.
-    pub const BELOW: [RightKind; 4] = [RightKind::Changes, RightKind::Files, RightKind::Terminal, RightKind::Tasks];
+    pub const BELOW: [RightKind; 5] = [RightKind::Changes, RightKind::Files, RightKind::Terminal, RightKind::Tasks, RightKind::Desktop];
 
     /// Whether this kind may sit in the lower pane ([`Self::BELOW`]).
     pub fn sits_below(self) -> bool {
@@ -195,6 +199,7 @@ impl RightKind {
             RightKind::Files => "Files",
             RightKind::Terminal => "Terminal",
             RightKind::Tasks => "Tasks",
+            RightKind::Desktop => "Desktop",
         }
     }
 
@@ -207,6 +212,7 @@ impl RightKind {
             RightKind::Files => "files",
             RightKind::Terminal => "terminal",
             RightKind::Tasks => "tasks",
+            RightKind::Desktop => "desktop",
         }
     }
 
@@ -219,6 +225,7 @@ impl RightKind {
             "files" => Some(RightKind::Files),
             "terminal" => Some(RightKind::Terminal),
             "tasks" => Some(RightKind::Tasks),
+            "desktop" => Some(RightKind::Desktop),
             _ => None,
         }
     }
@@ -1241,10 +1248,12 @@ mod tests {
         assert_eq!(serde_json::to_string(&RightKind::Tasks).unwrap(), "\"tasks\"");
         assert_eq!(RightKind::parse("tasks"), Some(RightKind::Tasks));
         assert_eq!(RightKind::Tasks.label(), "Tasks");
-        // And the five screens are exactly Changes · Files · Page · Terminal · Tasks.
+        assert_eq!(serde_json::to_string(&RightKind::Desktop).unwrap(), "\"desktop\"");
+        assert_eq!(RightKind::parse("desktop"), Some(RightKind::Desktop));
+        // And the six screens are exactly Changes · Files · Page · Terminal · Tasks · Desktop.
         assert_eq!(
             RightKind::ALL,
-            [RightKind::Changes, RightKind::Files, RightKind::Browser, RightKind::Terminal, RightKind::Tasks]
+            [RightKind::Changes, RightKind::Files, RightKind::Browser, RightKind::Terminal, RightKind::Tasks, RightKind::Desktop]
         );
     }
 

@@ -450,6 +450,11 @@ impl Harness {
             // on or off in System Settings, Settings › Notifications says
             // so on the way back.
             crate::attention::refresh_authorization();
+            // Settings › Desktop: a switch turned in System Settings shows
+            // on the way back.
+            if self.settings_page.read(cx).state.open && self.settings_page.read(cx).state.section == "desktop" {
+                self.refresh_desktop_setup(cx);
+            }
             // The keymap file: an edit made outside Baaz —
             // Settings › Shortcuts' "Open keymap" — installs on the way
             // back, and the Shortcuts rows show it. One stat per regain.

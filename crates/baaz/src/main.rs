@@ -128,6 +128,7 @@ mod right_pr;
 mod right_pane;
 mod right_quote;
 mod right_scopes;
+mod right_desktop;
 mod right_tasks;
 mod right_track;
 mod right_views;

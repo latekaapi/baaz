@@ -57,6 +57,7 @@ use serde_json::{Value, json};
 use super::{TabOwner, TerminalHost, title_from_command};
 mod desktop_tools;
 use desktop_tools::{DesktopDriver, DesktopTools, Work};
+pub(crate) use desktop_tools::{Activity, ActivityLine, Check, Checked, Setup, SetupView};
 mod page_tools;
 use page_tools::PageTools;
 pub(crate) use page_tools::{AgentActivity, TabsCall, answer_tabs, browser_url_allowed, WAKE_TAB};
@@ -386,6 +387,9 @@ pub enum AskKind {
     /// A step that lands only with that app in front: the agent may bring
     /// it forward, over what the person is doing.
     DesktopFront,
+    /// Starting an app from outside the session's project (the command is
+    /// its path).
+    DesktopLaunch,
 }
 
 /// An agent's terminal command, held back until the harness replies.
@@ -816,7 +820,12 @@ impl TerminalService {
             // A first call allows nothing: what the person allows comes
             // back on it ([`Self::ask_desktop`]).
             let allow = desktop_core::wire::Allow::default();
-            self.desktop_tools.call(Work { session, tool: job.tool, params: job.params, id: job.id, reply: job.reply, allow });
+            let work = Work { session, tool: job.tool, params: job.params, id: job.id, reply: job.reply, allow };
+            // An app from outside the project is asked about before it starts.
+            match desktop_tools::launch_outside(&work, &root) {
+                Some(ask) => self.desktop_tools.ask(ask, work),
+                None => self.desktop_tools.call(work),
+            }
             return;
         }
         // past sessions and memory notes, answered on a worker
@@ -1812,6 +1821,7 @@ impl TerminalService {
                 Ask::App { app, bundle_id, tier } => (AskKind::DesktopApp(*tier), app.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
                 Ask::Press { app, bundle_id, title, .. } => (AskKind::DesktopPress, title.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
                 Ask::Front { app, bundle_id } => (AskKind::DesktopFront, app.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
+                Ask::Launch { app, path } => (AskKind::DesktopLaunch, path.clone(), Runs::App { name: app.clone(), bundle_id: String::new() }),
             };
             let session = work.session.clone();
             let reply = self.desktop_tools.hold(&ask, work, now + desktop_tools::ASK_LIMIT);
@@ -1823,6 +1833,57 @@ impl TerminalService {
         }
     }
 
+    /// What `session`'s agent did in other apps: the right pane's Desktop
+    /// screen.
+    pub(crate) fn desktop_activity(&self, session: &str) -> Option<Activity> {
+        self.desktop_tools.activity(&self.aliases.resolve_session(session))
+    }
+
+    /// Moves whenever any session's desktop activity changes.
+    pub(crate) fn desktop_activity_print(&self) -> u64 {
+        self.desktop_tools.activity_print()
+    }
+
+    /// The probe's stopped scenario: `session`'s last act reads as stopped
+    /// by the person.
+    #[cfg(feature = "probe")]
+    pub(crate) fn mark_desktop_stopped(&self, session: &str) {
+        self.desktop_tools.mark_stopped(&self.aliases.resolve_session(session));
+    }
+
+    /// The sessions using another app now, with its name: the sidebar rows.
+    pub(crate) fn desktop_using(&self) -> Vec<(String, String)> {
+        self.desktop_tools.using()
+    }
+
+    /// What Settings › Desktop shows now.
+    pub(crate) fn desktop_setup(&self) -> SetupView {
+        self.desktop_tools.setup()
+    }
+
+    /// Settings › Desktop's check, to run off the UI thread; `None` while
+    /// one runs.
+    pub(crate) fn begin_desktop_setup_check(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        self.desktop_tools.begin_setup_check()
+    }
+
+    /// Settings › Desktop's Take a test capture, to run off the UI thread;
+    /// `None` while one runs.
+    pub(crate) fn begin_desktop_test_capture(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        self.desktop_tools.begin_test_capture()
+    }
+
+    /// The scripted driver's setup answers (tests and captures).
+    #[cfg(any(test, feature = "probe"))]
+    pub(crate) fn script_desktop_setup(&self, setup: Setup, own_screen_recording: bool) {
+        self.desktop_tools.script_setup(setup, own_screen_recording);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scripted_desktop_captures(&self) -> u32 {
+        self.desktop_tools.scripted_captures()
+    }
+
     /// docs/99 cu: the apps `session` holds through the desktop tools are
     /// let go: its turn ended (Stop ends it too) or it is forgotten.
     pub(crate) fn end_desktop_of(&self, session: &str) {
@@ -1830,8 +1891,9 @@ impl TerminalService {
     }
 
     /// One desktop call as `session` with `apps` allowed, answered by the
-    /// desktop tools' own thread: what a turn-end or forget test drives.
-    #[cfg(test)]
+    /// desktop tools' own thread: what a turn-end or forget test drives,
+    /// and the probe's scripted scenarios.
+    #[cfg(any(test, feature = "probe"))]
     pub(crate) fn desktop_call_for_test(&self, session: &str, tool: &str, params: Value, apps: &[&str]) -> Value {
         let (reply, answer) = mpsc::channel();
         let allow = desktop_core::wire::Allow { apps: apps.iter().map(|app| app.to_string()).collect(), ..Default::default() };

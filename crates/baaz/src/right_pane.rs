@@ -103,6 +103,9 @@ pub(crate) struct RightFacts {
     pub other_pages: Vec<crate::right_page::OtherPage>,
     /// The Page's tab was asked for an address (not a fresh blank tab).
     pub page_asked: bool,
+    /// What the open session's agent did in other Mac apps: the Desktop
+    /// screen.
+    pub desktop: Option<crate::terminal::service::Activity>,
     /// The window's lifecycle runs: signed in, or a live launch. An offline
     /// or replayed capture that is still signed out reconciles nothing per
     /// frame (the root's frame never did), so no read and no file watch
@@ -143,6 +146,9 @@ pub(crate) enum RightPaneEvent {
     /// The Recent pages menu's "Close page" (or the ✕ on the address on
     /// screen): close the session's page (`Harness::close_session_page`).
     ClosePage,
+    /// The Desktop screen's Stop: the person's Stop of the open session's
+    /// turn, and its apps let go.
+    StopDesktop,
     /// A Recent pages row naming another of the session's pages: show it
     /// on the Page (A-017).
     ShowPage(crate::browser::TabId),
@@ -1085,6 +1091,9 @@ impl RightPane {
     ) -> AnyElement {
         let own = if kind == RightKind::Changes { self.own_files(cx) } else { Default::default() };
         let width = self.shown_width(window);
+        if kind == RightKind::Desktop {
+            self.cache.desktop = self.facts.desktop.clone();
+        }
         right::render_screen(
             kind,
             &self.cache,
@@ -1223,6 +1232,7 @@ impl Harness {
                 aui::workbench::PageNavExtras { send_page: offers.send_page, keep_tab: offers.keep, ..Default::default() }
             }),
             other_pages: self.other_pages(cx),
+            desktop: self.active_id(cx).and_then(|id| self.terminal_service.desktop_activity(&id)),
             page_asked: self.pane_tab(cx).and_then(|tab| self.browser.read(cx).tabs.get(tab).map(|tab| !crate::browser::tabs::is_blank_url(&tab.url))).unwrap_or(false),
             live: matches!(self.auth, crate::login::Auth::SignedIn(_)) || !(self.args.offline || self.args.replay.is_some()),
             fill_after: self.right_fills(cx).then(|| if layout::Layout::get(cx).sidebar_open { self.sidebar_width(cx) } else { 0.0 }),
@@ -1357,6 +1367,13 @@ impl Harness {
                 }
             },
             RightPaneEvent::ClosePage => self.close_session_page(window, cx),
+            RightPaneEvent::StopDesktop => {
+                if let Some(view) = self.active.clone() {
+                    let session = view.read(cx).rt(cx).session_id.clone();
+                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.person_interrupt(cx)));
+                    self.terminal_service.end_desktop_of(&session);
+                }
+            }
             RightPaneEvent::ShowPage(tab) => self.show_session_page(*tab, cx),
             RightPaneEvent::ClosePageTab(tab) => {
                 let key = self.browser_key(cx);

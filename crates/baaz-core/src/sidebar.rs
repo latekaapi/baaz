@@ -165,6 +165,11 @@ pub struct SessionEntry {
     /// wire — and read by the app's `SessionEntry::summary` for the row's
     /// "N running".
     pub tasks_running: u32,
+    /// The other Mac app this session's agent is using through Baaz's
+    /// desktop tools, from its first act until its turn ends. Stamped by
+    /// the window on every list build — never stored, never on the wire —
+    /// and read by the app's row status ("using <App>").
+    pub using_app: Option<String>,
     /// How many web pages (tabs of its own) this session owns. Stamped by the window from the browser's tab ownership on
     /// every list build — never stored, never on the wire — and read by the
     /// app's `SessionEntry::summary` for the row's "N pages".
@@ -531,6 +536,7 @@ impl SessionEntry {
             unread: meta.is_some_and(|m| m.unread),
             branch: session.branch.clone(),
             tasks_running: 0,
+            using_app: None,
             pages: 0,
             pull_request: None,
             message: None,
@@ -631,6 +637,7 @@ impl SessionEntry {
             unread: meta.is_some_and(|m| m.unread),
             branch: None,
             tasks_running: 0,
+            using_app: None,
             pages: 0,
             pull_request: None,
             message: None,
@@ -720,6 +727,7 @@ impl SessionEntry {
             unread: meta.is_some_and(|m| m.unread),
             branch: None,
             tasks_running: 0,
+            using_app: None,
             pages: 0,
             pull_request: None,
             message: None,
@@ -778,6 +786,7 @@ impl SessionEntry {
             unread: false,
             branch: None,
             tasks_running: 0,
+            using_app: None,
             pages: 0,
             pull_request: None,
             message: None,
@@ -975,6 +984,7 @@ pub fn local_started_row(
         unread: false,
         branch: None,
         tasks_running: 0,
+        using_app: None,
         pages: 0,
         pull_request: None,
         message: None,

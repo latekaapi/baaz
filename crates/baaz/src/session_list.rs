@@ -54,6 +54,8 @@ pub(crate) struct ListFacts {
     /// Pages (tabs of its own) per session: what each row's
     /// "N pages" says.
     pub(crate) pages: Vec<(String, u32)>,
+    /// The app each session's agent is using: its row's "using <App>".
+    pub(crate) using: Vec<(String, String)>,
 }
 
 /// What the list says changed. The sidebar pane re-renders on either; the
@@ -75,7 +77,9 @@ pub(crate) enum SessionListEvent {
 /// a click must rebuild) plus the grouping mode, the closed set and the
 /// expanded set (a toggle regroups the same rows) plus the busy-terminal
 /// counts per session (a block starting or ending restamps the hint) plus
-/// the page counts per session (a tab opened, kept or closed restamps it).
+/// the page counts per session (a tab opened, kept or closed restamps it)
+/// plus the app each session's agent is using (a first act or a turn end
+/// restamps its row).
 type ListKey = (
     u64,
     Option<String>,
@@ -85,12 +89,13 @@ type ListKey = (
     Vec<String>,
     Vec<(String, u32)>,
     Vec<(String, u32)>,
+    Vec<(String, String)>,
 );
 
 /// What the sidebar and the palette read out of the session list, held from
 /// one change to the next instead of rebuilt per caller per frame
 /// (findings `performance-5`, `support-2`, `performance-7`). Validity is
-/// eight keys, not a timestamp (see [`ListKey`]), and the grouping carries
+/// nine keys, not a timestamp (see [`ListKey`]), and the grouping carries
 /// the minute it labelled its rows against.
 #[derive(Default)]
 struct ListCache {
@@ -374,6 +379,7 @@ impl SessionList {
                 };
                 let mut row = after;
                 row.tasks_running = visible[at].tasks_running;
+                row.using_app = visible[at].using_app.clone();
                 row.pages = visible[at].pages;
                 row.pull_request = visible[at].pull_request;
                 row.message = visible[at].message.clone();
@@ -439,9 +445,10 @@ impl SessionList {
         // Who owns pages: what stamps each row's "N pages",
         // keyed the same way.
         let pages = facts.pages.clone();
+        let using = facts.using.clone();
         let mut cache = self.cache.borrow_mut();
         if cache.key.as_ref().is_some_and(
-            |(epoch, id, awaited, cached_group, cached_closed, cached_expanded, cached_tasks, cached_pages)| {
+            |(epoch, id, awaited, cached_group, cached_closed, cached_expanded, cached_tasks, cached_pages, cached_using)| {
                 *epoch == self.epoch
                     && *id == active
                     && *awaited == pending
@@ -450,6 +457,7 @@ impl SessionList {
                     && *cached_expanded == expanded
                     && *cached_tasks == tasks
                     && *cached_pages == pages
+                    && *cached_using == using
             },
         ) {
             return Rc::clone(&cache.visible);
@@ -514,6 +522,11 @@ impl SessionList {
                 }
             }
         }
+        if !using.is_empty() {
+            for row in &mut rows {
+                row.using_app = using.iter().find(|(id, _)| *id == row.id).map(|(_, app)| app.clone());
+            }
+        }
         if !pages.is_empty() {
             for row in &mut rows {
                 if let Some((_, count)) = pages.iter().find(|(id, _)| *id == row.id) {
@@ -536,7 +549,7 @@ impl SessionList {
                 row.message = self.message_marks.get(&row.id).cloned();
             }
         }
-        cache.key = Some((self.epoch, active, pending, group_by, closed, expanded, tasks, pages));
+        cache.key = Some((self.epoch, active, pending, group_by, closed, expanded, tasks, pages, using));
         cache.visible = Rc::new(rows);
         cache.grouping = None;
         Rc::clone(&cache.visible)
@@ -1218,6 +1231,7 @@ impl SessionList {
                         unread: false,
                         branch: None,
                         tasks_running: 0,
+                        using_app: None,
                         pages: 0,
                         pull_request: None,
                         message: None,
