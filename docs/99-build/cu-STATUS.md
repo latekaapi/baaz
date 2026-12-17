@@ -119,6 +119,7 @@
 - 2026-12-17 CU1.1 VERIFIED 086ed46b — audit round 2: Finder by real filename; Dock and more apps refused
 - 2026-12-17 CU4.4 VERIFIED 8b8b5e48 — audit round 2: pruned shot caption
 - 2026-12-17 CU1.3 VERIFIED 22e5b2df — audit round 3: helper integrity, suspended checked driver start, account-home lock, library validation kept with an identity
+- 2026-12-17 CU1.3 VERIFIED 409de22c — final check: browser helpers sealed, computer use only from an app agents can't change, CUA_* stripped
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.

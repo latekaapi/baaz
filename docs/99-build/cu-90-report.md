@@ -235,6 +235,39 @@ GATE PASS (cu post, 11 commands)
 **Owner note.** The everyday bundle is built by `bundle.sh` through `sign-local.sh`: built ad hoc, it now ships
 without baaz-desktop. Set `BAAZ_SIGN_IDENTITY` for the build that should have computer use.
 
+## Final check (2026-12-18)
+
+The final check at 78679259 confirmed every round-3 fix and left one conditional High and one Low. Both are fixed,
+each in its own commit with tests:
+
+1. **High: Chromium's helpers ran unchecked** (994f2ee6, 409de22c). CEF starts `Frameworks/Baaz Helper (…).app` itself
+   and they answer as Baaz. Three layers:
+   - At launch every entry of `Frameworks` (the five helper apps and the CEF framework) must be named in the seal,
+     valid, with the sealed cdhash. Otherwise computer use is off for the run.
+   - Computer use runs only from an app the person's user neither owns nor can write anywhere in
+     (`helper_seal::desktop_ready`, asked before any as-Baaz spawn; the spawn ratchet holds the order). Settings ›
+     Desktop then shows one row with the reason and the exact command, `sudo ditto "<app>" /Applications/Baaz.app &&
+     sudo chown -R root:wheel /Applications/Baaz.app` (only the chown when it is already there), and Copy command.
+     Tests: a swapped and a planted helper, the user's own app (read-only or not), a root-owned system app.
+   - App Management, tried on a Developer ID copy launched once (cu-findings): a disclaimed shell overwrote a helper,
+     planted a file and renamed the helper and the bundle, all exit 0. So no writable folder is accepted. A probe
+     build may set `BAAZ_ALLOW_CHANGEABLE_APP=1` to skip only the writable check.
+2. **Low: CUA_* switches reached the driver** (d2c81a59). Every inherited `CUA_*` variable is removed from the
+   driver's environment at spawn; the test capture then sets its one switch.
+
+**Live** (the signed check build rebuilt at 409de22c, lane state, 0 real turns; evidence
+~/Projects/c91-wt/p99cu/evidence/CU1.3/final-check): run from target/check, Baaz logged "desktop tools off: Computer use
+needs Baaz installed where agents can't change it."; with `BAAZ_ALLOW_CHANGEABLE_APP=1` it logged nothing, so the
+real CEF helpers and framework pass the seal check; a copy with `Baaz Helper (GPU)` swapped for an ad hoc binary
+logged "Computer use is off: part of Baaz's app (Baaz Helper (GPU).app) is not the one Baaz was signed with.
+Reinstall Baaz." even with the allowance.
+
+**Tier V** (opened): settings-desktop-off (new: the Computer use row, the command and Copy command);
+settings-desktop, settings-desktop-ready and settings-desktop-relaunch unchanged.
+
+**Owner note.** To use computer use, install the signed app root-owned: the command on Settings › Desktop does it.
+Left (cu-findings): an admin's agent can still rename a root-owned `/Applications/Baaz.app` aside during a run.
+
 ## What the owner does next
 
 Nothing is blocked. The live proof left a macOS alert on screen ("“sh” wants access to control “System
