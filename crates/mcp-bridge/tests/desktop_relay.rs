@@ -168,3 +168,27 @@ fn other_desktop_calls_forward_as_text() {
         assert_eq!(heard.lock().unwrap()[0].tool, "desktop_read");
     });
 }
+
+/// Through `tool_run` (the Muse route) a desktop call reaches Baaz as the
+/// same tool with the same arguments, so Baaz's tiers and cards answer it
+/// exactly as they answer the direct call.
+#[test]
+fn a_desktop_call_through_tool_run_reaches_baaz_as_itself() {
+    let path = socket_path();
+    let script = Script { heard: Arc::default(), shutdown: Arc::default() };
+    let worker = serve(&path, &script);
+    let mut registry = registry_for(&path, "s7");
+    registry.set_tool_search(&[]);
+    let act = json!({"app": "com.apple.Terminal", "steps": [{"action": "type", "text": "ls"}]});
+    let direct = call(&registry, "desktop_act", act.clone());
+    let routed = call(&registry, mcp_bridge::TOOL_RUN, json!({"call": "desktop_act", "arguments": act.clone()}));
+    assert_eq!(direct, routed, "the same answer either way");
+    let heard = script.heard.lock().expect("heard").clone();
+    assert_eq!(heard.len(), 2);
+    for one in heard {
+        assert_eq!((one.tool.as_str(), one.session.as_str(), &one.params), ("desktop_act", "s7", &act));
+    }
+    script.shutdown.store(true, Ordering::Release);
+    worker.join().expect("server stops");
+    let _ = std::fs::remove_file(&path);
+}

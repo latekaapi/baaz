@@ -292,6 +292,30 @@ fn an_app_asks_before_its_first_use_and_a_no_does_nothing(cx: &mut gpui::TestApp
     assert!(after["tree"].as_str().expect("a tree").contains("Count: 0"), "nothing was done: {after}");
 }
 
+/// An app's tier holds whatever the session allowed: a browser is read
+/// only (Baaz has its own), a terminal takes clicks and scrolls but no
+/// typing (Baaz has terminal tools); the refusal names the tool to use.
+#[gpui::test]
+fn an_apps_tier_limits_what_an_agent_may_do_there(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-tier");
+    fx.service.set_ask_hook(|_, ask: TerminalAsk| (ask.reply)(Ok(())));
+    let window = |cx: &mut gpui::TestAppContext, app: &str| {
+        let read = result(&call(cx, &fx, "desktop_read", json!({"app": app})));
+        format!("{}:0", read["snapshot"].as_str().expect("a snapshot"))
+    };
+    let act = |cx: &mut gpui::TestAppContext, app: &str, step: Value| call(cx, &fx, "desktop_act", json!({"app": app, "steps": [step]}));
+    let safari = window(cx, "com.apple.Safari");
+    let refused = err_text(&act(cx, "com.apple.Safari", json!({"action": "click", "ref": safari})));
+    assert!(refused.contains("Baaz's browser"), "{refused}");
+    let terminal = window(cx, "com.apple.Terminal");
+    let typed = err_text(&act(cx, "com.apple.Terminal", json!({"action": "type", "ref": terminal, "text": "ls"})));
+    assert!(typed.contains("terminal tools"), "{typed}");
+    let keys = err_text(&act(cx, "com.apple.Terminal", json!({"action": "key", "keys": "cmd+k"})));
+    assert!(keys.contains("terminal tools"), "{keys}");
+    let clicked = result(&act(cx, "com.apple.Terminal", json!({"action": "click", "ref": terminal})));
+    assert_eq!(clicked["done"], 1, "a click is allowed: {clicked}");
+}
+
 /// a pane tool reaches the harness's hook with the
 /// bridge's own session and root and answers from there; with
 /// no hook it says the tools are not available.
