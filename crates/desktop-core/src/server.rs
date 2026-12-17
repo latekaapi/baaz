@@ -1399,6 +1399,38 @@ mod tests {
         assert_eq!(word(press_of_step("com.apple.TextEdit", &double, false, Some("run.sh"), &[], None, &none)), None);
     }
 
+    /// A `type` with a ref clicks it, then types where the focus lands: a
+    /// button that puts the focus in a password field is refused before
+    /// anything runs. A text field ref still types.
+    #[test]
+    fn typing_with_a_button_ref_is_refused_before_it_runs() {
+        let mut s = server(vec![]);
+        // Each act takes a new snapshot: read before naming a ref.
+        let ref_of = |s: &mut Server<Scripted>, title: &str| {
+            let read = call(s, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+            let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains(&format!("\"{title}\""))).unwrap().to_owned();
+            format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap())
+        };
+        let login = ref_of(&mut s, "Log in");
+        let refused = call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "type", "ref": login, "text": "hunter2"}]})).unwrap_err();
+        assert!(refused.contains("needs a text field") && refused.contains("AXButton"), "{refused}");
+        assert!(s.backend.state.password.is_empty(), "nothing reached the password field");
+        assert_ne!(s.backend.state.focus.as_deref(), Some("password"), "the button was never clicked");
+        // A text field ref types into it.
+        let name = ref_of(&mut s, "Name");
+        call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "type", "ref": name, "text": "Baaz"}]})).unwrap();
+        assert_eq!(s.backend.state.name, "Baaz");
+        // Clicked by ref, then typed without one in the same act: the click
+        // moves the focus into the password, and the type, decided on the
+        // focus as it is then, stops there.
+        let login = ref_of(&mut s, "Log in");
+        let steps = json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": login}, {"action": "type", "text": "hunter2"}]});
+        let out = call(&mut s, "desktop_act", steps).map_or_else(|e| e, |v| v.to_string());
+        assert!(out.contains("password field"), "{out}");
+        assert_eq!(s.backend.state.focus.as_deref(), Some("password"));
+        assert!(s.backend.state.password.is_empty());
+    }
+
     /// A key into the password field that has focus now is refused, and so
     /// is a paste, whatever was named before.
     #[test]

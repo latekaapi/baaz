@@ -349,10 +349,19 @@ pub fn pastes(title: &str) -> bool {
 /// password field, whatever the step named before.
 pub fn check_keyboard(keyboard: &crate::backend::Keyboard, step: &Step, named_role: Option<&str>) -> Result<(), Refusal> {
     const SECURE: &str = "That is a password field; desktop tools never type into one.";
+    const TEXT_ROLES: &[&str] = &["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"];
     match step.action {
-        // Typing with a ref goes to that element (its role was checked);
-        // without one, to whatever has focus now.
-        StepAction::Type if named_role.is_none() && keyboard.secure() => Err(Refusal::Hard(SECURE.into())),
+        // Typing with a ref clicks that element, then types where the focus
+        // lands with no read between: only a text field keeps it. A button
+        // may move the focus anywhere (a password field among them), so
+        // typing with one is refused.
+        StepAction::Type if step.target.is_some() && named_role.is_some_and(|role| !TEXT_ROLES.iter().any(|t| role.eq_ignore_ascii_case(t))) => Err(Refusal::Hard(format!(
+            "type with a ref needs a text field, and that is a {}: click it by ref, then type without a ref in the same act.",
+            named_role.unwrap_or_default()
+        ))),
+        // Without a ref, the text goes to the focus as read just before the
+        // step, whatever an earlier step named.
+        StepAction::Type if step.target.is_none() && keyboard.secure() => Err(Refusal::Hard(SECURE.into())),
         StepAction::Key if keyboard.secure() => {
             let (mods, key) = chord_parts(step.keys.as_deref().unwrap_or_default())?;
             let character = key.chars().count() == 1 || key == "space";
@@ -651,7 +660,15 @@ mod tests {
         for allowed in [key("tab"), key("return"), key("esc"), key("cmd+a"), key("left")] {
             assert_eq!(check_keyboard(&secure, &allowed, None), Ok(()), "{allowed:?}");
         }
-        // Typing into a field named by ref goes to that field, checked by role.
-        assert_eq!(check_keyboard(&secure, &typed, Some("AXTextField")), Ok(()));
+        // Typing with a ref goes to that field, checked by role: a text
+        // field passes whatever has focus now; a button (which may move the
+        // focus to a password field) is refused.
+        let into = |target: &str| Step { target: Some(target.into()), ..typed.clone() };
+        assert_eq!(check_keyboard(&secure, &into("s1:3"), Some("AXTextField")), Ok(()));
+        assert!(check_keyboard(&plain, &into("s1:9"), Some("AXButton")).is_err());
+        // Without a ref the focus now decides, even after an earlier step
+        // named something.
+        assert!(check_keyboard(&secure, &typed, Some("AXTextField")).is_err());
+        assert_eq!(check_keyboard(&plain, &typed, Some("AXButton")), Ok(()));
     }
 }

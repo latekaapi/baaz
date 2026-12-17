@@ -87,6 +87,7 @@ impl Scripted {
         }
         out.extend([
             Self::element(1, "AXSecureTextField", "Password", Some("•".repeat(s.password.chars().count())), "password"),
+            Self::element(1, "AXButton", "Log in", None, "login"),
             Self::element(1, "AXTable", "Rows", None, "rows"),
         ]);
         for row in 1..=200 {
@@ -126,6 +127,11 @@ impl Scripted {
                 s.discard_open = false;
             }
             "discard-cancel" => s.discard_open = false,
+            // As a sign-in form: the button puts the focus in the password.
+            "login" => {
+                s.focus = Some("password".into());
+                return Ok(());
+            }
             "name" | "password" => {}
             "colour" => {
                 let next = COLOURS.iter().position(|c| *c == s.colour).map_or(0, |i| (i + 1) % COLOURS.len());
