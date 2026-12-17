@@ -205,10 +205,10 @@
    "behaviour": "Captures and cargo test never reach TCC or the native driver",
    "test_first": "runtime test: captures() => desktop_backend()==Scripted; probe_ratchet: desktop-fake verb only under probe",
    "check": "none",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "runtime.rs:54/380",
+   "status": "VERIFIED",
+   "commit": "56616f71",
+   "evidence": "only_an_installed_plain_run_drives_the_real_desktop (baaz-core), the_desktop_backend_is_chosen_once_and_faked_only_under_the_probe (probe_ratchet)",
+   "notes": "runtime.rs:54/380 | red: only_an_installed_plain_run_drives_the_real_desktop: no field `desktop_backend` on Runtime; ratchet red: terminal/service.rs:889 picks the scripted desktop driver itself. runtime::desktop_backend(): installed plain runtime -> Native, capture or no runtime (tests) -> Scripted. The desktop-fake verb itself lands with its first scenario (CU2.8); the ratchet already pins it behind the probe.",
    "owner_gate": ""
   },
   {

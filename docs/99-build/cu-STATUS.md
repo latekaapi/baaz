@@ -1,8 +1,8 @@
 # 99 cu lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase / stage / row: Phase B; CU1.7 VERIFIED; next row CU1.8
-- Next actions: 1) CU1.8 runtime desktop_backend() (replace service.rs desktop_driver cfg(test) choice) + probe desktop-fake verb 2) CU1.9 live turns (needs CU-O2b) 3) CU1.10 Muse/ACP reach
+- Phase / stage / row: Phase B; CU1.8 VERIFIED; next CU1.9 (gated CU-O2b) then CU1.10
+- Next actions: 1) CU1.9 waits on CU-O2b (which needs CU2.0 signing first) 2) CU1.10 Muse/ACP reach 3) CU2.0 sign the check build
 - Rule 9 question sent to the owner session 17 Dec; default until answered: no new Harness field, none retired
 - Half-done: none
 - Kit commit: ca0422d8 (was 8d9d411a before the rebase; frozen files unchanged) · based on main: c058641f
@@ -38,6 +38,8 @@
 - 2026-12-17 Phase B: rebased on main c058641f (kit docs 00-contract/01-start taken from main; members line joins baaz-remote*, desktop-core); gate cu pre PASS
 
 - 2026-12-17 CU1.7 VERIFIED ec915df0 — Desktop family routed to DesktopTools (worker thread; Server+Scripted now in desktop-core); tool_words green
+
+- 2026-12-17 CU1.8 VERIFIED 56616f71 — runtime::desktop_backend(); ratchet pins the choice and desktop-fake behind the probe
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
