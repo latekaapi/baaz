@@ -35,6 +35,8 @@ test("the_saved_copy_is_sealed_and_reads_while_the_mac_sleeps", async ({ page })
     const pairId = await pairPhone(page, sim);
     await page.goto(`/p/${pairId}/p-demo`);
     await expect(page.getByRole("list", { name: "Sessions" }).getByRole("listitem")).toHaveCount(50);
+    // The page is saved in the background; a reload before then loses it (as closing the app would).
+    await expect.poll(async () => (await rawCache(page)).some((v) => v.key.startsWith("browse:"))).toBe(true);
     await page.goto(`/s/${pairId}/sim-long`);
     await expect(page.getByRole("list", { name: "Transcript" })).toContainText("Turn 399 of the long session");
 
