@@ -94,8 +94,16 @@ impl Harness {
                 if self.registry.find_runtime(self.active.as_ref(), &sid, cx).is_some() {
                     return land(self, Ok(sid), text, cx);
                 }
-                // The mode the session last stood in, as a resumed goal does.
-                let mode = self.session_list.read(cx).overrides.get(&sid).and_then(|meta| crate::projects::parse_standing(meta.mode.as_deref()?)).unwrap_or_default().0;
+                // The mode the session last stood in, as a resumed goal does,
+                // but never wider than a session the phone starts: the
+                // person is away, so Full access would run with nobody asked.
+                let list = self.session_list.read(cx);
+                let kept = list.overrides.get(&sid).and_then(|meta| crate::projects::parse_standing(meta.mode.as_deref()?)).unwrap_or_default().0;
+                let row = list.sessions.iter().find(|row| row.id == sid);
+                let project = row.and_then(|row| row.project.clone()).or_else(|| list.overrides.get(&sid).and_then(|meta| meta.project.clone()));
+                let provider = row.map(|row| row.provider).unwrap_or(crate::providers::ProviderId::Codex);
+                let cap = phone_start_mode(&list.projects, project.as_deref().unwrap_or_default(), provider);
+                let mode = narrower(kept, cap);
                 self.run_on_main(cx, move |this, window, cx| {
                     this.reopen_worker(&sid, mode, move |this, opened, cx| land(this, opened, text, cx), window, cx);
                 });
@@ -126,6 +134,27 @@ pub(crate) fn phone_start_mode(projects: &baaz_core::projects::Projects, project
     }
 }
 
+/// How much a mode lets run without asking: Full access most, Read-only
+/// least.
+fn reach(mode: aui_protocol::PermissionMode) -> u8 {
+    use aui_protocol::PermissionMode;
+    match mode {
+        PermissionMode::AllowAll => 3,
+        PermissionMode::OnRequest => 2,
+        PermissionMode::PromptUnmatched => 1,
+        PermissionMode::DenyUnmatched => 0,
+    }
+}
+
+/// Of two modes, the one that lets less run unasked.
+pub(crate) fn narrower(a: aui_protocol::PermissionMode, b: aui_protocol::PermissionMode) -> aui_protocol::PermissionMode {
+    if reach(a) <= reach(b) {
+        a
+    } else {
+        b
+    }
+}
+
 fn remote_landed(cmd_id: &str, sid: Result<String, ()>, cx: &mut App) {
     if let Some(bridge) = RemoteBridge::global(cx) {
         bridge.update(cx, |bridge, cx| bridge.landed(cmd_id, sid, cx));
@@ -136,6 +165,14 @@ fn remote_landed(cmd_id: &str, sid: Result<String, ()>, cx: &mut App) {
 mod tests {
     /// Every op a phone acts with has its own words on the Mac's toast;
     /// none falls through to the catch-all.
+    #[test]
+    fn a_woken_mode_is_never_wider_than_the_cap() {
+        use aui_protocol::PermissionMode::*;
+        assert_eq!(super::narrower(AllowAll, OnRequest), OnRequest);
+        assert_eq!(super::narrower(DenyUnmatched, OnRequest), DenyUnmatched, "a narrower kept mode stays");
+        assert_eq!(super::narrower(OnRequest, PromptUnmatched), PromptUnmatched, "a narrower project default wins");
+    }
+
     #[test]
     fn every_phone_action_has_its_words() {
         for op in ["decide", "answer", "plan", "send", "stop", "new_session"] {

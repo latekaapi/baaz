@@ -81,6 +81,37 @@ fn remote_send_keeps_centre(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
+/// A session left in Full access and woken from the phone comes back in
+/// the default mode, which asks: the person is away, so nobody would.
+#[gpui::test]
+fn a_phone_never_wakes_a_session_in_full_access(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("remote-resume-clamped");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, _lead) = session_with(cx, &root, factory);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = opened.clone();
+    let workspace = root.to_string_lossy().into_owned();
+    vc.update(|window, cx| {
+        baaz.update(cx, |h, cx| h.open_worker(ProviderId::Codex, None, aui_protocol::PermissionMode::AllowAll, None, workspace, move |_, id, _| *slot.borrow_mut() = Some(id), window, cx))
+    });
+    settle(vc);
+    let other = opened.borrow_mut().take().expect("opened").expect("a session");
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            h.session_list.update(cx, |list, _| list.overrides.entry(other.clone()).or_default().mode = Some(baaz_core::projects::mode_name(aui_protocol::PermissionMode::AllowAll).into()));
+            h.registry.take(&other);
+            h.registry.resubscribe(h.active.clone().as_ref(), cx);
+        })
+    });
+    let (bridge, mut phone) = paired(&baaz, vc);
+    phone.says(vc, &bridge, &cmd("c-9", Op::Send { sid: other.clone(), text: "Clean up the build folder".into() }));
+    settle(vc);
+    let mode = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &other, cx).map(|rt| rt.read(cx).mode()));
+    assert_eq!(mode, Some(aui_protocol::PermissionMode::default()), "woken in the default mode, not Full access");
+    cleanup(&root, state);
+}
+
 /// A new session from the phone opens in the background, parked live, its
 /// row in the list, the prompt sent; the centre does not move.
 #[gpui::test]
