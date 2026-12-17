@@ -24,7 +24,7 @@ use baaz_remote::command::{MacView, SessionFacts};
 use baaz_remote::endpoint::{op_name, Applied, ConnId, Endpoint, Model};
 use baaz_remote::pairing::{Abort, MacPairing, PairMsg};
 use baaz_remote::relay::{allow_frame, close_slot_frame, cmd_http_reply_frame, open_slot_frame, pair_frame, RelayMsg};
-use baaz_remote::rows::{project_row, with_asks};
+use baaz_remote::rows::{browse_row, project_row, with_asks};
 use baaz_remote::seal::{peek_pair, Dir, FrameKeys};
 use baaz_remote::stream::fresh_epoch;
 use baaz_remote::wire::*;
@@ -1048,6 +1048,37 @@ impl LiveModel<'_> {
     }
 }
 
+impl LiveModel<'_> {
+    /// The list's rows that `pick` admits, each told whether it is live
+    /// (its asks) or only kept (readable from transcript.db or not).
+    fn rows_by(&self, pick: fn(&crate::sidebar::SessionEntry) -> Option<Row>) -> Vec<Row> {
+        let Some(list) = self.list else { return Vec::new() };
+        let list = list.read(self.cx);
+        list.sessions
+            .iter()
+            .filter_map(|entry| {
+                let row = pick(entry)?;
+                Some(match self.runtime(&entry.id) {
+                    Some(runtime) => with_asks(row, &live::facts(runtime).asks),
+                    // Not open: readable only from what transcript.db keeps.
+                    None => Row { readable: list.provider_sessions.get(&entry.id).is_some(), ..row },
+                })
+            })
+            .collect()
+    }
+}
+
+/// What this Mac serves beyond the first protocol, switched on as each lands.
+const FEATURES_SERVED: &[&str] = &["browse"];
+
+/// The sessions a phone's query finds through the search index, best first,
+/// each once. The query is quoted word by word before FTS5 reads it
+/// ([`crate::search::query_sessions`]), so nothing in it is syntax.
+pub(crate) fn search_ids(connection: &rusqlite::Connection, query: &str, limit: usize) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    crate::search::query_sessions(connection, query, limit).into_iter().map(|hit| hit.session_id).filter(|id| seen.insert(id.clone())).collect()
+}
+
 impl MacView for LiveModel<'_> {
     fn session(&self, sid: &str) -> Option<SessionFacts> {
         match self.runtime(sid) {
@@ -1071,19 +1102,19 @@ impl Model for LiveModel<'_> {
     }
 
     fn rows(&self) -> Vec<Row> {
-        let Some(list) = self.list else { return Vec::new() };
-        let list = list.read(self.cx);
-        list.sessions
-            .iter()
-            .filter_map(|entry| {
-                let row = project_row(entry)?;
-                Some(match self.runtime(&entry.id) {
-                    Some(runtime) => with_asks(row, &live::facts(runtime).asks),
-                    // Not open: readable only from what transcript.db keeps.
-                    None => Row { readable: list.provider_sessions.get(&entry.id).is_some(), ..row },
-                })
-            })
-            .collect()
+        self.rows_by(project_row)
+    }
+
+    fn browse_rows(&self) -> Vec<Row> {
+        self.rows_by(browse_row)
+    }
+
+    fn search(&self, query: &str, limit: usize) -> Vec<String> {
+        crate::search::with_reader(|connection| search_ids(connection, query, limit)).unwrap_or_default()
+    }
+
+    fn features(&self) -> Vec<String> {
+        FEATURES_SERVED.iter().map(|f| (*f).to_owned()).collect()
     }
 
     fn projects(&self) -> Vec<Project> {

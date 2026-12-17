@@ -532,3 +532,35 @@ fn a_background_open_toasts_only_once_it_opened(cx: &mut TestAppContext) {
     assert!(refused.iter().any(|m| matches!(m, MacMsg::Error(_))), "{refused:?}");
     assert_eq!(*toasts.borrow(), ["send"], "neither is said to have happened");
 }
+
+/// A phone's query finds a session by a word only its turns hold, and a
+/// query written as FTS5 syntax is read as words: no error, no other row,
+/// and the words in it still find theirs.
+#[test]
+fn a_phone_query_finds_turn_words_and_reads_syntax_as_words() {
+    let row = |id: &str, label: &str, body: &str| crate::search::SessionRow {
+        session_id: id.into(),
+        label: label.into(),
+        title: String::new(),
+        first_prompt: String::new(),
+        body: body.into(),
+        project: String::new(),
+        workspace: None,
+    };
+    let mut connection = crate::search::open_at(std::path::Path::new(":memory:")).expect("opens");
+    crate::search::rebuild_sessions(
+        &mut connection,
+        &[row("s-1", "Parser work", "the cormorant flew over the build"), row("s-2", "Other", "nothing here"), row("s-3", "Third", "plain words")],
+    )
+    .expect("seeded");
+    let ids = |query: &str| super::search_ids(&connection, query, 50);
+    assert_eq!(ids("cormorant"), ["s-1"], "a word only in a turn body");
+    for crafted in ["\"", "cormorant\" OR \"nothing", "NEAR(cormorant nothing)", "*", "-cormorant", "^cormorant", "cormorant)", "(", "s-2:*", "label:Other"] {
+        let found = ids(crafted);
+        assert!(!found.contains(&"s-3".to_owned()), "{crafted:?} found {found:?}");
+        if crafted.contains("cormorant") && !crafted.contains("nothing") {
+            assert_eq!(found, ["s-1"], "{crafted:?}: its word still finds its session");
+        }
+    }
+    assert!(ids("cormorant\" OR \"nothing").is_empty(), "OR is a word, so all three must match");
+}

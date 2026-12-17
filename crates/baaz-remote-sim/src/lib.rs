@@ -373,6 +373,10 @@ impl Model for SimModel {
         let (reply, touched) = self.apply_cmd(cmd, now);
         Applied::Now(Box::new(reply), touched)
     }
+
+    fn features(&self) -> Vec<String> {
+        vec!["browse".into()]
+    }
 }
 
 impl MacView for SimModel {

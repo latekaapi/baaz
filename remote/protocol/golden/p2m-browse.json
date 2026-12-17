@@ -1,0 +1,12 @@
+{
+  "t": "browse",
+  "req": "b-2",
+  "project_id": "p-1",
+  "archived": false,
+  "query": null,
+  "after": {
+    "updated": 1700000000000,
+    "id": "s-1"
+  },
+  "limit": 50
+}

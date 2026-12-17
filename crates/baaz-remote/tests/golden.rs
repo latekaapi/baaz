@@ -161,6 +161,12 @@ fn m2p() -> Vec<(&'static str, MacMsg)> {
         })),
         ("m2p-ack", MacMsg::Ack(Ack { cmd_id: "c-1".into(), ok: true, result: Some(serde_json::json!({"sid": "s-9"})) })),
         ("m2p-error", MacMsg::Error(WireError { cmd_id: Some("c-1".into()), code: ErrorCode::AskSettled, message: "Answered on the Mac".into() })),
+        ("m2p-browse_page", MacMsg::BrowsePage(BrowsePage {
+            req: "b-1".into(),
+            rows: vec![Row { archived: true, ..row() }],
+            next: Some(Cursor { updated: 1_700_000_000_000, id: "s-1".into() }),
+            total: Some(120),
+        })),
     ]
 }
 
@@ -194,6 +200,14 @@ fn p2m() -> Vec<(&'static str, PhoneMsg)> {
             auth: "YXV0aA".into(),
         })),
         ("p2m-bye", PhoneMsg::Bye(Bye {})),
+        ("p2m-browse", PhoneMsg::Browse(Browse {
+            req: "b-2".into(),
+            project_id: Some("p-1".into()),
+            archived: false,
+            query: None,
+            after: Some(Cursor { updated: 1_700_000_000_000, id: "s-1".into() }),
+            limit: 50,
+        })),
     ]
 }
 

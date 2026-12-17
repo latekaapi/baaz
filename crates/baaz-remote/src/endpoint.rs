@@ -45,6 +45,17 @@ pub trait Model: MacView {
     fn features(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Every row the phone may browse: as [`Model::rows`], with archived
+    /// ones too.
+    fn browse_rows(&self) -> Vec<Row> {
+        self.rows()
+    }
+    /// The sessions matching `query`, best first, at most `limit`. By
+    /// default, those whose title holds it.
+    fn search(&self, query: &str, limit: usize) -> Vec<String> {
+        let query = query.to_lowercase();
+        self.browse_rows().into_iter().filter(|row| row.title.to_lowercase().contains(&query)).take(limit).map(|row| row.id).collect()
+    }
 }
 
 /// The projects with their counts, from every row the phone may see
@@ -171,6 +182,7 @@ impl Endpoint {
                 Vec::new()
             }
             PhoneMsg::Cmd(cmd) => self.command(model, conn, cmd, now),
+            PhoneMsg::Browse(browse) => vec![(conn, MacMsg::BrowsePage(browse_page(model, browse)))],
             PhoneMsg::PushSub(_) | PhoneMsg::Bye(_) => Vec::new(),
             PhoneMsg::Unknown => {
                 self.unknown += 1;
@@ -426,6 +438,51 @@ impl Endpoint {
         self.streams.remove(old);
         self.list_changed(model)
     }
+}
+
+/// How many matches a query looks through before its scope is applied.
+const SEARCH_POOL: usize = 200;
+
+/// One page of rows for a browse: in scope, after its cursor, at most
+/// [`BROWSE_LIMIT`], and only as many as fit one frame. Nothing the phone
+/// sends is trusted: the limit is clamped and the query cut to
+/// [`QUERY_CAP`] characters.
+fn browse_page(model: &dyn Model, browse: Browse) -> BrowsePage {
+    let limit = browse.limit.clamp(1, BROWSE_LIMIT) as usize;
+    // The request id is echoed back, so it is kept short.
+    let req: String = browse.req.chars().take(64).collect();
+    let in_scope = |row: &Row| {
+        (browse.archived || !row.archived) && browse.project_id.as_ref().is_none_or(|p| row.project_id.as_ref() == Some(p))
+    };
+    let query: Option<String> =
+        browse.query.as_deref().map(|q| q.chars().take(QUERY_CAP).collect::<String>().trim().to_string()).filter(|q| !q.is_empty());
+    let all: HashMap<String, Row> = model.browse_rows().into_iter().filter(in_scope).map(|row| (row.id.clone(), row)).collect();
+    let (rows, more) = match &query {
+        // A query is answered in one page, best match first.
+        Some(query) => {
+            let mut seen = BTreeSet::new();
+            let rows: Vec<Row> =
+                model.search(query, SEARCH_POOL).into_iter().filter(|id| seen.insert(id.clone())).filter_map(|id| all.get(&id).cloned()).take(limit).collect();
+            (rows, false)
+        }
+        None => {
+            let mut rows: Vec<Row> = all.values().cloned().collect();
+            rows.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+            if let Some(after) = &browse.after {
+                rows.retain(|row| row.updated < after.updated || (row.updated == after.updated && row.id > after.id));
+            }
+            let more = rows.len() > limit;
+            rows.truncate(limit);
+            (rows, more)
+        }
+    };
+    let total = Some(if query.is_some() { rows.len() } else { all.len() } as u32);
+    let held = rows.len();
+    let room = TURN_CAP.saturating_sub(req.len() + 128);
+    let rows = fit_by_size(rows, room).into_iter().next().unwrap_or_default();
+    let trimmed = rows.len() < held;
+    let next = (query.is_none() && (more || trimmed)).then(|| rows.last().map(|row| Cursor { updated: row.updated, id: row.id.clone() })).flatten();
+    BrowsePage { req, rows, next, total }
 }
 
 /// How many idle rows the live list keeps, newest first; the rest are

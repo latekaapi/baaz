@@ -1,0 +1,26 @@
+{
+  "t": "browse_page",
+  "req": "b-1",
+  "rows": [
+    {
+      "id": "s-1",
+      "title": "Fix the flaky upload test",
+      "project_id": "p-1",
+      "provider": "codex",
+      "state": "needs_you",
+      "need": "approval",
+      "last_ask": "Run the upload tests",
+      "updated": 1765800000000,
+      "pinned": false,
+      "archived": true,
+      "branch": "fix/upload",
+      "turns": 14,
+      "unread": true
+    }
+  ],
+  "next": {
+    "updated": 1700000000000,
+    "id": "s-1"
+  },
+  "total": 120
+}

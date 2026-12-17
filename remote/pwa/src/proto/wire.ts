@@ -88,7 +88,11 @@ export type MacMsg =
   | { t: "diff_file"; req: string; path: string; hunks: DiffHunk[] }
   | { t: "ack"; cmd_id: string; ok: boolean; result: unknown }
   | { t: "error"; cmd_id: string | null; code: ErrorCode; message: string }
+  | { t: "browse_page"; req: string; rows: Row[]; next: Cursor | null; total: number | null }
   | { t: "unknown" };
+
+/** Where a browse page ended: its last row's activity and id. */
+export interface Cursor { updated: number; id: string }
 
 export type Op =
   | { op: "decide"; sid: string; ask_id: string; choice: string }
@@ -108,7 +112,8 @@ export type PhoneMsg =
   | { t: "unsubscribe"; sid: string }
   | Cmd
   | { t: "push_sub"; endpoint: string; p256dh: string; auth: string }
-  | { t: "bye" };
+  | { t: "bye" }
+  | { t: "browse"; req: string; project_id: string | null; archived: boolean; query: string | null; after: Cursor | null; limit: number };
 
 // ---- lenient reading ----
 
@@ -273,6 +278,14 @@ export function decodeMac(v: unknown): MacMsg {
       };
     case "ack": return { t: "ack", cmd_id: str(o.cmd_id), ok: bool(o.ok), result: o.result ?? null };
     case "error": return { t: "error", cmd_id: optStr(o.cmd_id), code: oneOf(o.code, ERROR_CODES, "bad_request"), message: str(o.message) };
+    case "browse_page": {
+      const next = o.next == null ? null : obj(o.next);
+      return {
+        t: "browse_page", req: str(o.req), rows: arr(o.rows, row),
+        next: next ? { updated: num(next.updated), id: str(next.id) } : null,
+        total: o.total == null ? null : num(o.total),
+      };
+    }
     default: return { t: "unknown" };
   }
 }

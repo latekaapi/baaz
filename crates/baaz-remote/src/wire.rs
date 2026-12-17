@@ -34,6 +34,7 @@ pub enum MacMsg {
     DiffFile(DiffFile),
     Ack(Ack),
     Error(WireError),
+    BrowsePage(BrowsePage),
     /// A `t` this build does not know: ignored and counted.
     #[serde(other)]
     Unknown,
@@ -49,6 +50,7 @@ pub enum PhoneMsg {
     Cmd(Cmd),
     PushSub(PushSub),
     Bye(Bye),
+    Browse(Browse),
     /// A `t` this build does not know: ignored and counted.
     #[serde(other)]
     Unknown,
@@ -635,6 +637,44 @@ impl From<Have> for SessHave {
 pub struct Subscribe {
     pub sid: String,
     pub have: Option<SessHave>,
+}
+
+/// The most rows one browse page holds.
+pub const BROWSE_LIMIT: u32 = 50;
+/// The most characters of a browse query the Mac reads.
+pub const QUERY_CAP: usize = 200;
+
+/// Where a browse page ended: its last row's activity and id.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Cursor {
+    pub updated: u64,
+    pub id: String,
+}
+
+/// Ask for a page of sessions beyond the live list: newest first, by
+/// project, archived ones too when asked, or the best matches of a query.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Browse {
+    pub req: String,
+    pub project_id: Option<String>,
+    pub archived: bool,
+    pub query: Option<String>,
+    pub after: Option<Cursor>,
+    /// At most [`BROWSE_LIMIT`]; the Mac clamps it.
+    pub limit: u32,
+}
+
+/// One page of browsed rows, fitting one frame. `next` is where the
+/// following page starts; none when this was the last (or a query's).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowsePage {
+    pub req: String,
+    pub rows: Vec<Row>,
+    pub next: Option<Cursor>,
+    pub total: Option<u32>,
 }
 
 /// Stop a session's stream.
