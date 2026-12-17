@@ -82,9 +82,8 @@ New problems and decisions found while building (contract §5.7). One or two sen
 
 ## Phase B
 
-- **Rule 9 (contract §8) asked, not yet answered.** My reading while I waited: wiring the app to the phone may use
-  Harness fields that already exist, and adds none (`fields.Harness` is unchanged; check-architecture holds).
-  Whether any field should now be retired is the owner's call.
+- **Rule 9 (contract §8).** While the answer was pending I added no Harness field and used only existing ones. The owner
+  then answered (see the last entry): methods only, nothing added or retired.
 - **Notify ratchet (MB37).** The first wiring added 22 `cx.notify()` calls (311 > 289). The bridge now has one
   `publish` that notifies only when what the Devices page shows changed. The page's form state moved into the
   bridge, so `settings/devices.rs` no longer notifies. The count is back to 289.
@@ -151,3 +150,7 @@ code before any fix; every fix was red first (or proven by a plant). Evidence is
 
 
 - **Rule 9 answered (owner, 2026-12-17): "No, methods only".** No Harness field was added or retired; fields.Harness stays 26. The phone work hangs off the bridge global and Harness methods.
+- **The home path is in this branch's history.** Until 77ea9fd7, `mobile-tasks.json` row evidence fields named the full
+  home folder (contract §4 forbids that in committed files). The current file uses `~`. The earlier commits still
+  carry it, and rewriting them is not allowed in this lane, so a squash on merge (or leaving it as is) is the owner's
+  call.
