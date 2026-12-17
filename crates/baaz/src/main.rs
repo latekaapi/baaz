@@ -967,6 +967,15 @@ fn main() {
     // The seal of the code that is running, read now rather than when a
     // helper first starts: a bundle re-signed later is not vouched for.
     provider_runtime::helper_seal::read_at_launch();
+    // A developer's build may run computer use from the app it builds in
+    // place; the person's never does (`helper_seal::desktop_ready`).
+    provider_runtime::helper_seal::allow_changeable_app(cfg!(feature = "probe") && std::env::var("BAAZ_ALLOW_CHANGEABLE_APP").as_deref() == Ok("1"));
+    // The app's browser helpers are hashed once, off the main thread.
+    let _ = std::thread::Builder::new().name("baaz-desktop-ready".into()).spawn(|| {
+        if let Err(off) = provider_runtime::helper_seal::desktop_ready() {
+            crate::baaz_log!("desktop tools off: {off}");
+        }
+    });
     crate::log::boot_init();
     crate::log::boot_mark("process-start");
     // `--perf-store <dir>`: the per-turn store budgets (docs/51 step M),

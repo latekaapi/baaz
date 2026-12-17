@@ -161,7 +161,8 @@ fn the_scan_sees_test_modules_as_tests_and_code_as_code() {
 /// process against the seal. `spawn_sealed` is the one caller, and every
 /// other path to `Responsibility::Baaz` (`spawn_as_baaz`, `output_as_baaz`)
 /// goes through `spawn_in_new_session_as`, whose Baaz arm reads the launch
-/// seal and calls it.
+/// seal, checks the app (`desktop_ready`: the browser's helpers as signed,
+/// an app the user cannot change) and calls it.
 #[test]
 fn every_as_baaz_spawn_checks_the_seal_first() {
     let path = crates_dir().join("provider-runtime/src/session_spawn.rs");
@@ -188,6 +189,8 @@ fn every_as_baaz_spawn_checks_the_seal_first() {
     let callers: Vec<&String> = bodies.iter().filter(|(f, b)| f != "spawn_suspended_and_check" && b.contains("spawn_suspended_and_check(")).map(|(f, _)| f).collect();
     assert_eq!(callers, vec!["spawn_sealed"]);
     let arm = lines.iter().position(|line| line.contains("Responsibility::Baaz =>")).expect("the Baaz arm");
-    let arm: String = lines[arm..(arm + 4).min(lines.len())].concat();
-    assert!(arm.contains("helper_seal::launch()") && arm.contains("spawn_sealed("), "the Baaz arm reads the launch seal and spawns sealed: {arm}");
+    let arm: String = lines[arm..(arm + 8).min(lines.len())].concat();
+    let (seal, ready, spawned) = (arm.find("helper_seal::launch()"), arm.find("helper_seal::desktop_ready()"), arm.find("spawn_sealed("));
+    assert!(seal.is_some() && ready.is_some() && spawned.is_some(), "the Baaz arm reads the launch seal, checks the app, spawns sealed: {arm}");
+    assert!(ready < spawned, "the app is checked before the spawn: {arm}");
 }

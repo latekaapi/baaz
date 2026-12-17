@@ -209,3 +209,22 @@ Left open:
   - Building with the local aui patch rewrites the lockfiles (patch.unused in the driver's); they are restored before
     every commit and never committed with the patch on.
 
+- **Final check (2026-12-18, at 78679259): Chromium's helpers.** CEF starts `Frameworks/Baaz Helper (…).app` itself,
+  unsuspended, and they answer to macOS as Baaz (the GPU one unsandboxed), so a helper swapped in a writable bundle
+  would run on the person's grants. Fixed in three layers (cu-90-report.md "Final check"): at launch every entry of
+  `Frameworks` must be code the seal names, valid, with the sealed cdhash; the desktop tools run only from an app
+  the person's user can neither own nor write anywhere in (`helper_seal::unchangeable`); Settings › Desktop says
+  why and gives the command (`sudo ditto … /Applications/Baaz.app && sudo chown -R root:wheel …`).
+  - **App Management, tried.** A copy of the check build, signed with the Developer ID identity (no secure
+    timestamp: codesign got none from this sandbox; not notarised), in a scratch folder, launched once. From a
+    disclaimed `/bin/sh` (responsible for itself, as an agent's shell): overwriting `Baaz Helper (GPU)`'s executable,
+    adding a file to `Frameworks`, renaming the helper app and renaming the bundle all succeeded (exit 0) and broke
+    its seal. So App Management did not block an agent-equivalent process here, and the gate requires an app the user
+    cannot change; it accepts no writable folder. Not tried: a notarised app inside /Applications.
+  - Left: `/Applications` is writable by admin users, so an admin's agent could rename a root-owned
+    `/Applications/Baaz.app` aside (same-folder rename needs only the folder's write bit) and put a writable copy in
+    its place while Baaz runs; CEF finds its helpers by the bundle path. The launch check and the `Frameworks`
+    check cover a swap before launch; a swap of the whole app during a run is not caught.
+  - A developer's probe build may set `BAAZ_ALLOW_CHANGEABLE_APP=1` to run the desktop tools from the app it builds
+    in place; the `Frameworks` check still applies. The person's app ignores it.
+

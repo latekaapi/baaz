@@ -148,6 +148,9 @@ pub fn spawn_in_new_session_as(
         Responsibility::Disclaimed => spawn(program, args, env, files, Responsibility::Disclaimed, false),
         Responsibility::Baaz => {
             let seal = crate::helper_seal::launch().map_err(denied)?;
+            // Nothing runs as Baaz while the app's browser helpers are not
+            // as signed or the app can be changed under it.
+            crate::helper_seal::desktop_ready().map_err(|off| denied(off.to_string()))?;
             spawn_sealed(seal, program, args, env, files)
         }
     }

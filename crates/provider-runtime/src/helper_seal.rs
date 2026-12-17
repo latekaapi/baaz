@@ -30,6 +30,9 @@ pub struct Seal {
     contents: PathBuf,
     cdhashes: Vec<(&'static str, CdHash)>,
     environment: Vec<(String, String)>,
+    /// Each entry of `Contents/Frameworks` at launch and the cdhash the seal
+    /// records for it (`None`: the seal names no such code).
+    frameworks: Vec<(String, Option<CdHash>)>,
 }
 
 static LAUNCH: OnceLock<Result<Seal, String>> = OnceLock::new();
@@ -85,7 +88,8 @@ impl Seal {
         if special_slot(directory, 1)? != sha256(&info) {
             return Err("Baaz's Info.plist is not the one it was signed with".into());
         }
-        Ok(Seal { contents: contents.to_path_buf(), cdhashes, environment: launch_environment(&info) })
+        let frameworks = sealed_frameworks(&resources, &contents.join("Frameworks"))?;
+        Ok(Seal { contents: contents.to_path_buf(), cdhashes, environment: launch_environment(&info), frameworks })
     }
 
     /// What the signed Info.plist's `LSEnvironment` sets `name` to: the
@@ -167,6 +171,146 @@ fn special_slot(directory: &[u8], n: usize) -> Result<[u8; 32], String> {
     }
     let slot = directory.get(hash_offset - n * size..hash_offset - (n - 1) * size).ok_or_else(malformed)?;
     Ok(slot.try_into().expect("32 bytes"))
+}
+
+/// Each entry of the bundle's `Frameworks` folder (the browser's helper
+/// apps and framework) with the cdhash the seal records for it. Dot files
+/// are no code and are skipped.
+fn sealed_frameworks(resources: &[u8], frameworks: &Path) -> Result<Vec<(String, Option<CdHash>)>, String> {
+    let Ok(entries) = std::fs::read_dir(frameworks) else { return Ok(Vec::new()) };
+    let plist = cf::property_list(resources).ok_or("Baaz's seal is not a property list")?;
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let key = format!("Frameworks/{name}");
+        let cdhash = plist.get("files2").and_then(|files| files.get(&key)).and_then(|entry| entry.get("cdhash")).and_then(|hash| hash.data()).and_then(|bytes| CdHash::try_from(bytes.as_slice()).ok());
+        found.push((name, cdhash));
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// Why the desktop tools are off this run: they run on the person's grants
+/// for Baaz, and so does every process the app's browser starts from
+/// `Frameworks`, which Baaz does not start itself and so cannot check at
+/// spawn as it does its driver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopOff {
+    /// Baaz has no seal this run (outside an app, or its app changed after
+    /// launch).
+    Unsealed(String),
+    /// A part of the app under `Frameworks` is not the one Baaz was signed
+    /// with.
+    Altered(String),
+    /// The person's user, and so any agent, can change the running app:
+    Changeable {
+        /// The running app.
+        app: PathBuf,
+        /// The first file or folder in it found that the user could change.
+        path: PathBuf,
+    },
+}
+
+impl std::fmt::Display for DesktopOff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DesktopOff::Unsealed(why) => write!(f, "Computer use is off: {why}."),
+            DesktopOff::Altered(name) => write!(f, "Computer use is off: part of Baaz's app ({name}) is not the one Baaz was signed with. Reinstall Baaz."),
+            DesktopOff::Changeable { .. } => write!(f, "Computer use needs Baaz installed where agents can't change it."),
+        }
+    }
+}
+
+/// Where the fix installs Baaz.
+pub const INSTALL_PATH: &str = "/Applications/Baaz.app";
+
+impl DesktopOff {
+    /// The one command that fixes it, for the person to run in a terminal.
+    pub fn fix(&self) -> Option<String> {
+        match self {
+            DesktopOff::Changeable { app, .. } if app == Path::new(INSTALL_PATH) => Some(format!("sudo chown -R root:wheel {INSTALL_PATH}")),
+            DesktopOff::Changeable { app, .. } => Some(format!("sudo ditto \"{}\" {INSTALL_PATH} && sudo chown -R root:wheel {INSTALL_PATH}", app.display())),
+            _ => None,
+        }
+    }
+}
+
+impl Seal {
+    /// The app bundle the seal is of.
+    pub fn app(&self) -> &Path {
+        self.contents.parent().unwrap_or(&self.contents)
+    }
+
+    /// Whether every helper app and framework under `Frameworks` is the code
+    /// the seal records: named in it, with a valid signature whose cdhash is
+    /// the recorded one. The browser starts these itself, unsuspended.
+    pub fn check_frameworks(&self) -> Result<(), DesktopOff> {
+        for (name, sealed) in &self.frameworks {
+            let path = self.contents.join("Frameworks").join(name);
+            let ok = sealed.is_some_and(|sealed| Signature::of_file(&path).is_ok_and(|found| found.cdhash == sealed && found.valid));
+            if !ok {
+                return Err(DesktopOff::Altered(name.clone()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether the person's user can change `app` or anything in it: a file or
+/// folder it owns (it could change the permissions) or may write to.
+pub fn unchangeable(app: &Path) -> Result<(), DesktopOff> {
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    let changeable = |path: PathBuf| DesktopOff::Changeable { app: app.to_path_buf(), path };
+    let mut pending = vec![app.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let meta = std::fs::symlink_metadata(&path).map_err(|_| changeable(path.clone()))?;
+        if std::os::unix::fs::MetadataExt::uid(&meta) == uid {
+            return Err(changeable(path));
+        }
+        if !meta.file_type().is_symlink() {
+            let c_path = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str())).map_err(|_| changeable(path.clone()))?;
+            // SAFETY: a valid C string for the call.
+            if unsafe { libc::access(c_path.as_ptr(), libc::W_OK) } == 0 {
+                return Err(changeable(path));
+            }
+        }
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(&path).map_err(|_| changeable(path.clone()))?.flatten() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+static DESKTOP: OnceLock<Result<(), DesktopOff>> = OnceLock::new();
+static ALLOW_CHANGEABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A developer's build (the probe's) may run the desktop tools from an app
+/// it can change; the frameworks are still checked. Call before
+/// [`desktop_ready`] is first asked.
+pub fn allow_changeable_app(allow: bool) {
+    ALLOW_CHANGEABLE.store(allow, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether the desktop tools may run this run: the seal read at launch, its
+/// `Frameworks` as signed, and an app the person's user cannot change.
+/// Worked out once (Baaz asks at launch, off the main thread) and kept.
+pub fn desktop_ready() -> Result<(), DesktopOff> {
+    DESKTOP
+        .get_or_init(|| {
+            let seal = launch().map_err(DesktopOff::Unsealed)?;
+            seal.check_frameworks()?;
+            if ALLOW_CHANGEABLE.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok(());
+            }
+            unchangeable(seal.app())
+        })
+        .clone()
 }
 
 /// The string entries of an Info.plist's `LSEnvironment` that Baaz reads.
@@ -477,6 +621,15 @@ pub(crate) mod tests {
         std::fs::copy("/usr/bin/true", macos.join("Fake")).unwrap();
         std::fs::copy(driver, macos.join("baaz-desktop")).unwrap();
         sign(&macos.join("baaz-desktop"));
+        let helper = app.join("Contents/Frameworks/Fake Helper (GPU).app/Contents");
+        std::fs::create_dir_all(helper.join("MacOS")).unwrap();
+        std::fs::write(
+            helper.join("Info.plist"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>sh.baaz.sealtest.helper</string><key>CFBundleExecutable</key><string>Fake Helper (GPU)</string></dict></plist>\n",
+        )
+        .unwrap();
+        std::fs::copy("/usr/bin/true", helper.join("MacOS/Fake Helper (GPU)")).unwrap();
+        sign(helper.parent().unwrap());
         sign(&app);
         app.canonicalize().unwrap()
     }
@@ -554,6 +707,53 @@ pub(crate) mod tests {
         let mut signature = signature_of_main(&app);
         signature.code_directory = Some(vec![0; 64]);
         assert_eq!(Seal::from_signature(&app.join("Contents"), &signature).unwrap_err(), "Baaz's code directory is not the one the system runs");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The browser's helpers and framework under `Frameworks` must be the
+    /// ones the seal records: a swapped helper, re-signed ad hoc, and an
+    /// entry the seal never named, turn the desktop tools off.
+    #[test]
+    fn a_swapped_or_planted_browser_helper_turns_the_desktop_tools_off() {
+        let dir = std::env::temp_dir().join(format!("baaz-seal-fw-{}", std::process::id()));
+        let app = fake_app(&dir, "/usr/bin/true");
+        let seal = seal_of(&app).expect("the seal");
+        assert_eq!(seal.check_frameworks(), Ok(()));
+        let helper = app.join("Contents/Frameworks/Fake Helper (GPU).app");
+        let exe = helper.join("Contents/MacOS/Fake Helper (GPU)");
+        std::fs::remove_file(&exe).unwrap();
+        std::fs::copy("/usr/bin/false", &exe).unwrap();
+        sign(&helper);
+        assert_eq!(seal.check_frameworks(), Err(DesktopOff::Altered("Fake Helper (GPU).app".into())));
+        let fresh = fake_app(&dir, "/usr/bin/true");
+        let seal = seal_of(&fresh).expect("the seal");
+        let planted = fresh.join("Contents/Frameworks/Planted.app");
+        std::fs::create_dir_all(&planted).unwrap();
+        let reread = seal_of(&fresh).expect("the seal");
+        assert_eq!(seal.check_frameworks(), Ok(()), "read before it was planted");
+        assert_eq!(reread.check_frameworks(), Err(DesktopOff::Altered("Planted.app".into())));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An app the person's user owns or may write to is changeable, and the
+    /// fix names the command; a system app it can't change passes.
+    #[test]
+    fn only_an_app_the_user_cannot_change_runs_the_desktop_tools() {
+        let dir = std::env::temp_dir().join(format!("baaz-seal-rw-{}", std::process::id()));
+        let app = fake_app(&dir, "/usr/bin/true");
+        let off = unchangeable(&app).expect_err("the user's own app");
+        assert!(matches!(&off, DesktopOff::Changeable { app: found, .. } if found == &app), "{off:?}");
+        assert_eq!(off.to_string(), "Computer use needs Baaz installed where agents can't change it.");
+        assert_eq!(off.fix(), Some(format!("sudo ditto \"{}\" /Applications/Baaz.app && sudo chown -R root:wheel /Applications/Baaz.app", app.display())));
+        let installed = DesktopOff::Changeable { app: PathBuf::from(INSTALL_PATH), path: PathBuf::from(INSTALL_PATH) };
+        assert_eq!(installed.fix().as_deref(), Some("sudo chown -R root:wheel /Applications/Baaz.app"));
+        // Read-only but still the user's own: it could make it writable again.
+        let status = std::process::Command::new("chmod").arg("-R").arg("a-w").arg(&app).status().unwrap();
+        assert!(status.success());
+        assert!(unchangeable(&app).is_err(), "owned by the user, so changeable");
+        let _ = std::process::Command::new("chmod").arg("-R").arg("u+w").arg(&dir).status();
+        // Root's, and not writable by this user.
+        assert_eq!(unchangeable(Path::new("/System/Applications/Calculator.app")), Ok(()));
         std::fs::remove_dir_all(&dir).ok();
     }
 
