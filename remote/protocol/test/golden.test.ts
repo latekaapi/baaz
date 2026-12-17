@@ -21,7 +21,7 @@ function withoutDefaults(v: unknown): unknown {
 describe("golden messages", () => {
   it("covers both directions", () => {
     expect(named("m2p-").length).toBe(11);
-    expect(named("p2m-").length).toBe(15);
+    expect(named("p2m-").length).toBe(23);
   });
 
   it("decodes every Mac message to exactly what was sent", () => {

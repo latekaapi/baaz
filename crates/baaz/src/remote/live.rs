@@ -8,7 +8,7 @@
 
 use baaz_remote::asks::{approval_ask, pending_asks};
 use baaz_remote::command::SessionFacts;
-use baaz_remote::wire::{ErrorCode, Op, PlanAction as WirePlan};
+use baaz_remote::wire::{Choice, Controls, ErrorCode, Op, PlanAction as WirePlan};
 use gpui::{App, Entity};
 
 use crate::session::runtime::SessionRuntime;
@@ -30,7 +30,59 @@ pub(crate) fn facts(runtime: &SessionRuntime) -> SessionFacts {
             asks.push(approval_ask(&waiting.id, headline, &waiting.headline, waiting.options.clone()));
         }
     }
-    SessionFacts { caps, asks }
+    SessionFacts { caps, asks, controls: Some(controls(runtime)), mode_cap: None }
+}
+
+/// What a phone may change on a live session now, from its own runtime:
+/// models only where the provider has a catalog and takes a session
+/// setting, levels only where the model has them, modes never Full access.
+pub(crate) fn controls(runtime: &SessionRuntime) -> Controls {
+    let kind = runtime.provider_kind();
+    let allows = |capability| crate::providers::capability_state(kind, capability).allows_attempt();
+    let config = allows(provider::Capability::SessionConfig);
+    let models: Vec<Choice> = if config && allows(provider::Capability::ModelCatalog) {
+        runtime.listed_models().into_iter().map(|(id, label, _)| Choice { id, label }).collect()
+    } else {
+        Vec::new()
+    };
+    let efforts: Vec<String> = runtime.agent_effort_levels().into_iter().filter_map(|level| crate::projects::effort_string(Some(level))).collect();
+    Controls {
+        model: Some(runtime.model_id()).filter(|id| !id.is_empty() && !models.is_empty()),
+        models,
+        effort: crate::projects::effort_string(runtime.effort_pick()).filter(|_| !efforts.is_empty()),
+        efforts,
+        modes: if config { phone_modes(kind) } else { Vec::new() },
+        mode: config.then(|| crate::projects::mode_name(runtime.mode()).to_owned()),
+        plan: (!matches!(runtime.plan_support(), provider::PlanMode::None)).then(|| runtime.session().is_some_and(|s| s.plan)),
+    }
+}
+
+/// The modes a phone may pick on a provider, in its picker's order and
+/// words: every one but Full access.
+pub(crate) fn phone_modes(kind: crate::providers::ProviderId) -> Vec<Choice> {
+    kind.descriptor()
+        .modes
+        .iter()
+        .filter(|declared| declared.id != aui_protocol::PermissionMode::AllowAll)
+        .map(|declared| Choice { id: crate::projects::mode_name(declared.id).to_owned(), label: declared.label.to_owned() })
+        .collect()
+}
+
+/// The mode a session started from the phone stands in: the project's
+/// default for the provider, never wider. "Full access" runs with nobody
+/// asked, and the person is away: it starts in the default, which asks.
+pub(crate) fn phone_start_mode(projects: &baaz_core::projects::Projects, project_id: &str, provider: crate::providers::ProviderId) -> aui_protocol::PermissionMode {
+    let mode = projects.picks(projects.resolve(None, Some(project_id))).mode_for(provider.as_str()).unwrap_or_default();
+    if mode == aui_protocol::PermissionMode::AllowAll {
+        aui_protocol::PermissionMode::default()
+    } else {
+        mode
+    }
+}
+
+/// A mode by its wire id; Full access is never one a phone sets.
+pub(crate) fn phone_mode(id: &str) -> Option<aui_protocol::PermissionMode> {
+    serde_json::from_value(serde_json::Value::String(id.to_owned())).ok().filter(|mode| *mode != aui_protocol::PermissionMode::AllowAll)
 }
 
 /// Run a checked op on the session's runtime. `Err` names an op that does
@@ -52,7 +104,25 @@ pub(crate) fn run(runtime: &Entity<SessionRuntime>, op: &Op, cx: &mut App) -> Re
             });
         }
         Op::Stop { .. } => runtime.update(cx, |rt, cx| rt.person_interrupt(cx)),
-        Op::NewSession { .. } | Op::DiffFiles { .. } | Op::DiffFile { .. } | Op::Unsupported => return Err(ErrorCode::Unsupported),
+        Op::SetModel { model, .. } => runtime.update(cx, |rt, cx| rt.set_model(model, cx)),
+        Op::SetEffort { effort, .. } => {
+            let Some(effort) = crate::projects::parse_effort(effort) else { return Err(ErrorCode::BadRequest) };
+            runtime.update(cx, |rt, cx| rt.set_effort(Some(effort), cx));
+        }
+        Op::SetMode { mode, .. } => {
+            // The gate has checked it; this is the last word all the same.
+            let Some(mode) = phone_mode(mode) else { return Err(ErrorCode::BadRequest) };
+            runtime.update(cx, |rt, cx| rt.set_mode(mode, cx));
+        }
+        Op::SetPlan { on, .. } => runtime.update(cx, |rt, cx| rt.set_plan(*on, cx)),
+        Op::NewSession { .. }
+        | Op::DiffFiles { .. }
+        | Op::DiffFile { .. }
+        | Op::Rename { .. }
+        | Op::Archive { .. }
+        | Op::Unarchive { .. }
+        | Op::Move { .. }
+        | Op::Unsupported => return Err(ErrorCode::Unsupported),
     }
     Ok(())
 }
@@ -74,10 +144,32 @@ pub(crate) fn catalog(projects: &baaz_core::projects::Projects) -> (Vec<(baaz_re
         .filter(|id| *id != crate::providers::ProviderId::Acp)
         .map(|id| {
             let mut caps = vec!["plan".to_owned()];
-            if crate::providers::capability_state(id, provider::Capability::TurnControl).allows_attempt() {
+            let allows = |capability| crate::providers::capability_state(id, capability).allows_attempt();
+            if allows(provider::Capability::TurnControl) {
                 caps.push("stop".to_owned());
             }
-            baaz_remote::wire::ProviderInfo { id: id.as_str().to_owned(), label: id.label().to_owned(), enabled: crate::provider_status::provider_enabled(id), caps }
+            // What a new session may start with: the provider's own
+            // catalog before any session asks it (a live session's list
+            // replaces it, in the bridge).
+            let offline = id.descriptor().model_menu.offline_catalog.map(|catalog| catalog(None)).unwrap_or_default();
+            let models: Vec<Choice> = if allows(provider::Capability::ModelCatalog) && allows(provider::Capability::SessionConfig) {
+                offline.iter().filter(|row| !row.hidden).map(|row| Choice { id: row.id.clone(), label: row.label.clone() }).collect()
+            } else {
+                Vec::new()
+            };
+            if !models.is_empty() {
+                caps.push("models".to_owned());
+            }
+            let efforts = offline.iter().find(|row| row.is_default).or(offline.first()).map(|row| row.efforts.clone()).unwrap_or_default();
+            baaz_remote::wire::ProviderInfo {
+                id: id.as_str().to_owned(),
+                label: id.label().to_owned(),
+                enabled: crate::provider_status::provider_enabled(id),
+                caps,
+                models,
+                efforts,
+                modes: if allows(provider::Capability::SessionConfig) { phone_modes(id) } else { Vec::new() },
+            }
         })
         .collect();
     (projects, providers)

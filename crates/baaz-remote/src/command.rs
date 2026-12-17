@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::wire::{Ask, AskKind, Cmd, ErrorCode, MacMsg, Op, PlanAction, ProviderInfo, WireError};
+use crate::wire::{mode_reach, Ask, AskKind, Cmd, Controls, ErrorCode, MacMsg, Op, PlanAction, ProviderInfo, WireError, FULL_ACCESS, NAME_CAP};
 
 /// How many recent `cmd_id`s the Mac remembers.
 pub const DEDUPE: usize = 1024;
@@ -26,6 +26,11 @@ pub struct SessionFacts {
     pub caps: Vec<String>,
     /// The session's pending asks, read from its cards now.
     pub asks: Vec<Ask>,
+    /// What the phone may change now: none for a session only kept.
+    pub controls: Option<Controls>,
+    /// The widest mode a phone may set here (the mode a session the phone
+    /// starts in this project gets); none: the default mode.
+    pub mode_cap: Option<String>,
 }
 
 /// What the Mac knows, for checking commands: the bridge answers from the
@@ -37,6 +42,32 @@ pub trait MacView {
     fn project_folder_exists(&self, project_id: &str) -> Option<bool>;
     /// The provider, when the Mac lists it.
     fn provider(&self, id: &str) -> Option<ProviderInfo>;
+    /// The mode a session the phone starts in this project on this
+    /// provider gets: never Full access. None: the default mode.
+    fn start_mode(&self, _project_id: &str, _provider: &str) -> Option<String> {
+        None
+    }
+}
+
+/// The mode a phone gets when the Mac names none.
+const DEFAULT_MODE: &str = "onRequest";
+
+/// Whether `mode` is one a phone may ask for, given the widest it may
+/// reach: never Full access, never a mode this build does not know.
+fn phone_mode(mode: &str, widest: u8) -> Result<(), Refused> {
+    if mode == FULL_ACCESS {
+        return Err((ErrorCode::BadRequest, "Full access is only set on the Mac"));
+    }
+    match mode_reach(mode) {
+        None => Err((ErrorCode::BadRequest, "That mode is not offered")),
+        Some(reach) if reach > widest => Err((ErrorCode::BadRequest, "That mode lets more run than a phone may allow here")),
+        Some(_) => Ok(()),
+    }
+}
+
+/// The reach of a mode the Mac named, or the default's.
+fn reach_of(mode: Option<&str>) -> u8 {
+    mode.and_then(mode_reach).filter(|reach| *reach < 3).unwrap_or(2)
 }
 
 /// The verdict on one command.
@@ -47,7 +78,7 @@ pub enum Verdict {
     /// Refuse it with this error (already remembered as the reply).
     Refuse(WireError),
     /// A repeat: send the first reply again.
-    Replay(MacMsg),
+    Replay(Box<MacMsg>),
 }
 
 /// Remembers recent commands and checks new ones.
@@ -63,7 +94,7 @@ impl CommandGate {
     pub fn check(&mut self, cmd: &Cmd, now: u64, mac: &dyn MacView) -> Verdict {
         if let Some(reply) = self.seen.get(&cmd.cmd_id) {
             return match reply {
-                Some(reply) => Verdict::Replay(reply.clone()),
+                Some(reply) => Verdict::Replay(Box::new(reply.clone())),
                 None => Verdict::Refuse(refusal(cmd, ErrorCode::Duplicate, "Already running")),
             };
         }
@@ -107,16 +138,30 @@ fn judge(cmd: &Cmd, now: u64, mac: &dyn MacView) -> Result<(), Refused> {
     if cmd.issued_at.saturating_add(PAST_WINDOW) < now || cmd.issued_at > now.saturating_add(FUTURE_SKEW) {
         return Err((ErrorCode::StaleCommand, "This command is too old"));
     }
-    if let Op::NewSession { project_id, provider, prompt, model } = &cmd.op {
+    if let Op::NewSession { project_id, provider: provider_id, prompt, model, effort, mode } = &cmd.op {
         if prompt.trim().is_empty() {
             return Err((ErrorCode::BadRequest, "Write a prompt first"));
         }
-        let Some(provider) = mac.provider(provider).filter(|p| p.enabled) else {
+        let Some(provider) = mac.provider(provider_id).filter(|p| p.enabled) else {
             return Err((ErrorCode::Unsupported, "That provider is not available on this Mac"));
         };
         // Picking a model is capability-gated (rule 13).
         if model.is_some() && !provider.caps.iter().any(|c| c == "models") {
             return Err((ErrorCode::Unsupported, "That provider does not offer a choice of model"));
+        }
+        if let Some(model) = model {
+            if !provider.models.is_empty() && !provider.models.iter().any(|m| &m.id == model) {
+                return Err((ErrorCode::BadRequest, "That model is not offered"));
+            }
+        }
+        if let Some(effort) = effort {
+            if !provider.efforts.contains(effort) {
+                return Err((ErrorCode::BadRequest, "That effort is not offered"));
+            }
+        }
+        if let Some(mode) = mode {
+            let cap = mac.start_mode(project_id, provider_id);
+            phone_mode(mode, reach_of(cap.as_deref()))?;
         }
         return match mac.project_folder_exists(project_id) {
             None => Err((ErrorCode::BadRequest, "Unknown project")),
@@ -159,6 +204,38 @@ fn judge(cmd: &Cmd, now: u64, mac: &dyn MacView) -> Result<(), Refused> {
         }
         Op::Plan { action: PlanAction::Unknown, .. } => Err((ErrorCode::BadRequest, "Accept or reject the plan")),
         Op::Plan { ask_id, .. } => pending(ask_id, AskKind::Plan).map(|_| ()),
+        Op::SetModel { model, .. } => {
+            let controls = live_controls(&session)?;
+            controls.models.iter().any(|m| &m.id == model).then_some(()).ok_or((ErrorCode::BadRequest, "That model is not offered"))
+        }
+        Op::SetEffort { effort, .. } => {
+            let controls = live_controls(&session)?;
+            controls.efforts.contains(effort).then_some(()).ok_or((ErrorCode::BadRequest, "That effort is not offered"))
+        }
+        Op::SetMode { mode, .. } => {
+            let controls = live_controls(&session)?;
+            // Never wider than both where the session stands and what a
+            // phone may start it in: a phone can narrow, or widen back up
+            // to the project's own default, no further.
+            let widest = reach_of(controls.mode.as_deref()).max(reach_of(session.mode_cap.as_deref().or(Some(DEFAULT_MODE))));
+            phone_mode(mode, widest)?;
+            controls.modes.iter().any(|m| &m.id == mode).then_some(()).ok_or((ErrorCode::BadRequest, "That mode is not offered"))
+        }
+        Op::SetPlan { .. } => live_controls(&session)?.plan.map(|_| ()).ok_or((ErrorCode::Unsupported, "This session's provider has no plan mode")),
+        Op::Rename { name, .. } => {
+            if name.chars().count() > NAME_CAP {
+                Err((ErrorCode::BadRequest, "That name is too long"))
+            } else if name.chars().any(char::is_control) {
+                Err((ErrorCode::BadRequest, "A name is one line of text"))
+            } else {
+                Ok(())
+            }
+        }
         _ => Ok(()),
     }
+}
+
+/// The controls of a live session, or the refusal for one only kept.
+fn live_controls(session: &SessionFacts) -> Result<&Controls, Refused> {
+    session.controls.as_ref().ok_or((ErrorCode::Unsupported, "Send a message to wake it, then change these"))
 }

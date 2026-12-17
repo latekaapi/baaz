@@ -105,7 +105,7 @@ fn rows_that_leave_or_change_reach_the_phone_and_a_rejoin_replays_them() {
 fn a_command_answered_later_is_answered_once_on_its_connection() {
     let mut model = Rows::default();
     let mut endpoint = Endpoint::new(5);
-    let cmd = Cmd { cmd_id: "c-1".into(), issued_at: 1_000, op: Op::NewSession { project_id: "p".into(), provider: "codex".into(), model: None, prompt: "hi".into() } };
+    let cmd = Cmd { cmd_id: "c-1".into(), issued_at: 1_000, op: Op::NewSession { project_id: "p".into(), provider: "codex".into(), model: None, prompt: "hi".into(), effort: None, mode: None } };
     assert!(endpoint.handle(&mut model, 3, PhoneMsg::Cmd(cmd.clone()), 1_000).is_empty(), "no answer until it lands");
     let again = endpoint.handle(&mut model, 3, PhoneMsg::Cmd(cmd.clone()), 1_000);
     assert!(matches!(&again[..], [(3, MacMsg::Error(e))] if e.code == ErrorCode::Duplicate), "{again:?}");

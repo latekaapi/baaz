@@ -244,6 +244,14 @@ pub struct ProviderInfo {
     /// Capability-gated ops this provider supports (`plan`, `stop`, `models`):
     /// an op absent here is never offered.
     pub caps: Vec<String>,
+    /// What a new session on it may start with (`models` only with the
+    /// `models` cap; `modes` never holds Full access).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<Choice>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<Choice>,
 }
 
 /// The live list, in parts: rows that are not idle and the newest idle
@@ -300,7 +308,57 @@ pub struct SessHeader {
     pub cwd_name: String,
     pub branch: Option<String>,
     pub busy: bool,
+    /// What the phone may change on this session now; none when it is only
+    /// kept (it must wake first).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controls: Option<Box<Controls>>,
 }
+
+/// One choice the phone can pick: an id it sends back, a label it shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+}
+
+/// A live session's settings and what each may change to. A list left
+/// empty is a setting the session's provider does not let the phone
+/// change. `modes` never holds Full access.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Controls {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<Choice>,
+    pub model: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub efforts: Vec<String>,
+    pub effort: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<Choice>,
+    pub mode: Option<String>,
+    /// Plan mode on or off; none when the provider has no plan mode.
+    pub plan: Option<bool>,
+}
+
+/// The wire id of the mode that runs everything unasked ("Full access").
+/// The phone may never pick it.
+pub const FULL_ACCESS: &str = "allowAll";
+
+/// How much a mode lets run unasked, by its wire id: Full access most,
+/// read-only least; `None` for an id this build does not know.
+pub fn mode_reach(id: &str) -> Option<u8> {
+    match id {
+        "allowAll" => Some(3),
+        "onRequest" => Some(2),
+        "promptUnmatched" => Some(1),
+        "denyUnmatched" => Some(0),
+        _ => None,
+    }
+}
+
+/// The most characters a session name may have.
+pub const NAME_CAP: usize = 120;
 
 /// Who spoke a turn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -765,7 +823,21 @@ pub enum Op {
         #[serde(default)]
         model: Option<String>,
         prompt: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        /// Never Full access, never wider than the project's default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<String>,
     },
+    SetModel { sid: String, model: String },
+    SetEffort { sid: String, effort: String },
+    SetMode { sid: String, mode: String },
+    SetPlan { sid: String, on: bool },
+    /// An empty name clears it, back to the derived title.
+    Rename { sid: String, name: String },
+    Archive { sid: String },
+    Unarchive { sid: String },
+    Move { sid: String, project_id: String },
     DiffFiles {
         sid: String,
         #[serde(default)]
@@ -792,7 +864,15 @@ impl Op {
             | Op::Plan { sid, .. }
             | Op::Stop { sid }
             | Op::DiffFiles { sid, .. }
-            | Op::DiffFile { sid, .. } => Some(sid),
+            | Op::DiffFile { sid, .. }
+            | Op::SetModel { sid, .. }
+            | Op::SetEffort { sid, .. }
+            | Op::SetMode { sid, .. }
+            | Op::SetPlan { sid, .. }
+            | Op::Rename { sid, .. }
+            | Op::Archive { sid }
+            | Op::Unarchive { sid }
+            | Op::Move { sid, .. } => Some(sid),
             Op::NewSession { .. } | Op::Unsupported => None,
         }
     }

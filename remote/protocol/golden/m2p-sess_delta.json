@@ -122,7 +122,38 @@
       "plan": false,
       "cwd_name": "app",
       "branch": "main",
-      "busy": true
+      "busy": true,
+      "controls": {
+        "models": [
+          {
+            "id": "gpt-5",
+            "label": "GPT-5"
+          },
+          {
+            "id": "gpt-5-mini",
+            "label": "GPT-5 mini"
+          }
+        ],
+        "model": "gpt-5",
+        "efforts": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "effort": "medium",
+        "modes": [
+          {
+            "id": "onRequest",
+            "label": "Auto"
+          },
+          {
+            "id": "promptUnmatched",
+            "label": "Ask"
+          }
+        ],
+        "mode": "onRequest",
+        "plan": null
+      }
     },
     {
       "op": "asks",

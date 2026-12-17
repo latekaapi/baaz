@@ -1,0 +1,8 @@
+{
+  "t": "cmd",
+  "cmd_id": "c-1",
+  "issued_at": 1765800000000,
+  "op": "set_model",
+  "sid": "s-1",
+  "model": "gpt-5-mini"
+}

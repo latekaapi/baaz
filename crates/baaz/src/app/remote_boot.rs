@@ -16,6 +16,14 @@ pub(crate) fn remote_action_words(op: &str) -> &'static str {
         "send" => "sent a message",
         "stop" => "stopped a turn",
         "new_session" => "started a session",
+        "set_model" => "changed a model",
+        "set_effort" => "changed an effort level",
+        "set_mode" => "changed a mode",
+        "set_plan" => "turned plan mode on or off",
+        "rename" => "renamed a session",
+        "archive" => "archived a session",
+        "unarchive" => "brought back a session",
+        "move" => "moved a session",
         _ => "did something",
     }
 }
@@ -108,31 +116,42 @@ impl Harness {
                     this.reopen_worker(&sid, mode, move |this, opened, cx| land(this, opened, text, cx), window, cx);
                 });
             }
-            OpenWork::New { project_id, folder, provider, model, prompt, .. } => {
+            OpenWork::New { project_id, folder, provider, model, prompt, effort, mode, .. } => {
                 let Some(provider_id) = crate::providers::ProviderId::parse_known(&provider) else {
                     return remote_landed(&cmd_id, Err(()), cx);
                 };
-                let mode = phone_start_mode(&self.session_list.read(cx).projects, &project_id, provider_id);
+                // The phone's pick, checked by the gate, and narrowed here
+                // again: never wider than the project's phone default.
+                let cap = phone_start_mode(&self.session_list.read(cx).projects, &project_id, provider_id);
+                let mode = mode.as_deref().and_then(crate::remote::live::phone_mode).map_or(cap, |picked| narrower(picked, cap));
+                let effort = effort.as_deref().and_then(crate::projects::parse_effort);
                 let workspace = folder.to_string_lossy().into_owned();
                 self.run_on_main(cx, move |this, window, cx| {
-                    this.open_worker(provider_id, model, mode, Some(project_id), workspace, move |this, opened, cx| land(this, opened, prompt, cx), window, cx);
+                    this.open_worker(
+                        provider_id,
+                        model,
+                        mode,
+                        Some(project_id),
+                        workspace,
+                        move |this, opened, cx| {
+                            // The level rides the first turn, as a pick on the Mac would.
+                            if let (Some(effort), Ok(sid)) = (effort, opened.as_ref()) {
+                                if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), sid, cx) {
+                                    runtime.update(cx, |rt, cx| rt.set_effort(Some(effort), cx));
+                                }
+                            }
+                            land(this, opened, prompt, cx)
+                        },
+                        window,
+                        cx,
+                    );
                 });
             }
         }
     }
 }
 
-/// The mode a session started from the phone stands in: the project's
-/// default for the provider, never wider. "Full access" runs with nobody
-/// asked, and the person is away: it starts in the default, which asks.
-pub(crate) fn phone_start_mode(projects: &baaz_core::projects::Projects, project_id: &str, provider: crate::providers::ProviderId) -> aui_protocol::PermissionMode {
-    let mode = projects.picks(projects.resolve(None, Some(project_id))).mode_for(provider.as_str()).unwrap_or_default();
-    if mode == aui_protocol::PermissionMode::AllowAll {
-        aui_protocol::PermissionMode::default()
-    } else {
-        mode
-    }
-}
+use crate::remote::live::phone_start_mode;
 
 /// How much a mode lets run without asking: Full access most, Read-only
 /// least.
@@ -176,7 +195,7 @@ mod tests {
     /// none falls through to the catch-all.
     #[test]
     fn every_phone_action_has_its_words() {
-        for op in ["decide", "answer", "plan", "send", "stop", "new_session"] {
+        for op in ["decide", "answer", "plan", "send", "stop", "new_session", "set_model", "set_effort", "set_mode", "set_plan", "rename", "archive", "unarchive", "move"] {
             assert_ne!(super::remote_action_words(op), "did something", "{op}");
         }
     }

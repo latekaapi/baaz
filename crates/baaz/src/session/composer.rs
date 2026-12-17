@@ -139,7 +139,7 @@ impl SessionView {
 impl SessionRuntime {
     /// Sets the effort without closing the menu: the slider reports each
     /// stop as it is dragged, and the chip's label follows live (D4).
-    pub(super) fn set_effort(&mut self, effort: Option<ReasoningEffort>, cx: &mut Context<Self>) {
+    pub(crate) fn set_effort(&mut self, effort: Option<ReasoningEffort>, cx: &mut Context<Self>) {
         if let Some(carried) = &mut self.picks.held_effort {
             *carried = effort;
         }
@@ -158,6 +158,11 @@ impl SessionRuntime {
             self.picks.effort = effort;
             cx.emit(RuntimeEvent::Changed);
         }
+    }
+
+    /// The effort picked for the next turn, for a phone's controls.
+    pub(crate) fn effort_pick(&self) -> Option<ReasoningEffort> {
+        self.picks.effort
     }
 
     /// [`Self::effort_levels`] for the orchestration tools (docs/90 5.7).

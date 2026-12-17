@@ -124,7 +124,7 @@ pub(crate) enum OpenWork {
     /// Resume a session no runtime holds, then send it `text`.
     Resume { cmd_id: String, sid: String, text: String },
     /// Start a session in a project's folder, then send it `prompt`.
-    New { cmd_id: String, project_id: String, folder: std::path::PathBuf, provider: String, model: Option<String>, prompt: String },
+    New { cmd_id: String, project_id: String, folder: std::path::PathBuf, provider: String, model: Option<String>, prompt: String, effort: Option<String>, mode: Option<String> },
 }
 
 impl OpenWork {
@@ -1134,7 +1134,7 @@ fn kept_key(list: &SessionList, sid: &str, muse: &HashMap<String, String>) -> Op
 }
 
 /// What this Mac serves beyond the first protocol, switched on as each lands.
-const FEATURES_SERVED: &[&str] = &["browse", "older"];
+const FEATURES_SERVED: &[&str] = &["browse", "older", "controls"];
 
 /// The sessions a phone's query finds through the search index, best first,
 /// each once. The query is quoted word by word before FTS5 reads it
@@ -1147,7 +1147,15 @@ pub(crate) fn search_ids(connection: &rusqlite::Connection, query: &str, limit: 
 impl MacView for LiveModel<'_> {
     fn session(&self, sid: &str) -> Option<SessionFacts> {
         match self.runtime(sid) {
-            Some(runtime) => Some(live::facts(runtime)),
+            Some(runtime) => {
+                let mut facts = live::facts(runtime);
+                facts.mode_cap = self.list.map(|list| {
+                    let list = list.read(self.cx);
+                    let project = list.sessions.iter().find(|e| e.id == sid).and_then(|e| e.project.clone()).unwrap_or_default();
+                    baaz_core::projects::mode_name(live::phone_start_mode(&list.projects, &project, runtime.provider_kind())).to_owned()
+                });
+                Some(facts)
+            }
             None => self.entry(sid).filter(|e| baaz_remote::rows::shown(e)).map(|_| SessionFacts::default()),
         }
     }
@@ -1157,7 +1165,13 @@ impl MacView for LiveModel<'_> {
     }
 
     fn provider(&self, id: &str) -> Option<ProviderInfo> {
-        self.providers.iter().find(|p| p.id == id).cloned()
+        self.providers().into_iter().find(|p| p.id == id)
+    }
+
+    fn start_mode(&self, project_id: &str, provider: &str) -> Option<String> {
+        let list = self.list?.read(self.cx);
+        let provider = ProviderId::parse_known(provider)?;
+        Some(baaz_core::projects::mode_name(live::phone_start_mode(&list.projects, project_id, provider)).to_owned())
     }
 }
 
@@ -1187,7 +1201,16 @@ impl Model for LiveModel<'_> {
     }
 
     fn providers(&self) -> Vec<ProviderInfo> {
-        self.providers.to_vec()
+        // A live session's model list is the provider's own answer: it
+        // replaces the offline one for a new session.
+        let mut providers = self.providers.to_vec();
+        for info in providers.iter_mut().filter(|info| !info.models.is_empty()) {
+            let listed = self.runtimes.values().map(|(rt, _)| rt.read(self.cx)).find(|rt| rt.provider_kind().as_str() == info.id).map(|rt| live::controls(rt).models);
+            if let Some(models) = listed.filter(|models| !models.is_empty()) {
+                info.models = models;
+            }
+        }
+        providers
     }
 
     fn header(&self, sid: &str) -> Option<SessHeader> {
@@ -1213,6 +1236,7 @@ impl Model for LiveModel<'_> {
             cwd_name: std::path::Path::new(&session.cwd).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             branch: session.branch.clone(),
             busy: runtime.turn.busy(),
+            controls: Some(Box::new(live::controls(runtime))),
         })
     }
 
@@ -1237,10 +1261,11 @@ impl Model for LiveModel<'_> {
     fn apply(&mut self, cmd: &Cmd, _now: u64) -> Applied {
         let refuse = |code: ErrorCode, message: &str| Applied::Now(Box::new(MacMsg::Error(WireError { cmd_id: Some(cmd.cmd_id.clone()), code, message: message.to_owned() })), None);
         let cmd_id = cmd.cmd_id.clone();
-        if let Op::NewSession { project_id, provider, model, prompt } = &cmd.op {
+        if let Op::NewSession { project_id, provider, model, prompt, effort, mode } = &cmd.op {
             let Some((_, folder)) = self.projects.iter().find(|(p, _)| &p.id == project_id) else { return refuse(ErrorCode::BadRequest, "Unknown project") };
             let (project_id, folder, provider, model, prompt) = (project_id.clone(), folder.clone(), provider.clone(), model.clone(), prompt.clone());
-            self.later.push(OpenWork::New { cmd_id, project_id, folder, provider, model, prompt });
+            let (effort, mode) = (effort.clone(), mode.clone());
+            self.later.push(OpenWork::New { cmd_id, project_id, folder, provider, model, prompt, effort, mode });
             return Applied::Later;
         }
         let Some(sid) = cmd.op.sid() else { return refuse(ErrorCode::Unsupported, "This Mac cannot do that") };

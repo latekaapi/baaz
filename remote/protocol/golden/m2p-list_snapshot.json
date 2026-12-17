@@ -38,7 +38,24 @@
       "enabled": true,
       "caps": [
         "plan",
-        "stop"
+        "stop",
+        "models"
+      ],
+      "models": [
+        {
+          "id": "gpt-5",
+          "label": "GPT-5"
+        }
+      ],
+      "efforts": [
+        "low",
+        "high"
+      ],
+      "modes": [
+        {
+          "id": "onRequest",
+          "label": "Auto"
+        }
       ]
     }
   ]

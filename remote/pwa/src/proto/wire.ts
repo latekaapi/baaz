@@ -31,7 +31,18 @@ export interface Row {
 }
 /** `folder` and the counts come from a Mac that lists them; absent means unknown. */
 export interface Project { id: string; name: string; folder?: string; sessions?: number; needs_you?: number; updated?: number }
-export interface ProviderInfo { id: string; label: string; enabled: boolean; caps: string[] }
+export interface ProviderInfo { id: string; label: string; enabled: boolean; caps: string[]; models?: Choice[]; efforts?: string[]; modes?: Choice[] }
+
+/** One pick: the id sent back, the label shown. */
+export interface Choice { id: string; label: string }
+
+/** A live session's settings and what each may change to; a list left out is a setting the phone cannot change. */
+export interface Controls {
+  models?: Choice[]; model: string | null;
+  efforts?: string[]; effort: string | null;
+  modes?: Choice[]; mode: string | null;
+  plan: boolean | null;
+}
 
 export interface WireTool { verb: string; title: string; status: ToolState; output_tail: string }
 export interface WireTodo { label: string; state: string }
@@ -65,6 +76,8 @@ export interface Ask {
 export interface SessHeader {
   title: string; provider: string; model: string; mode: string; plan: boolean;
   cwd_name: string; branch: string | null; busy: boolean;
+  /** Absent for a session that is only kept: it must wake first. */
+  controls?: Controls;
 }
 
 export type ListOp = { op: "row_upsert"; row: Row } | { op: "row_removed"; id: string } | { op: "projects"; projects: Project[] } | { op: "unsupported" };
@@ -101,7 +114,15 @@ export type Op =
   | { op: "plan"; sid: string; ask_id: string; action: "accept" | "reject" }
   | { op: "send"; sid: string; text: string }
   | { op: "stop"; sid: string }
-  | { op: "new_session"; project_id: string; provider: string; model: string | null; prompt: string }
+  | { op: "new_session"; project_id: string; provider: string; model: string | null; prompt: string; effort?: string; mode?: string }
+  | { op: "set_model"; sid: string; model: string }
+  | { op: "set_effort"; sid: string; effort: string }
+  | { op: "set_mode"; sid: string; mode: string }
+  | { op: "set_plan"; sid: string; on: boolean }
+  | { op: "rename"; sid: string; name: string }
+  | { op: "archive"; sid: string }
+  | { op: "unarchive"; sid: string }
+  | { op: "move"; sid: string; project_id: string }
   | { op: "diff_files"; sid: string; turn_id: string | null }
   | { op: "diff_file"; sid: string; turn_id: string | null; path: string };
 
@@ -220,6 +241,22 @@ function header(v: unknown): SessHeader {
   return {
     title: str(o.title), provider: str(o.provider), model: str(o.model), mode: str(o.mode), plan: bool(o.plan),
     cwd_name: str(o.cwd_name), branch: optStr(o.branch), busy: bool(o.busy),
+    ...(o.controls != null ? { controls: controls(o.controls) } : {}),
+  };
+}
+
+const choice = (v: unknown): Choice => ({ id: str(obj(v).id), label: str(obj(v).label) });
+
+function controls(v: unknown): Controls {
+  const o = obj(v);
+  return {
+    ...(Array.isArray(o.models) ? { models: arr(o.models, choice) } : {}),
+    model: optStr(o.model),
+    ...(Array.isArray(o.efforts) ? { efforts: arr(o.efforts, str) } : {}),
+    effort: optStr(o.effort),
+    ...(Array.isArray(o.modes) ? { modes: arr(o.modes, choice) } : {}),
+    mode: optStr(o.mode),
+    plan: typeof o.plan === "boolean" ? o.plan : null,
   };
 }
 
@@ -262,7 +299,12 @@ export function decodeMac(v: unknown): MacMsg {
         projects: arr(o.projects, project),
         providers: arr(o.providers, (p) => {
           const x = obj(p);
-          return { id: str(x.id), label: str(x.label), enabled: bool(x.enabled), caps: arr(x.caps, str) };
+          return {
+            id: str(x.id), label: str(x.label), enabled: bool(x.enabled), caps: arr(x.caps, str),
+            ...(Array.isArray(x.models) ? { models: arr(x.models, choice) } : {}),
+            ...(Array.isArray(x.efforts) ? { efforts: arr(x.efforts, str) } : {}),
+            ...(Array.isArray(x.modes) ? { modes: arr(x.modes, choice) } : {}),
+          };
         }),
       };
     case "list_delta": return { t: "list_delta", stream_epoch: exact(o.stream_epoch), seq: exact(o.seq), ops: arr(o.ops, listOp) };

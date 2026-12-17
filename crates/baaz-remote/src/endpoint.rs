@@ -96,6 +96,9 @@ struct SessStream {
     stream: Stream<Vec<SessOp>>,
     tracker: TurnTracker,
     asks: Vec<Ask>,
+    /// The header as last sent: a change to it alone (a model, a mode) is
+    /// news too.
+    header: Option<SessHeader>,
     subscribers: BTreeSet<ConnId>,
 }
 
@@ -129,6 +132,14 @@ pub fn op_name(op: &Op) -> &'static str {
         Op::NewSession { .. } => "new_session",
         Op::DiffFiles { .. } => "diff_files",
         Op::DiffFile { .. } => "diff_file",
+        Op::SetModel { .. } => "set_model",
+        Op::SetEffort { .. } => "set_effort",
+        Op::SetMode { .. } => "set_mode",
+        Op::SetPlan { .. } => "set_plan",
+        Op::Rename { .. } => "rename",
+        Op::Archive { .. } => "archive",
+        Op::Unarchive { .. } => "unarchive",
+        Op::Move { .. } => "move",
         Op::Unsupported => "unsupported",
     }
 }
@@ -275,6 +286,7 @@ impl Endpoint {
             stream: Stream::new(epoch),
             tracker: TurnTracker::default(),
             asks: Vec::new(),
+            header: None,
             subscribers: BTreeSet::new(),
         });
         stream.subscribers.insert(conn);
@@ -300,6 +312,7 @@ impl Endpoint {
         turns.drain(..drop);
         let first = offset + drop;
         stream.asks = if model.live(sid) { pending_asks(session) } else { Vec::new() };
+        stream.header = Some(header.clone());
         // Part 0 also carries the asks and the header; every part carries
         // its wrapper.
         let fixed = serde_json::to_vec(&(&stream.asks, &header)).map_or(0, |b| b.len());
@@ -370,7 +383,7 @@ impl Endpoint {
     fn command(&mut self, model: &mut dyn Model, conn: ConnId, cmd: Cmd, now: u64) -> Vec<(ConnId, MacMsg)> {
         match self.gate.check(&cmd, now, &*model) {
             Verdict::Refuse(error) => return vec![(conn, MacMsg::Error(error))],
-            Verdict::Replay(reply) => return vec![(conn, reply)],
+            Verdict::Replay(reply) => return vec![(conn, *reply)],
             Verdict::Run => {}
         }
         self.applied.push((op_name(&cmd.op).into(), cmd.op.sid().unwrap_or_default().into()));
@@ -453,9 +466,10 @@ impl Endpoint {
             stream.asks = asks.clone();
             ops.push(SessOp::Asks { asks });
         }
-        if ops.is_empty() {
+        if ops.is_empty() && stream.header.as_ref() == Some(&header) {
             return out;
         }
+        stream.header = Some(header.clone());
         ops.push(SessOp::Header(header));
         // Each delta fits one frame: a turn is at most TURN_CAP, so ops are
         // grouped until the next would overflow, each group its own sseq.

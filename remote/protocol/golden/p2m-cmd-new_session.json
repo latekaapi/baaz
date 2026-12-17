@@ -6,5 +6,7 @@
   "project_id": "p-1",
   "provider": "codex",
   "model": null,
-  "prompt": "Run ls and stop"
+  "prompt": "Run ls and stop",
+  "effort": "low",
+  "mode": "promptUnmatched"
 }

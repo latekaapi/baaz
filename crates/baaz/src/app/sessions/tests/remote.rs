@@ -8,7 +8,7 @@ use super::undo::{recording_factory_numbered, Sent};
 use super::*;
 use crate::remote::bridge::tests::{hello, TestPhone};
 use crate::remote::bridge::RemoteBridge;
-use baaz_remote::wire::{Cmd, ListOp, MacMsg, Op, PhoneMsg};
+use baaz_remote::wire::{Cmd, ErrorCode, ListOp, MacMsg, Op, PhoneMsg, Subscribe};
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -122,7 +122,7 @@ fn remote_new_session_parks_live(cx: &mut gpui::TestAppContext) {
     let (baaz, vc, lead) = session_with(cx, &root, factory);
     let project = vc.update(|_, cx| baaz.read(cx).session_list.read(cx).projects.projects.first().map(|p| p.id.clone())).expect("a project");
     let (bridge, mut phone) = paired(&baaz, vc);
-    let op = Op::NewSession { project_id: project, provider: "codex".into(), model: None, prompt: "Draft the release notes".into() };
+    let op = Op::NewSession { project_id: project, provider: "codex".into(), model: None, prompt: "Draft the release notes".into(), effort: None, mode: None };
     assert!(phone.says(vc, &bridge, &cmd("c-2", op)).is_empty(), "answered once it opened");
     settle(vc);
     let heard = phone.hears(vc, &bridge);
@@ -196,5 +196,52 @@ fn busy_runtime_with_pairing_holds_when_on(cx: &mut gpui::TestAppContext) {
     settle(vc);
     assert!(!under_way(vc), "nothing runs");
     assert_eq!(crate::keep_awake::last_asked(), Some(false), "the turn's end lets it go");
+    cleanup(&root, state);
+}
+
+/// The Mac refuses Full access from a phone however the frame is written:
+/// a hand-made SetMode to it on a live session changes nothing, a narrower
+/// mode is set, and the session's controls never offer it.
+#[gpui::test]
+fn a_phone_cannot_set_full_access_on_a_live_session(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("remote-full-access-mode");
+    let root = folder(&state.2, true);
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let (bridge, mut phone) = paired(&baaz, vc);
+    let mode = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).map(|rt| rt.read(cx).mode()));
+    let before = mode(vc);
+    let heard = phone.says(vc, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: lead.clone(), have: None, tail: Some(30) }));
+    let header = heard.iter().find_map(|m| if let MacMsg::SessSnapshot(s) = m { Some(s.header.clone()) } else { None }).expect("a snapshot");
+    let controls = header.controls.expect("a live session has controls");
+    assert!(controls.modes.iter().all(|m| m.id != "allowAll"), "{:?}", controls.modes);
+
+    let refused = phone.says(vc, &bridge, &cmd("c-full", Op::SetMode { sid: lead.clone(), mode: "allowAll".into() }));
+    assert!(refused.iter().any(|m| matches!(m, MacMsg::Error(e) if e.cmd_id.as_deref() == Some("c-full") && e.code == ErrorCode::BadRequest)), "{refused:?}");
+    settle(vc);
+    assert_eq!(mode(vc), before, "unchanged");
+    assert_ne!(mode(vc), Some(aui_protocol::PermissionMode::AllowAll));
+
+    if controls.modes.iter().any(|m| m.id == "denyUnmatched") {
+        let set = phone.says(vc, &bridge, &cmd("c-narrow", Op::SetMode { sid: lead.clone(), mode: "denyUnmatched".into() }));
+        assert!(set.iter().any(|m| matches!(m, MacMsg::Ack(a) if a.ok && a.cmd_id == "c-narrow")), "{set:?}");
+    }
+    cleanup(&root, state);
+}
+
+/// A hand-made NewSession in Full access is refused before anything opens.
+#[gpui::test]
+fn a_phone_cannot_start_a_session_in_full_access(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("remote-full-access-new");
+    let root = folder(&state.2, true);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, _lead) = session_with(cx, &root, factory);
+    let project = vc.update(|_, cx| baaz.read(cx).session_list.read(cx).projects.projects.first().map(|p| p.id.clone())).expect("a project");
+    let (bridge, mut phone) = paired(&baaz, vc);
+    let op = Op::NewSession { project_id: project, provider: "codex".into(), model: None, prompt: "Wipe the build".into(), effort: None, mode: Some("allowAll".into()) };
+    let heard = phone.says(vc, &bridge, &cmd("c-new-full", op));
+    assert!(heard.iter().any(|m| matches!(m, MacMsg::Error(e) if e.code == ErrorCode::BadRequest)), "{heard:?}");
+    settle(vc);
+    assert!(!sent_texts(&sent).iter().any(|t| t == "Wipe the build"), "nothing opened or sent");
     cleanup(&root, state);
 }

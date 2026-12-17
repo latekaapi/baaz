@@ -47,6 +47,15 @@ fn header() -> SessHeader {
         cwd_name: "app".into(),
         branch: Some("main".into()),
         busy: true,
+        controls: Some(Box::new(Controls {
+            models: vec![Choice { id: "gpt-5".into(), label: "GPT-5".into() }, Choice { id: "gpt-5-mini".into(), label: "GPT-5 mini".into() }],
+            model: Some("gpt-5".into()),
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            effort: Some("medium".into()),
+            modes: vec![Choice { id: "onRequest".into(), label: "Auto".into() }, Choice { id: "promptUnmatched".into(), label: "Ask".into() }],
+            mode: Some("onRequest".into()),
+            plan: None,
+        })),
     }
 }
 
@@ -115,7 +124,11 @@ fn m2p() -> Vec<(&'static str, MacMsg)> {
             parts: 1,
             rows: vec![row()],
             projects: vec![project()],
-            providers: vec![ProviderInfo { id: "codex".into(), label: "Codex".into(), enabled: true, caps: vec!["plan".into(), "stop".into()] }],
+            providers: vec![ProviderInfo { id: "codex".into(), label: "Codex".into(), enabled: true, caps: vec!["plan".into(), "stop".into(), "models".into()],
+                models: vec![Choice { id: "gpt-5".into(), label: "GPT-5".into() }],
+                efforts: vec!["low".into(), "high".into()],
+                modes: vec![Choice { id: "onRequest".into(), label: "Auto".into() }],
+            }],
         })),
         ("m2p-list_delta", MacMsg::ListDelta(ListDelta {
             stream_epoch: 7,
@@ -193,6 +206,8 @@ fn p2m() -> Vec<(&'static str, PhoneMsg)> {
             provider: "codex".into(),
             model: None,
             prompt: "Run ls and stop".into(),
+            effort: Some("low".into()),
+            mode: Some("promptUnmatched".into()),
         })),
         ("p2m-cmd-diff_files", cmd(Op::DiffFiles { sid: "s-1".into(), turn_id: Some("t-2".into()) })),
         ("p2m-cmd-diff_file", cmd(Op::DiffFile { sid: "s-1".into(), turn_id: None, path: "src/a.rs".into() })),
@@ -203,6 +218,14 @@ fn p2m() -> Vec<(&'static str, PhoneMsg)> {
         })),
         ("p2m-bye", PhoneMsg::Bye(Bye {})),
         ("p2m-older", PhoneMsg::Older(Older { req: "o-1".into(), sid: "s-1".into(), before: 4, limit: 30 })),
+        ("p2m-cmd-set_model", cmd(Op::SetModel { sid: "s-1".into(), model: "gpt-5-mini".into() })),
+        ("p2m-cmd-set_effort", cmd(Op::SetEffort { sid: "s-1".into(), effort: "high".into() })),
+        ("p2m-cmd-set_mode", cmd(Op::SetMode { sid: "s-1".into(), mode: "promptUnmatched".into() })),
+        ("p2m-cmd-set_plan", cmd(Op::SetPlan { sid: "s-1".into(), on: true })),
+        ("p2m-cmd-rename", cmd(Op::Rename { sid: "s-1".into(), name: "Upload test".into() })),
+        ("p2m-cmd-archive", cmd(Op::Archive { sid: "s-1".into() })),
+        ("p2m-cmd-unarchive", cmd(Op::Unarchive { sid: "s-1".into() })),
+        ("p2m-cmd-move", cmd(Op::Move { sid: "s-1".into(), project_id: "p-2".into() })),
         ("p2m-browse", PhoneMsg::Browse(Browse {
             req: "b-2".into(),
             project_id: Some("p-1".into()),

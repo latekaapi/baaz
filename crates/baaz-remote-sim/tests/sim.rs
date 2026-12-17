@@ -113,7 +113,7 @@ fn sim_scripts_send_answer_plan_and_new_session() {
     assert!(sent.iter().any(|m| matches!(m, MacMsg::SessDelta(d) if d.ops.iter().any(|op| matches!(op, SessOp::TurnUpsert { turn, .. } if turn.role == Role::User)))));
 
     let before = mac.session_ids().len();
-    let new = phone.send(&mut mac, cmd("4", Op::NewSession { project_id: "p-demo".into(), provider: "codex".into(), model: None, prompt: "Run ls and stop".into() }));
+    let new = phone.send(&mut mac, cmd("4", Op::NewSession { project_id: "p-demo".into(), provider: "codex".into(), model: None, prompt: "Run ls and stop".into(), effort: None, mode: None }));
     let Some(MacMsg::Ack(ack)) = new.first() else { panic!("{new:?}") };
     let sid = ack.result.as_ref().and_then(|r| r["sid"].as_str()).expect("the new session's id").to_owned();
     assert_eq!(mac.session_ids().len(), before + 1);
@@ -149,7 +149,7 @@ fn every_message_fits_the_frame_cap() {
         .collect();
     session.turns.push(Turn::Assistant { id: "asks".into(), blocks: approvals, meta: TurnMeta::default(), timestamp: None });
     let mut mac = SimMac::demo("Studio", 7, &fixtures_dir());
-    mac.add(SimSession { session, title: "Big".into(), provider: "claude-code".into(), busy: true, unread: false, updated: NOW });
+    mac.add(SimSession { session, title: "Big".into(), provider: "claude-code".into(), busy: true, unread: false, updated: NOW, extras: baaz_remote_sim::SimExtras::default() });
 
     let phone = Loopback { conn: 1 };
     phone.send(&mut mac, hello());
@@ -166,4 +166,65 @@ fn every_message_fits_the_frame_cap() {
         let size = serde_json::to_vec(msg).unwrap().len();
         assert!(size <= FRAME_CAP, "{size} > {FRAME_CAP}");
     }
+}
+
+/// The sim answers every control and manage op as the real Mac does:
+/// changes land in the row and header, Full access and a mode past the
+/// project's default are refused, an archived session leaves the live list
+/// and is browsed for, and a move changes its project.
+#[test]
+fn sim_serves_controls_and_manage_ops() {
+    let mut mac = SimMac::demo("Studio", 7, &fixtures_dir());
+    let phone = Loopback { conn: 1 };
+    let reply = phone.send(&mut mac, hello());
+    let MacMsg::Hello(h) = &reply[0] else { panic!() };
+    for feature in ["browse", "older", "controls", "manage"] {
+        assert!(h.features.iter().any(|f| f == feature), "{feature}");
+    }
+    let sid = "sim-edit".to_owned();
+    let cmd = |id: &str, op: Op| PhoneMsg::Cmd(Cmd { cmd_id: id.into(), issued_at: NOW, op });
+    let ok = |r: &[MacMsg]| matches!(r.first(), Some(MacMsg::Ack(a)) if a.ok);
+    let refused = |r: &[MacMsg]| matches!(r.first(), Some(MacMsg::Error(_)));
+    let sub = phone.send(&mut mac, PhoneMsg::Subscribe(Subscribe { sid: sid.clone(), have: None, tail: Some(30) }));
+    let MacMsg::SessSnapshot(snap) = &sub[0] else { panic!("{sub:?}") };
+    let controls = snap.header.controls.clone().expect("live sim sessions have controls");
+    assert!(controls.modes.iter().all(|m| m.id != "allowAll"));
+    assert_eq!(controls.plan, Some(false), "claude-code sessions have plan mode");
+
+    assert!(ok(&phone.send(&mut mac, cmd("m1", Op::SetModel { sid: sid.clone(), model: "opus".into() }))));
+    assert!(ok(&phone.send(&mut mac, cmd("m2", Op::SetEffort { sid: sid.clone(), effort: "high".into() }))));
+    assert!(ok(&phone.send(&mut mac, cmd("m3", Op::SetPlan { sid: sid.clone(), on: true }))));
+    assert!(refused(&phone.send(&mut mac, cmd("m4", Op::SetMode { sid: sid.clone(), mode: "allowAll".into() }))));
+    let narrowed = phone.send(&mut mac, cmd("m5", Op::SetMode { sid: sid.clone(), mode: "denyUnmatched".into() }));
+    assert!(ok(&narrowed));
+    let header = narrowed.iter().rev().find_map(|m| match m {
+        MacMsg::SessDelta(d) => d.ops.iter().find_map(|op| if let SessOp::Header(h) = op { Some(h.clone()) } else { None }),
+        _ => None,
+    });
+    let header = header.expect("the header goes out");
+    let now = header.controls.expect("controls");
+    assert_eq!((now.model.as_deref(), now.effort.as_deref(), now.mode.as_deref(), now.plan), (Some("opus"), Some("high"), Some("denyUnmatched"), Some(true)));
+
+    // Moved to notes, whose phone default is Ask: Auto is now too wide.
+    assert!(ok(&phone.send(&mut mac, cmd("v1", Op::Move { sid: sid.clone(), project_id: "p-notes".into() }))));
+    assert!(refused(&phone.send(&mut mac, cmd("v2", Op::SetMode { sid: sid.clone(), mode: "onRequest".into() }))));
+    assert!(ok(&phone.send(&mut mac, cmd("v3", Op::SetMode { sid: sid.clone(), mode: "promptUnmatched".into() }))));
+    assert!(refused(&phone.send(&mut mac, cmd("v4", Op::Move { sid: sid.clone(), project_id: "p-nowhere".into() }))));
+
+    let renamed = phone.send(&mut mac, cmd("r1", Op::Rename { sid: sid.clone(), name: "Greeting fix".into() }));
+    assert!(renamed.iter().any(|m| matches!(m, MacMsg::ListDelta(d) if d.ops.iter().any(|op| matches!(op, ListOp::RowUpsert { row } if row.id == sid && row.title == "Greeting fix" && row.project_id.as_deref() == Some("p-notes"))))));
+    assert!(refused(&phone.send(&mut mac, cmd("r2", Op::Rename { sid: sid.clone(), name: "x".repeat(121) }))));
+
+    let archived = phone.send(&mut mac, cmd("a1", Op::Archive { sid: sid.clone() }));
+    assert!(ok(&archived));
+    assert!(archived.iter().any(|m| matches!(m, MacMsg::ListDelta(d) if d.ops.iter().any(|op| matches!(op, ListOp::RowRemoved { id } if *id == sid)))), "it leaves the live list");
+    let browse = |mac: &mut SimMac, archived: bool| {
+        let r = phone.send(mac, PhoneMsg::Browse(Browse { req: "b".into(), archived, limit: 50, ..Browse::default() }));
+        let MacMsg::BrowsePage(page) = &r[0] else { panic!("{r:?}") };
+        page.rows.iter().find(|row| row.id == "sim-edit").map(|row| row.archived)
+    };
+    assert_eq!(browse(&mut mac, false), None);
+    assert_eq!(browse(&mut mac, true), Some(true));
+    assert!(ok(&phone.send(&mut mac, cmd("a2", Op::Unarchive { sid: sid.clone() }))));
+    assert_eq!(browse(&mut mac, false), Some(false));
 }

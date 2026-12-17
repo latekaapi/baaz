@@ -15,7 +15,7 @@ struct Mac {
 
 impl MacView for Mac {
     fn session(&self, sid: &str) -> Option<SessionFacts> {
-        self.sessions.get(sid).map(|(caps, asks)| SessionFacts { caps: caps.iter().map(|c| c.to_string()).collect(), asks: asks.clone() })
+        self.sessions.get(sid).map(|(caps, asks)| SessionFacts { caps: caps.iter().map(|c| c.to_string()).collect(), asks: asks.clone(), ..SessionFacts::default() })
     }
     fn project_folder_exists(&self, project_id: &str) -> Option<bool> {
         match project_id {
@@ -25,7 +25,7 @@ impl MacView for Mac {
         }
     }
     fn provider(&self, id: &str) -> Option<ProviderInfo> {
-        (id == "codex" || id == "off").then(|| ProviderInfo { id: id.into(), label: id.into(), enabled: id == "codex", caps: vec![] })
+        (id == "codex" || id == "off").then(|| ProviderInfo { id: id.into(), label: id.into(), enabled: id == "codex", caps: vec![], ..ProviderInfo::default() })
     }
 }
 
@@ -72,7 +72,7 @@ fn valid_commands_run() {
     assert_eq!(g.check(&cmd("2", NOW, Op::Answer { sid: "s-1".into(), ask_id: "q-1".into(), selected: vec![1] }), NOW, &m), Verdict::Run);
     assert_eq!(g.check(&cmd("3", NOW, Op::Stop { sid: "s-1".into() }), NOW, &m), Verdict::Run);
     assert_eq!(g.check(&cmd("4", NOW, Op::Send { sid: "s-1".into(), text: "hi".into() }), NOW, &m), Verdict::Run);
-    let new = Op::NewSession { project_id: "p-1".into(), provider: "codex".into(), model: None, prompt: "ls".into() };
+    let new = Op::NewSession { project_id: "p-1".into(), provider: "codex".into(), model: None, prompt: "ls".into(), effort: None, mode: None };
     assert_eq!(g.check(&cmd("5", NOW, new), NOW, &m), Verdict::Run);
 }
 
@@ -83,7 +83,7 @@ fn duplicate_replays_the_first_reply() {
     assert_eq!(g.check(&cmd("c", NOW, decide("yes")), NOW, &m), Verdict::Run);
     let ack = MacMsg::Ack(Ack { cmd_id: "c".into(), ok: true, result: None });
     g.record("c", ack.clone());
-    assert_eq!(g.check(&cmd("c", NOW + 5, decide("yes")), NOW + 5, &m), Verdict::Replay(ack));
+    assert_eq!(g.check(&cmd("c", NOW + 5, decide("yes")), NOW + 5, &m), Verdict::Replay(Box::new(ack)));
     // A reused id in flight (checked, not yet answered) is refused, never run twice.
     assert_eq!(g.check(&cmd("d", NOW, decide("yes")), NOW, &m), Verdict::Run);
     assert_eq!(code(g.check(&cmd("d", NOW, decide("yes")), NOW, &m)), Some(ErrorCode::Duplicate));
@@ -139,14 +139,14 @@ fn unsupported() {
     assert_eq!(code(g.check(&cmd("2", NOW, Op::Stop { sid: "s-noplan".into() }), NOW, &m)), Some(ErrorCode::Unsupported), "stop not in caps");
     let plan = Op::Plan { sid: "s-noplan".into(), ask_id: "pl".into(), action: PlanAction::Reject };
     assert_eq!(code(g.check(&cmd("3", NOW, plan), NOW, &m)), Some(ErrorCode::Unsupported), "plan not in caps");
-    let off = Op::NewSession { project_id: "p-1".into(), provider: "off".into(), model: None, prompt: "x".into() };
+    let off = Op::NewSession { project_id: "p-1".into(), provider: "off".into(), model: None, prompt: "x".into(), effort: None, mode: None };
     assert_eq!(code(g.check(&cmd("4", NOW, off), NOW, &m)), Some(ErrorCode::Unsupported), "disabled provider");
 }
 
 #[test]
 fn folder_gone() {
     let mut g = CommandGate::default();
-    let new = Op::NewSession { project_id: "p-gone".into(), provider: "codex".into(), model: None, prompt: "x".into() };
+    let new = Op::NewSession { project_id: "p-gone".into(), provider: "codex".into(), model: None, prompt: "x".into(), effort: None, mode: None };
     assert_eq!(code(g.check(&cmd("1", NOW, new), NOW, &mac())), Some(ErrorCode::FolderGone));
 }
 
@@ -161,7 +161,7 @@ fn bad_request() {
     assert_eq!(code(g.check(&cmd("3", NOW, out_of_range), NOW, &m)), Some(ErrorCode::BadRequest));
     let none = Op::Answer { sid: "s-1".into(), ask_id: "q-1".into(), selected: vec![0, 1] };
     assert_eq!(code(g.check(&cmd("4", NOW, none), NOW, &m)), Some(ErrorCode::BadRequest), "two choices on a single-choice question");
-    let unknown_project = Op::NewSession { project_id: "p-x".into(), provider: "codex".into(), model: None, prompt: "x".into() };
+    let unknown_project = Op::NewSession { project_id: "p-x".into(), provider: "codex".into(), model: None, prompt: "x".into(), effort: None, mode: None };
     assert_eq!(code(g.check(&cmd("5", NOW, unknown_project), NOW, &m)), Some(ErrorCode::BadRequest));
     let empty = Op::Send { sid: "s-1".into(), text: "  ".into() };
     assert_eq!(code(g.check(&cmd("6", NOW, empty), NOW, &m)), Some(ErrorCode::BadRequest));
@@ -177,7 +177,7 @@ fn issued_at_from_the_phone_cannot_overflow() {
 #[test]
 fn model_choice_needs_the_models_capability() {
     let mut g = CommandGate::default();
-    let pick = Op::NewSession { project_id: "p-1".into(), provider: "codex".into(), model: Some("gpt-5".into()), prompt: "x".into() };
+    let pick = Op::NewSession { project_id: "p-1".into(), provider: "codex".into(), model: Some("gpt-5".into()), prompt: "x".into(), effort: None, mode: None };
     assert_eq!(code(g.check(&cmd("1", NOW, pick), NOW, &mac())), Some(ErrorCode::Unsupported));
 }
 

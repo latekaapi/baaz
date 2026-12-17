@@ -27,7 +27,7 @@ use baaz_remote::asks::pending_asks;
 use baaz_remote::command::{MacView, SessionFacts};
 use baaz_remote::endpoint::{Applied, Endpoint, Model};
 use baaz_remote::fold::fold_recording;
-use baaz_remote::rows::{project_row, with_asks};
+use baaz_remote::rows::{browse_row, with_asks};
 use baaz_remote::wire::*;
 use chrono::{Local, TimeZone};
 
@@ -82,6 +82,48 @@ pub struct SimSession {
     pub busy: bool,
     pub unread: bool,
     pub updated: u64,
+    /// What the phone changed on it.
+    pub extras: SimExtras,
+}
+
+/// A sim session's settings beyond its transcript: what the phone's
+/// controls and manage ops change.
+#[derive(Clone, Debug)]
+pub struct SimExtras {
+    /// The person's name for it; none shows the title.
+    pub name: Option<String>,
+    pub effort: Option<String>,
+    pub archived: bool,
+    pub project_id: String,
+}
+
+impl Default for SimExtras {
+    fn default() -> Self {
+        Self { name: None, effort: Some("medium".into()), archived: false, project_id: PROJECT_ID.into() }
+    }
+}
+
+/// The second project: its default mode is narrower than the demo's, so a
+/// phone cannot widen a session there past Ask.
+pub const NOTES_ID: &str = "p-notes";
+
+/// The modes a phone may pick on the sim (never Full access), with labels.
+const SIM_MODES: [(&str, &str); 3] = [("onRequest", "Auto"), ("promptUnmatched", "Ask"), ("denyUnmatched", "Read-only")];
+/// The effort levels the sim offers.
+const SIM_EFFORTS: [&str; 3] = ["low", "medium", "high"];
+
+/// The models each sim provider offers.
+fn sim_models(provider: &str) -> Vec<Choice> {
+    let ids: &[(&str, &str)] = match provider {
+        "claude-code" => &[("sonnet", "Sonnet"), ("opus", "Opus")],
+        "codex" => &[("gpt-5", "GPT-5"), ("gpt-5-mini", "GPT-5 mini")],
+        _ => &[],
+    };
+    ids.iter().map(|(id, label)| Choice { id: (*id).into(), label: (*label).into() }).collect()
+}
+
+fn sim_modes() -> Vec<Choice> {
+    SIM_MODES.iter().map(|(id, label)| Choice { id: (*id).into(), label: (*label).into() }).collect()
 }
 
 /// The sim's sessions and scripted model: what [`Endpoint`] serves.
@@ -96,6 +138,15 @@ pub struct SimMac {
     pub name: String,
     model: SimModel,
     endpoint: Endpoint,
+}
+
+fn refuse(cmd: &Cmd, code: ErrorCode, message: &str) -> MacMsg {
+    MacMsg::Error(WireError { cmd_id: Some(cmd.cmd_id.clone()), code, message: message.into() })
+}
+
+/// A mode by its wire id.
+fn parse_mode(id: &str) -> Option<PermissionMode> {
+    serde_json::from_value(serde_json::Value::String(id.into())).ok()
 }
 
 fn mode_name(mode: PermissionMode) -> String {
@@ -124,6 +175,7 @@ impl SimMac {
                 busy,
                 unread: !busy,
                 updated: 1_765_800_000_000 - i as u64 * 60_000,
+                extras: SimExtras::default(),
             });
         }
         mac
@@ -175,7 +227,9 @@ impl SimModel {
     fn row_of(&self, sid: &str) -> Row {
         let sim = &self.sessions[sid];
         let at = Local.timestamp_millis_opt(sim.updated as i64).single().unwrap_or_else(Local::now);
-        let mut entry = local_started_row(sid, sim.title.clone(), Some(PROJECT_ID.into()), Some("/demo".into()), at);
+        let title = sim.extras.name.clone().unwrap_or_else(|| sim.title.clone());
+        let mut entry = local_started_row(sid, title, Some(sim.extras.project_id.clone()), Some("/demo".into()), at);
+        entry.archived = sim.extras.archived;
         entry.running = sim.busy;
         entry.unread = sim.unread;
         let asks = pending_asks(&sim.session);
@@ -188,7 +242,7 @@ impl SimModel {
             Turn::User { text, .. } => Some(text.clone()),
             _ => None,
         });
-        let mut row = with_asks(project_row(&entry).expect("sim rows are visible"), &asks);
+        let mut row = with_asks(browse_row(&entry).expect("sim rows are never hidden"), &asks);
         row.provider = sim.provider.clone();
         row
     }
@@ -204,14 +258,33 @@ impl SimModel {
             cwd_name: "demo".into(),
             branch: sim.session.branch.clone(),
             busy: sim.busy,
+            controls: Some(Box::new(self.controls_of(sid))),
+        }
+    }
+
+    /// Every sim session is live: its controls are its provider's catalog.
+    fn controls_of(&self, sid: &str) -> Controls {
+        let sim = &self.sessions[sid];
+        let mut models = sim_models(&sim.provider);
+        if !sim.session.model.is_empty() && !models.iter().any(|m| m.id == sim.session.model) {
+            models.push(Choice { id: sim.session.model.clone(), label: sim.session.model.clone() });
+        }
+        Controls {
+            models,
+            model: Some(sim.session.model.clone()).filter(|m| !m.is_empty()),
+            efforts: SIM_EFFORTS.iter().map(|e| (*e).into()).collect(),
+            effort: sim.extras.effort.clone(),
+            modes: sim_modes(),
+            mode: Some(mode_name(sim.session.mode)),
+            plan: (sim.provider == "claude-code").then_some(sim.session.plan),
         }
     }
 
     fn providers() -> Vec<ProviderInfo> {
         vec![
-            ProviderInfo { id: "claude-code".into(), label: "Claude Code".into(), enabled: true, caps: vec!["plan".into(), "stop".into()] },
-            ProviderInfo { id: "codex".into(), label: "Codex".into(), enabled: true, caps: vec!["stop".into()] },
-            ProviderInfo { id: "muse".into(), label: "Muse".into(), enabled: false, caps: vec![] },
+            ProviderInfo { id: "claude-code".into(), label: "Claude Code".into(), enabled: true, caps: vec!["plan".into(), "stop".into(), "models".into()], models: sim_models("claude-code"), efforts: SIM_EFFORTS.iter().map(|e| (*e).into()).collect(), modes: sim_modes() },
+            ProviderInfo { id: "codex".into(), label: "Codex".into(), enabled: true, caps: vec!["stop".into(), "models".into()], models: sim_models("codex"), efforts: SIM_EFFORTS.iter().map(|e| (*e).into()).collect(), modes: sim_modes() },
+            ProviderInfo { id: "muse".into(), label: "Muse".into(), enabled: false, caps: vec![], ..ProviderInfo::default() },
         ]
     }
 
@@ -284,12 +357,12 @@ impl SimModel {
                 settle(sim, now);
                 (ack(None), Some(sid.clone()))
             }
-            Op::NewSession { provider, prompt, model, .. } => {
+            Op::NewSession { project_id, provider, prompt, model, effort, mode } => {
                 self.counter += 1;
                 let n = self.counter;
                 let sid = format!("sim-new-{n}");
                 let mut session = Session::new(sid.clone(), aui_protocol::Provider::Claude, model.clone().unwrap_or_default(), "/demo");
-                session.mode = PermissionMode::OnRequest;
+                session.mode = mode.as_deref().and_then(parse_mode).unwrap_or(PermissionMode::OnRequest);
                 let mut sim = SimSession {
                     session,
                     title: prompt.chars().take(60).collect(),
@@ -297,6 +370,7 @@ impl SimModel {
                     busy: false,
                     unread: false,
                     updated: now,
+                    extras: SimExtras { effort: effort.clone().or(Some("medium".into())), project_id: project_id.clone(), ..SimExtras::default() },
                 };
                 reply_to(&mut sim, n, prompt, now);
                 // Its row goes out as a list change, from `changed`.
@@ -338,6 +412,44 @@ impl SimModel {
                     .collect();
                 (MacMsg::DiffFile(DiffFile { req: cmd.cmd_id.clone(), path: path.clone(), hunks }), None)
             }
+            Op::SetModel { sid, model } => {
+                self.sessions.get_mut(sid).expect("checked").session.model = model.clone();
+                (ack(None), Some(sid.clone()))
+            }
+            Op::SetEffort { sid, effort } => {
+                self.sessions.get_mut(sid).expect("checked").extras.effort = Some(effort.clone());
+                (ack(None), Some(sid.clone()))
+            }
+            Op::SetMode { sid, mode } => {
+                let sim = self.sessions.get_mut(sid).expect("checked");
+                sim.session.mode = parse_mode(mode).unwrap_or(sim.session.mode);
+                (ack(None), Some(sid.clone()))
+            }
+            Op::SetPlan { sid, on } => {
+                self.sessions.get_mut(sid).expect("checked").session.plan = *on;
+                (ack(None), Some(sid.clone()))
+            }
+            Op::Rename { sid, name } => {
+                let name = name.trim();
+                self.sessions.get_mut(sid).expect("checked").extras.name = (!name.is_empty()).then(|| name.to_owned());
+                (ack(None), Some(sid.clone()))
+            }
+            Op::Archive { sid } | Op::Unarchive { sid } => {
+                let sim = self.sessions.get_mut(sid).expect("checked");
+                let archive = matches!(cmd.op, Op::Archive { .. });
+                if sim.busy && archive {
+                    return (refuse(cmd, ErrorCode::MacBusy, "It is working: stop it first"), None);
+                }
+                sim.extras.archived = archive;
+                (ack(None), Some(sid.clone()))
+            }
+            Op::Move { sid, project_id } => {
+                if project_id != PROJECT_ID && project_id != NOTES_ID {
+                    return (refuse(cmd, ErrorCode::BadRequest, "Unknown project"), None);
+                }
+                self.sessions.get_mut(sid).expect("checked").extras.project_id = project_id.clone();
+                (ack(None), Some(sid.clone()))
+            }
             Op::Unsupported => (MacMsg::Error(WireError { cmd_id: Some(cmd.cmd_id.clone()), code: ErrorCode::Unsupported, message: String::new() }), None),
         }
     }
@@ -350,11 +462,18 @@ impl Model for SimModel {
     }
 
     fn rows(&self) -> Vec<Row> {
+        self.sessions.iter().filter(|(_, s)| !s.extras.archived).map(|(sid, _)| self.row_of(sid)).collect()
+    }
+
+    fn browse_rows(&self) -> Vec<Row> {
         self.sessions.keys().map(|sid| self.row_of(sid)).collect()
     }
 
     fn projects(&self) -> Vec<Project> {
-        vec![Project { id: PROJECT_ID.into(), name: "demo".into(), folder: "demo".into(), ..Project::default() }]
+        vec![
+            Project { id: PROJECT_ID.into(), name: "demo".into(), folder: "demo".into(), ..Project::default() },
+            Project { id: NOTES_ID.into(), name: "notes".into(), folder: "notes".into(), ..Project::default() },
+        ]
     }
 
     fn providers(&self) -> Vec<ProviderInfo> {
@@ -375,7 +494,7 @@ impl Model for SimModel {
     }
 
     fn features(&self) -> Vec<String> {
-        vec!["browse".into(), "older".into()]
+        vec!["browse".into(), "older".into(), "controls".into(), "manage".into()]
     }
 }
 
@@ -383,11 +502,16 @@ impl MacView for SimModel {
     fn session(&self, sid: &str) -> Option<SessionFacts> {
         let sim = self.sessions.get(sid)?;
         let caps = Self::providers().into_iter().find(|p| p.id == sim.provider).map(|p| p.caps).unwrap_or_default();
-        Some(SessionFacts { caps, asks: pending_asks(&sim.session) })
+        let mode_cap = self.start_mode(&sim.extras.project_id, &sim.provider);
+        Some(SessionFacts { caps, asks: pending_asks(&sim.session), controls: Some(self.controls_of(sid)), mode_cap })
     }
 
     fn project_folder_exists(&self, project_id: &str) -> Option<bool> {
-        (project_id == PROJECT_ID).then_some(true)
+        (project_id == PROJECT_ID || project_id == NOTES_ID).then_some(true)
+    }
+
+    fn start_mode(&self, project_id: &str, _provider: &str) -> Option<String> {
+        Some(if project_id == NOTES_ID { "promptUnmatched" } else { "onRequest" }.into())
     }
 
     fn provider(&self, id: &str) -> Option<ProviderInfo> {
