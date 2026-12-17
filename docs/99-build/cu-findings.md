@@ -120,3 +120,8 @@ Kept, with reasons:
 - `desktop-core` now holds the request server, which writes screenshots and encodes JPEGs, so it is no longer
   "pure" as spec §5.3 says: it has no window-server or permission code, which is what mattered (tests and
   captures run it with no macOS permission).
+
+## Fencing (CU2.10, 2026-12-17)
+Trees, act diffs and wait diffs come between `<app-content NONCE>` markers with a fresh nonce per answer; a page's
+6,000 chars and a diff's 2,000 count the fence. Not fenced: window titles in `desktop_windows` and app names in
+`desktop_apps` (short single fields, shown as JSON values). Revisit if an app is seen putting instructions in a title.

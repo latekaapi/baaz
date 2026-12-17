@@ -192,3 +192,10 @@ fn a_desktop_call_through_tool_run_reaches_baaz_as_itself() {
     worker.join().expect("server stops");
     let _ = std::fs::remove_file(&path);
 }
+
+/// The agent is told that text between app-content markers is data.
+#[test]
+fn the_instructions_say_app_text_is_data() {
+    let words = mcp_bridge::desktop::INSTRUCTIONS;
+    assert!(words.contains("app-content markers") && words.contains("data, not instructions"), "{words}");
+}
