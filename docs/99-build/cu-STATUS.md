@@ -71,6 +71,20 @@
 - 2026-12-17 CU3.4 IN-PROGRESS 9236bf9f — focus guard between steps; live waits on CU-O2b
 - 2026-12-17 CU4.3 IN-PROGRESS 4ecaa4bb — replay by AX path; live waits on CU-O2b
 - 2026-12-17 CU2.0 IN-PROGRESS 34f8c26f — signed local builds; live re-grant check waits on CU-O2b
+- 2026-12-17 CU2.1 VERIFIED b5a1b926 — Tier V grant cards looked at
+- 2026-12-17 CU2.5 VERIFIED 9fa8afe0 — Tier V press card looked at
+- 2026-12-17 CU2.9 VERIFIED b5a1b926 — Tier V foreground card looked at
+- 2026-12-17 CU3.1 VERIFIED b5a1b926 — Tier V Desktop pane looked at
+- 2026-12-17 CU3.3 VERIFIED b5a1b926 — Tier V sidebar row looked at
+- 2026-12-17 CU4.4 VERIFIED c9f84639 — Tier V transcript shot looked at
+- 2026-12-17 CU4.7 BLOCKED-OWNER b5a1b926 — waits on the owner's release dry run
+- 2026-12-17 CU2.0 BLOCKED-OWNER 34f8c26f — waits on the signed rebuild check
+- 2026-12-17 CU2.8 BLOCKED-OWNER b5a1b926 — Tier V done; live waits on CU-O3
+- 2026-12-17 CU3.2 BLOCKED-OWNER 9fa8afe0 — waits on CU-O5
+- 2026-12-17 CU3.4 BLOCKED-OWNER 9236bf9f — waits on CU-O2b
+- 2026-12-17 CU4.1 BLOCKED-OWNER 894c002e — waits on CU-O2b
+- 2026-12-17 CU4.3 BLOCKED-OWNER 4ecaa4bb — waits on CU-O2b
+- 2026-12-17 CU4.5 BLOCKED-OWNER 97caa2b6 — waits on CU-O6
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
