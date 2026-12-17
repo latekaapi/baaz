@@ -11,7 +11,10 @@ const scratch = () => mkdtempSync(join(tmpdir(), "baaz-deploy-test-"));
 
 describe("deploy", () => {
   it("refuses_the_placeholder_host", () => {
-    const out = node("deploy.mjs", ["--check"]);
+    // A config whose route still holds the placeholder, whatever the real one says now.
+    const toml = join(scratch(), "wrangler.toml");
+    writeFileSync(toml, readFileSync("relay/wrangler.toml", "utf8").replace(/pattern = "[^"]*"/, 'pattern = "TODO-OWNER-HOST"'));
+    const out = node("deploy.mjs", ["--check", "--config", toml]);
     expect(out.status).toBe(1);
     expect(out.stderr).toContain("TODO-OWNER-HOST");
   });
