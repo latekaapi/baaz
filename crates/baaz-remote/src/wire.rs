@@ -753,7 +753,8 @@ pub struct Cursor {
 }
 
 /// Ask for a page of sessions beyond the live list: newest first, by
-/// project, archived ones too when asked, or the best matches of a query.
+/// project, the live ones or (`archived`) only the archived ones, or the
+/// best matches of a query in that scope.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Browse {

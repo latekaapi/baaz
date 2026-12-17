@@ -524,7 +524,7 @@ fn browse_page(model: &dyn Model, browse: Browse) -> BrowsePage {
     // The request id is echoed back, so it is kept short.
     let req: String = browse.req.chars().take(64).collect();
     let in_scope = |row: &Row| {
-        (browse.archived || !row.archived) && browse.project_id.as_ref().is_none_or(|p| row.project_id.as_ref() == Some(p))
+        browse.archived == row.archived && browse.project_id.as_ref().is_none_or(|p| row.project_id.as_ref() == Some(p))
     };
     let query: Option<String> =
         browse.query.as_deref().map(|q| q.chars().take(QUERY_CAP).collect::<String>().trim().to_string()).filter(|q| !q.is_empty());

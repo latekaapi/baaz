@@ -115,8 +115,8 @@ fn rows_with_the_same_time_page_by_id() {
     assert_eq!(two.next, None, "the last page says so");
 }
 
-/// Archived sessions show only when asked for; a project scope holds only
-/// that project's sessions.
+/// Archived sessions show only when asked for, and then only they; a
+/// project scope holds only that project's sessions.
 #[test]
 fn archived_and_project_scopes_hold_only_their_rows() {
     let mut rows: Vec<Row> = (0..6).map(|n| row(n, if n % 2 == 0 { "a" } else { "b" })).collect();
@@ -126,7 +126,7 @@ fn archived_and_project_scopes_hold_only_their_rows() {
     assert_eq!(ids(page(&mut mac, Browse { project_id: Some("a".into()), limit: 50, ..Browse::default() })), ["s-0004", "s-0002"]);
     assert_eq!(
         ids(page(&mut mac, Browse { project_id: Some("a".into()), archived: true, limit: 50, ..Browse::default() })),
-        ["s-0004", "s-0002", "s-0000"]
+        ["s-0000"]
     );
     let b = page(&mut mac, Browse { project_id: Some("b".into()), limit: 50, ..Browse::default() });
     assert_eq!(b.total, Some(3));

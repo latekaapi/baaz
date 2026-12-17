@@ -3,11 +3,11 @@
 import { ownBuild } from "./buildhash";
 import { signal, type Signal } from "@preact/signals";
 import { frameKeysFromBase, open, seal, type FrameKeys } from "./proto/seal";
-import { decodeMac, MAX_VERSION, MIN_VERSION, PROTO, type ErrorCode, type MacMsg, type Op, type PhoneMsg } from "./proto/wire";
+import { decodeMac, MAX_VERSION, MIN_VERSION, PROTO, type Cursor, type ErrorCode, type MacMsg, type Op, type PhoneMsg, type Row } from "./proto/wire";
 import { cachedList, cachedSession, keepList, keepSession, readSkew, readWindow, writeSkew, writeWindow } from "./cache";
 import { browserPush, pushSubscription, type PushEnv } from "./pushsub";
 import { ReplayWindow, senderEpoch } from "./proto/replay";
-import { applyList, gatherList, reduceSess, type ListState, type PendingList, type SessState } from "./streams";
+import { applyList, gatherList, prependOlder, reduceSess, type ListState, type PendingList, type SessState } from "./streams";
 import { readCache, writeCache, type Pairing } from "./store";
 
 const readCacheText = (key: string) => readCache<string>(key).catch(() => undefined);
@@ -29,12 +29,26 @@ export type Outcome = { ok: true; result: unknown } | { ok: false; code: ErrorCo
 export const CLOSE_REMOVED = 4401;
 
 const COMMAND_TIMEOUT_MS = 15_000;
+/** Turns a session opens with, and each older page asks for. */
+export const PAGE_TURNS = 30;
+
+/** What a Browse asks for: a project's sessions (or every one), archived or not, matching a query, after a cursor. */
+export interface BrowseAsk { project_id: string | null; archived: boolean; query: string | null; after: Cursor | null }
+export interface BrowseResult { rows: Row[]; next: Cursor | null; total: number | null }
 
 export class MacLink {
   /** Sessions the phone follows, by id; null until the snapshot arrives. */
   private sessions = new Map<string, Signal<SessState | null>>();
   private watchers = new Map<string, number>();
   private pendingCmds = new Map<string, (o: Outcome) => void>();
+  /** Browse and older requests waiting on their page, by req. */
+  private pendingReqs = new Map<string, (msg: MacMsg | null) => void>();
+  /** Sessions with an older page on its way: one at a time each. */
+  private paging = new Set<string>();
+  /** What the Mac serves beyond the first protocol (`browse`, `older`, `controls`, `manage`), from its hello. */
+  readonly features = signal<string[]>([]);
+  /** Whether the Mac has said hello on this connection: requests wait for it. */
+  readonly greeted = signal(false);
   readonly presence = signal<Presence>({ online: null, lastSeen: null });
   readonly list = signal<ListState | null>(null);
   /** A list snapshot whose parts are still arriving. */
@@ -102,6 +116,7 @@ export class MacLink {
     };
     ws.onclose = (e) => {
       this.connected.value = false;
+      this.greeted.value = false;
       if (this.ws === ws) this.ws = null;
       if (e.code === CLOSE_REMOVED) {
         this.stopped = true;
@@ -146,7 +161,68 @@ export class MacLink {
 
   private subscribe(sid: string): Promise<boolean> {
     const s = this.sessions.get(sid)?.value;
-    return this.send({ t: "subscribe", sid, have: s && s.missing === 0 ? { epoch: s.epoch, sseq: s.sseq } : null });
+    // Only the newest turns at first; older ones as the person scrolls up. A
+    // Mac without paging ignores `tail` and sends the whole session.
+    return this.send({ t: "subscribe", sid, have: s && s.missing === 0 ? { epoch: s.epoch, sseq: s.sseq } : null, tail: PAGE_TURNS });
+  }
+
+  /** One request with its own reply (`browse_page`, `sess_older`), or null when the Mac is unreachable or silent. */
+  private async request(msg: PhoneMsg & { req: string }): Promise<MacMsg | null> {
+    // A screen opened cold asks before the link is up: wait for the Mac's hello, a while.
+    if (!this.greeted.value && !(await this.greeting(COMMAND_TIMEOUT_MS))) return null;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => done(null), COMMAND_TIMEOUT_MS);
+      const done = (reply: MacMsg | null) => {
+        clearTimeout(timer);
+        this.pendingReqs.delete(msg.req);
+        resolve(reply);
+      };
+      this.pendingReqs.set(msg.req, done);
+      void this.send(msg).then((sent) => {
+        if (!sent) done(null);
+      });
+    });
+  }
+
+  /** True once the Mac has said hello, false if it does not within `ms`. */
+  private greeting(ms: number): Promise<boolean> {
+    if (this.greeted.value) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => (stop(), resolve(false)), ms);
+      const stop = this.greeted.subscribe((on) => {
+        if (!on) return;
+        clearTimeout(timer);
+        queueMicrotask(() => stop());
+        resolve(true);
+      });
+    });
+  }
+
+  /** One page of sessions: newest first, or the best matches for a query. Null when the Mac didn't answer. */
+  async browse(ask: BrowseAsk, limit = 50): Promise<BrowseResult | null> {
+    const reply = await this.request({ t: "browse", req: crypto.randomUUID(), ...ask, limit });
+    return reply?.t === "browse_page" ? { rows: reply.rows, next: reply.next, total: reply.total } : null;
+  }
+
+  /** Whether a followed session has older turns the phone has not read. */
+  hasOlder(sid: string): boolean {
+    return (this.sessions.get(sid)?.value?.first ?? 0) > 0;
+  }
+
+  /** Reads the page of turns before the ones held, and puts it in front. False when there was nothing to read or no answer. */
+  async older(sid: string): Promise<boolean> {
+    const state = this.sessions.get(sid);
+    const first = state?.value?.first ?? 0;
+    if (!state || first === 0 || this.paging.has(sid)) return false;
+    this.paging.add(sid);
+    try {
+      const reply = await this.request({ t: "older", req: crypto.randomUUID(), sid, before: first, limit: PAGE_TURNS });
+      if (reply?.t !== "sess_older" || !state.value) return false;
+      state.value = prependOlder(state.value, reply);
+      return state.value.first < first;
+    } finally {
+      this.paging.delete(sid);
+    }
   }
 
   /** Sends a command and waits for the Mac's ack or error. */
@@ -258,6 +334,10 @@ export class MacLink {
       if (step.resubscribe) void this.subscribe(msg.sid);
       return;
     }
+    if (msg.t === "browse_page" || msg.t === "sess_older") {
+      this.pendingReqs.get(msg.req)?.(msg);
+      return;
+    }
     if (msg.t === "diff_files" || msg.t === "diff_file") {
       this.pendingCmds.get(msg.req)?.({ ok: true, result: msg });
       return;
@@ -268,6 +348,8 @@ export class MacLink {
     }
     if (msg.t === "hello") {
       this.skew = msg.now > 0 ? msg.now - Date.now() : 0;
+      this.features.value = msg.features ?? [];
+      this.greeted.value = true;
       void writeSkew(this.pairing.pair_id, this.skew).catch(() => undefined);
       void this.offerPush();
       return;

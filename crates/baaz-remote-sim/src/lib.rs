@@ -106,6 +106,10 @@ impl Default for SimExtras {
 /// The second project: its default mode is narrower than the demo's, so a
 /// phone cannot widen a session there past Ask.
 pub const NOTES_ID: &str = "p-notes";
+/// Turns in the demo's long session (`sim-long`).
+pub const LONG_TURNS: usize = 400;
+/// Quiet sessions in the demo project, past one Browse page with the rest.
+pub const QUIET_SESSIONS: usize = 60;
 
 /// The modes a phone may pick on the sim (never Full access), with labels.
 const SIM_MODES: [(&str, &str); 3] = [("onRequest", "Auto"), ("promptUnmatched", "Ask"), ("denyUnmatched", "Read-only")];
@@ -178,7 +182,35 @@ impl SimMac {
                 extras: SimExtras::default(),
             });
         }
+        mac.add_browse_demo();
         mac
+    }
+
+    /// Sessions to browse and page through: a 400-turn session in notes,
+    /// an archived one, and enough quiet sessions in demo that its project
+    /// screen pages (more than one Browse page of 50).
+    fn add_browse_demo(&mut self) {
+        let base = 1_765_700_000_000u64;
+        let quiet = |sid: String, title: String, turns: Vec<Turn>, updated: u64, extras: SimExtras| {
+            let mut session = Session::new(sid, aui_protocol::Provider::Codex, "gpt-5", "/demo");
+            session.turns = turns;
+            SimSession { session, title, provider: "codex".into(), busy: false, unread: false, updated, extras }
+        };
+        let said = |id: String, user: bool, text: String| {
+            if user {
+                Turn::User { id, text, attachments: vec![], mentions: vec![], timestamp: None }
+            } else {
+                Turn::Assistant { id, blocks: vec![Block::Text { text, streaming: false }], meta: aui_protocol::TurnMeta::default(), timestamp: None }
+            }
+        };
+        let long = (0..LONG_TURNS).map(|n| said(format!("long-{n}"), n % 2 == 0, format!("Turn {n} of the long session"))).collect();
+        self.add(quiet("sim-long".into(), "Read the whole history".into(), long, base, SimExtras { project_id: NOTES_ID.into(), ..SimExtras::default() }));
+        let old = vec![said("old-0".into(), true, "Tidy the old branch".into())];
+        self.add(quiet("sim-old".into(), "Tidy the old branch".into(), old, base - 1, SimExtras { archived: true, ..SimExtras::default() }));
+        for n in 0..QUIET_SESSIONS {
+            let turns = vec![said(format!("q{n}-0"), true, format!("Quiet task {n}"))];
+            self.add(quiet(format!("sim-quiet-{n:02}"), format!("Quiet task {n}"), turns, base - 10_000 - n as u64 * 60_000, SimExtras::default()));
+        }
     }
 
     /// Serve one more session.
@@ -437,10 +469,23 @@ impl Model for SimModel {
     }
 
     fn projects(&self) -> Vec<Project> {
-        vec![
-            Project { id: PROJECT_ID.into(), name: "demo".into(), folder: "demo".into(), ..Project::default() },
-            Project { id: NOTES_ID.into(), name: "notes".into(), folder: "notes".into(), ..Project::default() },
-        ]
+        // Counted as the real Mac counts: shown sessions, those needing the
+        // person, and the latest activity.
+        let rows = self.rows();
+        [(PROJECT_ID, "demo"), (NOTES_ID, "notes")]
+            .into_iter()
+            .map(|(id, name)| {
+                let mine: Vec<&Row> = rows.iter().filter(|r| r.project_id.as_deref() == Some(id)).collect();
+                Project {
+                    id: id.into(),
+                    name: name.into(),
+                    folder: name.into(),
+                    sessions: mine.len() as u32,
+                    needs_you: mine.iter().filter(|r| r.state == RowState::NeedsYou).count() as u32,
+                    updated: mine.iter().map(|r| r.updated).max().unwrap_or_default(),
+                }
+            })
+            .collect()
     }
 
     fn providers(&self) -> Vec<ProviderInfo> {

@@ -202,3 +202,7 @@ code before any fix; every fix was red first (or proven by a plant). Evidence is
   is gone. A kept session reads all its turns from the transcript store before a diff (the reply stays bounded:
   ≤500 paths and one frame; ≤2000 lines, each cut at 1 KB, one frame). An approval's `changes` now count only for a
   path no edit in that turn ran on: summed with the edit, an approved change counted twice on the Changes card too.
+- **MC16, `Browse.archived` lists only archived sessions.** The spec read "minus archived unless `archived`" (live
+  and archived together). The project screen's Archived switch lists archived sessions, and with both mixed it paged
+  through every live session to find them. Browse is not merged yet, so the flag now means archived only; the wire
+  shape is unchanged.

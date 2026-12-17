@@ -199,3 +199,12 @@ p { margin: 0; }
 .dl-add { background: var(--diff-add); }
 .dl-del { background: var(--diff-del); }
 .head-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.chips { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.chip { min-height: var(--ctl-compact); padding: 0 var(--sp-4); border: thin solid var(--line); border-radius: var(--r-full); background: transparent; color: var(--fg); font: inherit; }
+.chip[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); }
+.dot-needs { background: var(--st-waiting); }
+.skel { display: block; border-radius: var(--r-sm); background: var(--surface-2); }
+.skel-title { inline-size: 60%; block-size: var(--sp-5); }
+.skel-meta { inline-size: 40%; block-size: var(--sp-4); }
+.list-end { display: flex; justify-content: center; padding: var(--sp-4); }
+.dot-after { margin-inline: var(--sp-3) 0; }

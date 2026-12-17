@@ -1,7 +1,7 @@
 // One session: its transcript, the asks waiting for an answer, and a
 // composer. A sleeping Mac's session is read-only.
 import { useSignal } from "@preact/signals";
-import { useEffect, useMemo } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "preact/hooks";
 import { markOpened } from "../cache";
 import type { MacLink, Outcome } from "../conn";
 import { links, navigate } from "../model";
@@ -154,6 +154,48 @@ function Composer({ link, sid, busy, readOnly }: { link: MacLink; sid: string; b
   );
 }
 
+/**
+ * The turns before the ones held: read as the top of the transcript comes
+ * into view (or on the button), with the reading position kept, so what the
+ * person was looking at stays where it was.
+ */
+function Earlier({ link, sid, first }: { link: MacLink; sid: string; first: number }) {
+  const busy = useSignal(false);
+  const failed = useSignal(false);
+  const top = useRef<HTMLDivElement>(null);
+  const load = async () => {
+    if (busy.value) return;
+    busy.value = true;
+    failed.value = false;
+    const page = document.scrollingElement!;
+    const fromBottom = page.scrollHeight - page.scrollTop;
+    const ok = await link.older(sid);
+    busy.value = false;
+    if (!ok) {
+      failed.value = true;
+      return;
+    }
+    // After the new turns render: the same distance from the bottom.
+    requestAnimationFrame(() => page.scrollTo({ top: page.scrollHeight - fromBottom }));
+  };
+  useEffect(() => {
+    const el = top.current;
+    if (!el) return;
+    const seen = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting) && !failed.value) void load();
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [first]);
+  return (
+    <div ref={top} class="list-end">
+      <button class="btn" type="button" disabled={busy.value || link.presence.value.online === false} onClick={load}>
+        {busy.value ? "Loading…" : failed.value ? "Couldn't load earlier turns · Try again" : "Earlier turns"}
+      </button>
+    </div>
+  );
+}
+
 export function Session({ pairId, sid }: { pairId: string; sid: string }) {
   const link = links.value.get(pairId);
   const answered = useSignal<{ ask: string; said: string } | null>(null);
@@ -163,6 +205,15 @@ export function Session({ pairId, sid }: { pairId: string; sid: string }) {
     return link?.watch(sid);
   }, [link, sid]);
   useEffect(() => () => watched?.stop(), [watched]);
+  // Opened at its newest turns, once they are there.
+  const landed = useRef(false);
+  const ready = watched?.state.value != null;
+  useLayoutEffect(() => {
+    if (!ready || landed.current) return;
+    landed.current = true;
+    const page = document.scrollingElement!;
+    page.scrollTo({ top: page.scrollHeight });
+  }, [ready]);
   if (!link || !watched) {
     return (
       <section class="screen" aria-labelledby="session-title">
@@ -197,7 +248,8 @@ export function Session({ pairId, sid }: { pairId: string; sid: string }) {
         <p class="muted">{readOnly ? "This session isn't saved on this phone." : "Loading…"}</p>
       ) : (
         <>
-          <ol class="transcript" aria-label="Transcript">
+          {state.first > 0 && <Earlier link={link} sid={sid} first={state.first} />}
+          <ol class="transcript" aria-label="Transcript" data-first={state.first}>
             {state.turns.map((t) => (
               <Turn key={t.id} turn={t} open={new Set(state.asks.map((a) => a.id))} />
             ))}

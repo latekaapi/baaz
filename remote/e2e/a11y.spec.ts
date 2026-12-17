@@ -40,6 +40,18 @@ test("axe_every_screen", async ({ page }) => {
       await expect(page.getByRole("list", { name: "Transcript" })).toBeVisible();
       await clean(page, `session ${sid}`);
     }
+    await page.goto("/sessions");
+    await expect(page.getByRole("list", { name: "Recent" })).toBeVisible();
+    await clean(page, "sessions tab");
+    await page.goto(`/p/${pairId}/p-demo`);
+    await expect(page.getByRole("list", { name: "Sessions" }).getByRole("listitem")).toHaveCount(50);
+    await clean(page, "project screen");
+    await page.getByRole("switch", { name: "Archived" }).check();
+    await expect(page.getByRole("list", { name: "Sessions" }).getByRole("listitem")).toHaveCount(1);
+    await clean(page, "project screen, archived");
+    await page.goto(`/s/${pairId}/sim-long`);
+    await expect(page.getByRole("button", { name: "Earlier turns" })).toBeAttached();
+    await clean(page, "session, earlier turns to read");
     await page.goto(`/s/${pairId}/sim-edit/diff`);
     await page.getByRole("button", { name: /greet\.txt/ }).click();
     await expect(page.locator("pre.hunk").first()).toBeVisible();
