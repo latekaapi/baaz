@@ -720,6 +720,10 @@ impl<B: Backend> Server<B> {
         // The control a step presses that always asks (Delete, Send, …):
         // one per act, so one yes is one press.
         let mut presses: Option<Press> = None;
+        // The step that press belongs to: the person's yes covers that step
+        // alone, once, never another step that would press a control with
+        // the same title.
+        let mut press_step: Option<usize> = None;
         // The window and the keyboard as they are now, read once for the
         // checks: what a pixel point, a key or a typed line would press.
         let mut now: Option<(Vec<Node>, Keyboard)> = None;
@@ -793,6 +797,7 @@ impl<B: Backend> Server<B> {
                     ));
                 }
                 presses = Some(press);
+                press_step = Some(names.len() - 1);
             }
             if named.is_some() {
                 aimed = named;
@@ -837,7 +842,7 @@ impl<B: Backend> Server<B> {
             // window and the focus as they are now; the first was checked
             // against them a moment ago.
             if i > 0 {
-                if let Err(reason) = self.recheck(session, &app, window, step, names[i].as_ref(), files[i].as_deref(), presses.as_ref(), allow) {
+                if let Err(reason) = self.recheck(session, &app, window, step, names[i].as_ref(), files[i].as_deref(), presses.as_ref().filter(|_| press_step == Some(i)), allow) {
                     let reason = match Ask::of(&reason) {
                         Some(Ask::Press { title, .. }) => format!(
                             "step {i} would now press \"{title}\", which the person was not asked about; call desktop_act again from this step and Baaz will ask the person"
@@ -1327,6 +1332,26 @@ mod tests {
         s.backend.state.discard_open = false;
         gated(&mut s, "desktop_act", ret, &fixture).unwrap();
         assert_eq!(s.backend.state.count, 1, "Return pressed Increment");
+    }
+
+    /// One yes covers the step it was asked for, once: a later step that
+    /// would press a control with the same title (here Space on the Delete
+    /// all the click just focused) stops, unasked.
+    #[test]
+    fn a_yes_covers_its_own_step_not_a_repeat_with_the_same_title() {
+        let mut s = server(vec![]);
+        let fixture = ["sh.baaz.fixture"];
+        let read = call(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Delete all\"")).unwrap().to_owned();
+        let delete = format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap());
+        let steps = json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": delete}, {"action": "key", "keys": "space"}]});
+        // The person said yes to pressing Delete all.
+        let allow = Allow { apps: fixture.iter().map(|a| a.to_string()).collect(), press: true, front: vec![] };
+        let out = s.handle(&Request { id: 1, session: "s".into(), tool: "desktop_act".into(), params: steps, allow: Some(allow) }).unwrap();
+        assert_eq!(out["done"], 1, "{out}");
+        assert_eq!(out["stopped"]["step"], 1, "{out}");
+        assert!(out["stopped"]["reason"].as_str().unwrap().contains("\"Delete all\""), "{out}");
+        assert_eq!(s.backend.state.alerts, 1, "Delete all was pressed once, as asked");
     }
 
     /// Space presses the focused button: `tab` until Delete all has focus,
