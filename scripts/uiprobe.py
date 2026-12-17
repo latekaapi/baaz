@@ -350,6 +350,8 @@ ENTRIES = {
                                       "--steps", "mode:browse;tab-new:https://example.com;find:price;wait:200"]},
     "browse-permission":    {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "mode:browse;tab-new:https://example.com;permission:camera,microphone;wait:200"]},
+    "browse-permission-screen": {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "mode:browse;tab-new:https://example.com;permission:screen;wait:200"]},
     "browse-downloads":     {"shot": ["--no-connect", "--login", "signed-in",
                                       "--steps", "mode:browse;tab-new:https://example.com;download:big.zip;wait:200"]},
     # The page controls' real ⋯ (the library's page menu; Baaz's

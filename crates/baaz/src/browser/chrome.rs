@@ -135,6 +135,7 @@ pub(crate) fn permission_capability(kind: &PermissionKind) -> &'static str {
     match kind {
         PermissionKind::Camera => "use your camera",
         PermissionKind::Microphone => "use your microphone",
+        PermissionKind::ScreenCapture => "share your whole screen",
         PermissionKind::Geolocation => "know your location",
         PermissionKind::Notifications => "show notifications",
         PermissionKind::Clipboard => "read your clipboard",
@@ -155,6 +156,13 @@ pub(crate) fn permission_sentence(origin: &str, kinds: &[PermissionKind]) -> Str
 /// camera", "know your location", "use your camera and microphone".
 /// The strip renders the host on its own (bold), then this.
 pub(crate) fn permission_want(kinds: &[PermissionKind]) -> String {
+    // Sharing the screen is said in full, never folded into "use your …":
+    // it hands over everything on the display, not a device.
+    if kinds.contains(&PermissionKind::ScreenCapture) {
+        let rest: Vec<PermissionKind> = kinds.iter().filter(|kind| **kind != PermissionKind::ScreenCapture).cloned().collect();
+        let screen = permission_capability(&PermissionKind::ScreenCapture);
+        return if rest.is_empty() { screen.to_owned() } else { format!("{screen} and {}", permission_want(&rest)) };
+    }
     if kinds.len() <= 1 {
         return match kinds.first() {
             None => "use a site feature".to_owned(),
@@ -176,6 +184,7 @@ fn permission_noun(kind: &PermissionKind) -> &'static str {
     match kind {
         PermissionKind::Camera => "camera",
         PermissionKind::Microphone => "microphone",
+        PermissionKind::ScreenCapture => "whole screen",
         PermissionKind::Geolocation => "location",
         PermissionKind::Notifications => "notifications",
         PermissionKind::Clipboard => "clipboard",
@@ -189,6 +198,7 @@ pub(crate) fn permission_kind_key(kind: &PermissionKind) -> String {
     match kind {
         PermissionKind::Camera => "camera".to_owned(),
         PermissionKind::Microphone => "microphone".to_owned(),
+        PermissionKind::ScreenCapture => "screen".to_owned(),
         PermissionKind::Geolocation => "geolocation".to_owned(),
         PermissionKind::Notifications => "notifications".to_owned(),
         PermissionKind::Clipboard => "clipboard".to_owned(),
@@ -443,6 +453,7 @@ pub(crate) fn parse_permission_kinds(rest: &str) -> Option<Vec<PermissionKind>> 
         let kind = match name {
             "camera" => PermissionKind::Camera,
             "microphone" => PermissionKind::Microphone,
+            "screen" => PermissionKind::ScreenCapture,
             "geolocation" => PermissionKind::Geolocation,
             "notifications" => PermissionKind::Notifications,
             "clipboard" => PermissionKind::Clipboard,
@@ -610,6 +621,20 @@ mod tests {
             ),
             "https://all.example/ wants to use your camera, microphone and location"
         );
+    }
+
+    /// A page that captures the screen says so, never "camera".
+    #[test]
+    fn screen_capture_is_said_as_sharing_the_whole_screen() {
+        assert_eq!(
+            permission_sentence("https://meet.example/", &[PermissionKind::ScreenCapture]),
+            "https://meet.example/ wants to share your whole screen"
+        );
+        assert_eq!(
+            permission_sentence("https://meet.example/", &[PermissionKind::ScreenCapture, PermissionKind::Microphone]),
+            "https://meet.example/ wants to share your whole screen and use your microphone"
+        );
+        assert_eq!(permission_kind_key(&PermissionKind::ScreenCapture), "screen");
     }
 
     #[test]
