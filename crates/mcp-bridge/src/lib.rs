@@ -33,6 +33,8 @@ pub mod classes;
 pub mod own_session;
 /// The desktop relay: other Mac apps' windows, read and driven by Baaz.
 pub mod desktop;
+/// The terminal shell's trampoline: a shell that answers to macOS as itself.
+pub mod disclaim;
 
 /// Protocol version the probe server answered with, and this bridge keeps.
 pub const PROTOCOL_VERSION: &str = "2024-11-05";

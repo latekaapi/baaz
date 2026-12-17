@@ -350,8 +350,7 @@ pub(crate) fn auth_command(program: &str, args: &[&str]) -> std::process::Comman
 
 impl AuthCommander for LiveCommander {
     fn run_shell(&self, program: &str, args: &[&str]) -> Result<String, String> {
-        auth_command(program, args)
-            .output()
+        provider::runtime::run::output(&auth_command(program, args))
             .map_err(|error| format!("could not run {program}: {error}"))
             .and_then(|output| {
                 if output.status.success() {

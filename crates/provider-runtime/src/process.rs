@@ -275,6 +275,20 @@ impl ChildProcess {
     /// A private, one-shot input beside stdio. The child reads it from
     /// /dev/fd/3. A pipe keeps its contents off the command line and disk.
     pub fn spawn_with_input(command: &Command, input: Option<Vec<u8>>) -> std::io::Result<Spawned> {
+        Self::spawn_inner(command, input, crate::session_spawn::Responsibility::Disclaimed)
+    }
+
+    /// [`Self::spawn_with_input`] for the desktop driver alone: the child
+    /// answers to macOS's privacy checks as Baaz, whose grants it acts on.
+    pub fn spawn_as_baaz(command: &Command, input: Option<Vec<u8>>) -> std::io::Result<Spawned> {
+        Self::spawn_inner(command, input, crate::session_spawn::Responsibility::Baaz)
+    }
+
+    fn spawn_inner(
+        command: &Command,
+        input: Option<Vec<u8>>,
+        responsibility: crate::session_spawn::Responsibility,
+    ) -> std::io::Result<Spawned> {
         let env = command_env(command);
         let program = resolve(command.get_program(), &env);
         let args: Vec<OsString> = command.get_args().map(OsStr::to_owned).collect();
@@ -298,7 +312,8 @@ impl ChildProcess {
             })?;
             Ok(reader)
         }).transpose()?;
-        let (pid, stdin, stdout, stderr) = spawn_piped(&program, &args, &env, command.get_current_dir(), input_pipe.as_ref())?;
+        let (pid, stdin, stdout, stderr) =
+            spawn_piped(&program, &args, &env, command.get_current_dir(), input_pipe.as_ref(), responsibility)?;
         let identity = Identity { pid, started: start_time(pid).unwrap_or(0) };
         let program = program.to_string_lossy().into_owned();
         if let Some(ledger) = crate::ledger::installed() {
@@ -503,8 +518,9 @@ fn spawn_piped(
     env: &[(OsString, OsString)],
     cwd: Option<&Path>,
     input: Option<&OwnedFd>,
+    responsibility: crate::session_spawn::Responsibility,
 ) -> std::io::Result<(i32, File, File, File)> {
-    use crate::session_spawn::{spawn_in_new_session, FileAction};
+    use crate::session_spawn::{spawn_in_new_session_as, FileAction};
     let (stdin_read, stdin_write) = pipe()?;
     let (stdout_read, stdout_write) = pipe()?;
     let (stderr_read, stderr_write) = pipe()?;
@@ -519,7 +535,7 @@ fn spawn_piped(
     if let Some(cwd) = cwd {
         files.push(FileAction::Chdir(cwd.as_os_str().to_owned()));
     }
-    let pid = spawn_in_new_session(program, args, env, &files)?;
+    let pid = spawn_in_new_session_as(program, args, env, &files, responsibility)?;
     // The child's ends are the child's now: ours close here.
     drop((stdin_read, stdout_write, stderr_write));
     Ok((pid, File::from(stdin_write), File::from(stdout_read), File::from(stderr_read)))

@@ -488,12 +488,11 @@ pub fn listening_ports(groups: &[i32]) -> HashMap<i32, u16> {
         return HashMap::new();
     }
     let list = groups.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
-    let child = std::process::Command::new("/usr/sbin/lsof")
-        .args(["-nP", "-a", "-g", &list, "-iTCP", "-sTCP:LISTEN", "-Fgn"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    use provider::runtime::run::{self, Io, Stream};
+    let child = run::spawn(
+        std::process::Command::new("/usr/sbin/lsof").args(["-nP", "-a", "-g", &list, "-iTCP", "-sTCP:LISTEN", "-Fgn"]),
+        Io::new(Stream::Null, Stream::Piped, Stream::Null),
+    );
     let Ok(mut child) = child else { return HashMap::new() };
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {

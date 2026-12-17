@@ -128,8 +128,8 @@ pub fn background_git(root: &Path, args: &[&str]) -> std::io::Result<std::proces
     );
     // A machine without Git already has the diagnostic shell command above.
     if !metadata_only && command.get_program() != "/bin/sh" {
-        let config = tool("git").current_dir(root).args(["config", "--includes", "--null", "--name-only",
-            "--get-regexp", r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver)$"]).output()?;
+        let config = crate::run::output(tool("git").current_dir(root).args(["config", "--includes", "--null", "--name-only",
+            "--get-regexp", r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver)$"]))?;
         if !config.status.success() && config.status.code() != Some(1) {
             return Err(std::io::Error::other("cannot read Git driver configuration"));
         }
@@ -573,7 +573,7 @@ fn parse_shell_output(output: &str) -> Option<&str> {
 /// returning the quoted `PATH` value. `None` when the helper cannot run or
 /// its output does not parse.
 fn path_helper_dirs(path_helper: &Path) -> Option<Vec<PathBuf>> {
-    let output = std::process::Command::new(path_helper).arg("-s").output().ok()?;
+    let output = crate::run::output(std::process::Command::new(path_helper).arg("-s")).ok()?;
     if !output.status.success() {
         return None;
     }

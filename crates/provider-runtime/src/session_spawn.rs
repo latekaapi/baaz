@@ -52,6 +52,22 @@ extern "C" {
     ) -> libc::c_int;
 }
 
+// libSystem (macOS 10.14+), private: no header ships them. Chromium and LLDB
+// use the same pair to stop a child from inheriting the app's privacy grants.
+extern "C" {
+    fn responsibility_spawnattrs_setdisclaim(attrs: *mut libc::posix_spawnattr_t, disclaim: libc::c_int) -> libc::c_int;
+    fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
+}
+
+/// The process macOS's privacy checks (Accessibility, Screen Recording,
+/// Automation) treat `pid` as: its own pid when it is responsible for
+/// itself, else the app it counts as. `None` when it cannot be asked.
+pub fn responsible_for(pid: libc::pid_t) -> Option<libc::pid_t> {
+    // SAFETY: a plain query by pid; no memory is handed over.
+    let responsible = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
+    (responsible > 0).then_some(responsible)
+}
+
 // <spawn.h>, Apple extensions (macOS 10.15+); `libc` does not export them.
 const POSIX_SPAWN_SETSID: libc::c_short = 0x0400;
 const POSIX_SPAWN_CLOEXEC_DEFAULT: libc::c_short = 0x4000;
@@ -89,14 +105,38 @@ impl Drop for Attributes {
     }
 }
 
+/// Whom macOS's privacy checks hold a child to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Responsibility {
+    /// The child answers for itself: what the person granted Baaz
+    /// (Accessibility, Screen Recording, Automation) does not reach it, nor
+    /// anything it starts. Every child but the desktop driver.
+    Disclaimed,
+    /// The child counts as Baaz. Only the desktop driver, which acts on the
+    /// person's grants for Baaz behind Baaz's own cards.
+    Baaz,
+}
+
 /// `posix_spawnp` `program` with `args` (not including `argv[0]`) and exactly
-/// `env`, in a new session, its fds set up by `files`. Returns the pid, which
-/// is also the session and process-group id. The caller reaps it.
+/// `env`, in a new session, its fds set up by `files`. The child is
+/// [`Responsibility::Disclaimed`]. Returns the pid, which is also the session
+/// and process-group id. The caller reaps it.
 pub fn spawn_in_new_session(
     program: &OsStr,
     args: &[OsString],
     env: &[(OsString, OsString)],
     files: &[FileAction],
+) -> std::io::Result<libc::pid_t> {
+    spawn_in_new_session_as(program, args, env, files, Responsibility::Disclaimed)
+}
+
+/// [`spawn_in_new_session`] with the child's [`Responsibility`] chosen.
+pub fn spawn_in_new_session_as(
+    program: &OsStr,
+    args: &[OsString],
+    env: &[(OsString, OsString)],
+    files: &[FileAction],
+    responsibility: Responsibility,
 ) -> std::io::Result<libc::pid_t> {
     let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "a NUL byte in a spawn argument");
     let program = CString::new(program.as_bytes()).map_err(|_| invalid())?;
@@ -164,6 +204,9 @@ pub fn spawn_in_new_session(
         checked(libc::posix_spawnattr_setsigdefault(&mut attr.0, &all))?;
         let signals = (libc::POSIX_SPAWN_SETSIGMASK | libc::POSIX_SPAWN_SETSIGDEF) as libc::c_short;
         checked(libc::posix_spawnattr_setflags(&mut attr.0, POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | signals))?;
+        if responsibility == Responsibility::Disclaimed {
+            checked(responsibility_spawnattrs_setdisclaim(&mut attr.0, 1))?;
+        }
         checked(libc::posix_spawnp(&mut pid, program.as_ptr(), &actions.0, &attr.0, argv.as_ptr(), envp.as_ptr()))?;
     }
     Ok(pid)
@@ -287,6 +330,39 @@ mod tests {
         assert_eq!(reap(pid), 0, "the pty is the child's controlling terminal");
         // SAFETY: ours.
         unsafe { libc::close(master) };
+    }
+
+    /// A child answers to macOS's privacy checks as itself, not as Baaz:
+    /// Accessibility and Screen Recording granted to Baaz do not reach it.
+    #[test]
+    fn a_spawned_child_is_responsible_for_itself() {
+        let pid = run("sleep 2", &[]);
+        let responsible = responsible_for(pid);
+        // SAFETY: the child is still ours to signal.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        reap(pid);
+        assert_eq!(responsible, Some(pid), "the child counts as its parent's app for privacy checks");
+    }
+
+    /// The desktop driver's spawn keeps the child answering as its parent.
+    #[test]
+    fn a_child_spawned_as_baaz_answers_as_its_parent() {
+        let pid = spawn_in_new_session_as(
+            OsStr::new("/bin/sleep"),
+            &[OsString::from("2")],
+            &std::env::vars_os().collect::<Vec<_>>(),
+            &[],
+            Responsibility::Baaz,
+        )
+        .expect("spawn sleep");
+        let responsible = responsible_for(pid);
+        // SAFETY: the child is still ours to signal.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        reap(pid);
+        // SAFETY: plain getter.
+        let ours = responsible_for(unsafe { libc::getpid() });
+        assert_ne!(responsible, Some(pid));
+        assert_eq!(responsible, ours, "the child answers as whatever this process answers as");
     }
 
     /// `env` and `env_remove` on the command shape the child's environment.

@@ -194,13 +194,7 @@ pub fn spawn_detached(argv: Vec<String>, on_error: impl FnOnce(String) + Send + 
     // log, and the thread's own error path covers a failed start.
     let _ = std::thread::Builder::new().name("baaz-open-editor".into()).spawn(move || {
         let Some((program, args)) = argv.split_first() else { return };
-        match std::process::Command::new(program)
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
+        match provider::runtime::run::spawn(std::process::Command::new(program).args(args), provider::runtime::run::Io::NULL) {
             Ok(mut child) => {
                 let _ = child.wait();
             }

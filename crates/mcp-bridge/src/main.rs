@@ -6,6 +6,7 @@
 //! mcp-bridge # one built-in `ping` tool on real stdin/stdout
 //! mcp-bridge --terminal --socket <path> --session <id> # session tools
 //! mcp-bridge --open -- <open args…> # the `open` shim's decision
+//! <link named like a shell> <args…> # a terminal shell, disclaimed (BAAZ_DISCLAIM_PROGRAM)
 //! ```
 //!
 //! Pipe NDJSON requests in, read NDJSON replies out. Session tools forward to Baaz's socket and
@@ -50,6 +51,10 @@ fn open(args: Vec<std::ffi::OsString>) -> ! {
 }
 
 fn main() {
+    let mut argv = std::env::args_os();
+    if let Some(program) = argv.next().as_deref().and_then(mcp_bridge::disclaim::requested) {
+        mcp_bridge::disclaim::run(program, argv.collect());
+    }
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--open") {
         open(std::env::args_os().skip(2).collect());
     }

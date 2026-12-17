@@ -15,7 +15,6 @@
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use aui_protocol::{ChangeKind, Diff, DiffKind, DiffLine, FileChange, Hunk};
@@ -117,7 +116,7 @@ impl GitTree {
 
 /// One command started in the background, so several run at once.
 pub struct Job {
-    child: std::process::Child,
+    child: provider::runtime::run::Child,
     output: std::sync::mpsc::Receiver<GitOutput>,
 }
 
@@ -175,16 +174,19 @@ fn spawn_with_input(
 }
 
 fn spawn_command(mut command: std::process::Command, root: &Path, stdin: Option<&[u8]>, merge_stderr: bool) -> Option<Job> {
+    use provider::runtime::run::{self, Io, Stream};
     command
         .current_dir(root)
-        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(if merge_stderr { Stdio::piped() } else { Stdio::null() })
         // Never prompt for credentials or an editor from a background job.
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
         .env("GH_PROMPT_DISABLED", "1");
-    let mut child = command.spawn().ok()?;
+    let io = Io::new(
+        if stdin.is_some() { Stream::Piped } else { Stream::Null },
+        Stream::Piped,
+        if merge_stderr { Stream::Piped } else { Stream::Null },
+    );
+    let mut child = run::spawn(&command, io).ok()?;
     // Written on its own thread while the reader below drains stdout: a
     // command that answers as it reads (`check-ignore --stdin` fed every
     // path a `.worktreeinclude` matched) would otherwise fill its stdout
@@ -1645,7 +1647,7 @@ mod tests {
     fn scratch_repo() -> Scratch {
         let dir = Scratch::new("repo");
         let run = |args: &[&str]| {
-            let ok = std::process::Command::new("git").current_dir(dir.path()).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success();
+            let ok = std::process::Command::new("git").current_dir(dir.path()).args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap().success();
             assert!(ok, "git {args:?}");
         };
         run(&["init", "-q", "-b", "main"]);
@@ -1667,7 +1669,7 @@ mod tests {
         std::fs::create_dir_all(root.join("src/deep")).unwrap();
         assert_eq!(head_branch(&root.join("src/deep")).as_deref(), Some("main"), "a folder inside the repository");
         let run = |args: &[&str]| {
-            let ok = std::process::Command::new("git").current_dir(root).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success();
+            let ok = std::process::Command::new("git").current_dir(root).args(args).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().unwrap().success();
             assert!(ok, "git {args:?}");
         };
         let linked = root.join("linked");

@@ -16,6 +16,8 @@ test-support = ["baaz-core/test-support"]
 
 [dependencies]
 baaz-core.workspace = true
+# Every child runs disclaimed (`curl` for lists and favicons).
+provider-runtime.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rusqlite.workspace = true

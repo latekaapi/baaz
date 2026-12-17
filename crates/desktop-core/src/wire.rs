@@ -61,8 +61,8 @@ pub struct Request {
     #[serde(default)]
     pub params: Value,
     /// What the person allowed for this call. Baaz always sends it, so an
-    /// app it does not cover answers an [`Ask`] and nothing is done; `None`
-    /// is the bare driver (selftest, the spike), which a person runs by hand.
+    /// app it does not cover answers an [`Ask`] and nothing is done. A
+    /// request without it is refused: no answer never means unchecked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allow: Option<Allow>,
 }

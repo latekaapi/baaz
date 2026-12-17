@@ -938,7 +938,7 @@ fn sweep_stale_probe() {
 
 /// `ps`'s view of every process: one `pid ppid command` line each.
 fn process_table() -> Option<String> {
-    let out = std::process::Command::new("ps").arg("-axo").arg("pid=,ppid=,command=").output().ok()?;
+    let out = provider::runtime::run::output(std::process::Command::new("ps").arg("-axo").arg("pid=,ppid=,command=")).ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -993,13 +993,7 @@ fn is_probe_child(pid: u32) -> bool {
 
 /// One process's command line, through `ps`.
 fn probe_cmdline(pid: u32) -> Option<String> {
-    let out = std::process::Command::new("ps")
-        .arg("-p")
-        .arg(pid.to_string())
-        .arg("-o")
-        .arg("command=")
-        .output()
-        .ok()?;
+    let out = provider::runtime::run::output(std::process::Command::new("ps").arg("-p").arg(pid.to_string()).arg("-o").arg("command=")).ok()?;
     if out.status.success() {
         Some(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {

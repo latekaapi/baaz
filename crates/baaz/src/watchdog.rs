@@ -267,7 +267,7 @@ pub fn start(logs: std::path::PathBuf, cx: &mut gpui::App) {
         static STOP: AtomicBool = AtomicBool::new(false);
         let mut cpu_at_begin: Option<u64> = None;
         let mut last_sample: Option<Instant> = None;
-        let mut child: Option<std::process::Child> = None;
+        let mut child: Option<provider::runtime::run::Child> = None;
         let since_beat = move || {
             let at_beat = CPU_AT_BEAT_MS.load(Ordering::Relaxed);
             let now = cpu_of_main()?;
@@ -304,15 +304,9 @@ pub fn start(logs: std::path::PathBuf, cx: &mut gpui::App) {
                         let name = format!("stall-{}.txt", chrono::Local::now().format("%Y%m%d-%H%M%S"));
                         let path = logs.join(&name);
                         prune_samples(&logs);
-                        child = std::process::Command::new("/usr/bin/sample")
-                            .arg(std::process::id().to_string())
-                            .args(["3", "-mayDie", "-file"])
-                            .arg(&path)
-                            .stdin(std::process::Stdio::null())
-                            .stdout(std::process::Stdio::null())
-                            .stderr(std::process::Stdio::null())
-                            .spawn()
-                            .ok();
+                        let mut sample = std::process::Command::new("/usr/bin/sample");
+                        sample.arg(std::process::id().to_string()).args(["3", "-mayDie", "-file"]).arg(&path);
+                        child = provider::runtime::run::spawn(&sample, provider::runtime::run::Io::NULL).ok();
                         crate::log::file_line(&format!(
                             "stall: still silent at {silent_ms} ms; sampling every thread to logs/{name}"
                         ));

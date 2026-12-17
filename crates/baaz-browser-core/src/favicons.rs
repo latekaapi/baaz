@@ -77,10 +77,10 @@ pub fn fetch(url: &str) -> Option<PathBuf> {
     let bytes = if let Some(rest) = url.strip_prefix("data:") {
         decode_data_url(rest)?
     } else if url.starts_with("http://") || url.starts_with("https://") {
-        let out = std::process::Command::new("/usr/bin/curl")
-            .args(["-sfL", "--max-time", "8", "--max-filesize", "1048576", "-A", "Mozilla/5.0 (Macintosh) Baaz", url])
-            .output()
-            .ok()?;
+        let out = provider_runtime::run::output(
+            std::process::Command::new("/usr/bin/curl").args(["-sfL", "--max-time", "8", "--max-filesize", "1048576", "-A", "Mozilla/5.0 (Macintosh) Baaz", url]),
+        )
+        .ok()?;
         if !out.status.success() || out.stdout.is_empty() {
             return None;
         }

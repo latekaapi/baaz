@@ -102,7 +102,7 @@ pub fn missing_tool(check: &Check, folder: &Path) -> Option<String> {
         return None;
     }
     let tool = command.split_whitespace().next()?;
-    let found = provider::env_path::tool("/bin/sh").args(["-c", "command -v \"$0\" >/dev/null 2>&1", tool]).current_dir(folder).status();
+    let found = provider::runtime::run::status(provider::env_path::tool("/bin/sh").args(["-c", "command -v \"$0\" >/dev/null 2>&1", tool]).current_dir(folder));
     matches!(found, Ok(status) if !status.success()).then(|| tool.to_owned())
 }
 
@@ -134,14 +134,10 @@ pub const TAIL_LINES: usize = 60;
 /// run under test against a real project: tests point it at temp folders.
 pub fn run(folder: &Path, command: &str, deadline: Duration) -> Outcome {
     let started = Instant::now();
-    let child = provider::env_path::tool("/bin/sh")
-        .arg("-c")
-        .arg(format!("{command} 2>&1"))
-        .current_dir(folder)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+    let mut shell = provider::env_path::tool("/bin/sh");
+    shell.arg("-c").arg(format!("{command} 2>&1")).current_dir(folder);
+    use provider::runtime::run::{self, Io, Stream};
+    let child = run::spawn(&shell, Io::new(Stream::Null, Stream::Piped, Stream::Null));
     let mut child = match child {
         Ok(child) => child,
         Err(error) => return Outcome { passed: false, code: None, tail: format!("could not start `{command}`: {error}"), seconds: 0 },

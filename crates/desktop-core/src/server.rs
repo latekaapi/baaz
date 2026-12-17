@@ -94,6 +94,9 @@ fn next_run(dir: &std::path::Path) -> u32 {
     taken + 1
 }
 
+/// A request that does not say what the person allowed.
+pub const NO_ALLOW: &str = "refused: the request does not say what the person allowed";
+
 /// Why an act stopped when its session was stopped.
 pub const STOPPED_BY_PERSON: &str = "stopped: the person stopped the turn; the steps after this one were not done";
 
@@ -237,10 +240,13 @@ impl<B: Backend> Server<B> {
             self.guard_held();
             return to_value(ReleaseResult { released });
         }
+        let Some(allow) = &request.allow else {
+            return Err(NO_ALLOW.into());
+        };
         let call = Call::parse(&request.tool, request.params.clone())?;
         // An app the person has not allowed is asked about before anything
         // is read or done; a hard refusal is an error and never asks.
-        if let (Some(allow), Some(app)) = (&request.allow, app_named(&call)) {
+        if let Some(app) = app_named(&call) {
             let app = self.resolve(app)?;
             if matches!(call, Call::Read(_) | Call::Screenshot(_) | Call::Wait(_)) {
                 self.free(session, &app)?;
@@ -853,7 +859,20 @@ mod tests {
     }
 
     fn call(s: &mut Server<Scripted>, tool: &str, params: Value) -> Result<Value, String> {
-        s.handle(&Request { id: 1, session: "s".into(), tool: tool.into(), params, allow: None })
+        s.handle(&Request { id: 1, session: "s".into(), tool: tool.into(), params, allow: Some(crate::scripted::allow_all()) })
+    }
+
+    #[test]
+    fn a_request_that_does_not_say_what_was_allowed_is_refused() {
+        let mut s = server(vec![]);
+        for tool in ["desktop_apps", "desktop_read", "desktop_act", "desktop_launch", "desktop_release"] {
+            let params = json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "x": 1, "y": 1}], "path": "/Applications/X.app"});
+            let refused = s.handle(&Request { id: 1, session: "s".into(), tool: tool.into(), params, allow: None }).unwrap_err();
+            assert_eq!(refused, NO_ALLOW, "{tool}");
+        }
+        assert!(s.sessions.get("s").is_none_or(|state| state.held.is_empty()), "a refusal holds nothing");
+        // Ending a session takes no answer: it only lets go.
+        s.handle(&Request { id: 2, session: "s".into(), tool: END_SESSION.into(), params: json!({}), allow: None }).unwrap();
     }
 
     fn gated(s: &mut Server<Scripted>, tool: &str, params: Value, apps: &[&str]) -> Result<Value, String> {
@@ -912,7 +931,7 @@ mod tests {
     fn one_session_uses_an_app_at_a_time_until_it_lets_go() {
         let mut s = server(vec![]);
         let as_session = |s: &mut Server<Scripted>, session: &str, tool: &str| {
-            s.handle(&Request { id: 1, session: session.into(), tool: tool.into(), params: json!({"app": "sh.baaz.fixture"}), allow: None })
+            s.handle(&Request { id: 1, session: session.into(), tool: tool.into(), params: json!({"app": "sh.baaz.fixture"}), allow: Some(crate::scripted::allow_all()) })
         };
         as_session(&mut s, "a", "desktop_read").unwrap();
         let busy = as_session(&mut s, "b", "desktop_read").unwrap_err();
@@ -927,7 +946,7 @@ mod tests {
         s.handle(&Request { id: 2, session: "a".into(), tool: END_SESSION.into(), params: json!({}), allow: None }).unwrap();
         as_session(&mut s, "b", "desktop_read").unwrap();
         assert!(as_session(&mut s, "a", "desktop_read").unwrap_err().starts_with("busy:"));
-        s.handle(&Request { id: 3, session: "b".into(), tool: "desktop_release".into(), params: json!({"app": "sh.baaz.fixture"}), allow: None }).unwrap();
+        s.handle(&Request { id: 3, session: "b".into(), tool: "desktop_release".into(), params: json!({"app": "sh.baaz.fixture"}), allow: Some(crate::scripted::allow_all()) }).unwrap();
         as_session(&mut s, "a", "desktop_read").unwrap();
     }
 

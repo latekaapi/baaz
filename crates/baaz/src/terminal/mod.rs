@@ -7,6 +7,7 @@
 //! persists across app restarts — the tab list dies with the window
 //! (`docs/14-terminal.md` §9, decision 1).
 
+pub(crate) mod disclaim;
 pub mod dock;
 pub mod host;
 pub mod intents;

@@ -177,12 +177,8 @@ impl Keychain {
 
     fn run_stdin(&self, line: &str) -> Result<(), String> {
         use std::io::Write as _;
-        let mut child = std::process::Command::new("/usr/bin/security")
-            .arg("-i")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
+        use provider::runtime::run::{self, Io, Stream};
+        let mut child = run::spawn(std::process::Command::new("/usr/bin/security").arg("-i"), Io::new(Stream::Piped, Stream::Null, Stream::Piped))
             .map_err(|error| format!("could not run security: {error}"))?;
         if let Some(mut stdin) = child.stdin.take() {
             stdin.write_all(line.as_bytes()).and_then(|()| stdin.write_all(b"\n")).map_err(|error| error.to_string())?;
@@ -203,11 +199,10 @@ impl SecretStore for Keychain {
         if let Some(hit) = cache.get(account) {
             return hit.clone();
         }
-        let value = std::process::Command::new("/usr/bin/security")
-            .args(["find-generic-password", "-s", &self.service, "-a", account, "-w"])
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()
+        let value = provider::runtime::run::output(
+            std::process::Command::new("/usr/bin/security").args(["find-generic-password", "-s", &self.service, "-a", account, "-w"]),
+        )
+        .ok()
             .filter(|out| out.status.success())
             .map(|out| String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_owned());
         cache.insert(account.to_owned(), value.clone());
@@ -225,11 +220,9 @@ impl SecretStore for Keychain {
     }
 
     fn delete(&self, account: &str) -> Result<(), String> {
-        let _ = std::process::Command::new("/usr/bin/security")
-            .args(["delete-generic-password", "-s", &self.service, "-a", account])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
+        let _ = provider::runtime::run::status(
+            std::process::Command::new("/usr/bin/security").args(["delete-generic-password", "-s", &self.service, "-a", account]),
+        );
         self.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(account.to_owned(), None);
         Ok(())
     }

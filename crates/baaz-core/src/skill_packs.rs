@@ -20,7 +20,6 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use crate::skills::ImportStatus;
@@ -246,11 +245,9 @@ fn clone(url: &str, reference: Option<&str>, to: &Path) -> Result<(), String> {
         .env("GIT_ASKPASS", "/usr/bin/false")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
         .env("GIT_LFS_SKIP_SMUDGE", "1")
-        .env("GIT_TEMPLATE_DIR", "")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| format!("git did not start: {e}"))?;
+        .env("GIT_TEMPLATE_DIR", "");
+    use provider::runtime::run::{self, Io, Stream};
+    let mut child = run::spawn(&command, Io::new(Stream::Null, Stream::Null, Stream::Piped)).map_err(|e| format!("git did not start: {e}"))?;
     let deadline = Instant::now() + CLONE_TIMEOUT;
     loop {
         match child.try_wait() {

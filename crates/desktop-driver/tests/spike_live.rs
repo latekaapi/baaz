@@ -63,7 +63,7 @@ fn run_spike(dir: &Path, stdin: &str, args: &[&str]) -> (String, String) {
 fn drive(dir: &Path, calls: &[(&str, Value)]) -> (Vec<Value>, Vec<u64>) {
     let mut input = String::new();
     for (i, (tool, params)) in calls.iter().enumerate() {
-        input.push_str(&json!({"id": i + 1, "session": "spike", "tool": tool, "params": params}).to_string());
+        input.push_str(&json!({"id": i + 1, "session": "spike", "tool": tool, "params": params, "allow": {"apps": [FIXTURE], "press": true}}).to_string());
         input.push('\n');
     }
     let runs = dir.join("runs");

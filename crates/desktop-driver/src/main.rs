@@ -9,7 +9,9 @@
 //!
 //! `serve` answers the line protocol of `desktop_core::wire` on stdin and
 //! stdout until stdin closes. Baaz spawns it as a direct child, so macOS
-//! asks Baaz, not this binary, for Accessibility and Screen Recording.
+//! asks Baaz, not this binary, for Accessibility and Screen Recording; it
+//! serves only that Baaz (`launched.rs`), and every request must say what
+//! the person allowed.
 //! `--scripted` serves an in-memory fixture app instead of the real Mac
 //! (tests and captures; needs no permission). Screenshots are kept under
 //! `--runs` (default: a folder in the temp dir). `--timings` writes how
@@ -31,6 +33,7 @@
 //! bare driver allows; Baaz's cards are not in the loop.
 
 mod guard;
+mod launched;
 mod native;
 
 use desktop_core::{scripted, server};
@@ -62,7 +65,18 @@ fn main() {
             let scripted = args.iter().any(|a| a == "--scripted");
             let runs = runs_dir(&args);
             let timings = args.iter().any(|a| a == "--timings");
-            let own = vec![std::process::id() as i32, parent_pid()];
+            let mut own = vec![std::process::id() as i32, parent_pid()];
+            // The real Mac is served to the Baaz that started it, only.
+            // (`--scripted` drives an in-memory app and reaches nothing.)
+            if !scripted {
+                match launched::check(&launched::facts()) {
+                    Ok(baaz) => own.extend(baaz),
+                    Err(e) => {
+                        eprintln!("baaz-desktop: {e}");
+                        std::process::exit(3);
+                    }
+                }
+            }
             let input = BufReader::new(stdin());
             let result = if scripted {
                 server::Server::new(scripted::Scripted::default(), runs, own).with_timings(timings).serve(input, stdout().lock())

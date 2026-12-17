@@ -9,7 +9,7 @@
 //! it forward) and then runs the same executable with the same arguments,
 //! environment and working folder. `posix_spawn` only (no `pre_exec`).
 
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// Spawn the waiter. The caller quits right after; `Err` only when the
 /// waiter could not start, and then nothing will relaunch.
@@ -22,11 +22,8 @@ pub(crate) fn relaunch() -> std::io::Result<()> {
         .arg(script)
         .arg(std::process::id().to_string())
         .arg(exe)
-        .args(std::env::args_os().skip(1))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    // Not reaped: it outlives this process, and launchd adopts it.
-    command.spawn().map(drop)
+        .args(std::env::args_os().skip(1));
+    // In a session of its own, disclaimed. Not reaped: it outlives this
+    // process, and launchd adopts it.
+    provider::runtime::run::spawn(&command, provider::runtime::run::Io::NULL).map(drop)
 }

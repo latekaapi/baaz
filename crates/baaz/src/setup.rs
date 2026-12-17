@@ -371,21 +371,30 @@ impl SetupHost {
             TerminalSession::new(Box::new(crate::terminal::host::ScriptBackend::new(scripted_terminal(command))), 80, 7)
         } else {
             let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
-            let mut config = aui_terminal::PtyConfig::login(&home);
-            for (key, value) in crate::terminal::host::pty_extra_env() {
-                config = config.with_env(key, value);
-            }
-            // A clean shell: none of the person's rc files,
-            // so no prompt theme or rc errors (a missing `starship` printed
-            // on every open) — just the board's `~ %` prompt. Its PATH is the
-            // login-shell PATH Baaz computed: launched from the Dock, Baaz's
-            // own names almost nothing.
-            config = config
-                .without_user_rc()
-                .with_env("PATH", provider::env_path::login_path().to_string_lossy().into_owned());
-            let nonce = config.nonce().to_owned();
             let mut pty = aui_terminal::Pty::new();
-            let _ = pty.spawn_config(&config);
+            let nonce = match crate::terminal::disclaim::login_config(&home) {
+                Ok(mut config) => {
+                    for (key, value) in crate::terminal::host::pty_extra_env() {
+                        config = config.with_env(key, value);
+                    }
+                    // A clean shell: none of the person's rc files,
+                    // so no prompt theme or rc errors (a missing `starship` printed
+                    // on every open) — just the board's `~ %` prompt. Its PATH is the
+                    // login-shell PATH Baaz computed: launched from the Dock, Baaz's
+                    // own names almost nothing.
+                    config = config
+                        .without_user_rc()
+                        .with_env("PATH", provider::env_path::login_path().to_string_lossy().into_owned());
+                    if let Err(error) = crate::terminal::disclaim::spawn(&mut pty, &config, true) {
+                        crate::baaz_log!("setup: the shell did not start: {error}");
+                    }
+                    config.nonce().to_owned()
+                }
+                Err(error) => {
+                    crate::baaz_log!("setup: no shell: {error}");
+                    aui_terminal::generate_nonce()
+                }
+            };
             TerminalSession::new(Box::new(pty), 80, 7).with_nonce(&nonce)
         };
         let entity = cx.new(|_| session);

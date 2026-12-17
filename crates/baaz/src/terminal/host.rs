@@ -377,16 +377,28 @@ impl TerminalHost {
         extra: Vec<(String, String)>,
         cx: &mut Context<Self>,
     ) -> String {
-        let mut config = aui_terminal::PtyConfig::login(cwd);
-        // A session in one of Baaz's worktrees (its root is the worktree):
-        // the shell gets the worktree's variables too.
-        for (key, value) in pty_extra_env().into_iter().chain(baaz_core::worktrees::cached_env_for_folder(project_root)).chain(extra) {
-            config = config.with_env(key, value);
-        }
-        let nonce = config.nonce().to_owned();
         let mut pty = aui_terminal::Pty::new();
-        let _ = pty.spawn_config(&config);
-        let shell_pid = pty.child_pid();
+        // The shell answers to macOS as itself, not as Baaz; with no
+        // trampoline no shell starts (the tab shows nothing).
+        let (nonce, shell_pid) = match super::disclaim::login_config(cwd) {
+            Ok(mut config) => {
+                // A session in one of Baaz's worktrees (its root is the worktree):
+                // the shell gets the worktree's variables too.
+                for (key, value) in pty_extra_env().into_iter().chain(baaz_core::worktrees::cached_env_for_folder(project_root)).chain(extra) {
+                    config = config.with_env(key, value);
+                }
+                let nonce = config.nonce().to_owned();
+                let shell_pid = super::disclaim::spawn(&mut pty, &config, true)
+                    .inspect_err(|error| crate::baaz_log!("terminal: the shell did not start: {error}"))
+                    .ok()
+                    .flatten();
+                (nonce, shell_pid)
+            }
+            Err(error) => {
+                crate::baaz_log!("terminal: no shell: {error}");
+                (aui_terminal::generate_nonce(), None)
+            }
+        };
         let session = tab_session(Box::new(pty), &nonce);
         self.push(project_root, cwd, title, owner, origin_session, session, shell_pid, cx)
     }
@@ -456,8 +468,7 @@ impl TerminalHost {
         cx: &mut Context<Self>,
     ) -> String {
         let mut pty = aui_terminal::Pty::new();
-        let _ = pty.spawn_config(config);
-        let shell_pid = pty.child_pid();
+        let shell_pid = super::disclaim::spawn(&mut pty, config, false).ok().flatten();
         let session = tab_session(Box::new(pty), config.nonce());
         self.push(project_root, project_root, "shell".to_owned(), owner, origin_session, session, shell_pid, cx)
     }

@@ -12,6 +12,8 @@ description = "Baaz's tools spoken as MCP: a stdio JSON-RPC bridge any MCP-speak
 aui-protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The terminal shell's disclaiming trampoline (`disclaim.rs`).
+libc = { workspace = true }
 
 [dev-dependencies]
 provider = { workspace = true }

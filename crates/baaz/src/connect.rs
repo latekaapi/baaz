@@ -611,10 +611,7 @@ pub(crate) fn codex_login_command(program: &str) -> std::process::Command {
         // The login-shell PATH, then the program's own directory, as every
         // lane gets (docs/90 4.9): from the Dock an npm/nvm `codex` is an
         // `env node` script whose node is not on the inherited PATH.
-        .env("PATH", provider::env_path::child_path_for(std::path::Path::new(program)))
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null());
+        .env("PATH", provider::env_path::child_path_for(std::path::Path::new(program)));
     provider::child_env::scrub_command(&mut command);
     command
 }
@@ -632,8 +629,8 @@ pub fn run_codex_login(
     mut on_started: impl FnMut(&CodexLogin),
 ) -> CodexLogin {
     struct PipeIo {
-        stdin: std::process::ChildStdin,
-        lines: std::io::Lines<std::io::BufReader<std::process::ChildStdout>>,
+        stdin: std::fs::File,
+        lines: std::io::Lines<std::io::BufReader<std::fs::File>>,
     }
     impl LoginIo for PipeIo {
         fn write(&mut self, frame: &serde_json::Value) {
@@ -646,7 +643,8 @@ pub fn run_codex_login(
             self.lines.next()?.ok()
         }
     }
-    let spawned = codex_login_command(program).spawn();
+    use provider::runtime::run::{self, Io, Stream};
+    let spawned = run::spawn(&codex_login_command(program), Io::new(Stream::Piped, Stream::Piped, Stream::Null));
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {

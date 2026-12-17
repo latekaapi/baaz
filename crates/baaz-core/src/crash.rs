@@ -53,9 +53,7 @@ pub fn write_panic_report(state: &Path, message: &str, location: &str, backtrace
 }
 
 fn os_version() -> String {
-    std::process::Command::new("/usr/bin/sw_vers")
-        .arg("-productVersion")
-        .output()
+    provider::runtime::run::output(std::process::Command::new("/usr/bin/sw_vers").arg("-productVersion"))
         .ok()
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
         .filter(|v| !v.is_empty())

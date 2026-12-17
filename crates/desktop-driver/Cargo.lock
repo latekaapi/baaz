@@ -1051,6 +1051,7 @@ dependencies = [
  "cursor-overlay",
  "desktop-core",
  "image",
+ "libc",
  "platform-macos",
  "serde",
  "serde_json",

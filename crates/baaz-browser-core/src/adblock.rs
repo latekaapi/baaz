@@ -167,11 +167,7 @@ pub fn refresh_lists() {
             continue;
         }
         let part = dir.join(format!("{name}.txt.part"));
-        let ok = std::process::Command::new("/usr/bin/curl")
-            .args(["-fsSL", "--max-time", "60", "-o"])
-            .arg(&part)
-            .arg(url)
-            .status()
+        let ok = provider_runtime::run::status(std::process::Command::new("/usr/bin/curl").args(["-fsSL", "--max-time", "60", "-o"]).arg(&part).arg(url))
             .is_ok_and(|s| s.success());
         let valid = ok && std::fs::read_to_string(&part).is_ok_and(|t| t.starts_with("[Adblock") && t.lines().count() > 1000);
         if valid {

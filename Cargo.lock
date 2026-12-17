@@ -929,6 +929,7 @@ dependencies = [
  "futures",
  "image",
  "libc",
+ "provider-runtime",
  "rusqlite",
  "serde",
  "serde_json",
@@ -5523,6 +5524,7 @@ version = "0.1.0"
 dependencies = [
  "aui-protocol",
  "desktop-core",
+ "libc",
  "provider",
  "provider-acp",
  "serde",

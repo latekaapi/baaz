@@ -117,6 +117,14 @@ impl Scripted {
     }
 }
 
+/// An answer that allows every app this backend shows and every press, and
+/// brings nothing to the front: what tests send where the cards are not
+/// the subject.
+pub fn allow_all() -> crate::wire::Allow {
+    let apps = Scripted::default().apps(false).unwrap_or_default().into_iter().map(|app| app.bundle_id).collect();
+    crate::wire::Allow { apps, press: true, front: vec![] }
+}
+
 impl Backend for Scripted {
     fn apps(&mut self, _running: bool) -> Result<Vec<RawApp>, String> {
         let app = |name: &str, bundle_id: &str, pid| RawApp { name: name.into(), bundle_id: bundle_id.into(), pid, claims_http: false };

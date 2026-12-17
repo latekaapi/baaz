@@ -26,7 +26,7 @@
 
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::providers::ProviderId;
@@ -174,8 +174,10 @@ fn complete_real(provider: ProviderId, model: Option<&str>, prompt: &str) -> Res
     provider::child_env::scrub_command(&mut command);
     // After the scrub, which drops an inherited home of the same name.
     command.envs(home_env);
-    command.current_dir(&scratch).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| format!("could not start {}: {e}", program.display()))?;
+    command.current_dir(&scratch);
+    use provider::runtime::run::{self, Io, Stream};
+    let mut child = run::spawn(&command, Io::new(Stream::Piped, Stream::Piped, Stream::Piped))
+        .map_err(|e| format!("could not start {}: {e}", program.display()))?;
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(prompt.as_bytes());
     }

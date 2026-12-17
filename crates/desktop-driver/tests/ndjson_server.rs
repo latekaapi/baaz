@@ -32,7 +32,7 @@ impl Driver {
 
     fn send(&mut self, tool: &str, params: Value) -> u64 {
         self.next += 1;
-        let request = Request { id: self.next, session: "session-a".into(), tool: tool.into(), params, allow: None };
+        let request = Request { id: self.next, session: "session-a".into(), tool: tool.into(), params, allow: Some(desktop_core::scripted::allow_all()) };
         write_request(&mut self.stdin, &request).expect("write");
         self.next
     }
@@ -209,7 +209,7 @@ fn timings_go_to_stderr_one_line_per_call() {
         .expect("spawn baaz-desktop");
     let mut stdin = child.stdin.take().unwrap();
     for id in 1..=3 {
-        let request = Request { id, session: "s".into(), tool: "desktop_read".into(), params: json!({"app": FIXTURE}), allow: None };
+        let request = Request { id, session: "s".into(), tool: "desktop_read".into(), params: json!({"app": FIXTURE}), allow: Some(desktop_core::scripted::allow_all()) };
         write_request(&mut stdin, &request).unwrap();
     }
     stdin.flush().unwrap();

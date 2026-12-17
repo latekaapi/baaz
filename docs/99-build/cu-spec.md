@@ -60,6 +60,27 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
   `responsibility_spawnattrs_setdisclaim`. So **Baaz.app** (or `sh.baaz.check`) is the one row in System Settings,
   whichever provider asks. `mcp-bridge` never touches TCC: it only forwards to the socket
   (`crates/mcp-bridge/src/terminal.rs:176-223`).
+- **Nothing else answers as Baaz** (revised after the audit, 17 Dec). The same rule would hand Baaz's grants to every
+  other child: provider CLIs, their Bash and tool children, ACP agents, run commands and terminal-tab shells. An
+  agent's `osascript` or `screencapture` would then succeed as Baaz, around every card. So every other child is
+  spawned **disclaimed** and answers as itself (a TCC prompt or a refusal naming it, never Baaz's grant):
+  - the shared `posix_spawn` helper sets `responsibility_spawnattrs_setdisclaim` by default
+    (`crates/provider-runtime/src/session_spawn.rs`, `Responsibility::Disclaimed`). `ChildProcess::spawn_as_baaz` and
+    `run::output_as_baaz` are the only ways to keep Baaz responsible, and only the driver uses them;
+  - plain commands (git, curl, lsof, caffeinate, sample, editors, `open`, sign-in helpers, checks) go through
+    `provider_runtime::run` (`spawn`/`output`/`status`), the same helper with `std::process` handles;
+  - terminal tabs fork through the pty library, which cannot disclaim. Their shell starts through `mcp-bridge`'s
+    trampoline instead (`crates/mcp-bridge/src/disclaim.rs`, reached by a private link named like the shell,
+    `crates/baaz/src/terminal/disclaim.rs`): it keeps the pty's session and posix_spawns the real shell disclaimed
+    (an exec cannot drop responsibility). Baaz records the shell's pid, the trampoline's child;
+  - a ratchet (`crates/provider-runtime/tests/spawn_ratchet.rs`) fails on any `std::process` spawn, `exec`,
+    `pre_exec`, as-Baaz call or `spawn_config` outside those paths.
+- **The driver serves only Baaz.** `baaz-desktop serve` reads a hello on an inherited fd 3 (a per-launch token and
+  Baaz's pid; never the environment, which an agent can read) and refuses to serve unless that pid is its parent,
+  the parent runs the Baaz executable beside it, and macOS counts the driver as that parent's
+  (`crates/desktop-driver/src/launched.rs`). Baaz's pid joins its own-pid exclusions. Every request must carry
+  `allow`: one without it is refused (`NO_ALLOW`), never treated as unchecked. `--scripted` reaches no real app and
+  is exempt from the launch check; the spike app (`BaazDesktopSpike`) serves on its own grants.
 
 ### 5.2 Embed vs child process — recommendation: **child process `baaz-desktop` that links cua-driver as a crate**
 Read: `cua-driver-sdk` exposes `CuaDriver::create` (same-process runtime) and a private supervised-worker transport

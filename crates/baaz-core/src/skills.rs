@@ -463,9 +463,7 @@ const POLL: std::time::Duration = std::time::Duration::from_millis(50);
 /// `muse`); nothing else is redirected.
 fn cli_command(program: &str, args: &[&str], dir: Option<&std::path::Path>) -> Command {
     let mut command = provider::env_path::tool(program);
-    command.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(
-        std::process::Stdio::piped(),
-    );
+    command.args(args);
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
@@ -486,8 +484,8 @@ fn run_cli(program: &str, args: &[&str], dir: Option<&std::path::Path>) -> Optio
     if !is_stand_in(program) {
         return None;
     }
-    let mut child = cli_command(program, args, dir)
-        .spawn()
+    use provider::runtime::run::{self, Io, Stream};
+    let mut child = run::spawn(&cli_command(program, args, dir), Io::new(Stream::Null, Stream::Piped, Stream::Piped))
         .inspect_err(|error| crate::baaz_log!("`{program} skills` did not start: {error}"))
         .ok()?;
     // Read while it runs: a long list fills a pipe nobody empties, and the

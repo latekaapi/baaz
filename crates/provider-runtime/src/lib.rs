@@ -40,6 +40,7 @@ mod lines;
 mod locks;
 mod process;
 pub mod probe;
+pub mod run;
 pub mod pump;
 mod requests;
 mod rpc;

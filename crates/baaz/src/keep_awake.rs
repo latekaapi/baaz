@@ -6,7 +6,9 @@
 //!
 //! The one holder is this module's static: no entity owns it.
 
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
+
+use provider::runtime::run::{self, Child, Io};
 use std::sync::Mutex;
 
 static HOLD: Mutex<Option<Child>> = Mutex::new(None);
@@ -40,12 +42,7 @@ pub(crate) fn hold(on: bool) {
     }
     match (on, held.is_some()) {
         (true, false) => {
-            let spawned = Command::new("/usr/bin/caffeinate")
-                .args(["-i", "-w", &std::process::id().to_string()])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+            let spawned = run::spawn(Command::new("/usr/bin/caffeinate").args(["-i", "-w", &std::process::id().to_string()]), Io::NULL);
             match spawned {
                 Ok(child) => {
                     crate::baaz_log!("keep-awake: held (caffeinate {})", child.id());

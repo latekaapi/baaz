@@ -414,10 +414,7 @@ impl DesktopTools {
             DesktopDriver::Native(path) => {
                 let path = path.clone();
                 Box::new(move || {
-                    let out = Command::new(&path)
-                        .arg("test-capture")
-                        .env(CAPTURE_ALERT_ENV, "1")
-                        .output()
+                    let out = provider_runtime::run::output_as_baaz(Command::new(&path).arg("test-capture").env(CAPTURE_ALERT_ENV, "1"))
                         .map_err(|e| format!("could not start the desktop driver: {e}"))?;
                     if out.status.success() {
                         Ok(())
@@ -499,7 +496,7 @@ impl DesktopTools {
             DesktopDriver::Native(path) => {
                 let path = path.clone();
                 Box::new(move || {
-                    let out = Command::new(&path).arg("permissions").output().map_err(|e| format!("could not start the desktop driver: {e}"))?;
+                    let out = provider_runtime::run::output_as_baaz(Command::new(&path).arg("permissions")).map_err(|e| format!("could not start the desktop driver: {e}"))?;
                     let setup: Setup = serde_json::from_slice(&out.stdout).map_err(|_| "the desktop driver gave no answer".to_owned())?;
                     Ok(Checked { setup, own_screen_recording: own_screen_recording(), test_captured: test_captured(&note, &app) })
                 })
@@ -866,10 +863,24 @@ fn read_reply(lines: &mpsc::Receiver<String>, id: u64, limit: Duration) -> Resul
     }
 }
 
+/// What the driver reads on fd 3 before it serves: a fresh token and this
+/// process's pid (it serves only the Baaz that started it; see the driver's
+/// `launched.rs`). An inherited pipe, not the environment, which any child
+/// can read.
+fn launch_hello() -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let mut bytes = [0u8; 16];
+    File::open("/dev/urandom").and_then(|mut random| random.read_exact(&mut bytes)).map_err(|e| format!("no launch token: {e}"))?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("{}\n", json!({"token": token, "baaz": std::process::id()})).into_bytes())
+}
+
 fn start_driver(path: &Path, runs: &Path) -> Result<Driver, String> {
     let mut command = Command::new(path);
     command.arg("serve").arg("--runs").arg(runs);
-    let spawned = ChildProcess::spawn(&command).map_err(|e| format!("the desktop driver did not start ({}): {e}", path.display()))?;
+    // The one child that answers to macOS as Baaz: it acts on the person's
+    // grants for Baaz, behind Baaz's own cards.
+    let spawned = ChildProcess::spawn_as_baaz(&command, Some(launch_hello()?)).map_err(|e| format!("the desktop driver did not start ({}): {e}", path.display()))?;
     let (tx, lines) = mpsc::channel();
     let stdout = spawned.stdout;
     std::thread::Builder::new()
