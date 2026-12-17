@@ -348,6 +348,13 @@ pub struct Leaving {
 /// servers' secrets) and the preview a search wrote of it (rewritten at
 /// every search). They go when the session is archived or hidden, and when
 /// it is forgotten. Pure reads.
+/// The folder the desktop tools keep `session_id`'s screenshots in, named
+/// as the desktop driver names it (a test in the app keeps the two equal).
+pub fn desktop_runs_of(state_dir: &std::path::Path, session_id: &str) -> std::path::PathBuf {
+    let name: String = session_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    state_dir.join("desktop-runs").join(if name.is_empty() { "session".to_owned() } else { name })
+}
+
 fn running_files(state_dir: &std::path::Path, session_id: &str) -> Vec<std::path::PathBuf> {
     let mcp = crate::terminal_relay::claude_config_dir(state_dir);
     let mut files = provider_claude_code::terminal::session_files(&mcp, session_id);
@@ -390,6 +397,11 @@ pub fn forget_plan(state_dir: &std::path::Path, provider: &str, session_id: &str
     }
     removed.extend(provider::note::stored_path(state_dir, session_id).filter(|note| note.is_file()));
     removed.extend(running_files(state_dir, session_id));
+    // The desktop tools' screenshots of it, which its transcript points at.
+    let desktop = desktop_runs_of(state_dir, session_id);
+    if desktop.is_dir() {
+        removed.push(desktop);
+    }
     let transcript = if imported { Vec::new() } else { transcript_in_home(state_dir, provider, session_id) };
     Forgotten { removed, transcript, branch: None }
 }

@@ -539,6 +539,11 @@ fn to_value(v: impl serde::Serialize) -> Result<Value, String> {
 }
 
 /// A session id as a folder name.
+/// The folder under the runs folder that keeps `session`'s screenshots.
+pub fn runs_folder_name(session: &str) -> String {
+    safe_name(session)
+}
+
 fn safe_name(session: &str) -> String {
     let name: String = session.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     if name.is_empty() { "session".into() } else { name }

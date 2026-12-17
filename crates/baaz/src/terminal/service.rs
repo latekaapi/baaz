@@ -664,6 +664,9 @@ impl TerminalService {
         };
         self.shared.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|id, _| !gone.contains(id));
         self.page_tools.forget_sessions(&gone, delete);
+        // Its apps are let go and its waiting desktop calls answered; its
+        // screenshots go with the core's forget (`desktop_runs_of`).
+        self.desktop_tools.forget(&gone);
         for id in gone.difference(&keep) {
             provider::bridge_token::forget(id);
         }
@@ -678,6 +681,7 @@ impl TerminalService {
         [
             lock(s.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains_key(session), "sessions"),
             lock(self.aliases.entries.borrow().iter().any(|(from, to)| from == session || to == session), "session_aliases"),
+            lock(self.desktop_tools.holds(session), "desktop_asks"),
         ]
         .into_iter()
         .flatten()

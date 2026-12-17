@@ -130,6 +130,29 @@ impl DesktopTools {
         self.call(Work { session: session.to_owned(), tool: END_SESSION.to_owned(), params: json!({}), id: Value::Null, reply, allow: Allow::default() });
     }
 
+    /// Forgets `sessions`: their driver work ends (their apps are free) and
+    /// a call of theirs still on a card answers that the session is gone.
+    pub(crate) fn forget(&self, sessions: &std::collections::HashSet<String>) {
+        self.held.borrow_mut().retain(|(_, held)| {
+            let mut slot = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if slot.as_ref().is_some_and(|work| sessions.contains(&work.session)) {
+                let work = slot.take().expect("checked");
+                super::send(&work.reply, &work.id, false, json!({"error": "stopped: the session was closed; nothing was done"}));
+            }
+            slot.is_some()
+        });
+        for session in sessions {
+            self.end_session(session);
+        }
+    }
+
+    /// Whether a call of `session` is waiting on a card: what a forget is
+    /// tested against.
+    #[cfg(test)]
+    pub(crate) fn holds(&self, session: &str) -> bool {
+        self.held.borrow().iter().any(|(_, held)| held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().is_some_and(|work| work.session == session))
+    }
+
     /// The calls that came back with a question since the last look; each
     /// is the service's to put on a card ([`Self::hold`]).
     pub(crate) fn take_asks(&self) -> Vec<(Ask, Work)> {
@@ -390,6 +413,15 @@ mod tests {
     fn error(reply: &Value) -> String {
         assert_eq!(reply["ok"], false, "{reply}");
         reply["error"]["error"].as_str().unwrap_or_default().to_owned()
+    }
+
+    /// Forget removes the folder the driver keeps a session's screenshots in.
+    #[test]
+    fn forget_names_the_folder_the_driver_writes() {
+        let root = Path::new("/state");
+        for id in ["019b-abc", "req/../x", "", "a b:c"] {
+            assert_eq!(baaz_core::sessions::desktop_runs_of(root, id), root.join("desktop-runs").join(desktop_core::server::runs_folder_name(id)), "{id}");
+        }
     }
 
     /// The desktop gate asks about the same controls as the browser's.

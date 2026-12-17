@@ -279,12 +279,14 @@ fn forgetting_offers_only_the_transcript_in_baazs_home() {
     write(&dir, "sent/c-1/a1.png", "png");
     write(&dir, "sent/c-2/b.png", "png");
     write(&dir, "handoff/c-1.json", "{}");
+    write(&dir, "desktop-runs/c-1/shot-001.jpg", "jpg");
+    write(&dir, "desktop-runs/c-2/shot-001.jpg", "jpg");
     write(&dir, "claude-home/projects/-work-shop/c-1.jsonl", "{}\n");
     write(&dir, "claude-home/projects/-work-shop/c-1/subagent.jsonl", "{}\n");
     write(&dir, "claude-home/projects/-work-shop/c-2.jsonl", "{}\n");
     write(&dir, "codex-home/sessions/2026/11/02/rollout-2026-11-02T09-00-00-x-1.jsonl", "{}\n");
     let plan = crate::sessions::forget_plan(&dir, "claude-code", "c-1", false);
-    assert_eq!(plan.removed, vec![dir.join("sent/c-1"), dir.join("handoff/c-1.json")]);
+    assert_eq!(plan.removed, vec![dir.join("sent/c-1"), dir.join("handoff/c-1.json"), dir.join("desktop-runs/c-1")]);
     assert_eq!(
         plan.transcript,
         vec![dir.join("claude-home/projects/-work-shop/c-1"), dir.join("claude-home/projects/-work-shop/c-1.jsonl")],

@@ -417,6 +417,30 @@ fn an_app_in_use_is_busy_for_other_sessions_until_the_turn_ends(cx: &mut gpui::T
     assert!(err_text(&call_as(cx, &fx, "desk-a", "desktop_read", read)).starts_with("busy:"));
 }
 
+/// Forgetting a session lets go of its apps and answers its call still on
+/// a card; nothing of it stays in the service.
+#[gpui::test]
+fn forgetting_a_session_frees_its_apps_and_answers_its_waiting_calls(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-gone");
+    fx.service.register_session("desk-next", fx.root.clone());
+    let asks: Arc<Mutex<Vec<TerminalAsk>>> = Default::default();
+    let held = asks.clone();
+    fx.service.set_ask_hook(move |_, ask| match ask.kind {
+        AskKind::DesktopApp(_) => (ask.reply)(Ok(())),
+        _ => held.lock().expect("asks").push(ask),
+    });
+    let tree = result(&call_as(cx, &fx, "desk-gone", "desktop_read", json!({"app": "sh.baaz.fixture"})));
+    let line = tree["tree"].as_str().expect("a tree").lines().find(|line| line.contains("\"Delete all\"")).expect("the button").to_owned();
+    let delete = format!("{}:{}", tree["snapshot"].as_str().expect("a snapshot"), line.trim_start().trim_start_matches('[').split(']').next().expect("an index"));
+    let (mut reader, id) = bsend(&fx, "desk-gone", "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": delete}]}));
+    drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+    assert!(fx.service.holders_of("desk-gone").contains(&"desktop_asks"));
+    fx.service.forget_sessions(&["desk-gone".to_owned()], true, &[]);
+    assert!(err_text(&breceive(cx, &fx, &mut reader, id)).starts_with("stopped: the session was closed"));
+    assert_eq!(fx.service.holders_of("desk-gone"), Vec::<&str>::new());
+    result(&call_as(cx, &fx, "desk-next", "desktop_read", json!({"app": "sh.baaz.fixture"})));
+}
+
 /// a pane tool reaches the harness's hook with the
 /// bridge's own session and root and answers from there; with
 /// no hook it says the tools are not available.
