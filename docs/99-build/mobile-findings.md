@@ -111,3 +111,41 @@ New problems and decisions found while building (contract §5.7). One or two sen
 - **Keychain test items.** Each live run made a `sh.baaz.remote (<scratch state path>)` item. All were deleted at the end.
 - **`wrangler deploy --dry-run` refused** by the session's permission settings (Phase A gate); left out, not retried.
 - **CLAUDE.md is git-ignored**, so this worktree has none; it was read from the main checkout.
+
+## Phase B stage reviews (M3, M4)
+
+Two fresh reviewers saw the spec, the rows and the stage diff, with no rationale. Each finding was checked in the
+code before any fix; every fix was red first (or proven by a plant). Evidence is in `evidence/review-B/`.
+
+- **M3 F1 + F9, the phone went deaf after a relay reconnect (fixed 81049371).** One sealing epoch per run, with
+  counters restarting per reconnect, so the phone took every frame for a replay; a phone paired after a day got an
+  epoch too old to accept. Each phone's frames now get a fresh epoch whenever its counter starts. The test phone now
+  keeps the real replay window, and every earlier test still passes under it.
+- **M3 F2, sessions not open on the Mac could not be read (fixed 5524d50e).** They are now served read-only from the
+  transcript store, with no asks.
+- **M3 F3 + F4, old turns and a second subscriber (fixed 7031baa3).** Added the spec's 5 s full pass, and pending
+  changes go to existing subscribers before a newcomer's snapshot re-seeds the shared tracker. The 5 s trigger lives
+  in the pump, which needs a live transport, and has no unit test of its own.
+- **M3 F5, "Try again" while the relay was down (fixed 95b4a8fb).**
+- **M3 F6 + F7, toasts (fixed 882cf043).** Toasts now fire only for what happened: background opens once they land,
+  never for refusals or diff reads. The decide toast through a live lane is not driven by a test, because the
+  fixture has no pending approval; every op's words are unit-tested.
+- **M3 F8, `plan` from a phone (test c0e8c592).** It now goes through the gate and `live::run`.
+- **M4 F1, push replies ignored (fixed 81049371).** A 404 or 410 drops the subscription.
+- **M4 F2 + F10, plan Accept skipped the screen lock (fixed 1a4459d5).** Inbox Approve and approving after "off"
+  are now tested.
+- **M4 F3, build hash of the server's files (fixed 61f1df72).** The record, page and worker are now precached.
+- **M4 F4, MB43's hash is self-reported: accepted limit, not fixed.** An altered app can report the genuine hash,
+  and the Mac has no expected value to compare against, because it does not know what was deployed. The check
+  catches accidental corruption and a stale build, not a deliberate attacker who controls the app's host. Closing
+  it would need a hash published out of band (for example by the deploy script), which is left for later.
+- **M4 F5, an empty hello build wiped the hash (fixed c8ed11bb).**
+- **M4 F6, a turn inserted mid-list was appended on the phone (fixed ec26684f).**
+- **M4 F7, follow ran half-written lines (fixed 4e3d250a).**
+- **M4 F8, capture verbs answered Ok with no change (fixed dae663f7).**
+- **M4 F9, keep-awake test (test 6c5fae56).** It now checks the hold itself, with plants for both call sites.
+- **M4 F11, not a defect.** `transport_tests::no_key_logged` already checks every transport line, and the push
+  path logs nothing.
+- **Disk.** The worktree's `target/debug` grew to 92 GB and the disk filled mid-build (265 MB free). Removing
+  `target/debug/incremental` freed 16 GB.
+

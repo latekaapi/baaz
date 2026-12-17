@@ -1,17 +1,15 @@
 # 99 mobile lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase A DONE (MB01–MB28a VERIFIED; MB-D1..D4 parked BLOCKED-OWNER, Phase B). Next: Phase B per the contract, after
-  the Astra lane merges: rebase onto main, then MB29 onward.
-- Half-done: nothing.
-- M2 closed: gate 2026-12-15 15:35 (logs gates/20261215-153544) GATE PASS; review (12 findings) all fixed in
-  9989741d, each red on a plant (evidence/MB28a/review-plants.json); final gate after the records commit.
-- Found while building M2: the sim's replay window was in memory and it answered a misdirected cmd_http (both fixed
-  in 3a49fe7e); push_sub, the 4401 screen and clock skew had no row (built in 9989741d). See mobile-findings.md.
-- Kit commit: 6ff3cc4b · code HEAD: 9989741d · based on main: 173bfcd9
+- Phase B: MB29–MB44 VERIFIED; MB-D1..D4 BLOCKED-OWNER (need the owner's Cloudflare account, hostname, wrangler
+  login). The owner's deploy steps exist (912cac53: `npm run relay:keys`, `npm run deploy`, TODO-OWNER-HOST route).
+- M3/M4 stage reviews done: 20 findings, 17 fixed or tested, 1 accepted limit (MB43 self-reported hash), 1 not a
+  defect, and 1 partly (the decide toast through a live lane); see mobile-findings.md "Phase B stage reviews".
+- Next: `gate.sh mobile post`, then progress.py, then mobile-90-report.md.
+- Half-done: nothing. Code HEAD: 6c5fae56 · based on main: 400a7093
 - Real turns used: Codex 9 (MB41 live journeys) · Claude Code 0 · Muse 0
-- Build: PATH=~/Projects/c91-wt/bin:$PATH (target in ~/.cache/c91-p99m). Helper: scratchpad rec.py sets row status/commit/evidence/notes + a log line.
-  Plant runners (scratchpad plants.py, plants-review.py) touch restored files so cargo rebuilds.
+- Keychain test items from the live runs: all deleted. Local relay and preview: stopped.
+- Build: plain cargo into harness/target (watch disk: target/debug reached 92 GB; incremental removed once).
 
 ## Log
 - 2026-12-15 MB01 VERIFIED c67895ce: wire types + 22 goldens
@@ -64,3 +62,4 @@
 - 2026-12-17 MB33 VERIFIED cd66f64c: Tier V identical to baseline
 - 2026-12-17 MB41 VERIFIED ccbda9dc,2148feb0,12ee4eb9,1b5ec963: live journeys L1-L4, 9 Codex turns
 - 2026-12-17 MB44 VERIFIED : MB44 e2e found flaky in Phase B (switch shown on before the setting was kept); fixed 084e7e4d
+- 2026-12-17 checkpoint: M3/M4 reviews closed at 6c5fae56; findings recorded
