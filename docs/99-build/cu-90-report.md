@@ -7,8 +7,8 @@ tested against an in-memory fixture app, checked on screen with Tier V captures,
 check build. Live, one Codex turn and one Claude Code turn each launched the fixture, read it and clicked it. One more
 Codex turn walked the agentic-ui gallery end to end with pictures.
 44 of 46 rows are VERIFIED, CU0.6 is DEFERRED, and 1 is BLOCKED-OWNER: CU4.5, where the owner reviews the walk's report.
-The owner pressed Stop live (CU-O5): the run ended within a second. The owner's own app switch held during a live run
-(CU3.4).
+The owner pressed Stop live (CU-O5): the run ended within a second ("Yes, stopped"). The owner's own app switch held during a live run
+(CU3.4, "no, nothing jumped in front of finder").
 
 - **What is built:**
   - `crates/desktop-core`: tool parameters, app tiers and hard refusals, a request server over a `Backend` trait
