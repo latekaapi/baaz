@@ -498,3 +498,37 @@ fn pairing_waits_for_the_relay(cx: &mut TestAppContext) {
     assert!(started.is_err(), "no slot while the relay is unreachable");
     assert!(bridge.read_with(cx, |b, _| b.pairing().is_none()), "no code shown");
 }
+
+/// Words to a session no runtime holds open it in the background: the Mac
+/// says the phone did it once it opened, and not at all when it did not.
+#[gpui::test]
+fn a_background_open_toasts_only_once_it_opened(cx: &mut TestAppContext) {
+    let (bridge, _dir) = bridge(cx);
+    let mut phone = TestPhone::pair(cx, &bridge);
+    phone.says(cx, &bridge, &hello());
+    let toasts: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+    let opens: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+    let (t, o) = (toasts.clone(), opens.clone());
+    bridge.update(cx, |b, _| {
+        b.set_on_action(move |action, _| t.borrow_mut().push(action.op.to_owned()));
+        b.set_on_open(move |work, _| o.borrow_mut().push(work.cmd_id().to_owned()));
+    });
+    let list = cx.new(|_| crate::session_list::SessionList::new());
+    list.update(cx, |l, _| l.sessions = vec![crate::sidebar::tests::entry("kept")]);
+    bridge.update(cx, |b, cx| b.observe_list(list.clone(), cx));
+    let send = |id: &str| PhoneMsg::Cmd(Cmd { cmd_id: id.into(), issued_at: now(), op: Op::Send { sid: "kept".into(), text: "Go on".into() } });
+    phone.says(cx, &bridge, &send("c1"));
+    assert_eq!(*opens.borrow(), ["c1"]);
+    assert!(toasts.borrow().is_empty(), "nothing said before it opened");
+    bridge.update(cx, |b, cx| b.landed("c1", Err(()), cx));
+    assert!(toasts.borrow().is_empty(), "an open that failed is not said to have happened");
+    phone.says(cx, &bridge, &send("c2"));
+    bridge.update(cx, |b, cx| b.landed("c2", Ok("kept".into()), cx));
+    assert_eq!(*toasts.borrow(), ["send"]);
+    // Reading the diff is not an action, and a refused stop did nothing.
+    let op = |id: &str, op: Op| PhoneMsg::Cmd(Cmd { cmd_id: id.into(), issued_at: now(), op });
+    phone.says(cx, &bridge, &op("c3", Op::DiffFiles { sid: "kept".into(), turn_id: None }));
+    let refused = phone.says(cx, &bridge, &op("c4", Op::Stop { sid: "kept".into() }));
+    assert!(refused.iter().any(|m| matches!(m, MacMsg::Error(_))), "{refused:?}");
+    assert_eq!(*toasts.borrow(), ["send"], "neither is said to have happened");
+}

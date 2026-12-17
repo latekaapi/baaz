@@ -165,6 +165,8 @@ pub(crate) struct RemoteBridge {
     /// transport, what tests read).
     outbox: Vec<String>,
     on_action: Option<ActionHook>,
+    /// Ops waiting on a background open, by command: said once it opened.
+    opening: HashMap<String, (&'static str, String)>,
     on_open: Option<OpenHook>,
     flush: Option<Task<()>>,
     /// When the last full pass ran.
@@ -209,6 +211,7 @@ impl RemoteBridge {
             pushed: HashMap::new(),
             outbox: Vec::new(),
             on_action: None,
+            opening: HashMap::new(),
             on_open: None,
             flush: None,
             full_at: std::time::Instant::now(),
@@ -633,8 +636,9 @@ impl RemoteBridge {
         if let PhoneMsg::Subscribe(sub) = &msg {
             self.load_stored(&sub.sid, cx);
         }
+        // Reading the diff is not an action: only what acts is said.
         let action = match &msg {
-            PhoneMsg::Cmd(cmd) => Some(op_name(&cmd.op)),
+            PhoneMsg::Cmd(cmd) if !matches!(cmd.op, Op::DiffFiles { .. } | Op::DiffFile { .. }) => Some((op_name(&cmd.op), cmd.cmd_id.clone())),
             _ => None,
         };
         self.reread_catalog(cx);
@@ -644,22 +648,22 @@ impl RemoteBridge {
             let replies = self.endpoint.handle(&mut model, conn, msg, now());
             (replies, model.later)
         };
-        if let Some(op) = action.filter(|_| self.endpoint.applied.len() > applied) {
-            // No content: the op and the phone, never the words.
-            self.say(&format!("{op} from {pair_id}"));
-            let device = self.file.pairs.iter().find(|p| p.pair_id == pair_id).map(|p| p.device_name.clone()).unwrap_or_default();
-            if let Some(hook) = self.on_action.clone() {
-                hook(RemoteAction { op, device }, cx);
+        if let Some((op, cmd_id)) = action.filter(|_| self.endpoint.applied.len() > applied) {
+            let done = replies.iter().any(|(_, reply)| matches!(reply, MacMsg::Ack(ack) if ack.ok && ack.cmd_id == cmd_id));
+            match later.first() {
+                // Done in the background: said once it has happened.
+                Some(work) => {
+                    self.opening.insert(work.cmd_id().to_owned(), (op, pair_id.to_owned()));
+                }
+                None if done => self.said_by_phone(op, pair_id, cx),
+                None => {}
             }
         }
         for work in later {
             match self.on_open.clone() {
                 Some(hook) => hook(work, cx),
                 // No window to open it in: refused at once.
-                None => {
-                    let out = self.landed_replies(work.cmd_id(), Err(()), cx);
-                    self.deliver(out, None);
-                }
+                None => self.landed(work.cmd_id(), Err(()), cx),
             }
         }
         replies
@@ -668,8 +672,24 @@ impl RemoteBridge {
     /// The window opened (or could not open) the session an [`OpenWork`]
     /// asked for: the phone hears its id, or that it did not open.
     pub(crate) fn landed(&mut self, cmd_id: &str, sid: Result<String, ()>, cx: &mut Context<Self>) {
+        if let Some((op, pair_id)) = self.opening.remove(cmd_id) {
+            match sid {
+                Ok(_) => self.said_by_phone(op, &pair_id, cx),
+                Err(()) => self.say(&format!("{op} from {pair_id} did not open")),
+            }
+        }
         let out = self.landed_replies(cmd_id, sid, cx);
         self.deliver(out, None);
+    }
+
+    /// The Mac shows and logs what a phone did. No content: the op and the
+    /// phone, never the words.
+    fn said_by_phone(&mut self, op: &'static str, pair_id: &str, cx: &mut Context<Self>) {
+        self.say(&format!("{op} from {pair_id}"));
+        let device = self.file.pairs.iter().find(|p| p.pair_id == pair_id).map(|p| p.device_name.clone()).unwrap_or_default();
+        if let Some(hook) = self.on_action.clone() {
+            hook(RemoteAction { op, device }, cx);
+        }
     }
 
     fn landed_replies(&mut self, cmd_id: &str, sid: Result<String, ()>, cx: &mut Context<Self>) -> Vec<(ConnId, MacMsg)> {

@@ -131,3 +131,15 @@ fn remote_landed(cmd_id: &str, sid: Result<String, ()>, cx: &mut App) {
         bridge.update(cx, |bridge, cx| bridge.landed(cmd_id, sid, cx));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Every op a phone acts with has its own words on the Mac's toast;
+    /// none falls through to the catch-all.
+    #[test]
+    fn every_phone_action_has_its_words() {
+        for op in ["decide", "answer", "plan", "send", "stop", "new_session"] {
+            assert_ne!(super::remote_action_words(op), "did something", "{op}");
+        }
+    }
+}
