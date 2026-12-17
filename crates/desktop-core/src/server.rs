@@ -3,7 +3,7 @@
 //! (paging, diffs, screenshots on disk) happen here, the same for both
 //! backends; a backend only reads and acts.
 
-use crate::backend::{Backend, Element, Target};
+use crate::backend::{Backend, Element, Keyboard, Target};
 use crate::safety::{check_app, check_step, AppFacts, Refusal, StepContext, Tier};
 use crate::tools::{
     ActParams, ActResult, AppRef, AppRow, Call, Delivery, Observe, ReadParams, ReadResult, ReleaseResult, Since,
@@ -39,45 +39,105 @@ fn share_of_window(nodes: &[Node], index: usize) -> Option<[f64; 2]> {
     Some([((x + w / 2.0 - wx) / ww).clamp(0.0, 1.0), ((y + h / 2.0 - wy) / wh).clamp(0.0, 1.0)])
 }
 
+/// A control a step presses that the person is asked about: the title on
+/// the card, and the card's word.
+type Press = (String, &'static str);
+
+fn classified(title: &str) -> Option<Press> {
+    crate::consequential::classify(title).map(|word| (title.to_owned(), word))
+}
+
 /// What a click at pixel `x`,`y` of the latest screenshot (`shot`: its size,
-/// then the capture's) presses, to ask about: the title of the smallest
-/// element under it with a title; when the window's frames cannot say, any
-/// control in the window that always asks (the point may be on it).
-fn press_at_point(nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, x: f64, y: f64) -> Option<String> {
-    let hit = (|| {
-        let (w, h, _, _) = shot?;
-        let [wx, wy, ww, wh] = nodes.first()?.frame?;
-        let (px, py) = (wx + x / w.max(1) as f64 * ww, wy + y / h.max(1) as f64 * wh);
-        let under = nodes.iter().skip(1).filter_map(|n| {
-            let [fx, fy, fw, fh] = n.frame?;
-            (!n.title.is_empty() && px >= fx && px <= fx + fw && py >= fy && py <= fy + fh).then_some((fw * fh, n))
-        });
-        Some(under.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, n)| n.title.clone()))
-    })();
-    match hit {
-        Some(title) => title,
+/// then the capture's) presses, to ask about: the smallest element under it
+/// with a title. When the window's frames cannot say, or nothing titled is
+/// under the point, any control in the window that always asks (the point
+/// may be on it).
+fn press_at_point(nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, x: f64, y: f64) -> Option<Press> {
+    match title_at_point(nodes, shot, x, y) {
+        Some(title) => classified(&title),
         None => first_that_asks(nodes),
     }
 }
 
-/// What a key presses, to ask about: Return or Enter presses the window's
-/// default button, so any control in the window that always asks; ⌘Delete
-/// deletes.
-fn press_of_key(nodes: &[Node], mods: &[&str], key: &str) -> Option<String> {
-    match key {
-        "return" | "enter" | "kpenter" => first_that_asks(nodes),
-        "delete" | "backspace" | "forwarddelete" if mods.contains(&"cmd") => Some("Delete".to_owned()),
+/// The title of the smallest titled element under pixel `x`,`y`; `None`
+/// when the frames cannot say or nothing titled is there.
+fn title_at_point(nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, x: f64, y: f64) -> Option<String> {
+    let (w, h, _, _) = shot?;
+    let [wx, wy, ww, wh] = nodes.first()?.frame?;
+    let (px, py) = (wx + x / w.max(1) as f64 * ww, wy + y / h.max(1) as f64 * wh);
+    let under = nodes.iter().skip(1).filter_map(|n| {
+        let [fx, fy, fw, fh] = n.frame?;
+        (!n.title.is_empty() && px >= fx && px <= fx + fw && py >= fy && py <= fy + fh).then_some((fw * fh, n))
+    });
+    under.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, n)| n.title.clone())
+}
+
+/// ⌘ keys that copy, select, find, undo or move, alone or with Shift: they
+/// press nothing. Every other ⌘ shortcut asks (⌘S may replace a file, ⌘⇧D
+/// sends a mail, ⌘W may discard).
+const QUIET_CMD_KEYS: &[&str] = &["c", "a", "f", "g", "z", "left", "right", "up", "down", "home", "end", "pageup", "pagedown"];
+
+/// What a Return presses: the default button when it can be read (asking
+/// only if that one asks); when it cannot, any control in the window that
+/// asks, else the Return itself.
+fn press_of_return(nodes: &[Node], keyboard: &Keyboard, title: &str) -> Option<Press> {
+    match &keyboard.default_button {
+        Some(button) => classified(button),
+        None => first_that_asks(nodes).or_else(|| Some((title.to_owned(), "Return"))),
+    }
+}
+
+/// What a key presses, to ask about. `nodes` and `keyboard` are read just
+/// before the step: Return as [`press_of_return`]; ⌘Delete deletes; a plain
+/// Delete with no text field in focus deletes whatever is selected; other
+/// ⌘ shortcuts ask unless [`QUIET_CMD_KEYS`].
+fn press_of_key(nodes: &[Node], keyboard: &Keyboard, chord: &str) -> Option<Press> {
+    let Ok((mods, key)) = crate::safety::chord_parts(chord) else { return None };
+    let cmd = mods.contains(&"cmd");
+    let quiet = mods.iter().all(|m| matches!(*m, "cmd" | "shift")) && QUIET_CMD_KEYS.contains(&key.as_str());
+    match key.as_str() {
+        "delete" | "backspace" | "forwarddelete" if cmd => Some(("Delete".to_owned(), "Delete")),
+        "delete" | "backspace" | "forwarddelete" if !keyboard.takes_text() => Some(("the Delete key (no text field has focus)".to_owned(), "Delete")),
+        _ if cmd && !quiet => Some((format!("the shortcut {chord}"), "Shortcut")),
+        "return" | "enter" | "kpenter" => press_of_return(nodes, keyboard, "Return (what it presses cannot be seen)"),
         _ => None,
     }
 }
 
+/// What `step` presses that always asks, given the window and the keyboard
+/// as read just before it (`title`: the element its ref names) in the app
+/// `bundle`.
+fn press_of_step(_bundle: &str, step: &Step, at_point: bool, title: Option<&str>, nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, keyboard: &Keyboard) -> Option<Press> {
+    match step.action {
+        StepAction::Click | StepAction::DoubleClick if at_point => press_at_point(nodes, shot, step.x.unwrap_or(0.0), step.y.unwrap_or(0.0)),
+        StepAction::Click | StepAction::DoubleClick => title.and_then(classified),
+        StepAction::Menu => step.menu.as_ref().and_then(|path| path.last()).and_then(|title| classified(title)),
+        StepAction::Key => step.keys.as_deref().and_then(|chord| press_of_key(nodes, keyboard, chord)),
+        StepAction::Type if types_a_line(step) => press_of_return(nodes, keyboard, "Return, typed at the end of a line"),
+        _ => None,
+    }
+}
+
+/// Typed text that ends a line presses Return.
+fn types_a_line(step: &Step) -> bool {
+    step.text.as_deref().is_some_and(|text| text.contains(['\n', '\r']))
+}
+
+/// Whether deciding `step` needs the window and the keyboard read now.
+fn reads_the_window(step: &Step, at_point: bool) -> bool {
+    match step.action {
+        StepAction::Click | StepAction::DoubleClick => at_point,
+        StepAction::Key | StepAction::Type | StepAction::SetValue => true,
+        _ => false,
+    }
+}
+
 /// The first enabled button or menu item in `nodes` whose title always asks.
-fn first_that_asks(nodes: &[Node]) -> Option<String> {
+fn first_that_asks(nodes: &[Node]) -> Option<Press> {
     nodes
         .iter()
         .filter(|n| n.enabled && matches!(n.role.as_str(), "AXButton" | "AXMenuItem" | "AXLink"))
-        .find(|n| crate::consequential::classify(&n.title).is_some())
-        .map(|n| n.title.clone())
+        .find_map(|n| classified(&n.title))
 }
 
 /// The next free run number in a session's folder.
@@ -501,12 +561,30 @@ impl<B: Backend> Server<B> {
 
     /// The window's elements as last read, else as they are now, kept in
     /// `cache` for the rest of the act's checks.
-    fn shown<'a>(&mut self, session: &str, pid: i32, window: u32, cache: &'a mut Option<Vec<Node>>) -> Result<&'a [Node], String> {
-        if cache.is_none() {
-            let seen: Vec<Node> = self.view(session, pid, window).elements.iter().map(|e| e.node.clone()).collect();
-            *cache = Some(if seen.is_empty() { self.backend.tree(session, pid, window)?.into_iter().map(|e| e.node).collect() } else { seen });
+    /// The window's tree and where keys land, read now: never decided from
+    /// a snapshot the agent took earlier.
+    fn read_now(&mut self, session: &str, pid: i32, window: u32) -> Result<(Vec<Node>, Keyboard), String> {
+        let nodes = self.backend.tree(session, pid, window)?.into_iter().map(|e| e.node).collect();
+        Ok((nodes, self.backend.keyboard(pid)))
+    }
+
+    /// Step `i`'s checks again, just before it runs (the earlier steps may
+    /// have opened a sheet): what it presses now that the person has not
+    /// been asked about.
+    #[allow(clippy::too_many_arguments)]
+    fn recheck(&mut self, session: &str, app: &Resolved, window: u32, step: &Step, named: Option<&(String, String)>, presses: Option<&Press>, allow: Option<&crate::wire::Allow>) -> Result<(), String> {
+        let at_point = step.target.is_none() && (step.x.is_some() || step.y.is_some());
+        if !reads_the_window(step, at_point) {
+            return Ok(());
         }
-        Ok(cache.as_deref().unwrap_or_default())
+        let (nodes, keyboard) = self.read_now(session, app.pid, window)?;
+        let shot = self.view(session, app.pid, window).last_shot;
+        let Some(now) = press_of_step(&app.bundle_id, step, at_point, named.map(|(_, title)| title.as_str()), &nodes, shot, &keyboard) else { return Ok(()) };
+        let Some(allow) = allow else { return Ok(()) };
+        if allow.press && presses.is_some_and(|(title, _)| *title == now.0) {
+            return Ok(());
+        }
+        Err(Ask::Press { app: app.name.clone(), bundle_id: app.bundle_id.clone(), title: now.0, word: now.1.to_owned() }.to_error())
     }
 
     fn view(&mut self, session: &str, pid: i32, window: u32) -> &mut View {
@@ -528,10 +606,12 @@ impl<B: Backend> Server<B> {
         let mut aimed: Option<(String, String)> = None;
         // The control a step presses that always asks (Delete, Send, …):
         // one per act, so one yes is one press.
-        let mut presses: Option<(String, &'static str)> = None;
-        // The window as last read (or as it is now): what a pixel point or a
-        // Return key would press.
-        let mut shown: Option<Vec<Node>> = None;
+        let mut presses: Option<Press> = None;
+        // The window and the keyboard as they are now, read once for the
+        // checks: what a pixel point, a key or a typed line would press.
+        let mut now: Option<(Vec<Node>, Keyboard)> = None;
+        // What each step's ref names (role, title), for the checks at run time.
+        let mut names: Vec<Option<(String, String)>> = Vec::with_capacity(of);
         for step in &p.steps {
             let target = self.target_index(session, app.pid, window, step);
             if let Ok(Some(i)) = target {
@@ -559,24 +639,18 @@ impl<B: Backend> Server<B> {
             if at_point && self.view(session, app.pid, window).last_shot.is_none() {
                 return Err("pixel x,y are taken against the latest desktop_screenshot of this window; take one first, or use a ref".into());
             }
-            let pressed = match step.action {
-                StepAction::Click | StepAction::DoubleClick if at_point => {
-                    let shot = self.view(session, app.pid, window).last_shot;
-                    let nodes = self.shown(session, app.pid, window, &mut shown)?;
-                    press_at_point(nodes, shot, step.x.unwrap_or(0.0), step.y.unwrap_or(0.0))
+            let pressed = if reads_the_window(step, at_point) {
+                if now.is_none() {
+                    now = Some(self.read_now(session, app.pid, window)?);
                 }
-                StepAction::Click | StepAction::DoubleClick => title.map(str::to_owned),
-                StepAction::Menu => step.menu.as_ref().and_then(|path| path.last().cloned()),
-                StepAction::Key => match step.keys.as_deref().map(crate::safety::chord_parts) {
-                    Some(Ok((mods, key))) => {
-                        let nodes = self.shown(session, app.pid, window, &mut shown)?;
-                        press_of_key(nodes, &mods, &key)
-                    }
-                    _ => None,
-                },
-                _ => None,
+                let (nodes, keyboard) = now.as_ref().expect("read above");
+                let shot = self.view(session, app.pid, window).last_shot;
+                press_of_step(&app.bundle_id, step, at_point, title, nodes, shot, keyboard)
+            } else {
+                press_of_step(&app.bundle_id, step, at_point, title, &[], None, &Keyboard::default())
             };
-            if let Some(press) = pressed.and_then(|title| Some((title.clone(), crate::consequential::classify(&title)?))) {
+            names.push(named.clone());
+            if let Some(press) = pressed {
                 if let Some((first, _)) = &presses {
                     return Err(format!(
                         "one act may press only one control that deletes, sends, pays, uploads or signs in (\"{first}\" and \"{}\"): send each as its own act, so each is asked about",
@@ -623,6 +697,21 @@ impl<B: Backend> Server<B> {
             if self.stops.stopped(session) {
                 stopped = Some(Stopped { step: i, reason: STOPPED_BY_PERSON.into() });
                 break;
+            }
+            // Every step after the first is checked again against the
+            // window and the focus as they are now; the first was checked
+            // against them a moment ago.
+            if i > 0 {
+                if let Err(reason) = self.recheck(session, &app, window, step, names[i].as_ref(), presses.as_ref(), allow) {
+                    let reason = match Ask::of(&reason) {
+                        Some(Ask::Press { title, .. }) => format!(
+                            "step {i} would now press \"{title}\", which the person was not asked about; call desktop_act again from this step and Baaz will ask the person"
+                        ),
+                        _ => reason,
+                    };
+                    stopped = Some(Stopped { step: i, reason });
+                    break;
+                }
             }
             let result = match target {
                 Err(reason) => Err(reason),
@@ -1022,6 +1111,61 @@ mod tests {
         assert!(tab.is_ok(), "a key that presses nothing does not ask: {tab:?}");
     }
 
+    /// A step is decided on the window as it is when it runs: a sheet an
+    /// earlier step opened makes Return press its Discard, which the person
+    /// was never asked about, so the act stops before that step.
+    #[test]
+    fn a_return_after_a_step_opens_a_sheet_is_asked_about_before_it_runs() {
+        let mut s = server(vec![]);
+        s.backend.state.calm = true;
+        let fixture = ["sh.baaz.fixture"];
+        let both = json!({"app": "sh.baaz.fixture", "steps": [{"action": "menu", "menu": ["File", "Close"]}, {"action": "key", "keys": "return"}]});
+        let out = gated(&mut s, "desktop_act", both, &fixture).unwrap();
+        assert_eq!(out["done"], 1, "{out}");
+        assert_eq!(out["stopped"]["step"], 1, "{out}");
+        assert!(out["stopped"]["reason"].as_str().unwrap().contains("\"Discard\""), "{out}");
+        assert!(s.backend.state.discard_open && !s.backend.state.discarded, "Discard was not pressed");
+        // On its own, the same Return asks before anything runs.
+        let ret = json!({"app": "sh.baaz.fixture", "steps": [{"action": "key", "keys": "return"}]});
+        let asked = gated(&mut s, "desktop_act", ret.clone(), &fixture).unwrap_err();
+        assert_eq!(Ask::of(&asked), Some(Ask::Press { app: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into(), title: "Discard".into(), word: "Delete".into() }));
+        assert!(!s.backend.state.discarded);
+        // A Return whose default button asks about nothing runs.
+        s.backend.state.discard_open = false;
+        gated(&mut s, "desktop_act", ret, &fixture).unwrap();
+        assert_eq!(s.backend.state.count, 1, "Return pressed Increment");
+    }
+
+    /// Keys and typed lines whose target cannot be seen ask; what they
+    /// press is read from the keyboard as it is now.
+    #[test]
+    fn what_a_key_or_a_typed_line_presses() {
+        let unknown = Keyboard::default();
+        let field = Keyboard { role: Some("AXTextField".into()), ..Keyboard::default() };
+        let dialog = Keyboard { default_button: Some("Save".into()), ..field.clone() };
+        let risky = Keyboard { default_button: Some("Empty Trash".into()), ..Keyboard::default() };
+        let word = |press: Option<Press>| press.map(|(_, word)| word);
+        assert_eq!(word(press_of_key(&[], &unknown, "return")), Some("Return"), "a Return whose target cannot be seen");
+        assert_eq!(word(press_of_key(&[], &dialog, "return")), None, "a known default button that does not ask");
+        assert_eq!(word(press_of_key(&[], &risky, "enter")), Some("Delete"));
+        assert_eq!(word(press_of_key(&[], &unknown, "delete")), Some("Delete"), "a plain Delete with no field in focus");
+        assert_eq!(word(press_of_key(&[], &unknown, "Forward_Delete")), Some("Delete"));
+        assert_eq!(word(press_of_key(&[], &field, "delete")), None, "a Delete in a text field deletes characters");
+        assert_eq!(word(press_of_key(&[], &field, "cmd+backspace")), Some("Delete"));
+        for chord in ["cmd+s", "cmd+shift+d", "cmd+return", "cmd+w", "cmd+opt+z", "cmd+delete"] {
+            assert!(word(press_of_key(&[], &field, chord)).is_some(), "{chord}");
+        }
+        for chord in ["cmd+c", "cmd+a", "cmd+shift+z", "cmd+left", "tab", "a", "shift+a", "esc"] {
+            assert_eq!(word(press_of_key(&[], &field, chord)), None, "{chord}");
+        }
+        let typed = |text: &str, action| Step { action, text: Some(text.into()), ..Step::default() };
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("hello", StepAction::Type), false, None, &[], None, &unknown)), None);
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("hello\n", StepAction::Type), false, None, &[], None, &unknown)), Some("Return"));
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\rb", StepAction::Type), false, None, &[], None, &risky)), Some("Delete"));
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::Type), false, None, &[], None, &dialog)), None);
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::SetValue), false, None, &[], None, &unknown)), None, "setting a value presses nothing");
+    }
+
     /// A click at a pixel point asks about the control under it; with no
     /// frames to say, about any control in the window that always asks.
     #[test]
@@ -1035,12 +1179,15 @@ mod tests {
         ];
         // The screenshot is 800 x 600 for the 400 x 300 point window.
         let shot = Some((800, 600, 1600, 1200));
-        assert_eq!(press_at_point(&window, shot, 40.0, 40.0).as_deref(), Some("Send"), "the smallest element under the point");
-        assert_eq!(press_at_point(&window, shot, 180.0, 40.0).as_deref(), Some("Attach"));
-        assert_eq!(press_at_point(&window, shot, 600.0, 500.0).as_deref(), Some("Compose"), "a point on no control");
+        let title = |press: Option<Press>| press.map(|(title, _)| title);
+        assert_eq!(title(press_at_point(&window, shot, 40.0, 40.0)).as_deref(), Some("Send"), "the smallest element under the point");
+        assert_eq!(title(press_at_point(&window, shot, 180.0, 40.0)), None, "a control that does not ask");
+        assert_eq!(title(press_at_point(&window, shot, 600.0, 500.0)), None, "a point on the compose area, no control");
         let unframed: Vec<Node> = window.iter().map(|n| Node { frame: None, ..n.clone() }).collect();
-        assert_eq!(press_at_point(&unframed, shot, 600.0, 500.0).as_deref(), Some("Send"), "no frames: any control that asks");
-        assert_eq!(press_at_point(&window, None, 40.0, 40.0).as_deref(), Some("Send"), "no screenshot: any control that asks");
+        assert_eq!(title(press_at_point(&unframed, shot, 600.0, 500.0)).as_deref(), Some("Send"), "no frames: any control that asks");
+        assert_eq!(title(press_at_point(&window, None, 40.0, 40.0)).as_deref(), Some("Send"), "no screenshot: any control that asks");
+        let bare = vec![node("AXWindow", "Mail", Some([100.0, 100.0, 400.0, 300.0])), node("AXButton", "Send", Some([110.0, 110.0, 60.0, 20.0]))];
+        assert_eq!(title(press_at_point(&bare, shot, 600.0, 500.0)).as_deref(), Some("Send"), "nothing titled under the point: any control that asks");
     }
 
     /// A `type` with no ref of its own replays into the element the step

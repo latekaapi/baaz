@@ -45,6 +45,32 @@ pub enum Target<'a> {
     None,
 }
 
+/// Where keys and typed text land in an app right now, read fresh before a
+/// step that types or presses a key. `None` is unknown: the server then
+/// assumes the worst.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keyboard {
+    /// The focused element's role and subrole.
+    pub role: Option<String>,
+    pub subrole: Option<String>,
+    /// The title of the focused window's default button (what Return
+    /// presses), when it has one and it could be read.
+    pub default_button: Option<String>,
+}
+
+impl Keyboard {
+    /// The focus is a password field.
+    pub fn secure(&self) -> bool {
+        [&self.role, &self.subrole].iter().any(|r| r.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("AXSecureTextField")))
+    }
+
+    /// The focus is a field that takes text (where a plain Delete only
+    /// deletes characters).
+    pub fn takes_text(&self) -> bool {
+        self.role.as_deref().is_some_and(|r| ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].iter().any(|t| r.eq_ignore_ascii_case(t)))
+    }
+}
+
 pub trait Backend {
     fn apps(&mut self, running: bool) -> Result<Vec<RawApp>, String>;
     fn windows(&mut self, pid: i32) -> Result<Vec<WindowRow>, String>;
@@ -60,6 +86,10 @@ pub trait Backend {
 
     fn parent_of(&mut self, _pid: i32) -> Option<i32> {
         None
+    }
+    /// What keys and text land on in `pid` now. The default knows nothing.
+    fn keyboard(&mut self, _pid: i32) -> Keyboard {
+        Keyboard::default()
     }
     /// The window's tree in document order; `node.index` is the position.
     fn tree(&mut self, session: &str, pid: i32, window: u32) -> Result<Vec<Element>, String>;

@@ -412,6 +412,36 @@ impl Backend for Native {
     fn guard(&mut self, pids: &[i32]) {
         self.guard.set(pids);
     }
+
+    fn keyboard(&mut self, pid: i32) -> desktop_core::backend::Keyboard {
+        use platform_macos::ax::bindings::{copy_element_attr, copy_string_attr, AXUIElementCreateApplication};
+        extern "C" {
+            fn CFRelease(cf: *const std::ffi::c_void);
+        }
+        let mut keyboard = desktop_core::backend::Keyboard::default();
+        // SAFETY: every element copied here is released once; reads on a
+        // null or dead element answer None.
+        unsafe {
+            let app = AXUIElementCreateApplication(pid);
+            if app.is_null() {
+                return keyboard;
+            }
+            if let Some(focused) = copy_element_attr(app, "AXFocusedUIElement") {
+                keyboard.role = copy_string_attr(focused, "AXRole");
+                keyboard.subrole = copy_string_attr(focused, "AXSubrole");
+                CFRelease(focused as _);
+            }
+            if let Some(window) = copy_element_attr(app, "AXFocusedWindow") {
+                if let Some(button) = copy_element_attr(window, "AXDefaultButton") {
+                    keyboard.default_button = copy_string_attr(button, "AXTitle").or_else(|| copy_string_attr(button, "AXDescription"));
+                    CFRelease(button as _);
+                }
+                CFRelease(window as _);
+            }
+            CFRelease(app as _);
+        }
+        keyboard
+    }
 }
 
 #[cfg(test)]

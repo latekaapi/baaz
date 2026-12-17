@@ -25,6 +25,13 @@ pub struct FixtureState {
     pub focus: Option<String>,
     /// Where the last step at a point landed, in the capture's own pixels.
     pub last_point: Option<(f64, f64)>,
+    /// A window with nothing that always asks and Increment as its default
+    /// button (tests of what a key or a click presses after a sheet opens).
+    pub calm: bool,
+    /// The "Discard changes?" sheet File › Close opens is up; Discard is its
+    /// default button.
+    pub discard_open: bool,
+    pub discarded: bool,
 }
 
 /// A scripted app that has a system consent prompt up.
@@ -74,10 +81,14 @@ impl Scripted {
             Self::element(1, "AXStaticText", "Hello", Some(format!("Hello, {}", s.name)), ""),
             Self::element(1, "AXCheckBox", "Enabled", Some(if s.enabled { "1" } else { "0" }.into()), "enabled"),
             Self::element(1, "AXPopUpButton", "Colour", Some(s.colour.clone()), "colour"),
-            Self::element(1, "AXButton", "Delete all", None, "delete"),
+        ];
+        if !s.calm {
+            out.push(Self::element(1, "AXButton", "Delete all", None, "delete"));
+        }
+        out.extend([
             Self::element(1, "AXSecureTextField", "Password", Some("•".repeat(s.password.chars().count())), "password"),
             Self::element(1, "AXTable", "Rows", None, "rows"),
-        ];
+        ]);
         for row in 1..=200 {
             // As AppKit's table: a row, and the cell text under it.
             out.push(Self::element(2, "AXRow", "", None, "row"));
@@ -87,6 +98,11 @@ impl Scripted {
             out.push(Self::element(1, "AXSheet", "Delete everything?", None, "sheet"));
             out.push(Self::element(2, "AXButton", "Delete", None, "sheet-delete"));
             out.push(Self::element(2, "AXButton", "Cancel", None, "sheet-cancel"));
+        }
+        if s.discard_open {
+            out.push(Self::element(1, "AXSheet", "Discard changes?", None, "discard-sheet"));
+            out.push(Self::element(2, "AXButton", "Discard", None, "discard"));
+            out.push(Self::element(2, "AXButton", "Cancel", None, "discard-cancel"));
         }
         out
     }
@@ -105,6 +121,11 @@ impl Scripted {
                 s.alert_open = false;
             }
             "sheet-cancel" => s.alert_open = false,
+            "discard" => {
+                s.discarded = true;
+                s.discard_open = false;
+            }
+            "discard-cancel" => s.discard_open = false,
             "name" | "password" => {}
             "colour" => {
                 let next = COLOURS.iter().position(|c| *c == s.colour).map_or(0, |i| (i + 1) % COLOURS.len());
@@ -187,6 +208,29 @@ impl Backend for Scripted {
         pid == PROMPTING_PID
     }
 
+    fn keyboard(&mut self, pid: i32) -> crate::backend::Keyboard {
+        if pid != FIXTURE_PID {
+            return crate::backend::Keyboard::default();
+        }
+        let role = match self.state.focus.as_deref() {
+            Some("name") => "AXTextField",
+            Some("password") => "AXSecureTextField",
+            Some("colour") => "AXPopUpButton",
+            Some(_) => "AXButton",
+            None => "AXWindow",
+        };
+        // A sheet's destructive button is its default, as in AppKit's alerts.
+        let s = &self.state;
+        let default_button = if s.alert_open {
+            Some("Delete".to_owned())
+        } else if s.discard_open {
+            Some("Discard".to_owned())
+        } else {
+            s.calm.then(|| "Increment".to_owned())
+        };
+        crate::backend::Keyboard { role: Some(role.into()), subrole: None, default_button }
+    }
+
     fn tree(&mut self, _session: &str, pid: i32, _window: u32) -> Result<Vec<Element>, String> {
         match pid {
             FIXTURE_PID => Ok(self.fixture_tree()),
@@ -241,7 +285,22 @@ impl Backend for Scripted {
                 let path = step.menu.clone().unwrap_or_default();
                 match path.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
                     ["Colour", c] if COLOURS.contains(c) => self.state.colour = (*c).into(),
+                    ["File", "Close"] => self.state.discard_open = true,
                     _ => return Err(format!("no menu item {}", path.join(" › "))),
+                }
+            }
+            // Return presses the default button.
+            StepAction::Key if matches!(step.keys.as_deref(), Some("return" | "enter")) => {
+                let s = &self.state;
+                let default = if s.alert_open {
+                    Some("sheet-delete")
+                } else if s.discard_open {
+                    Some("discard")
+                } else {
+                    s.calm.then_some("increment")
+                };
+                if let Some(token) = default {
+                    self.click(token)?;
                 }
             }
             StepAction::Key | StepAction::Scroll | StepAction::Wait => {}
