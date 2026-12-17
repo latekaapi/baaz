@@ -76,3 +76,5 @@
 - 2026-12-17 MC06 VERIFIED 836bd8b3: row fields
 - 2026-12-17 MC04 VERIFIED fef161e8: browse paging
 - 2026-12-17 MC05 VERIFIED fef161e8: fts browse query
+- 2026-12-17 MC07 VERIFIED 40b1c270: tail/older/index
+- 2026-12-17 MC08 VERIFIED 3d7594ec: range reads + Muse

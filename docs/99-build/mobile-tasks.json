@@ -793,10 +793,10 @@
    "behaviour": "Subscribe tail + SessSnapshot.first; Older/SessOlder (≤30 turns, one frame); TurnUpsert.index placement",
    "test_first": "endpoint tests: 0, exactly 30, fewer; a changed old turn below `first` is not sent as new",
    "check": "cargo test -p baaz-remote",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "40b1c270",
+   "evidence": "endpoint tests a_session_opens_at_its_tail_and_pages_back_to_its_start, an_older_page_of_big_turns_fits_one_frame, upserts_carry_their_index_and_an_old_change_is_marked_old; streams vitest; plant evidence/MC07/plant-no-clamp-no-index.txt",
+   "notes": "phone sends tail once MC17 pages",
    "owner_gate": ""
   },
   {
@@ -807,10 +807,10 @@
    "behaviour": "Stored sessions read by range (transcripts::read_range/count); bridge holds only what it served; Muse stored rows decided (readable or honest copy)",
    "test_first": "transcripts unit tests; bridge test: a 400-turn stored session never loads all 400",
    "check": "cargo test; decision in findings",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "3d7594ec",
+   "evidence": "bridge_tests a_long_kept_session_is_read_a_page_at_a_time, a_kept_muse_session_reads_only_while_fresh; endpoint a_kept_session...; transcripts a_range_read...; plants evidence/MC08/",
+   "notes": "Muse: readable from a fresh kept copy, else 'Open it on the Mac' (findings)",
    "owner_gate": ""
   },
   {
