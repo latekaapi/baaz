@@ -126,10 +126,19 @@ const REFUSED_APPS: &[&str] = &[
     "me.proton.pass*",
     "ch.protonmail.pass*",
     "in.sinew.*",
-    // What runs scripts and workflows.
+    "com.markmcguill.strongbox*",
+    "com.hicknhacksoftware.macpass",
+    // What runs scripts, workflows, installers and macros.
     "com.apple.scripteditor*",
     "com.apple.automator*",
     "com.apple.shortcuts*",
+    "com.latenightsw.scriptdebugger*",
+    "com.apple.installer",
+    "com.stairways.keyboardmaestro*",
+    "org.hammerspoon.hammerspoon",
+    "com.hegenberg.bettertouchtool*",
+    // The Dock: one click starts any app in it or in its folders.
+    "com.apple.dock",
     // Launchers: they open or run anything by name.
     "com.apple.spotlight",
     "com.raycast.*",
@@ -483,6 +492,15 @@ mod tests {
             "com.raycast.macos",
             "com.runningwithcrayons.Alfred",
             "at.obdev.LaunchBar",
+            "com.markmcguill.strongbox.mac",
+            "com.hicknhacksoftware.MacPass",
+            "com.stairways.keyboardmaestro.editor",
+            "com.stairways.keyboardmaestro.engine",
+            "org.hammerspoon.Hammerspoon",
+            "com.latenightsw.ScriptDebugger8",
+            "com.apple.installer",
+            "com.hegenberg.BetterTouchTool",
+            "com.apple.dock",
         ] {
             assert!(matches!(check_app(&app(bundle), &[]), Err(Refusal::Hard(_))), "{bundle}");
             assert_eq!(tier_of(bundle), Tier::Refused, "{bundle}");

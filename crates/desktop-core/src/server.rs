@@ -62,14 +62,20 @@ fn press_at_point(nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, x: f64, y:
 /// The title of the smallest titled element under pixel `x`,`y`; `None`
 /// when the frames cannot say or nothing titled is there.
 fn title_at_point(nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, x: f64, y: f64) -> Option<String> {
-    let (w, h, _, _) = shot?;
-    let [wx, wy, ww, wh] = nodes.first()?.frame?;
-    let (px, py) = (wx + x / w.max(1) as f64 * ww, wy + y / h.max(1) as f64 * wh);
+    let (px, py) = screen_point(nodes, shot, x, y)?;
     let under = nodes.iter().skip(1).filter_map(|n| {
         let [fx, fy, fw, fh] = n.frame?;
         (!n.title.is_empty() && px >= fx && px <= fx + fw && py >= fy && py <= fy + fh).then_some((fw * fh, n))
     });
     under.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, n)| n.title.clone())
+}
+
+/// Pixel `x`,`y` of the latest screenshot as a point in the window's own
+/// frame space (the screen's), when the frames can say.
+fn screen_point(nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, x: f64, y: f64) -> Option<(f64, f64)> {
+    let (w, h, _, _) = shot?;
+    let [wx, wy, ww, wh] = nodes.first()?.frame?;
+    Some((wx + x / w.max(1) as f64 * ww, wy + y / h.max(1) as f64 * wh))
 }
 
 const FINDER: &str = "com.apple.finder";
@@ -85,20 +91,20 @@ fn runs_when_opened(name: &str) -> bool {
 }
 
 /// In Finder, opening runs what it opens: a double-click on something that
-/// runs (or on a point no title names), an Open menu item, or ⌘O / ⌘↓ on a
-/// selection the tools cannot see asks.
-fn finder_opens(step: &Step, at_point: bool, title: Option<&str>, nodes: &[Node], shot: Option<(u32, u32, u32, u32)>) -> Option<Press> {
+/// runs, an Open menu item, or ⌘O / ⌘↓ on a selection the tools cannot see
+/// asks. A double-click is decided by the item's real filename (`file`, from
+/// its AXURL or AXFilename), never the name Finder shows, which hides
+/// extensions (`build.command` shows as "build"); when it cannot be read,
+/// it asks.
+fn finder_opens(step: &Step, title: Option<&str>, file: Option<&str>) -> Option<Press> {
     const OPEN: &str = "Open";
     let opens_menu = |title: &str| title.trim().to_lowercase().starts_with("open");
     match step.action {
-        StepAction::DoubleClick => {
-            let name = if at_point { title_at_point(nodes, shot, step.x.unwrap_or(0.0), step.y.unwrap_or(0.0)) } else { title.map(str::to_owned) };
-            match name {
-                Some(name) if runs_when_opened(&name) => Some((name, OPEN)),
-                Some(_) => None,
-                None => Some(("what is under the point".to_owned(), OPEN)),
-            }
-        }
+        StepAction::DoubleClick => match file {
+            Some(name) if runs_when_opened(name) => Some((name.to_owned(), OPEN)),
+            Some(_) => None,
+            None => Some((title.map_or_else(|| "what is under the point".to_owned(), |shown| format!("{shown} (its real name cannot be read)")), OPEN)),
+        },
         StepAction::Click if title.is_some_and(opens_menu) => Some((format!("{} on the selection", title.unwrap_or_default()), OPEN)),
         StepAction::Menu => step.menu.as_ref().and_then(|path| path.last()).filter(|t| opens_menu(t)).map(|t| (format!("{t} on the selection"), OPEN)),
         StepAction::Key => {
@@ -157,11 +163,13 @@ fn press_of_key(nodes: &[Node], keyboard: &Keyboard, chord: &str) -> Option<Pres
 }
 
 /// What `step` presses that always asks, given the window and the keyboard
-/// as read just before it (`title`: the element its ref names) in the app
+/// as read just before it (`title`: the element its ref names; `file`: in
+/// Finder, the real filename of what a double-click lands on) in the app
 /// `bundle`.
-fn press_of_step(bundle: &str, step: &Step, at_point: bool, title: Option<&str>, nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, keyboard: &Keyboard) -> Option<Press> {
+#[allow(clippy::too_many_arguments)]
+fn press_of_step(bundle: &str, step: &Step, at_point: bool, title: Option<&str>, file: Option<&str>, nodes: &[Node], shot: Option<(u32, u32, u32, u32)>, keyboard: &Keyboard) -> Option<Press> {
     if bundle.eq_ignore_ascii_case(FINDER) {
-        if let Some(press) = finder_opens(step, at_point, title, nodes, shot) {
+        if let Some(press) = finder_opens(step, title, file) {
             return Some(press);
         }
     }
@@ -675,7 +683,7 @@ impl<B: Backend> Server<B> {
     /// have opened a sheet or moved focus): a refusal, or what it presses
     /// now that the person has not been asked about.
     #[allow(clippy::too_many_arguments)]
-    fn recheck(&mut self, session: &str, app: &Resolved, window: u32, step: &Step, named: Option<&(String, String)>, presses: Option<&Press>, allow: Option<&crate::wire::Allow>) -> Result<(), String> {
+    fn recheck(&mut self, session: &str, app: &Resolved, window: u32, step: &Step, named: Option<&(String, String)>, file: Option<&str>, presses: Option<&Press>, allow: Option<&crate::wire::Allow>) -> Result<(), String> {
         let at_point = step.target.is_none() && (step.x.is_some() || step.y.is_some());
         if !reads_the_window(step, at_point) {
             return Ok(());
@@ -684,7 +692,7 @@ impl<B: Backend> Server<B> {
         let role = named.map(|(role, _)| role.as_str());
         crate::safety::check_keyboard(&keyboard, step, role).map_err(|(Refusal::Hard(m) | Refusal::Tier(m))| m)?;
         let shot = self.view(session, app.pid, window).last_shot;
-        let Some(now) = press_of_step(&app.bundle_id, step, at_point, named.map(|(_, title)| title.as_str()), &nodes, shot, &keyboard) else { return Ok(()) };
+        let Some(now) = press_of_step(&app.bundle_id, step, at_point, named.map(|(_, title)| title.as_str()), file, &nodes, shot, &keyboard) else { return Ok(()) };
         let Some(allow) = allow else { return Ok(()) };
         if allow.press && presses.is_some_and(|(title, _)| *title == now.0) {
             return Ok(());
@@ -717,6 +725,8 @@ impl<B: Backend> Server<B> {
         let mut now: Option<(Vec<Node>, Keyboard)> = None;
         // What each step's ref names (role, title), for the checks at run time.
         let mut names: Vec<Option<(String, String)>> = Vec::with_capacity(of);
+        // In Finder, the real filename each double-click lands on.
+        let mut files: Vec<Option<String>> = Vec::with_capacity(of);
         for step in &p.steps {
             let target = self.target_index(session, app.pid, window, step);
             if let Ok(Some(i)) = target {
@@ -744,6 +754,22 @@ impl<B: Backend> Server<B> {
             if at_point && self.view(session, app.pid, window).last_shot.is_none() {
                 return Err("pixel x,y are taken against the latest desktop_screenshot of this window; take one first, or use a ref".into());
             }
+            let file = if app.bundle_id.eq_ignore_ascii_case(FINDER) && step.action == StepAction::DoubleClick {
+                let point = match target.as_ref().ok().copied().flatten() {
+                    Some(i) => self.view(session, app.pid, window).elements[i].node.frame.map(|[x, y, w, h]| (x + w / 2.0, y + h / 2.0)),
+                    None if at_point => {
+                        if now.is_none() {
+                            now = Some(self.read_now(session, app.pid, window)?);
+                        }
+                        let shot = self.view(session, app.pid, window).last_shot;
+                        screen_point(&now.as_ref().expect("read above").0, shot, step.x.unwrap_or(0.0), step.y.unwrap_or(0.0))
+                    }
+                    None => None,
+                };
+                point.and_then(|(x, y)| self.backend.file_at(app.pid, x, y))
+            } else {
+                None
+            };
             let pressed = if reads_the_window(step, at_point) {
                 if now.is_none() {
                     now = Some(self.read_now(session, app.pid, window)?);
@@ -753,11 +779,12 @@ impl<B: Backend> Server<B> {
                 // earlier one is checked again when it runs.
                 crate::safety::check_keyboard(keyboard, step, role).map_err(|(Refusal::Hard(m) | Refusal::Tier(m))| m)?;
                 let shot = self.view(session, app.pid, window).last_shot;
-                press_of_step(&app.bundle_id, step, at_point, title, nodes, shot, keyboard)
+                press_of_step(&app.bundle_id, step, at_point, title, file.as_deref(), nodes, shot, keyboard)
             } else {
-                press_of_step(&app.bundle_id, step, at_point, title, &[], None, &Keyboard::default())
+                press_of_step(&app.bundle_id, step, at_point, title, file.as_deref(), &[], None, &Keyboard::default())
             };
             names.push(named.clone());
+            files.push(file);
             if let Some(press) = pressed {
                 if let Some((first, _)) = &presses {
                     return Err(format!(
@@ -810,7 +837,7 @@ impl<B: Backend> Server<B> {
             // window and the focus as they are now; the first was checked
             // against them a moment ago.
             if i > 0 {
-                if let Err(reason) = self.recheck(session, &app, window, step, names[i].as_ref(), presses.as_ref(), allow) {
+                if let Err(reason) = self.recheck(session, &app, window, step, names[i].as_ref(), files[i].as_deref(), presses.as_ref(), allow) {
                     let reason = match Ask::of(&reason) {
                         Some(Ask::Press { title, .. }) => format!(
                             "step {i} would now press \"{title}\", which the person was not asked about; call desktop_act again from this step and Baaz will ask the person"
@@ -1364,39 +1391,45 @@ mod tests {
         let defaulted = Keyboard { default_button: Some("Cancel".into()), ..send.clone() };
         assert_eq!(word(press_of_key(&[], &defaulted, "return")), None, "Return presses the default button, not the focus");
         let typed = |text: &str, action| Step { action, text: Some(text.into()), ..Step::default() };
-        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("hello", StepAction::Type), false, None, &[], None, &unknown)), None);
-        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("hello\n", StepAction::Type), false, None, &[], None, &unknown)), Some("Return"));
-        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\rb", StepAction::Type), false, None, &[], None, &risky)), Some("Delete"));
-        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::Type), false, None, &[], None, &dialog)), None);
-        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::SetValue), false, None, &[], None, &unknown)), None, "setting a value presses nothing");
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("hello", StepAction::Type), false, None, None, &[], None, &unknown)), None);
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("hello\n", StepAction::Type), false, None, None, &[], None, &unknown)), Some("Return"));
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\rb", StepAction::Type), false, None, None, &[], None, &risky)), Some("Delete"));
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::Type), false, None, None, &[], None, &dialog)), None);
+        assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("a\n", StepAction::SetValue), false, None, None, &[], None, &unknown)), None, "setting a value presses nothing");
     }
 
     /// In Finder, opening what runs asks: a double-click on an app or a
-    /// script, an Open menu item, ⌘O or ⌘↓; a folder or a document opens.
+    /// script (by its real filename), an Open menu item, ⌘O or ⌘↓; a folder
+    /// or a document opens.
     #[test]
     fn finder_asks_before_it_opens_what_runs() {
         let none = Keyboard::default();
         let word = |press: Option<Press>| press.map(|(_, word)| word);
         let double = Step { action: StepAction::DoubleClick, ..Step::default() };
         for name in ["Installer.app", "build.command", "run.sh", "Tidy.workflow", "setup.pkg", "tool.PY"] {
-            assert_eq!(word(press_of_step(FINDER, &double, false, Some(name), &[], None, &none)), Some("Open"), "{name}");
+            assert_eq!(word(press_of_step(FINDER, &double, false, Some(name), Some(name), &[], None, &none)), Some("Open"), "{name}");
         }
         for name in ["Photos", "notes.txt", "report.pdf", "app notes"] {
-            assert_eq!(word(press_of_step(FINDER, &double, false, Some(name), &[], None, &none)), None, "{name}");
+            assert_eq!(word(press_of_step(FINDER, &double, false, Some(name), Some(name), &[], None, &none)), None, "{name}");
         }
-        // A point nothing titled is under: what it opens cannot be seen.
+        // Finder hides extensions: shown "build", really build.command. The
+        // real name decides.
+        assert_eq!(press_of_step(FINDER, &double, false, Some("build"), Some("build.command"), &[], None, &none), Some(("build.command".to_owned(), "Open")));
+        assert_eq!(word(press_of_step(FINDER, &double, false, Some("run.sh"), Some("run.sh.txt"), &[], None, &none)), None, "shown with a script's name, really a text file");
+        // A real name that cannot be read asks, by ref or at a point.
+        assert_eq!(word(press_of_step(FINDER, &double, false, Some("build"), None, &[], None, &none)), Some("Open"));
         let at = Step { x: Some(10.0), y: Some(10.0), ..double.clone() };
-        assert_eq!(word(press_of_step(FINDER, &at, true, None, &[], None, &none)), Some("Open"));
+        assert_eq!(word(press_of_step(FINDER, &at, true, None, None, &[], None, &none)), Some("Open"));
         let open_menu = Step { action: StepAction::Menu, menu: Some(vec!["File".into(), "Open".into()]), ..Step::default() };
-        assert_eq!(word(press_of_step(FINDER, &open_menu, false, None, &[], None, &none)), Some("Open"));
+        assert_eq!(word(press_of_step(FINDER, &open_menu, false, None, None, &[], None, &none)), Some("Open"));
         let open_item = Step { action: StepAction::Click, ..Step::default() };
-        assert_eq!(word(press_of_step(FINDER, &open_item, false, Some("Open With"), &[], None, &none)), Some("Open"));
+        assert_eq!(word(press_of_step(FINDER, &open_item, false, Some("Open With"), None, &[], None, &none)), Some("Open"));
         for keys in ["cmd+o", "cmd+down"] {
             let key = Step { action: StepAction::Key, keys: Some(keys.into()), ..Step::default() };
-            assert_eq!(word(press_of_step(FINDER, &key, false, None, &[], None, &none)), Some("Open"), "{keys}");
+            assert_eq!(word(press_of_step(FINDER, &key, false, None, None, &[], None, &none)), Some("Open"), "{keys}");
         }
         // Elsewhere a double-click on a name like that is not an open.
-        assert_eq!(word(press_of_step("com.apple.TextEdit", &double, false, Some("run.sh"), &[], None, &none)), None);
+        assert_eq!(word(press_of_step("com.apple.TextEdit", &double, false, Some("run.sh"), Some("run.sh"), &[], None, &none)), None);
     }
 
     /// A `type` with a ref clicks it, then types where the focus lands: a

@@ -97,6 +97,12 @@ pub trait Backend {
         None
     }
     /// What keys and text land on in `pid` now. The default knows nothing.
+    /// The real filename (from AXURL, else AXFilename) of the item at
+    /// screen point `x`,`y` in `pid`, or of the nearest element above it
+    /// that has one: Finder's shown names hide extensions.
+    fn file_at(&mut self, _pid: i32, _x: f64, _y: f64) -> Option<String> {
+        None
+    }
     fn keyboard(&mut self, _pid: i32) -> Keyboard {
         Keyboard::default()
     }

@@ -169,6 +169,28 @@ fn elements_of(structured: &Value) -> Vec<Element> {
     out
 }
 
+/// The last path component of a `file://` URL, percent-decoded (a bundle's
+/// URL ends in `/`).
+fn file_name_of_url(url: &str) -> Option<String> {
+    let path = url.strip_prefix("file://")?;
+    let last = path.trim_end_matches('/').rsplit('/').next().filter(|s| !s.is_empty())?;
+    let bytes = last.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(byte) = u8::from_str_radix(&last[i + 1..i + 3], 16) {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    Some(String::from_utf8_lossy(&out).into_owned())
+}
+
 fn frame_of(e: &Value) -> Option<[f64; 4]> {
     let f = &e["frame"];
     Some([f["x"].as_f64()?, f["y"].as_f64()?, f["w"].as_f64()?, f["h"].as_f64()?])
@@ -413,6 +435,31 @@ impl Backend for Native {
         self.guard.set(pids);
     }
 
+    fn file_at(&mut self, pid: i32, x: f64, y: f64) -> Option<String> {
+        use platform_macos::ax::bindings::{copy_element_attr, copy_string_attr, copy_url_attr, element_at_screen_position};
+        extern "C" {
+            fn CFRelease(cf: *const std::ffi::c_void);
+        }
+        // SAFETY: each element copied here is released once; reads on a
+        // dead element answer None.
+        unsafe {
+            let mut element = element_at_screen_position(pid, x, y)?;
+            // A row's icon or name cell, up to the item that carries it.
+            for _ in 0..6 {
+                let name = copy_url_attr(element).and_then(|url| file_name_of_url(&url)).or_else(|| copy_string_attr(element, "AXFilename").filter(|n| !n.is_empty()));
+                if name.is_some() {
+                    CFRelease(element as _);
+                    return name;
+                }
+                let parent = copy_element_attr(element, "AXParent");
+                CFRelease(element as _);
+                element = parent?;
+            }
+            CFRelease(element as _);
+            None
+        }
+    }
+
     fn keyboard(&mut self, pid: i32) -> desktop_core::backend::Keyboard {
         use platform_macos::ax::bindings::{copy_element_attr, copy_string_attr, AXUIElementCreateApplication};
         extern "C" {
@@ -509,6 +556,14 @@ mod tests {
         let titles: Vec<String> =
             elements_of(&structured).iter().map(|e| format!("{}:{}", e.node.title, e.node.value.as_deref().unwrap_or("-"))).collect();
         assert_eq!(titles, ["Form:-", ":-", "Name::-", ":-", "Email::-", ":-", "Send:-", "Footer:-"]);
+    }
+
+    #[test]
+    fn a_files_real_name_comes_from_its_url() {
+        assert_eq!(file_name_of_url("file:///Users/me/Desktop/build.command").as_deref(), Some("build.command"));
+        assert_eq!(file_name_of_url("file:///Applications/Some%20Tool.app/").as_deref(), Some("Some Tool.app"));
+        assert_eq!(file_name_of_url("file:///tmp/a%2").as_deref(), Some("a%2"));
+        assert_eq!(file_name_of_url("https://example.com/x.sh"), None);
     }
 
     #[test]
