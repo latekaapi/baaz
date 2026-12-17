@@ -92,3 +92,9 @@
 - 2026-12-17 MC21 VERIFIED 81826fc3: new anywhere
 - 2026-12-17 MC22 VERIFIED 50c95642: encrypted cache
 - 2026-12-17 MC23 VERIFIED 50c95642: asleep lines
+- 2026-12-17 MC24 VERIFIED 25b45861: e2e:mac 8 passed
+- 2026-12-17 MC25 VERIFIED 25b45861: probe_ratchet 10 ok; e2e:mac 8 passed
+- 2026-12-17 MC26 VERIFIED 25b45861: e2e:mac 8 passed
+- 2026-12-17 MC27 VERIFIED 4519df36: e2e:mac 8 passed; sim e2e 44 passed
+- 2026-12-17 MC28 VERIFIED 25b45861: e2e:mac 8 passed
+- 2026-12-17 MC29 VERIFIED 4519df36: all fixes red-first where testable

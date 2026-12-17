@@ -1031,10 +1031,10 @@
    "behaviour": "Real-Baaz e2e harness: probe build, scratch state, fixture stand-in for Codex/Claude Code, pairs via --steps; never a real CLI",
    "test_first": "harness self-test: pairs and lists; no_real_cli holds",
    "check": "npm run e2e:mac (screen free)",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "25b45861",
+   "evidence": "evidence/MC24/e2e-mac-run.txt",
+   "notes": "harness test pairs, lists seeded projects, no real CLI; scratch root, stand-ins, bare PATH+login path",
    "owner_gate": ""
   },
   {
@@ -1045,10 +1045,10 @@
    "behaviour": "BAAZ_NO_ACTIVATE=1 launch never takes focus (for the real-Baaz suite)",
    "test_first": "unit: the flag skips activate; a run leaves the frontmost app unchanged",
    "check": "cargo test; e2e:mac",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "25b45861",
+   "evidence": "evidence/MC25/red-launch-activates.txt; evidence/MC25/e2e-mac-run.txt",
+   "notes": "ratchet red when a launch activates directly; harness asserts Baaz never frontmost; no-probe build refuses the flag",
    "owner_gate": ""
   },
   {
@@ -1059,10 +1059,10 @@
    "behaviour": "Seeding: transcript.db + session list for two projects, a 400-turn stored session, an archived one; a --steps verb dumps the list for checks",
    "test_first": "seeded run lists both projects; dump matches",
    "check": "e2e:mac",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "25b45861",
+   "evidence": "evidence/MC26/e2e-mac-run.txt",
+   "notes": "phone_seed: two projects, 400-turn stored session, archived one; sessions-dump checked in harness + J5",
    "owner_gate": ""
   },
   {
@@ -1073,10 +1073,10 @@
    "behaviour": "Journeys J1–J4 on the real Baaz (browse + scroll back, send and stream, approval, new session in a chosen project)",
    "test_first": "e2e:mac journeys",
    "check": "npm run e2e:mac; screenshots opened",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "4519df36",
+   "evidence": "evidence/MC27/ (J1-J4 screenshots, red-*.txt, codex-frames.log, e2e-mac-run.txt, sim-e2e-run.txt)",
+   "notes": "J4 found 3 real bugs: no live model list, MenusStale ignored, providers never re-sent; J3/J4 assert thread/start policy, sandbox, cwd, model on the wire",
    "owner_gate": ""
   },
   {
@@ -1087,10 +1087,10 @@
    "behaviour": "Journeys J5–J7 on the real Baaz (rename/move/archive seen on the Mac, asleep with saved copy then heal, re-pair clears cache)",
    "test_first": "e2e:mac journeys",
    "check": "npm run e2e:mac; screenshots opened",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "25b45861",
+   "evidence": "evidence/MC28/ (J5-J7 screenshots, e2e-mac-run.txt)",
+   "notes": "rename/move/archive seen in Mac dump; quit -> asleep saved copy -> heals; remove -> re-pair empty cache",
    "owner_gate": ""
   },
   {
@@ -1101,10 +1101,10 @@
    "behaviour": "Security review of the new wire messages, bridge and gate (rationale-blind); every confirmed finding fixed red-first",
    "test_first": "review report + fixes",
    "check": "findings recorded",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "4519df36",
+   "evidence": "evidence/MC29/review-1.md; evidence/MC29/review-2.md; red-*.txt; rust-checks.txt",
+   "notes": "pass 1: medium+3 lows fixed (6591bdc7, 21e1cc3c). pass 2: medium #1 not reproducible (hello flushes first; guard test kept, snapshot from last-sent); lows fixed: frame bound, devices:remove guard, dev/ino state check, secrets tmp O_NOFOLLOW+create_new+corrupt refuses, login path pinned, gitignore, stable order. Not fixed: pass-1 #2 (diff work scales with session), #6 (by design)",
    "owner_gate": ""
   },
   {
