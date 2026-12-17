@@ -68,3 +68,4 @@
 - 2026-12-17 MB36 - : 
 - 2026-12-17 MB40 - : 
 - 2026-12-17 final: GATE PASS (mobile post) at 0ef70437; Devices Tier V re-captured, identical; report written
+- 2026-12-17 merge audit: 4 items fixed (eefb4e82, a46b192d, 074d2b30, 5a2d4615) on main c058641f; GATE PASS (gates/20261217-104621)

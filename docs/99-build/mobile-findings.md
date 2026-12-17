@@ -154,3 +154,29 @@ code before any fix; every fix was red first (or proven by a plant). Evidence is
   home folder (contract §4 forbids that in committed files). The current file uses `~`. The earlier commits still
   carry it, and rewriting them is not allowed in this lane, so a squash on merge (or leaving it as is) is the owner's
   call.
+
+## Merge audit (17 Dec, on main c058641f)
+
+- **A phone could wake a session in Full access (fixed eefb4e82).** A send to a session no runtime held reopened it in
+  its kept mode, unclamped. It is now the narrower of the kept mode and a phone-started session's mode (the project's
+  default for the provider, Full access turned into the default). A session live on the Mac keeps its mode.
+- **Approving from the lock screen was the default (fixed a46b192d).** With "Require unlock to approve" off, which is
+  the default, a notification carried Approve and Deny, and Android lets them be tapped on the lock screen. There is
+  now a switch, "Approve from notifications", off on a fresh phone. Until it is on, or while unlock is required, a
+  notification offers Open only. Unlock itself stays off by default, because it needs a screen-lock credential made
+  by a tap. Spec §8 question 1 had proposed the opposite default; this is the stricter choice.
+- **The unlock check is enforced only on the phone.** The Mac never sees a WebAuthn assertion, so a phone running
+  altered app code can approve without the screen lock. It guards a lost, locked phone; it does not guard against
+  whoever controls the app's code.
+- **The build hash is a label, not tamper evidence (wording fixed 074d2b30).** The relay's Worker serves the app
+  (`[assets]`), so whoever controls the Cloudflare deployment can ship altered JS, and that JS reports whatever hash
+  it likes, to Settings and to the Mac. This residual risk is accepted for an owner-only tool (spec §9 risks). A
+  native app, or a hash published out of band, would be needed to close it. A content security policy now keeps
+  injected inline script from running. It does not help against an altered deployment.
+- **A fresh clone had no install icons (fixed 5a2d4615).** The icons were git-ignored and drawn from the aui tokens
+  checkout. They are now committed, and `npm run lint` checks they match the tokens. A fresh worktree builds an app
+  Chrome will install.
+- **Push e2e first-delivery retry.** The new fresh-phone push step, and `relay_cannot_read_content`, now deliver
+  their first push once more if CDP's test plumbing dropped it, as the existing step already did. Before this, one
+  run in three failed that way.
+

@@ -16,9 +16,21 @@ account, a hostname and the owner's own phone.
   the person. It can also require the phone's screen lock to approve.
 - **Live check:** four journeys were checked on the real app with real Codex turns: pair, send and stream, answer
   on the Mac, Mac asleep then healed.
-- **Final gate:** `gate.sh mobile post` passes on the branch, which is based on the current main (400a7093). The
-  workspace has 3957 tests, 0 failing; the remote checks ran 32 e2e tests. The Devices Tier V entries were
+- **Final gate:** `gate.sh mobile post` passes on the branch, which is based on main c058641f (the first merge). The
+  workspace has 3959 tests, 0 failing; the remote checks ran 33 e2e tests. The Devices Tier V entries were
   re-captured after the last change to that page and are pixel-identical to the earlier set.
+
+**Merge audit (17 Dec).** After the first merge (main c058641f), an audit found four items, and all are fixed on
+this branch:
+
+- **A phone could wake a session in Full access.** Fixed: a woken session is never wider than one the phone starts.
+- **Approving from the lock screen was the default.** Fixed: notifications offer Open only until the person turns on
+  "Approve from notifications".
+- **The build hash was presented as tamper detection.** Fixed: it is now described as a version label, and a
+  content security policy was added.
+- **A fresh clone had no install icons.** Fixed: the icons are committed.
+
+See "Security limits" below.
 
 **Nothing was deployed, pushed or merged.** Before merging, note one thing: until 77ea9fd7, the branch's
 `mobile-tasks.json` named the full home folder in its evidence paths. The current file uses `~`, but the older
@@ -40,8 +52,11 @@ All commands run in `remote/` in the owner's own terminal. The scripts are from 
   1. Run `npm run deploy` (try `npm run deploy -- --check` first). It refuses while the host is still the
      placeholder; otherwise it builds the app and deploys the relay and the app together on that one host.
   2. On each Mac, open Settings › Devices › Relay and enter `https://<host>` and the enroll secret.
-- **MB-D3, real use:** open `https://<host>` on the Android phone, install it, pair two Macs (QR, then compare the
-  emoji), and approve a Codex ask from the lock screen notification.
+- **MB-D3, real use:**
+  1. Open `https://<host>` on the Android phone and install it.
+  2. Pair two Macs (QR, then compare the emoji).
+  3. Turn on Macs › This app › "Approve from notifications" (off by default).
+  4. Approve a Codex ask from the lock-screen notification.
 - **MB-D4, a week of use:** use it for a week and note anything that breaks.
 
 ## Rows
@@ -104,18 +119,18 @@ Evidence paths are relative to the lane folder outside the repo (`c91-wt/p99m/`)
 ## Last gate
 
 ```
-disk free: 93 GB   logs: ~/Projects/c91-wt/p99m/gates/20261217-062750
-PASS  cargo build --workspace                                                     Finished `dev` profile [optimized] target(s) in 0.81s
+disk free: 62 GB   logs: ~/Projects/c91-wt/p99m/gates/20261217-104621
+PASS  cargo build --workspace                                                     Finished `dev` profile [optimized] target(s) in 2m 24s
 PASS  cargo test --workspace                                                  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-PASS  cargo clippy --workspace --all-targets -- -D warnings                       Finished `dev` profile [optimized] target(s) in 0.73s
-PASS  cargo clippy -p baaz --no-default-features -- -D warnings                   Finished `dev` profile [optimized] target(s) in 0.29s
+PASS  cargo clippy --workspace --all-targets -- -D warnings                       Finished `dev` profile [optimized] target(s) in 32.11s
+PASS  cargo clippy -p baaz --no-default-features -- -D warnings                   Finished `dev` profile [optimized] target(s) in 22.16s
 PASS  RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps                 Generated ~/.cache/c91-p99m/doc/baaz/index.html and 13 other files
 PASS  python3 scripts/check-architecture.py                                   ratchets: 11 counts and 9 big files held
 PASS  python3 scripts/flat-gate.py --no-pixels                                  5 pixels           SKIPPED (--no-pixels)
 PASS  python3 scripts/uiprobe.py --check-docs                                 uiprobe --check-docs: fixtures/uiprobe-entries.txt: 294 entries, 294 listed, 0 missing, 0 unknown
 PASS  python3 scripts/perf-budgets.py --only store --slack 3                  perf-budgets (debug): 0 missed, 0 unmeasured
-PASS  cd remote && npm run typecheck && npm test && npm run lint && npm run     32 passed (1.6m)
-PASS  cargo build -p baaz                                                         Finished `dev` profile [optimized] target(s) in 0.74s
+PASS  cd remote && npm run typecheck && npm test && npm run lint && npm run     33 passed (1.7m)
+PASS  cargo build -p baaz                                                         Finished `dev` profile [optimized] target(s) in 0.65s
 GATE PASS (mobile post, 11 commands)
 ```
 
@@ -131,7 +146,8 @@ These were taken on this branch with the fresh build, with the pointer parked, a
   `settings-devices-remove-confirm`, `settings-devices-keep-awake-offer`, `settings-devices-light`.
 - **Surfaces next to the change:** `settings-general`, `settings-notifications`, `plan-approval-card`,
   `approval-vocabulary`, `signed-in`.
-- **The phone:** MB43's `this-app.png` (Settings › This app, with the build hash).
+- **The phone:** MB43's `this-app.png` (Settings › This app, with the build hash), and after the audit
+  `audit-C/this-app-switches.png` (both switches off on a fresh phone).
 - **The live run** (MB41, run 6): `L3-phone-ask`, `L3-mac-ask`, `L3-answered-on-mac`, `L3-mac-after`,
   `L4-running`, `L4-mac-gone`, `L4-mac-after-relaunch`, `L4-healed`, and the pairing shots `pair-emoji`,
   `mac-pair-emoji`, `pair-done`, `mac-paired`.
@@ -182,6 +198,21 @@ know:
 - **The home path is in this branch's history,** in `mobile-tasks.json` up to 77ea9fd7. Rewriting history is not
   allowed in this lane, so a squash on merge, or leaving it, is the owner's call.
 
+## Security limits the owner should know
+
+- **Whoever controls the Cloudflare deployment controls the app.** The relay's Worker serves the app (`[assets]`), so
+  whoever controls that deployment can ship altered JS. Altered JS can read the pairing keys, and it reports
+  whatever build hash it likes, to Settings and to the Mac. The build hash is a version label, not tamper evidence.
+  This is accepted for an owner-only tool (spec risks). Closing it would need a native app, or a hash published out
+  of band. The content security policy stops injected inline script from running, but does not help against an
+  altered deployment.
+- **"Require unlock to approve" is enforced only on the phone.** The Mac never sees the WebAuthn assertion, so
+  altered app code can skip the check. It protects against someone holding a locked phone, not against altered code.
+- **Approving from a notification works on the lock screen** (on Android) once the person turns it on. That is why
+  it is off by default, and why it switches off while unlock is required.
+- **A session woken from the phone** comes back no wider than the project's default for that provider, and never in
+  Full access. A session already live on the Mac keeps its mode.
+
 ## Changes to the spec
 
 - **Relay auth:**
@@ -190,6 +221,9 @@ know:
     nothing stored.
 - **POST /cmd** (`cmd_http`) was added for the notification's Approve action. No row named it.
 - **Push payload:** `ask.detail` was added, so the worker can judge whether the command fits on one line.
+- **Notification approve** (§8 question 1): off by default, behind "Approve from notifications". The spec had
+  proposed approve-without-unlock as the default; the merge audit chose the stricter one.
+- **Build hash** (§9 risks): described as a version label, not as a way to see an altered build.
 - **Pairing:** the phone has no in-app scanner. The camera app opens the `/pair#v1.…` link.
 - **Large numbers:** epochs above 2^53 travel as decimal strings or are refused, so JavaScript reads them exactly.
 - **Deploy (MB-D1):**

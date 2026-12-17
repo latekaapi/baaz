@@ -278,7 +278,7 @@
    "status": "VERIFIED",
    "commit": "a56d5c24",
    "evidence": "npm typecheck/test/lint/build/e2e PASS; e2e installable (Page.getInstallabilityErrors [] in a persistent profile, SW controls, offline shell); size gate 8.6 KB/60; evidence/MB20/{macs-offline.png (looked at), size-gate-planted.txt, e2e.txt}",
-   "notes": "red: installable failed first with errorId in-incognito (default context), then offline reload missed CORS asset requests on Vary → persistent profile + cache.match ignoreVary. Planted 60 KB import → 'initial JS 68.8 KB gzip of 60 KB: OVER BUDGET' exit 1 (a .length-only plant was constant-folded away, so the plant stores the string). Borders use 'thin' (no hairline token).",
+   "notes": "red: installable failed first with errorId in-incognito (default context), then offline reload missed CORS asset requests on Vary → persistent profile + cache.match ignoreVary. Planted 60 KB import → 'initial JS 68.8 KB gzip of 60 KB: OVER BUDGET' exit 1 (a .length-only plant was constant-folded away, so the plant stores the string). Borders use 'thin' (no hairline token). Merge audit: install icons committed so a fresh clone is installable (5a2d4615).",
    "owner_gate": ""
   },
   {
@@ -502,7 +502,7 @@
    "status": "VERIFIED",
    "commit": "4305f086",
    "evidence": "~/Projects/c91-wt/p99m/evidence/MB35/",
-   "notes": "Endpoint answers later on the asking connection; Send to a non-live session reopens in background. Rule 9 (owner, 2026-12-17: \"No, methods only\"): no Harness field added or retired, fields.Harness stays 26",
+   "notes": "Endpoint answers later on the asking connection; Send to a non-live session reopens in background. Rule 9 (owner, 2026-12-17: \"No, methods only\"): no Harness field added or retired, fields.Harness stays 26 Merge audit: a woken session is never wider than a phone-started one (eefb4e82).",
    "owner_gate": ""
   },
   {
@@ -628,7 +628,7 @@
    "status": "VERIFIED",
    "commit": "64975cca",
    "evidence": "~/Projects/c91-wt/p99m/evidence/tierV/settings-devices-list.png",
-   "notes": "Mac side 2a471d83+64975cca: Devices row shows App build; phone side earlier; screenshot opened",
+   "notes": "Mac side 2a471d83+64975cca: Devices row shows App build; phone side earlier; screenshot opened Merge audit: the hash is a version label, not tamper evidence (the served JS reports it); wording fixed and CSP added (074d2b30).",
    "owner_gate": ""
   },
   {
@@ -642,7 +642,7 @@
    "status": "VERIFIED",
    "commit": "cde284de,084e7e4d",
    "evidence": "e2e unlock.spec.ts {approve_needs_the_screen_lock_when_required, deny_never_asks_for_the_screen_lock, refused_setup_leaves_the_switch_off}; vitest sw.test 'with unlock required…'; evidence/MB44/plant-no-unlock.txt, plant-uv-flag-ignored-stays-green.txt",
-   "notes": "red: approve_needs_the_screen_lock_when_required: expected 'Unlock wasn't confirmed' (plant: approve without asking). A plant ignoring the UV flag stays green: Chrome fails a required-UV get outright, so the flag check is defence in depth (noted). Phone-side guard only; finding logged. Fixed while building: the controlled switch stayed checked after a refused setup.",
+   "notes": "red: approve_needs_the_screen_lock_when_required: expected 'Unlock wasn't confirmed' (plant: approve without asking). A plant ignoring the UV flag stays green: Chrome fails a required-UV get outright, so the flag check is defence in depth (noted). Phone-side guard only; finding logged. Fixed while building: the controlled switch stayed checked after a refused setup. Merge audit: notifications offer Approve/Deny only after \"Approve from notifications\" is turned on (off by default; a46b192d). The unlock check is phone-side only.",
    "owner_gate": ""
   },
   {
