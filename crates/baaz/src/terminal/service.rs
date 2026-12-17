@@ -390,8 +390,11 @@ pub enum AskKind {
     /// it forward, over what the person is doing.
     DesktopFront,
     /// Starting an app from outside the session's project (the command is
-    /// its path).
+    /// its path and arguments).
     DesktopLaunch,
+    /// Starting an app built in the session's project: asked unless the
+    /// session's mode runs commands without asking.
+    DesktopLaunchInProject,
 }
 
 /// An agent's terminal command, held back until the harness replies.
@@ -823,8 +826,8 @@ impl TerminalService {
             // back on it ([`Self::ask_desktop`]).
             let allow = desktop_core::wire::Allow::default();
             let work = Work { session, tool: job.tool, params: job.params, id: job.id, reply: job.reply, allow };
-            // An app from outside the project is asked about before it starts.
-            match desktop_tools::launch_outside(&work, &root) {
+            // An app is asked about before it starts, with its arguments.
+            match desktop_tools::launch_ask(&work, &root) {
                 Some(ask) => self.desktop_tools.ask(ask, work),
                 None => self.desktop_tools.call(work),
             }
@@ -1823,7 +1826,10 @@ impl TerminalService {
                 Ask::App { app, bundle_id, tier } => (AskKind::DesktopApp(*tier), app.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
                 Ask::Press { app, bundle_id, title, .. } => (AskKind::DesktopPress, title.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
                 Ask::Front { app, bundle_id } => (AskKind::DesktopFront, app.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
-                Ask::Launch { app, path } => (AskKind::DesktopLaunch, path.clone(), Runs::App { name: app.clone(), bundle_id: String::new() }),
+                Ask::Launch { app, path, args, inside } => {
+                    let kind = if *inside { AskKind::DesktopLaunchInProject } else { AskKind::DesktopLaunch };
+                    (kind, desktop_tools::launch_line(path, args), Runs::App { name: app.clone(), bundle_id: String::new() })
+                }
             };
             let session = work.session.clone();
             let reply = self.desktop_tools.hold(&ask, work, now + desktop_tools::ASK_LIMIT);

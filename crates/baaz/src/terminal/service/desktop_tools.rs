@@ -650,7 +650,7 @@ impl DesktopTools {
     }
 
     /// Puts `work` on a card asking `ask` without sending it first: what
-    /// Baaz asks itself ([`launch_outside`]).
+    /// Baaz asks itself ([`launch_ask`]).
     pub(crate) fn ask(&self, ask: Ask, work: Work) {
         self.asked.arrive(&work, Instant::now());
         self.asked.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((ask, work));
@@ -948,11 +948,12 @@ fn resolved(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// The card a `desktop_launch` of an app outside `root` (the session's
-/// project) waits on; `None` for any other call, and for an app built in the
-/// project. A path that is not an absolute `.app` goes on to the driver,
-/// which refuses it.
-pub(crate) fn launch_outside(work: &Work, root: &Path) -> Option<Ask> {
+/// The card a `desktop_launch` waits on, naming its arguments and whether
+/// the app is built in `root` (the session's project: the session's mode
+/// may let that one start without a card); `None` for any other call. A
+/// path that is not an absolute `.app` goes on to the driver, which
+/// refuses it.
+pub(crate) fn launch_ask(work: &Work, root: &Path) -> Option<Ask> {
     if work.tool != mcp_bridge::names::DESKTOP_LAUNCH {
         return None;
     }
@@ -960,11 +961,23 @@ pub(crate) fn launch_outside(work: &Work, root: &Path) -> Option<Ask> {
     if !path.starts_with('/') || !path.ends_with(".app") {
         return None;
     }
-    if resolved(Path::new(path)).starts_with(resolved(root)) {
-        return None;
-    }
+    let inside = resolved(Path::new(path)).starts_with(resolved(root));
+    let args = work.params.get("args").and_then(Value::as_array).map(|args| args.iter().map(|a| a.as_str().map_or_else(|| a.to_string(), str::to_owned)).collect()).unwrap_or_default();
     let app = Path::new(path).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-    Some(Ask::Launch { app, path: path.to_owned() })
+    Some(Ask::Launch { app, path: path.to_owned(), args, inside })
+}
+
+/// The line a launch card shows, and what its yes covers: the path, then
+/// each argument, quoted where the shell would split it.
+pub(crate) fn launch_line(path: &str, args: &[String]) -> String {
+    let quote = |word: &str| {
+        if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:,+@%".contains(c)) {
+            word.to_owned()
+        } else {
+            format!("'{}'", word.replace('\'', "'\\''"))
+        }
+    };
+    std::iter::once(quote(path)).chain(args.iter().map(|a| quote(a))).collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

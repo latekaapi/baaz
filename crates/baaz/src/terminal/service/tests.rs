@@ -261,10 +261,17 @@ fn launching_an_app_outside_the_project_asks_first(cx: &mut gpui::TestAppContext
     let asks: Arc<Mutex<Vec<TerminalAsk>>> = Default::default();
     let held = asks.clone();
     fx.service.set_ask_hook(move |_, ask| held.lock().expect("asks").push(ask));
+    // An app of the project is asked about too (the session's mode may let
+    // it start without a card), with its arguments.
     let inside = fx.root.join("build/BaazFixture.app");
-    let launched = result(&call(cx, &fx, "desktop_launch", json!({"path": inside})));
+    let (mut reader, id) = bsend(&fx, "desk-launch", "desktop_launch", json!({"path": inside, "args": ["--fixture", "two words"]}));
+    drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+    let ask = asks.lock().expect("asks").pop().expect("an ask");
+    assert_eq!(ask.kind, AskKind::DesktopLaunchInProject);
+    assert_eq!(ask.command, format!("{} --fixture 'two words'", inside.display()));
+    (ask.reply)(Ok(()));
+    let launched = result(&breceive(cx, &fx, &mut reader, id));
     assert_eq!(launched["bundle_id"], "sh.baaz.fixture", "{launched}");
-    assert!(asks.lock().expect("asks").is_empty(), "an app of the project starts without a card");
     let outside = "/Applications/BaazFixture.app";
     for (answer, started) in [(Err("the person said no".to_owned()), false), (Ok(()), true)] {
         let (mut reader, id) = bsend(&fx, "desk-launch", "desktop_launch", json!({"path": outside}));
@@ -2108,7 +2115,7 @@ fn a_push_waits_for_an_answer_and_a_line_is_checked_whole(cx: &mut gpui::TestApp
     let held = asks.clone();
     fx.service.set_ask_hook(move |_, ask| match ask.kind {
         AskKind::Push(_) => held.lock().expect("asks").push(ask),
-        AskKind::Command | AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront | AskKind::DesktopLaunch => (ask.reply)(Ok(())),
+        AskKind::Command | AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront | AskKind::DesktopLaunch | AskKind::DesktopLaunchInProject => (ask.reply)(Ok(())),
     });
     let wait_ask = |cx: &mut gpui::TestAppContext, command: &str| {
         drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());

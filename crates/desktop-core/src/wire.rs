@@ -97,8 +97,17 @@ pub enum Ask {
     /// A step that lands only with the app in front.
     Front { app: String, bundle_id: String },
     /// Starting the `.app` at `path`, outside the session's project. Baaz
-    /// asks this itself, before the call reaches the driver.
-    Launch { app: String, path: String },
+    /// asks this itself, before the call reaches the driver. `args` are
+    /// the launch arguments, shown on the card and part of what a yes
+    /// covers; `inside` is an app built in the session's project.
+    Launch {
+        app: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        args: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        inside: bool,
+    },
 }
 
 impl Ask {

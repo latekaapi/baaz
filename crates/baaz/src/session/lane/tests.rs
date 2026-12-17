@@ -982,6 +982,53 @@ fn a_press_that_deletes_asks_every_time(cx: &mut gpui::TestAppContext) {
     }));
 }
 
+/// Starting an app shows its arguments; This session covers that path
+/// with those arguments only. An app of the project starts without a card
+/// only where the session's mode runs commands without asking.
+#[gpui::test]
+fn a_launch_is_asked_with_its_arguments(cx: &mut gpui::TestAppContext) {
+    use crate::terminal::service::{AskKind, Runs};
+    use aui_protocol::{Block, PermissionMode};
+    use std::sync::mpsc;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (view, _tx) = open_lane_view_as(vc, "s-1", "codex");
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        let launch = |rt: &mut SessionRuntime, kind: AskKind, line: &str, cx: &mut gpui::Context<SessionRuntime>| {
+            let (tx, rx) = mpsc::channel();
+            rt.ask_terminal(kind, line, Runs::App { name: "Fixture".into(), bundle_id: String::new() }, false, Box::new(move |answer| tx.send(answer).expect("one answer")), cx);
+            rx
+        };
+        let card = |rt: &SessionRuntime| match rt.session().and_then(|s| s.turns.last()).and_then(|turn| turn.blocks().last().cloned()) {
+            Some(Block::Approval { id, command, state: aui_protocol::ApprovalState::Pending, .. }) => Some((id, command)),
+            _ => None,
+        };
+        let line = "/p/build/Fixture.app --profile '/tmp/two words'";
+        // In the project, in a mode that asks for commands: a card.
+        rt.store.set_mode(PermissionMode::OnRequest);
+        let asked = launch(rt, AskKind::DesktopLaunchInProject, line, cx);
+        let (id, command) = card(rt).expect("a card for an app of the project");
+        assert_eq!(command, line, "the arguments are on the card");
+        assert!(asked.try_recv().is_err());
+        rt.decide(id, "session".into(), None, cx);
+        assert!(matches!(asked.try_recv(), Ok(Ok(()))));
+        // The same path and arguments again: covered.
+        assert!(matches!(launch(rt, AskKind::DesktopLaunchInProject, line, cx).try_recv(), Ok(Ok(()))));
+        // Other arguments: asked again.
+        let other = launch(rt, AskKind::DesktopLaunchInProject, "/p/build/Fixture.app --reset", cx);
+        assert!(other.try_recv().is_err(), "other arguments ask again");
+        let (id, _) = card(rt).expect("a card");
+        rt.decide(id, "deny".into(), None, cx);
+        // Full access runs an app of the project without a card, never one
+        // from outside it.
+        rt.store.set_mode(PermissionMode::AllowAll);
+        assert!(matches!(launch(rt, AskKind::DesktopLaunchInProject, "/p/build/Fixture.app --new", cx).try_recv(), Ok(Ok(()))));
+        let outside = launch(rt, AskKind::DesktopLaunch, "/Applications/Fixture.app --new", cx);
+        assert!(outside.try_recv().is_err(), "an app from outside asks in every mode");
+    }));
+}
+
 /// Bringing an app to the front has its own card; This session covers
 /// that app only.
 #[gpui::test]
