@@ -971,25 +971,6 @@ fn shows_screenshot(call: &ToolCall) -> bool {
     matches!(&call.body, ToolBody::Browser { screenshot: Some(_), .. })
 }
 
-/// What a desktop screenshot's card says once its kept file is gone: the
-/// driver keeps a session's pictures a day (`desktop_core::server::KEEP_IMAGES_FOR`).
-pub(crate) const SHOT_REMOVED: &str = "Image removed after a day";
-
-/// A finished desktop screenshot whose file under `desktop-runs/` is gone
-/// was pruned: its card says so instead of drawing an empty stand-in with
-/// nothing to open. Browser shots, kept elsewhere, are left as they are.
-fn note_a_pruned_shot(body: &mut ToolBody, status: ToolStatus) {
-    if matches!(status, ToolStatus::Pending | ToolStatus::Running) {
-        return;
-    }
-    if let ToolBody::Browser { screenshot: Some(path), caption, .. } = body {
-        let pruned = std::path::Path::new(path.as_str()).components().any(|part| part.as_os_str() == "desktop-runs") && !std::path::Path::new(path.as_str()).is_file();
-        if pruned && caption.is_none() {
-            *caption = Some(SHOT_REMOVED.to_owned());
-        }
-    }
-}
-
 /// How many of a finished turn's screenshots stay out of its fold: the last
 /// ones, which show the end state.
 const SHOTS_SHOWN: usize = 3;
@@ -3068,7 +3049,7 @@ fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, answ
     }
     let block_id = call.id.clone();
     let full = folds.full_output.get(&block_id);
-    let mut body = call.body.clone();
+    let mut body = crate::pruned_shot::body_of(call);
     // X2: an opened big diff is bounded — the display copy is cut to the
     // first hunk's first rows plus a count, while the stored block keeps
     // the whole diff.
@@ -3137,7 +3118,6 @@ fn tool_call_card(key: &str, turn_id: &str, id: ElementId, call: &ToolCall, answ
         }
         _ => (call.verb.clone(), display_target(call, &folds.workspace_root, &home_dir())),
     };
-    note_a_pruned_shot(&mut body, call.status);
     let unfold = unfold_key(key);
     let shown_body = body.clone();
     let (verb, status) = if folds.terminal_asks.waiting(call) { ("Waiting".into(), ToolStatus::Pending) } else { (verb, call.status) };

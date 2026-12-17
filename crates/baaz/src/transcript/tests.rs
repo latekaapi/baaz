@@ -2101,16 +2101,16 @@ fn a_pruned_desktop_shot_says_it_was_removed() {
         _ => None,
     };
     let mut gone = body(&runs.join("run-001-002.jpg"));
-    super::note_a_pruned_shot(&mut gone, ToolStatus::Success);
-    assert_eq!(caption(&gone).as_deref(), Some(super::SHOT_REMOVED));
+    crate::pruned_shot::note_a_pruned_shot(&mut gone, ToolStatus::Success);
+    assert_eq!(caption(&gone).as_deref(), Some(crate::pruned_shot::SHOT_REMOVED));
     let mut there = body(&kept);
-    super::note_a_pruned_shot(&mut there, ToolStatus::Success);
+    crate::pruned_shot::note_a_pruned_shot(&mut there, ToolStatus::Success);
     assert_eq!(caption(&there), None);
     let mut browser = body(&dir.join("shots").join("shot-1.png"));
-    super::note_a_pruned_shot(&mut browser, ToolStatus::Success);
+    crate::pruned_shot::note_a_pruned_shot(&mut browser, ToolStatus::Success);
     assert_eq!(caption(&browser), None);
     let mut running = body(&runs.join("run-001-003.jpg"));
-    super::note_a_pruned_shot(&mut running, ToolStatus::Running);
+    crate::pruned_shot::note_a_pruned_shot(&mut running, ToolStatus::Running);
     assert_eq!(caption(&running), None);
     std::fs::remove_dir_all(&dir).ok();
 }
