@@ -33,6 +33,19 @@ pub struct LoggedStep {
     /// The window after the act, beside the log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// How many characters a `type` or `set` step entered. The text itself
+    /// is never logged (it may be a message, a name, a code): the step's
+    /// `text` is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed_chars: Option<usize>,
+}
+
+impl LoggedStep {
+    /// `step` as the log keeps it: no ref, and typed text only as its length.
+    pub fn redacted(step: &Step) -> (Step, Option<usize>) {
+        let typed_chars = step.text.as_deref().map(|text| text.chars().count());
+        (Step { target: None, text: None, ..step.clone() }, typed_chars)
+    }
 }
 
 /// The path of roles and titles from the top of `nodes` down to the node
@@ -88,7 +101,12 @@ pub fn summary(logged: &LoggedStep) -> String {
     };
     let target = logged.path.last().map(|part| format!(" \"{}\"", part.title)).filter(|t| t != " \"\"").unwrap_or_default();
     let detail = match step.action {
-        StepAction::Type | StepAction::SetValue => step.text.as_deref().map(|text| format!(" {:?}", short(text))).unwrap_or_default(),
+        StepAction::Type | StepAction::SetValue => match (logged.typed_chars, step.text.as_deref()) {
+            (Some(1), _) => " (1 character)".to_owned(),
+            (Some(n), _) => format!(" ({n} characters)"),
+            (None, Some(text)) => format!(" {:?}", short(text)),
+            (None, None) => String::new(),
+        },
         StepAction::Key => step.keys.as_deref().map(|keys| format!(" {keys}")).unwrap_or_default(),
         StepAction::Menu => step.menu.as_deref().map(|menu| format!(" {}", menu.join(" › "))).unwrap_or_default(),
         StepAction::Wait => format!(" {} ms", step.ms.unwrap_or(250)),
@@ -159,6 +177,7 @@ mod tests {
             path: path.iter().map(|(role, title)| PathPart { role: (*role).into(), title: (*title).into() }).collect(),
             delivery: Delivery::Background,
             image: None,
+            typed_chars: None,
         };
         assert_eq!(summary(&logged(StepAction::Click, &[("AXWindow", "W"), ("AXButton", "Increment")], None)), "click \"Increment\"");
         assert_eq!(summary(&logged(StepAction::Type, &[("AXTextField", "Name")], Some("Baaz"))), "type \"Name\" \"Baaz\"");
@@ -166,5 +185,17 @@ mod tests {
         assert!(!line.contains("\"ref\""), "{line}");
         let back: LoggedStep = serde_json::from_str(&line).unwrap();
         assert_eq!(back.path[0].title, "Increment");
+    }
+
+    /// Typed text never reaches the log: only how long it was.
+    #[test]
+    fn typed_text_is_logged_as_its_length() {
+        let typed = Step { action: StepAction::Type, text: Some("my secret note".into()), target: Some("s1:4".into()), ..Step::default() };
+        let (kept, typed_chars) = LoggedStep::redacted(&typed);
+        assert_eq!((kept.text, kept.target, typed_chars), (None, None, Some(14)));
+        let logged = LoggedStep { at_ms: 0, bundle_id: "b".into(), step: Step { action: StepAction::Type, ..Step::default() }, path: vec![PathPart { role: "AXTextField".into(), title: "Note".into() }], delivery: Delivery::Background, image: None, typed_chars: Some(14) };
+        assert_eq!(summary(&logged), "type \"Note\" (14 characters)");
+        let line = serde_json::to_string(&logged).unwrap();
+        assert!(!line.contains("secret") && line.contains("\"typed_chars\":14"), "{line}");
     }
 }

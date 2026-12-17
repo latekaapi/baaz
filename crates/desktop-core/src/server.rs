@@ -182,6 +182,46 @@ fn first_that_asks(nodes: &[Node]) -> Option<Press> {
         .find_map(|n| classified(&n.title))
 }
 
+/// How many screenshots and after-act images a session's folder keeps,
+/// and for how long: the pane shows the latest, the agent reads the one it
+/// asked for, and the rest are pictures of the person's apps.
+pub const KEEP_IMAGES: usize = 50;
+pub const KEEP_IMAGES_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// A folder only this user can open (the runs folder and a session's).
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+/// A file only this user can read.
+fn private_write(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?.write_all(bytes)
+}
+
+/// Removes a folder's images past the newest `keep`, and any older than
+/// `max_age`.
+fn prune_images(dir: &std::path::Path, keep: usize, max_age: Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut images: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let path = entry.path();
+            (path.extension()? == "jpg").then_some(())?;
+            Some((entry.metadata().ok()?.modified().ok()?, path))
+        })
+        .collect();
+    images.sort_by_key(|image| std::cmp::Reverse(image.0));
+    let now = std::time::SystemTime::now();
+    for (i, (at, path)) in images.iter().enumerate() {
+        if i >= keep || now.duration_since(*at).unwrap_or_default() > max_age {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// The next free run number in a session's folder.
 fn next_run(dir: &std::path::Path) -> u32 {
     let taken = std::fs::read_dir(dir)
@@ -519,6 +559,12 @@ impl<B: Backend> Server<B> {
             let app = AppRef::Bundle(logged.bundle_id.clone());
             let mut step = logged.step.clone();
             let typing = matches!(step.action, StepAction::Type | StepAction::SetValue) && step.x.is_none() && step.y.is_none();
+            // The log keeps how much was typed, never what: that step is
+            // the person's to do again.
+            if typing && step.text.is_none() && logged.typed_chars.is_some() {
+                let reason = format!("step {} typed text, which the log does not keep; type it again by hand ({})", i + 1, summary(logged));
+                return Ok(json!({"done": i, "of": of, "stopped": {"step": i, "reason": reason}}));
+            }
             let path = match (logged.path.is_empty(), typing) {
                 (false, _) => Some(logged.path.as_slice()),
                 (true, true) => aimed,
@@ -768,10 +814,12 @@ impl<B: Backend> Server<B> {
                 if let Some(at) = index.and_then(|i| share_of_window(&before, i)) {
                     last_point = Some(at);
                 }
+                let (kept, typed_chars) = LoggedStep::redacted(step);
                 logged.push(LoggedStep {
                     at_ms: unix_ms(),
                     bundle_id: app.bundle_id.clone(),
-                    step: Step { target: None, ..step.clone() },
+                    typed_chars,
+                    step: kept,
                     path: index.map(|i| path_of(&before, i)).unwrap_or_default(),
                     delivery: how,
                     image: None,
@@ -867,7 +915,7 @@ impl<B: Backend> Server<B> {
     fn log_act(&mut self, session: &str, app: &Resolved, window: u32, mut steps: Vec<LoggedStep>, point: Option<[f64; 2]>) -> Option<Value> {
         let pid = app.pid;
         let dir = self.runs.join(safe_name(session));
-        std::fs::create_dir_all(&dir).ok()?;
+        private_dir(&dir).ok()?;
         let state = self.sessions.entry(session.to_owned()).or_default();
         let run = *state.run.get_or_insert_with(|| next_run(&dir));
         state.acts += 1;
@@ -876,8 +924,9 @@ impl<B: Backend> Server<B> {
         let image = self.backend.screenshot(session, pid, window).ok().and_then(|shot| {
             let name = format!("run-{run:03}-{act:03}.jpg");
             size = Some([shot.width, shot.height]);
-            std::fs::write(dir.join(&name), &shot.jpeg).ok().map(|()| name)
+            private_write(&dir.join(&name), &shot.jpeg).ok().map(|()| name)
         });
+        prune_images(&dir, KEEP_IMAGES, KEEP_IMAGES_FOR);
         let mut lines = String::new();
         for step in &mut steps {
             step.image = image.clone();
@@ -886,7 +935,8 @@ impl<B: Backend> Server<B> {
         }
         let log = dir.join(format!("run-{run:03}.jsonl"));
         use std::io::Write as _;
-        std::fs::OpenOptions::new().create(true).append(true).open(&log).and_then(|mut file| file.write_all(lines.as_bytes())).ok()?;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&log).and_then(|mut file| file.write_all(lines.as_bytes())).ok()?;
         Some(json!({
             "app": app.name,
             "log": log,
@@ -904,9 +954,10 @@ impl<B: Backend> Server<B> {
         let state = self.sessions.entry(session.to_owned()).or_default();
         state.shots += 1;
         let dir = self.runs.join(safe_name(session));
-        std::fs::create_dir_all(&dir).map_err(|e| format!("keep screenshot: {e}"))?;
+        private_dir(&dir).map_err(|e| format!("keep screenshot: {e}"))?;
         let path = dir.join(format!("shot-{:03}.jpg", state.shots));
-        std::fs::write(&path, &shot.jpeg).map_err(|e| format!("keep screenshot: {e}"))?;
+        private_write(&path, &shot.jpeg).map_err(|e| format!("keep screenshot: {e}"))?;
+        prune_images(&dir, KEEP_IMAGES, KEEP_IMAGES_FOR);
         let data = base64::engine::general_purpose::STANDARD.encode(&shot.jpeg);
         Ok(json!({"path": path, "mime": "image/jpeg", "width": shot.width, "height": shot.height, "image_base64": data}))
     }
@@ -1179,6 +1230,38 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(3), "the wait ran on for {:?}", started.elapsed());
     }
 
+    /// What the driver keeps is only this user's to read, and a session
+    /// keeps its newest images for a day.
+    #[test]
+    fn kept_images_are_private_and_pruned() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mut s = server(vec![]);
+        let read = call(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Increment\"")).unwrap().to_owned();
+        let inc = format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap());
+        let act = call(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": inc}]})).unwrap();
+        let shot = call(&mut s, "desktop_screenshot", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let mode = |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let image = PathBuf::from(act[LOGGED]["image"].as_str().unwrap());
+        let dir = image.parent().unwrap().to_owned();
+        assert_eq!(mode(&dir), 0o700);
+        for file in [image.clone(), PathBuf::from(act[LOGGED]["log"].as_str().unwrap()), PathBuf::from(shot["path"].as_str().unwrap())] {
+            assert_eq!(mode(&file), 0o600, "{file:?}");
+        }
+        // Pruning: past the newest `keep`, and anything older than a day.
+        let old = dir.join("shot-900.jpg");
+        std::fs::write(&old, b"x").unwrap();
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60)).unwrap();
+        for n in 0..4 {
+            std::fs::write(dir.join(format!("shot-8{n:02}.jpg")), b"x").unwrap();
+        }
+        prune_images(&dir, 3, KEEP_IMAGES_FOR);
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.path().extension().is_some_and(|x| x == "jpg")).collect();
+        assert_eq!(left.len(), 3, "the newest three");
+        assert!(!old.exists(), "a day old is gone");
+        assert!(dir.join("run-001.jsonl").exists(), "the log stays");
+    }
+
     /// A step is decided on the window as it is when it runs: a sheet an
     /// earlier step opened makes Return press its Discard, which the person
     /// was never asked about, so the act stops before that step.
@@ -1310,8 +1393,8 @@ mod tests {
         assert_eq!(title(press_at_point(&bare, shot, 600.0, 500.0)).as_deref(), Some("Send"), "nothing titled under the point: any control that asks");
     }
 
-    /// A `type` with no ref of its own replays into the element the step
-    /// before it named, as it typed when it was logged.
+    /// A logged `type` keeps only its length: a replay re-finds the field
+    /// the step before it named and stops there for the person.
     #[test]
     fn a_type_with_no_ref_replays_into_the_field_before_it() {
         let mut first = server(vec![]);
@@ -1322,10 +1405,14 @@ mod tests {
         assert_eq!(act["done"], 2, "{act}");
         let log = act[LOGGED]["log"].as_str().unwrap().to_owned();
         let run: Vec<LoggedStep> = std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert!(run[1].step.text.is_none() && run[1].typed_chars == Some(4), "the log keeps the length, not the text");
         let mut second = server(vec![]);
         let replayed = second.replay("s", &run, None).unwrap();
-        assert_eq!(replayed["done"], 2, "{replayed}");
-        assert_eq!(second.backend.state.name, "Baaz");
+        // The click replays; the typing is the person's to do again.
+        assert_eq!(replayed["done"], 1, "{replayed}");
+        assert!(replayed["stopped"]["reason"].as_str().unwrap().contains("type it again by hand"), "{replayed}");
+        assert_eq!(second.backend.state.focus.as_deref(), Some("name"), "the click found the field by its path");
+        assert_eq!(second.backend.state.name, "");
     }
 
     /// A logged run replays on a relaunched app to the same end state: each
@@ -1343,21 +1430,21 @@ mod tests {
             {"action": "click", "ref": ref_of("Increment")},
             {"action": "click", "ref": ref_of("Increment")},
             {"action": "click", "ref": ref_of("Increment")},
-            {"action": "type", "ref": ref_of("Name"), "text": "Baaz"},
             {"action": "click", "ref": ref_of("Enabled")},
             {"action": "menu", "menu": ["Colour", "Blue"]},
         ]);
+        // (Typed text is not kept, so a replay stops at it: see the test above.)
         let act = call(&mut first, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": steps})).unwrap();
-        assert_eq!(act["done"], 6, "{act}");
+        assert_eq!(act["done"], 5, "{act}");
         let log = act[LOGGED]["log"].as_str().unwrap().to_owned();
         let run: Vec<LoggedStep> = std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        assert_eq!(run.len(), 6);
+        assert_eq!(run.len(), 5);
 
         // The app relaunched: a fresh fixture and a fresh server.
         let mut second = server(vec![]);
         assert_ne!(second.backend.state, first.backend.state);
         let replayed = second.replay("s", &run, None).unwrap();
-        assert_eq!(replayed["done"], 6, "{replayed}");
+        assert_eq!(replayed["done"], 5, "{replayed}");
         assert_eq!(second.backend.state.count, 3);
         assert_eq!(second.backend.state, first.backend.state, "the same end state");
     }
@@ -1419,7 +1506,7 @@ mod tests {
             {"action": "click", "ref": inc}, {"action": "type", "ref": name, "text": "Baaz"}]})).unwrap();
         let logged = &act[LOGGED];
         let lines: Vec<&str> = logged["steps"].as_array().unwrap().iter().map(|s| s["line"].as_str().unwrap()).collect();
-        assert_eq!(lines, ["click \"Increment\"", "type \"Name\" \"Baaz\""]);
+        assert_eq!(lines, ["click \"Increment\"", "type \"Name\" (4 characters)"], "typed text is shown by its length only");
         let point = logged["point"].as_array().expect("a point");
         assert!(point.iter().all(|v| (0.0..=1.0).contains(&v.as_f64().unwrap())), "{point:?}");
         let image = std::path::PathBuf::from(logged["image"].as_str().expect("an image"));

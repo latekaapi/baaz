@@ -367,14 +367,17 @@ fn a_logged_run_replays_from_the_command_line() {
     let steps = json!([
         {"action": "click", "ref": ref_of(&read, "Increment")},
         {"action": "click", "ref": ref_of(&read, "Increment")},
-        {"action": "type", "ref": ref_of(&read, "Name"), "text": "Baaz"},
         {"action": "menu", "menu": ["Colour", "Blue"]},
+        {"action": "type", "ref": ref_of(&read, "Name"), "text": "Baaz"},
     ]);
     let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": steps})).unwrap();
     let log = act["logged"]["log"].as_str().expect("a run log").to_owned();
     let out = Command::new(env!("CARGO_BIN_EXE_baaz-desktop")).args(["replay", "--scripted", &log]).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let replayed: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(replayed["done"], 4, "{replayed}");
+    // The log keeps how much was typed, never what: the replay stops there.
+    assert_eq!(replayed["done"], 3, "{replayed}");
     assert_eq!(replayed["of"], 4, "{replayed}");
+    assert!(replayed["stopped"]["reason"].as_str().unwrap().contains("type it again by hand"), "{replayed}");
+    assert!(!std::fs::read_to_string(&log).unwrap().contains("Baaz\""), "the typed text is not in the log");
 }

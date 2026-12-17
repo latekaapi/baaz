@@ -41,6 +41,9 @@ use std::io::{stdin, stdout, BufReader};
 use std::path::PathBuf;
 
 fn main() {
+    // What it writes (screenshots, run logs) is only this user's to read.
+    // SAFETY: sets this process's file-mode mask; nothing else runs yet.
+    unsafe { libc::umask(0o077) };
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("permissions") => {
