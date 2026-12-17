@@ -5,7 +5,7 @@ import { useEffect } from "preact/hooks";
 import type { MacLink } from "../conn";
 import { links, navigate } from "../model";
 import type { Project, Row } from "../proto/wire";
-import { presenceText, shortTime } from "../time";
+import { offlineLine, shortTime } from "../time";
 import { SessionRow, Skeleton } from "./rows";
 
 const RECENT = 20;
@@ -98,8 +98,8 @@ export function Sessions() {
               ))}
             </div>
           )}
-          {shown.filter((l) => l.presence.value.online === false).map((l) => (
-            <p key={l.macId} class="row-meta" role="status">{l.pairing.mac_name}: {presenceText(l.presence.value)} · saved copy</p>
+          {shown.map((l) => [l, offlineLine(l)] as const).filter(([, line]) => line).map(([l, line]) => (
+            <p key={l.macId} class="banner" role="status">{l.pairing.mac_name}: {line}</p>
           ))}
           {q ? (
             <section class="section" aria-labelledby="results-title">

@@ -3,7 +3,7 @@ import { computed, signal } from "@preact/signals";
 import { MacLink } from "./conn";
 import type { Row } from "./proto/wire";
 import { parseLink, type PairLink } from "./proto/link";
-import { forgetPair, forgetPaired, wasPaired } from "./cache";
+import { dropPlaintext, forgetPair, forgetPaired, wasPaired } from "./cache";
 import { listPairings, removePairing, type Pairing } from "./store";
 
 /** The path the app shows. */
@@ -66,7 +66,11 @@ async function forget(p: Pairing): Promise<void> {
   await loadPairings();
 }
 
+/** An older app kept sessions in the clear: gone before anything reads them. */
+let swept: Promise<unknown> | null = null;
+
 export async function loadPairings(): Promise<void> {
+  await (swept ??= dropPlaintext().catch(() => 0));
   const list = (await listPairings()).sort((a, b) => a.paired_at - b.paired_at);
   evicted.value = list.length === 0 && wasPaired();
   pairings.value = list;

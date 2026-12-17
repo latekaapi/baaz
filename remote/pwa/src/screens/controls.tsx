@@ -48,7 +48,7 @@ function Pick({ legend, name, items, value, off, set }: { legend: string; name: 
   );
 }
 
-export function Controls({ link, sid, header, asleep }: { link: MacLink; sid: string; header: SessHeader; asleep: boolean }) {
+export function Controls({ link, sid, header, offline }: { link: MacLink; sid: string; header: SessHeader; offline: string | null }) {
   const open = useSignal(false);
   const busy = useSignal(false);
   const said = useSignal("");
@@ -63,7 +63,7 @@ export function Controls({ link, sid, header, asleep }: { link: MacLink; sid: st
   const c = header.controls && { ...header.controls, modes: header.controls.modes?.filter((m) => m.id !== FULL_ACCESS) };
   const plan = useSignal<boolean | null>(null);
   if (plan.value !== null && plan.value === c?.plan) plan.value = null;
-  const reason = asleep ? "Your Mac is asleep. Change these when it wakes." : !c ? "Send a message to wake this session, then change these." : "";
+  const reason = offline ? `${offline}. Change these when your Mac is reachable.` : !c ? "Send a message to wake this session, then change these." : "";
   const off = Boolean(reason) || busy.value;
   const run = async (op: Op) => {
     busy.value = true;

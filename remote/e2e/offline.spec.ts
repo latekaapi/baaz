@@ -19,7 +19,7 @@ test("offline_mac_readable", async ({ page }) => {
     await expect(page.getByRole("list", { name: "Needs you" }).getByRole("listitem")).toHaveCount(3);
     await expect(page.getByRole("list", { name: "Needs you" }).getByRole("listitem").first()).toContainText("Asleep since");
     await page.goto(`/s/${pairId}/sim-edit`);
-    await expect(page.getByRole("status")).toContainText("Studio Mac is asleep since");
+    await expect(page.getByRole("status")).toContainText(/^Asleep · saved copy from \d/);
     await expect(page.getByRole("list", { name: "Transcript" })).toContainText("DONE");
     await expect(page.getByRole("textbox", { name: "Reply" })).toBeDisabled();
     await page.screenshot({ path: test.info().outputPath("offline-session.png"), fullPage: true });

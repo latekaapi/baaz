@@ -6,7 +6,7 @@ import { markOpened } from "../cache";
 import type { MacLink, Outcome } from "../conn";
 import { links, navigate } from "../model";
 import type { Ask, AskOption } from "../proto/wire";
-import { presenceText } from "../time";
+import { offlineLine } from "../time";
 import { answerPlan, decide } from "../unlock";
 import { Turn } from "./blocks";
 import { Controls } from "./controls";
@@ -138,7 +138,7 @@ function Composer({ link, sid, busy, readOnly }: { link: MacLink; sid: string; b
         id="reply"
         class="input area"
         rows={2}
-        placeholder={readOnly ? "Your Mac is asleep" : "Reply"}
+        placeholder={readOnly ? "Replies wait until your Mac is reachable" : "Reply"}
         disabled={readOnly}
         value={text.value}
         onInput={(e) => (text.value = (e.target as HTMLTextAreaElement).value)}
@@ -191,7 +191,7 @@ function Earlier({ link, sid, first }: { link: MacLink; sid: string; first: numb
   }, [first]);
   return (
     <div ref={top} class="list-end">
-      <button class="btn" type="button" disabled={busy.value || link.presence.value.online === false} onClick={load}>
+      <button class="btn" type="button" disabled={busy.value || offlineLine(link) !== null} onClick={load}>
         {busy.value ? "Loading…" : failed.value ? "Couldn't load earlier turns · Try again" : "Earlier turns"}
       </button>
     </div>
@@ -227,8 +227,8 @@ export function Session({ pairId, sid }: { pairId: string; sid: string }) {
     );
   }
   const state = watched.state.value;
-  const presence = link.presence.value;
-  const readOnly = presence.online === false;
+  const offline = offlineLine(link);
+  const readOnly = offline !== null;
   const row = link.list.value?.rows.find((r) => r.id === sid);
   const provider = link.list.value?.providers.find((p) => p.id === (state?.header.provider ?? row?.provider))?.label ?? state?.header.provider;
   return (
@@ -240,20 +240,22 @@ export function Session({ pairId, sid }: { pairId: string; sid: string }) {
           {provider ? <span class="badge">{provider}</span> : null}
           {state?.header.busy ? " · Working" : ""}
         </p>
-        {state && <Controls link={link} sid={sid} header={state.header} asleep={readOnly} />}
-        {state && (
-          <ManageMenu
-            link={link}
-            // A session not in the live list is archived (or not listed yet).
-            session={{ id: sid, title: row?.title || state.header.title, project_id: row?.project_id ?? null, archived: !row && archivedHere.value }}
-            done={() => (archivedHere.value = !archivedHere.value)}
-          />
-        )}
-        <button class="btn" type="button" onClick={() => navigate(`/s/${pairId}/${encodeURIComponent(sid)}/diff`)}>Changes</button>
+        {state && <Controls link={link} sid={sid} header={state.header} offline={offline} />}
+        <div class="actions">
+          {state && (
+            <ManageMenu
+              link={link}
+              // A session not in the live list is archived (or not listed yet).
+              session={{ id: sid, title: row?.title || state.header.title, project_id: row?.project_id ?? null, archived: !row && archivedHere.value }}
+              done={() => (archivedHere.value = !archivedHere.value)}
+            />
+          )}
+          <button class="btn" type="button" onClick={() => navigate(`/s/${pairId}/${encodeURIComponent(sid)}/diff`)}>Changes</button>
+        </div>
       </header>
-      {readOnly && (
+      {offline && (
         <p class="banner" role="status">
-          {link.pairing.mac_name} is {presenceText(presence).toLowerCase()}. You can read this session; replies and answers wait until it wakes.
+          {offline}. You can read this session; replies, answers and settings wait until {link.relayDown.value ? "this phone reaches the relay" : `${link.pairing.mac_name} wakes`}.
         </p>
       )}
       {state === null ? (

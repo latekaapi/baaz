@@ -5,6 +5,7 @@ import { useEffect, useRef } from "preact/hooks";
 import type { BrowseResult } from "../conn";
 import { links, navigate } from "../model";
 import type { Cursor, Row } from "../proto/wire";
+import { offlineLine } from "../time";
 import { SessionRow, Skeleton } from "./rows";
 
 export function ProjectScreen({ pairId, projectId }: { pairId: string; projectId: string }) {
@@ -15,6 +16,7 @@ export function ProjectScreen({ pairId, projectId }: { pairId: string; projectId
   const total = useSignal<number | null>(null);
   const busy = useSignal(false);
   const failed = useSignal(false);
+  const savedPage = useSignal(false);
   const end = useRef<HTMLDivElement>(null);
   // Each load knows which list it was for: a switch flip drops a late page.
   const generation = useRef(0);
@@ -34,6 +36,7 @@ export function ProjectScreen({ pairId, projectId }: { pairId: string; projectId
     }
     const held = fresh ? [] : (rows.value ?? []);
     const ids = new Set(held.map((r) => r.id));
+    savedPage.value = page.saved === true;
     rows.value = [...held, ...page.rows.filter((r) => !ids.has(r.id))];
     next.value = page.next;
     total.value = page.total;
@@ -65,7 +68,8 @@ export function ProjectScreen({ pairId, projectId }: { pairId: string; projectId
     );
   }
   const project = link.list.value?.projects.find((p) => p.id === projectId);
-  const asleep = link.presence.value.online === false;
+  const offline = offlineLine(link);
+  const asleep = offline !== null;
   const saved = (link.list.value?.rows ?? []).filter((r) => r.project_id === projectId && r.archived === archived.value).sort((a, b) => b.updated - a.updated);
   // Asleep: the list the phone saved stands in for the pages.
   const shown = rows.value && rows.value.length > 0 ? rows.value : asleep && failed.value ? saved : rows.value;
@@ -90,7 +94,7 @@ export function ProjectScreen({ pairId, projectId }: { pairId: string; projectId
         <input type="checkbox" role="switch" checked={archived.value} onChange={(e) => (archived.value = (e.target as HTMLInputElement).checked)} />
         <span>Archived</span>
       </label>
-      {asleep && failed.value && <p class="banner" role="status">{link.pairing.mac_name} is asleep · saved copy</p>}
+      {offline && (failed.value || savedPage.value) && <p class="banner" role="status">{link.pairing.mac_name}: {offline}</p>}
       {shown === null ? (
         <Skeleton label="Sessions" />
       ) : shown.length === 0 ? (

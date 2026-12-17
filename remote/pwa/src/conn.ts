@@ -1,10 +1,10 @@
 // One paired Mac over the relay: a socket that reconnects, sealed frames
 // both ways (spec §2.4), presence, and the Mac's list.
 import { ownBuild } from "./buildhash";
-import { signal, type Signal } from "@preact/signals";
+import { effect, signal, type Signal } from "@preact/signals";
 import { frameKeysFromBase, open, seal, type FrameKeys } from "./proto/seal";
 import { decodeMac, MAX_VERSION, MIN_VERSION, PROTO, type Cursor, type ErrorCode, type MacMsg, type Op, type PhoneMsg, type Row } from "./proto/wire";
-import { cachedList, cachedSession, keepList, keepSession, readSkew, readWindow, writeSkew, writeWindow } from "./cache";
+import { cachedBrowse, cachedList, cachedSession, keepBrowse, keepList, keepSession, readSkew, readWindow, writeSkew, writeWindow } from "./cache";
 import { browserPush, pushSubscription, type PushEnv } from "./pushsub";
 import { ReplayWindow, senderEpoch } from "./proto/replay";
 import { applyList, gatherList, prependOlder, reduceSess, type ListState, type PendingList, type SessState } from "./streams";
@@ -34,7 +34,7 @@ export const PAGE_TURNS = 30;
 
 /** What a Browse asks for: a project's sessions (or every one), archived or not, matching a query, after a cursor. */
 export interface BrowseAsk { project_id: string | null; archived: boolean; query: string | null; after: Cursor | null }
-export interface BrowseResult { rows: Row[]; next: Cursor | null; total: number | null }
+export interface BrowseResult { rows: Row[]; next: Cursor | null; total: number | null; /** Read from what the phone saved: the Mac didn't answer. */ saved?: boolean }
 
 export class MacLink {
   /** Sessions the phone follows, by id; null until the snapshot arrives. */
@@ -55,6 +55,8 @@ export class MacLink {
   private pendingList: PendingList | null = null;
   /** Whether the socket to the relay is open. */
   readonly connected = signal(false);
+  /** The last try to reach the relay failed before it opened: the relay, not the Mac, is out of reach. */
+  readonly relayDown = signal(false);
   private ws: WebSocket | null = null;
   private keys: Promise<FrameKeys>;
   private epoch = senderEpoch(Date.now());
@@ -85,7 +87,7 @@ export class MacLink {
   /** Loads what the phone kept from last time, then connects. */
   async begin(): Promise<void> {
     const id = this.pairing.pair_id;
-    const [kept, window, skew] = await Promise.all([cachedList(id), readWindow(id), readSkew(id)].map((p) => p.catch(() => undefined)));
+    const [kept, window, skew] = await Promise.all([cachedList(this.pairing), readWindow(id), readSkew(id)].map((p) => p.catch(() => undefined)));
     if (kept && !this.list.value) this.list.value = kept as ListState;
     if (window) this.window = new ReplayWindow(window as ConstructorParameters<typeof ReplayWindow>[0]);
     if (typeof skew === "number") {
@@ -105,8 +107,11 @@ export class MacLink {
     const p = this.pairing;
     const ws = new WebSocket(`${p.relay}/v1/m/${p.mac_id}/phone/${p.pair_id}`, ["baaz-relay.1", `bearer.${p.token}`]);
     this.ws = ws;
+    let opened = false;
     ws.onopen = () => {
+      opened = true;
       this.connected.value = true;
+      this.relayDown.value = false;
       this.retry = 500;
       void this.catchUp();
     };
@@ -116,6 +121,7 @@ export class MacLink {
     };
     ws.onclose = (e) => {
       this.connected.value = false;
+      if (!opened) this.relayDown.value = true;
       this.greeted.value = false;
       if (this.ws === ws) this.ws = null;
       if (e.code === CLOSE_REMOVED) {
@@ -139,7 +145,7 @@ export class MacLink {
       const fresh = signal<SessState | null>(null);
       this.sessions.set(sid, (state = fresh));
       // What the phone kept, until the Mac answers (or for good, while it sleeps).
-      void cachedSession(this.pairing.pair_id, sid).then((kept) => {
+      void cachedSession(this.pairing, sid).then((kept) => {
         if (kept && !fresh.value) fresh.value = kept;
       });
     }
@@ -184,24 +190,38 @@ export class MacLink {
     });
   }
 
-  /** True once the Mac has said hello, false if it does not within `ms`. */
+  /** True once the Mac has said hello; false if it does not within `ms`, or is known asleep, or the relay is out of reach. */
   private greeting(ms: number): Promise<boolean> {
     if (this.greeted.value) return Promise.resolve(true);
     return new Promise((resolve) => {
-      const timer = setTimeout(() => (stop(), resolve(false)), ms);
-      const stop = this.greeted.subscribe((on) => {
-        if (!on) return;
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
         queueMicrotask(() => stop());
-        resolve(true);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), ms);
+      const stop = effect(() => {
+        if (this.greeted.value) finish(true);
+        else if (this.presence.value.online === false || this.relayDown.value) finish(false);
       });
     });
   }
 
   /** One page of sessions: newest first, or the best matches for a query. Null when the Mac didn't answer. */
   async browse(ask: BrowseAsk, limit = 50): Promise<BrowseResult | null> {
-    const reply = await this.request({ t: "browse", req: crypto.randomUUID(), ...ask, limit });
-    return reply?.t === "browse_page" ? { rows: reply.rows, next: reply.next, total: reply.total } : null;
+    // A first page is saved (a project's, not a search's) to show while the Mac sleeps.
+    const first = ask.after === null && ask.query === null;
+    const reply = this.presence.value.online === false ? null : await this.request({ t: "browse", req: crypto.randomUUID(), ...ask, limit });
+    if (reply?.t === "browse_page") {
+      const page = { rows: reply.rows, next: reply.next, total: reply.total };
+      if (first) void keepBrowse(this.pairing, ask, page).catch(() => undefined);
+      return page;
+    }
+    const kept = first ? await cachedBrowse<BrowseResult>(this.pairing, ask).catch(() => undefined) : undefined;
+    return kept ? { ...kept, next: null, saved: true } : null;
   }
 
   /** Whether a followed session has older turns the phone has not read. */
@@ -330,7 +350,7 @@ export class MacLink {
       if (!state) return;
       const step = reduceSess(state.value, msg);
       state.value = step.state;
-      if (step.state && step.state.missing === 0) void keepSession(this.pairing.pair_id, msg.sid, step.state);
+      if (step.state && step.state.missing === 0) void keepSession(this.pairing, msg.sid, step.state);
       if (step.resubscribe) void this.subscribe(msg.sid);
       return;
     }
@@ -363,7 +383,7 @@ export class MacLink {
       this.pendingList = step.pending;
       if (step.done) {
         this.list.value = step.done;
-        void keepList(this.pairing.pair_id, step.done);
+        void keepList(this.pairing, step.done);
       }
     } else if (msg.t === "list_delta") {
       const next = applyList(this.list.value, msg.stream_epoch, msg.seq, msg.ops);
@@ -372,7 +392,7 @@ export class MacLink {
         void this.hello();
       } else if (next) {
         this.list.value = next;
-        void keepList(this.pairing.pair_id, next);
+        void keepList(this.pairing, next);
       }
     }
   }

@@ -48,6 +48,7 @@ export const savePairing = (p: Pairing) => run(PAIRS, "readwrite", (s) => s.put(
 export const removePairing = (pairId: string) => run(PAIRS, "readwrite", (s) => s.delete(pairId));
 export const readCache = <T>(key: string) => run<T | undefined>(CACHE, "readonly", (s) => s.get(key) as IDBRequest<T | undefined>);
 export const writeCache = (key: string, value: unknown) => run(CACHE, "readwrite", (s) => s.put(value, key)).then(() => undefined);
+export const cacheKeys = () => run<IDBValidKey[]>(CACHE, "readonly", (s) => s.getAllKeys()).then((ks) => ks.filter((k): k is string => typeof k === "string"));
 export const dropCache = (key: string) => run(CACHE, "readwrite", (s) => s.delete(key)).then(() => undefined);
 /** The Mac's clock minus the phone's, ms: the page and the worker offset by it. */
 /** The credential id approvals need the screen lock for ("Require unlock to approve"); absent when off. */

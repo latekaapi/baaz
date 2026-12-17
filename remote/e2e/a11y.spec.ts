@@ -61,7 +61,7 @@ test("axe_every_screen", async ({ page }) => {
     await clean(page, "new session");
     await sim.stop();
     await page.goto(`/s/${pairId}/sim-edit`);
-    await expect(page.getByRole("status")).toContainText("asleep");
+    await expect(page.getByRole("status").first()).toContainText(/^Asleep · saved copy/);
     await clean(page, "session, Mac asleep");
   } finally {
     await sim.dispose();

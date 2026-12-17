@@ -8,7 +8,19 @@ export function shortTime(ms: number, now = Date.now()): string {
   return d.toLocaleDateString();
 }
 
-import type { Presence } from "./conn";
+import type { MacLink, Presence } from "./conn";
+
+/**
+ * Why a Mac's sessions are a saved copy, or null when it is reachable:
+ * "Can't reach the relay" (this phone's side) or "Asleep · saved copy from
+ * 14:02" (the Mac's).
+ */
+export function offlineLine(link: MacLink): string | null {
+  if (link.relayDown.value) return "Can't reach the relay · saved copy";
+  const p = link.presence.value;
+  if (p.online !== false) return null;
+  return p.lastSeen ? `Asleep · saved copy from ${shortTime(p.lastSeen)}` : "Asleep · saved copy";
+}
 
 /** How a Mac's presence reads: "Online", "Asleep since 14:02", "Offline", "Connecting…". */
 export function presenceText(p: Presence): string {
