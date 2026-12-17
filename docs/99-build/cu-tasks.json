@@ -317,10 +317,10 @@
    "behaviour": "A Delete/Send/Pay-titled control asks and waits <=600 s",
    "test_first": "service test with injected clock: no answer by 600 s => stopped",
    "check": "Tier V desktop-ask-delete",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "page_tools.rs:82",
+   "status": "IN-PROGRESS",
+   "commit": "2ecee100",
+   "evidence": "a_delete_asks_and_waits_at_most_ten_minutes (service, clock moved to 590 s then 601 s), a_press_that_deletes_asks_every_time (session), the_desktop_gate_asks_about_the_browsers_words, titles_that_send_pay_delete_upload_or_sign_in_ask, an_app_the_person_has_not_allowed_asks_and_nothing_is_done (desktop-core)",
+   "notes": "page_tools.rs:82 | Written with the code; planted check: a classify that never asks fails a_delete_asks (\"the condition never came true\"). Code done; waits on Tier V desktop-ask-delete.",
    "owner_gate": ""
   },
   {
@@ -331,10 +331,10 @@
    "behaviour": "One session drives an app at a time; turn end and Stop release it",
    "test_first": "service tests: second session busy; end_asks_of path (events.rs:194) releases",
    "check": "none",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "f1fba8d7",
+   "evidence": "one_session_uses_an_app_at_a_time_until_it_lets_go (desktop-core), an_app_in_use_is_busy_for_other_sessions_until_the_turn_ends (service), a_turn_end_lets_go_of_the_apps_its_agent_used (harness events)",
+   "notes": " | red: one_session_uses_an_app_at_a_time_until_it_lets_go: unwrap_err on Ok (session b read the app a held). Planted check: removing end_desktop_of from events.rs fails the harness test (busy). Stop ends the turn through the same path; its live check is CU3.2/CU-O5. check: none.",
    "owner_gate": ""
   },
   {
@@ -345,10 +345,10 @@
    "behaviour": "Forgetting a session clears grants, locks and desktop-runs",
    "test_first": "tests on both enumerations (app/list.rs:331; baaz-core sessions.rs)",
    "check": "commit lists holders",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "rule 10",
+   "status": "VERIFIED",
+   "commit": "c12cd27a",
+   "evidence": "forgetting_a_session_frees_its_apps_and_answers_its_waiting_calls (service; window enumeration), forgetting_offers_only_the_transcript_in_baazs_home (baaz-core forget_plan; core enumeration), forget_names_the_folder_the_driver_writes",
+   "notes": "rule 10 | Written with the code; planted check: without desktop_tools.forget the service test hangs on the held call (\"no reply after draining\"). Holders listed in the commit message.",
    "owner_gate": ""
   },
   {
