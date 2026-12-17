@@ -15,7 +15,7 @@ fn now() -> u64 {
 }
 
 /// Boot the window's bridge with a relay set, and pair a phone that said hello.
-fn paired(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> (gpui::Entity<RemoteBridge>, TestPhone) {
+pub(super) fn paired(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> (gpui::Entity<RemoteBridge>, TestPhone) {
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.boot_remote(cx)));
     let bridge = vc.update(|_, cx| RemoteBridge::global(cx)).expect("booted");
     vc.update(|_, cx| bridge.update(cx, |b, cx| b.set_relay(Some("wss://relay.test".into()), None, None, cx).expect("kept")));
@@ -25,7 +25,7 @@ fn paired(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext) -> (gp
     (bridge, phone)
 }
 
-fn cmd(id: &str, op: Op) -> PhoneMsg {
+pub(super) fn cmd(id: &str, op: Op) -> PhoneMsg {
     PhoneMsg::Cmd(Cmd { cmd_id: id.into(), issued_at: now(), op })
 }
 
@@ -243,5 +243,68 @@ fn a_phone_cannot_start_a_session_in_full_access(cx: &mut gpui::TestAppContext) 
     assert!(heard.iter().any(|m| matches!(m, MacMsg::Error(e) if e.code == ErrorCode::BadRequest)), "{heard:?}");
     settle(vc);
     assert!(!sent_texts(&sent).iter().any(|t| t == "Wipe the build"), "nothing opened or sent");
+    cleanup(&root, state);
+}
+
+/// A phone renames, moves, archives and brings back a session by the Mac's
+/// own verbs: each shows in the Mac's list and the phone's, a toast names
+/// the phone, and a move to a project that is not there is refused.
+#[gpui::test]
+fn a_phone_manages_a_session_through_the_row_verbs(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("remote-manage");
+    let root = folder(&state.2, true);
+    let other_root = root.with_file_name("baaz-test-remote-manage-other");
+    std::fs::create_dir_all(&other_root).expect("a second folder");
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let other = vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            h.session_list.update(cx, |list, _| list.projects.add(&other_root).id.clone())
+        })
+    });
+    let (bridge, mut phone) = paired(&baaz, vc);
+    let _ = phone.hears(vc, &bridge);
+    let entry = |vc: &mut gpui::VisualTestContext| {
+        vc.update(|_, cx| {
+            let list = baaz.read(cx).session_list.read(cx);
+            let meta = list.overrides.get(&lead).cloned().unwrap_or_default();
+            (meta.name, meta.project, meta.archived)
+        })
+    };
+    let acked = |heard: &[MacMsg], id: &str| heard.iter().any(|m| matches!(m, MacMsg::Ack(a) if a.ok && a.cmd_id == id));
+    let says = |phone: &mut TestPhone, vc: &mut gpui::VisualTestContext, id: &str, op: Op| {
+        let mut heard = phone.says(vc, &bridge, &cmd(id, op));
+        settle(vc);
+        heard.extend(phone.hears(vc, &bridge));
+        heard
+    };
+
+    let heard = says(&mut phone, vc, "m-1", Op::Rename { sid: lead.clone(), name: "  Release prep  ".into() });
+    assert!(acked(&heard, "m-1"), "{heard:?}");
+    assert_eq!(entry(vc).0.as_deref(), Some("Release prep"));
+    assert!(heard.iter().any(|m| matches!(m, MacMsg::ListDelta(d) if d.ops.iter().any(|op| matches!(op, ListOp::RowUpsert { row } if row.id == lead && row.title == "Release prep")))), "{heard:?}");
+
+    let heard = says(&mut phone, vc, "m-2", Op::Move { sid: lead.clone(), project_id: other.clone() });
+    assert!(acked(&heard, "m-2"), "{heard:?}");
+    assert_eq!(entry(vc).1.as_deref(), Some(other.as_str()));
+    let heard = says(&mut phone, vc, "m-3", Op::Move { sid: lead.clone(), project_id: "p-gone".into() });
+    assert!(heard.iter().any(|m| matches!(m, MacMsg::Error(e) if e.cmd_id.as_deref() == Some("m-3"))), "{heard:?}");
+
+    let heard = says(&mut phone, vc, "m-4", Op::Archive { sid: lead.clone() });
+    assert!(acked(&heard, "m-4"), "{heard:?}");
+    assert!(entry(vc).2, "archived on the Mac");
+    assert!(heard.iter().any(|m| matches!(m, MacMsg::ListDelta(d) if d.ops.iter().any(|op| matches!(op, ListOp::RowRemoved { id } if *id == lead)))), "{heard:?}");
+    let refused = says(&mut phone, vc, "m-5", Op::Send { sid: lead.clone(), text: "Still there?".into() });
+    assert!(refused.iter().any(|m| matches!(m, MacMsg::Error(e) if e.cmd_id.as_deref() == Some("m-5"))), "{refused:?}");
+
+    let heard = says(&mut phone, vc, "m-6", Op::Unarchive { sid: lead.clone() });
+    assert!(acked(&heard, "m-6"), "{heard:?}");
+    assert!(!entry(vc).2, "back in the list");
+    let toasts: Vec<String> = vc.update(|_, cx| baaz.read(cx).overlays.read(cx).toasts.iter().map(|t| t.title.to_string()).collect());
+    for words in ["Pixel renamed a session", "Pixel moved a session", "Pixel archived a session", "Pixel brought back a session"] {
+        assert!(toasts.iter().any(|t| t == words), "{words}: {toasts:?}");
+    }
+    assert!(toasts.iter().all(|t| !t.contains("Release prep")), "no content in a toast");
+    let _ = std::fs::remove_dir_all(&other_root);
     cleanup(&root, state);
 }

@@ -119,18 +119,21 @@ struct Shown {
 /// A phone's command that needs a session the window opens in the
 /// background, never in front: the window does it, then calls
 /// [`RemoteBridge::landed`] with the session id (or that it did not open).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum OpenWork {
     /// Resume a session no runtime holds, then send it `text`.
     Resume { cmd_id: String, sid: String, text: String },
     /// Start a session in a project's folder, then send it `prompt`.
     New { cmd_id: String, project_id: String, folder: std::path::PathBuf, provider: String, model: Option<String>, prompt: String, effort: Option<String>, mode: Option<String> },
+    /// Rename, archive, bring back or move a session, by the window's own
+    /// verbs: [`RemoteBridge::managed`] answers.
+    Manage { cmd_id: String, op: Op },
 }
 
 impl OpenWork {
     pub(crate) fn cmd_id(&self) -> &str {
         match self {
-            Self::Resume { cmd_id, .. } | Self::New { cmd_id, .. } => cmd_id,
+            Self::Resume { cmd_id, .. } | Self::New { cmd_id, .. } | Self::Manage { cmd_id, .. } => cmd_id,
         }
     }
 }
@@ -707,6 +710,26 @@ impl RemoteBridge {
         self.deliver(out, None);
     }
 
+    /// The window ran a phone's manage op ([`OpenWork::Manage`]): the phone
+    /// hears it done, or the Mac's refusal in fixed words.
+    pub(crate) fn managed(&mut self, cmd_id: &str, sid: &str, result: Result<(), &'static str>, cx: &mut Context<Self>) {
+        if let Some((op, pair_id)) = self.opening.remove(cmd_id) {
+            match result {
+                Ok(()) => self.said_by_phone(op, &pair_id, cx),
+                Err(_) => self.say(&format!("{op} from {pair_id} refused")),
+            }
+        }
+        let (reply, touched) = match result {
+            Ok(()) => (MacMsg::Ack(Ack { cmd_id: cmd_id.to_owned(), ok: true, result: None }), Some(sid.to_owned())),
+            Err(words) => (MacMsg::Error(WireError { cmd_id: Some(cmd_id.to_owned()), code: ErrorCode::BadRequest, message: words.to_owned() }), None),
+        };
+        let out = {
+            let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.stored, &self.projects, &self.providers);
+            self.endpoint.complete(&model, cmd_id, reply, touched)
+        };
+        self.deliver(out, None);
+    }
+
     /// The Mac shows and logs what a phone did. No content: the op and the
     /// phone, never the words.
     fn said_by_phone(&mut self, op: &'static str, pair_id: &str, cx: &mut Context<Self>) {
@@ -1134,7 +1157,7 @@ fn kept_key(list: &SessionList, sid: &str, muse: &HashMap<String, String>) -> Op
 }
 
 /// What this Mac serves beyond the first protocol, switched on as each lands.
-const FEATURES_SERVED: &[&str] = &["browse", "older", "controls"];
+const FEATURES_SERVED: &[&str] = &["browse", "older", "controls", "manage"];
 
 /// The sessions a phone's query finds through the search index, best first,
 /// each once. The query is quoted word by word before FTS5 reads it
@@ -1156,7 +1179,8 @@ impl MacView for LiveModel<'_> {
                 });
                 Some(facts)
             }
-            None => self.entry(sid).filter(|e| baaz_remote::rows::shown(e)).map(|_| SessionFacts::default()),
+            // Archived ones too: a phone can read and bring one back.
+            None => self.entry(sid).filter(|e| browse_row(e).is_some()).map(|_| SessionFacts::default()),
         }
     }
 
@@ -1268,7 +1292,14 @@ impl Model for LiveModel<'_> {
             self.later.push(OpenWork::New { cmd_id, project_id, folder, provider, model, prompt, effort, mode });
             return Applied::Later;
         }
+        if matches!(cmd.op, Op::Rename { .. } | Op::Archive { .. } | Op::Unarchive { .. } | Op::Move { .. }) {
+            self.later.push(OpenWork::Manage { cmd_id, op: cmd.op.clone() });
+            return Applied::Later;
+        }
         let Some(sid) = cmd.op.sid() else { return refuse(ErrorCode::Unsupported, "This Mac cannot do that") };
+        if self.entry(sid).is_some_and(|e| e.archived) && !matches!(cmd.op, Op::DiffFiles { .. } | Op::DiffFile { .. }) {
+            return refuse(ErrorCode::Unsupported, "Bring it back first");
+        }
         let Some((runtime, _)) = self.runtimes.get(sid) else {
             // Words to a session no runtime holds: it opens in the background first.
             if let Op::Send { sid, text } = &cmd.op {

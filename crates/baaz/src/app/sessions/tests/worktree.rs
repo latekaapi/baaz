@@ -396,6 +396,29 @@ fn a_busy_worktree_session_is_not_archived(cx: &mut gpui::TestAppContext) {
     cleanup(&root, state);
 }
 
+/// The same refusal reaches a phone: its Archive of a worktree session
+/// with a turn running changes nothing, and it hears the Mac's reason.
+#[gpui::test]
+fn a_phone_cannot_archive_a_busy_worktree_session(cx: &mut gpui::TestAppContext) {
+    use baaz_remote::wire::{MacMsg, Op};
+    let state = hermetic_state("worktree-archive-busy-phone");
+    let root = repo(&state.2);
+    let (factory, _seen) = recording_factory();
+    let (baaz, vc, project) = window(cx, &state.2, &root, factory);
+    let (id, folder) = worktree_session(&baaz, vc, &project);
+    send(&baaz, vc, "[hold 3000] working");
+    vc.run_until_parked();
+    let (bridge, mut phone) = super::remote::paired(&baaz, vc);
+    let mut heard = phone.says(vc, &bridge, &super::remote::cmd("w-1", Op::Archive { sid: id.clone() }));
+    vc.run_until_parked();
+    heard.extend(phone.hears(vc, &bridge));
+    assert!(heard.iter().any(|m| matches!(m, MacMsg::Error(e) if e.cmd_id.as_deref() == Some("w-1") && e.message.contains("stop it"))), "{heard:?}");
+    assert!(folder.is_dir(), "the folder stays");
+    vc.update(|_, cx| assert!(!baaz.read(cx).session_list.read(cx).overrides.get(&id).is_some_and(|meta| meta.archived), "not archived"));
+    let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", "--force"]).arg(&folder).output();
+    cleanup(&root, state);
+}
+
 /// THE SHARED-FOLDER WARNING. A new session that lands in the folder where
 /// another session has a turn running shows one banner — once, however
 /// often it lands — whose "Run in a worktree" moves the unsent draft into a

@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::remote::bridge::{OpenWork, RemoteAction, RemoteBridge};
+use baaz_remote::wire::Op;
 
 /// What a phone did, in the toast's words: the op, never its content.
 pub(crate) fn remote_action_words(op: &str) -> &'static str {
@@ -116,6 +117,14 @@ impl Harness {
                     this.reopen_worker(&sid, mode, move |this, opened, cx| land(this, opened, text, cx), window, cx);
                 });
             }
+            OpenWork::Manage { op, .. } => {
+                let sid = op.sid().unwrap_or_default().to_owned();
+                let result = self.remote_manage(&op, cx);
+                self.remote_sync(cx);
+                if let Some(bridge) = RemoteBridge::global(cx) {
+                    bridge.update(cx, |bridge, cx| bridge.managed(&cmd_id, &sid, result, cx));
+                }
+            }
             OpenWork::New { project_id, folder, provider, model, prompt, effort, mode, .. } => {
                 let Some(provider_id) = crate::providers::ProviderId::parse_known(&provider) else {
                     return remote_landed(&cmd_id, Err(()), cx);
@@ -152,6 +161,39 @@ impl Harness {
 }
 
 use crate::remote::live::phone_start_mode;
+
+impl Harness {
+    /// A phone's rename, archive, bring-back or move, by the row menu's own
+    /// verbs. Each is checked by what it left: the Mac's refusals show as
+    /// its own toasts, and the phone hears fixed words.
+    fn remote_manage(&mut self, op: &Op, cx: &mut Context<Self>) -> Result<(), &'static str> {
+        let archived = |this: &Self, sid: &str, cx: &mut Context<Self>| this.session_list.read(cx).overrides.get(sid).is_some_and(|meta| meta.archived);
+        match op {
+            Op::Rename { sid, name } => {
+                // Not `rename_session`: that closes the Mac's own rename
+                // field, which the person may be typing in.
+                let name = name.trim().to_owned();
+                self.set_override(sid, |meta| meta.name = Some(name).filter(|n| !n.is_empty()), cx);
+                Ok(())
+            }
+            Op::Archive { sid } => {
+                // No window: archiving the open session leaves the Mac's
+                // centre empty rather than opening another one under the
+                // person.
+                self.archive_session(sid.clone(), None, cx);
+                if archived(self, sid, cx) { Ok(()) } else { Err("It is working or held by its lead: stop it, then archive") }
+            }
+            Op::Unarchive { sid } => {
+                self.unarchive_session(sid.clone(), cx);
+                if archived(self, sid, cx) { Err("It could not be brought back") } else { Ok(()) }
+            }
+            Op::Move { sid, project_id } => {
+                if self.move_session_to_project(sid, Some(project_id.clone()), cx) { Ok(()) } else { Err("It cannot move to that project") }
+            }
+            _ => Err("This Mac cannot do that"),
+        }
+    }
+}
 
 /// How much a mode lets run without asking: Full access most, Read-only
 /// least.
