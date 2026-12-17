@@ -289,10 +289,10 @@
    "behaviour": "Tier limits hold through every route",
    "test_first": "service tests: browser act refused; IDE type refused; IDE click allowed; tool_run route same answers",
    "check": "none",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "5d646ec9",
+   "evidence": "an_apps_tier_limits_what_an_agent_may_do_there (baaz service), a_desktop_call_through_tool_run_reaches_baaz_as_itself (mcp-bridge desktop_relay)",
+   "notes": " | Could not fail first: the tiers came with Phase A (desktop-core); these pin them through the socket and through tool_run. Planted check: dropping com.apple.terminal from CLICK_TIER fails the service test (the type step was done). check: none.",
    "owner_gate": ""
   },
   {
@@ -303,10 +303,10 @@
    "behaviour": "Hard refusals return Err and draw no card",
    "test_first": "service tests: Baaz pid; sh.baaz.check; loginwindow; secure field; cmd+q; menu Quit",
    "check": "none",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "75f16536",
+   "evidence": "hard_refusals_answer_an_error_and_draw_no_card (baaz service: helper of Baaz, sh.baaz.check, loginwindow, security prompt, secure field, cmd+q, menu Quit); an_app_the_person_has_not_allowed_asks_and_nothing_is_done (desktop-core: cmd+q refused before the ask)",
+   "notes": " | red: hard_refusals_answer_an_error_and_draw_no_card: \"a refused act draws no card either\" left 4 cards, right 1 (the app was asked about before the step checks). Security-prompt refusal now wired through Backend::shows_security_prompt (cua refuse_pid). check: none.",
    "owner_gate": ""
   },
   {
