@@ -457,10 +457,10 @@
    "behaviour": "Focus guard puts the owner's app back if the target self-activates",
    "test_first": "fixture --self-activate; ignored live test",
    "check": "frontmost restored in <=500 ms, not when the owner switched",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "cua focus_arbiter.rs",
+   "status": "IN-PROGRESS",
+   "commit": "9236bf9f",
+   "evidence": "a_held_app_is_guarded_until_it_is_let_go; spike_live spike_focus_guard_puts_the_front_app_back (ignored)",
+   "notes": "cua focus_arbiter.rs | red: 'held: guarded' (left [] right [FIXTURE_PID]). Rides cua's focus_steal leases, renewed every 3 s. The live check (restored <= 500 ms; an owner switch not undone, by hand) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": "CU-O2b"
   },
   {
