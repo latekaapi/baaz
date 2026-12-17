@@ -569,10 +569,10 @@
    "behaviour": "Apple Developer Program signing identities exist in the login keychain: 'Apple Development' (local builds) and 'Developer ID Application' (releases), same Team ID",
    "test_first": "n/a",
    "check": "Owner, after Apple approves the enrolment: Xcode › Settings › Accounts › + Apple ID › select the team › Manage Certificates… › + › Apple Development, then + › Developer ID Application. Check: `security find-identity -v -p codesigning` lists both. Tell the lane 'CU-O1 done'. The lane reads the identity from that command and passes it as BAAZ_SIGN_IDENTITY; it never writes the identity's name (it contains a real name) into a committed file.",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "Self-signed fallback only if the owner says so: Keychain Access › Certificate Assistant › Create a Certificate… 'Baaz Local Signing', Self-Signed Root, Code Signing | 2026-12-16: Apple Development part DONE (security find-identity lists 1 valid identity; the spike signs and verifies with it). Developer ID Application NOT made yet (Apple: only the Account Holder can create it); it is for release signing only and does not gate the spike rows. Row stays BLOCKED-OWNER until both exist.",
+   "evidence": "security find-identity -v -p codesigning lists 2 valid identities, Apple Development and Developer ID Application, whose certificates carry the same Team ID (OU compared at runtime, not written down); owner session 2026-12-17: G2 intermediate installed, notarytool keychain profile answers 'notarytool history', a test sign with --options runtime --timestamp verified",
+   "notes": "Self-signed fallback only if the owner says so: Keychain Access › Certificate Assistant › Create a Certificate… 'Baaz Local Signing', Self-Signed Root, Code Signing | 2026-12-16: Apple Development part DONE (security find-identity lists 1 valid identity; the spike signs and verifies with it). Developer ID Application NOT made yet (Apple: only the Account Holder can create it); it is for release signing only and does not gate the spike rows. Row stays BLOCKED-OWNER until both exist. | 2026-12-17: Developer ID Application made by the owner; no notarisation submitted (ask first)",
    "owner_gate": ""
   },
   {

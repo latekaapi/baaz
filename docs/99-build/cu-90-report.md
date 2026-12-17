@@ -37,9 +37,8 @@ check comes after one of them.
 
 In this order. Steps 2–4 use the check build, built by the lane with `scripts/baaz-check.sh build`.
 
-1. **CU-O1, Developer ID (half done).** The Apple Development identity exists; no Developer ID Application identity
-   was found. In Xcode › Settings › Accounts, select the team, open Manage Certificates…, then + › Developer ID
-   Application. Needed for CU4.7's release signing only.
+1. **CU-O1, done 2026-12-17.** Both identities exist with the same Team ID and the notary profile answers. A real
+   notarisation submission waits for the owner's word.
 2. **CU-O2b, grant the check build.** Ask the cu lane to build the check build with `BAAZ_SIGN_IDENTITY` exported,
    then open it by its path. In its Settings › Desktop, press each Open System Settings and turn on "Baaz"
    (sh.baaz.check) under Accessibility and under Screen Recording & System Audio, then press Relaunch Baaz.
@@ -107,7 +106,7 @@ DEFERRED: **CU0.6** (gpui AX tree). It is answered with CU-O6 if the owner's app
 | CU4.5 | MUST | BLOCKED-OWNER | 5c608b10 | skills/desktop-app-walk/SKILL.md; walk_skill tests |
 | CU4.6 | SHOULD | VERIFIED | 5c608b10 | desktop-core tests/walk_skill.rs |
 | CU4.7 | MUST | BLOCKED-OWNER | 8c98a448 | check build (lane-local CEF 158): Contents/MacOS/baaz-desktop and Resources/THIRD_PARTY_NOTICES-cua.md present; driver re-signs with --options runtime and verifies --s… |
-| CU-O1 | MUST | BLOCKED-OWNER | — | — |
+| CU-O1 | MUST | VERIFIED | — | find-identity: Apple Development + Developer ID Application, same team |
 | CU-O2a | MUST | VERIFIED | 0bf0590e | evidence/CU0.3/run-pass-1.txt and evidence/CU0.4/summary.txt (reads and background input that need both grants passed) |
 | CU-O2b | MUST | BLOCKED-OWNER | — | — |
 | CU-O3 | MUST | BLOCKED-OWNER | — | — |

@@ -85,6 +85,7 @@
 - 2026-12-17 CU4.1 BLOCKED-OWNER 894c002e — waits on CU-O2b
 - 2026-12-17 CU4.3 BLOCKED-OWNER 4ecaa4bb — waits on CU-O2b
 - 2026-12-17 CU4.5 BLOCKED-OWNER 97caa2b6 — waits on CU-O6
+- 2026-12-17 CU-O1 VERIFIED  — Developer ID Application exists with the same Team ID; notary profile works (owner)
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
