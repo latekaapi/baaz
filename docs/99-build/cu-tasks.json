@@ -219,10 +219,10 @@
    "behaviour": "Codex and Claude Code sessions each list apps, read the fixture, click Increment",
    "test_first": "live: check build launched with `open -g -n -W --env BAAZ_STATE_DIR=<scratch> <explicit path>` (contract §4 exception; CU-O2b granted) — one Codex + one Claude Code turn",
    "check": "fixture state count==1; transcript shows the tool calls",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "2 of the real-turn budget | 2026-12-17: needs the check build signed with its baaz-desktop child (CU2.0) and granted (CU-O2b, done from Settings › Desktop, CU2.8); run after those.",
+   "evidence": "live 2026-12-17, check build (signed, granted) with the lane's state: one Codex turn and one Claude Code turn each ran desktop_launch, desktop_apps, desktop_read (after the 'Use this app' card, answered This session), desktop_act click Increment (done 1/1, delivery background), desktop_read: Count 0 -> 1, and answered 1. ~/Projects/c91-wt/p99cu/evidence/CU1.9/{codex,claude-code}/tool-calls.txt (from each provider's own transcript)",
+   "notes": "2 of the real-turn budget | 2026-12-17: needs the check build signed with its baaz-desktop child (CU2.0) and granted (CU-O2b, done from Settings › Desktop, CU2.8); run after those. | 2026-12-17: real turns used Codex 1, Claude Code 1. Claude Code first passed a relative path to desktop_launch and got 'takes the absolute path of a built .app bundle', then retried.",
    "owner_gate": "CU-O2b"
   },
   {
@@ -471,10 +471,10 @@
    "behaviour": "desktop_launch starts a built .app in the background; outside-project paths ask",
    "test_first": "service tests (Scripted); live: launch BaazFixture.app",
    "check": "frontmost unchanged",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "245fab6e",
-   "evidence": "launching_an_app_outside_the_project_asks_first",
-   "notes": "planted: never asking fails 'the condition never came true'. Paths resolve through their existing ancestors (/tmp is /private/tmp). Live check (frontmost unchanged, BaazFixture.app) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live 'frontmost unchanged' waits on CU-O2b. Rule 9: methods only.",
+   "evidence": "live 2026-12-17 inside the CU1.9 turns: desktop_launch started BaazFixture in the background both times; a 200 ms frontmost sampler never saw sh.baaz.fixture in front (0 of 183 and 0 of all samples); ~/Projects/c91-wt/p99cu/evidence/CU1.9/*/frontmost.txt",
+   "notes": "planted: never asking fails 'the condition never came true'. Paths resolve through their existing ancestors (/tmp is /private/tmp). Live check (frontmost unchanged, BaazFixture.app) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live 'frontmost unchanged' waits on CU-O2b. Rule 9: methods only. | 2026-12-17 live check passed",
    "owner_gate": "CU-O2b"
   },
   {
