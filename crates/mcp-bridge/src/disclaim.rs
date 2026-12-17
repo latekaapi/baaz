@@ -4,8 +4,9 @@
 //! Baaz's terminal tabs spawn their shell through a pty library that forks
 //! (it needs `setsid` and `TIOCSCTTY` before exec), and a forked child keeps
 //! Baaz's Accessibility and Screen Recording grants. So Baaz starts this
-//! binary instead, through a link named like the shell (`…/zsh`), with the
-//! real shell in `PROGRAM_ENV`. This process keeps the pty's session and
+//! binary instead, by its own absolute path as the pty's launcher (so no link
+//! or copy can be swapped in), with the shell's arguments and the real shell
+//! in `PROGRAM_ENV`. This process keeps the pty's session and
 //! controlling terminal, and spawns the shell with the responsibility
 //! disclaimed (`posix_spawn` cannot do it in place: an exec keeps the
 //! responsibility the process already had). The shell stays in the same
@@ -35,12 +36,15 @@ extern "C" fn pass_on(signal: libc::c_int) {
     }
 }
 
-/// The program and its arguments when this process was started as the
-/// trampoline: [`PROGRAM_ENV`] is set and the binary was not called by its
-/// own name.
-pub fn requested(argv0: &std::ffi::OsStr) -> Option<OsString> {
-    let name = std::path::Path::new(argv0).file_name()?;
-    if name == "mcp-bridge" {
+/// The bridge's own flags: a call that starts with one is the bridge, a
+/// stray [`PROGRAM_ENV`] or not.
+const BRIDGE_FLAGS: &[&str] = &["--terminal", "--socket", "--session", "--tool-search", "--open", "-h", "--help"];
+
+/// The program to start when this process was started as the trampoline:
+/// [`PROGRAM_ENV`] is set and `first` (the first argument) is a shell's, not
+/// one of the bridge's own flags.
+pub fn requested(first: Option<&std::ffi::OsStr>) -> Option<OsString> {
+    if first.is_some_and(|arg| BRIDGE_FLAGS.iter().any(|flag| arg == *flag)) {
         return None;
     }
     std::env::var_os(PROGRAM_ENV).filter(|program| !program.is_empty())

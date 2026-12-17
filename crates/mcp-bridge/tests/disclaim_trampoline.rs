@@ -1,5 +1,6 @@
-//! Started through a link named like a shell, the bridge starts that shell
-//! answering to macOS's privacy checks as itself, and ends as it ended.
+//! Started as a pty's launcher (by its own path, with a shell's arguments and
+//! the shell named in its variable), the bridge starts that shell answering
+//! to macOS's privacy checks as itself, and ends as it ended.
 
 use std::process::Command;
 
@@ -7,18 +8,17 @@ extern "C" {
     fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
 }
 
-fn link_named(test: &str, name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+/// A scratch folder for one test, and the bridge by its own path.
+fn bridge_for(test: &str) -> (std::path::PathBuf, &'static str) {
     let dir = std::env::temp_dir().join(format!("baaz-disclaim-test-{}-{test}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let link = dir.join(name);
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_mcp-bridge"), &link).expect("link");
-    (dir, link)
+    (dir, env!("CARGO_BIN_EXE_mcp-bridge"))
 }
 
 #[test]
-fn a_shell_started_through_the_link_is_responsible_for_itself() {
-    let (dir, link) = link_named("responsible", "zsh");
+fn a_shell_started_through_the_bridge_is_responsible_for_itself() {
+    let (dir, link) = bridge_for("responsible");
     let report = dir.join("report");
     // The shell reports its own pid and whether the variable reached it,
     // then waits so the test can ask about it while it runs.
@@ -46,7 +46,7 @@ fn a_shell_started_through_the_link_is_responsible_for_itself() {
 
 #[test]
 fn the_trampoline_ends_as_the_shell_ended() {
-    let (dir, link) = link_named("ends", "bash");
+    let (dir, link) = bridge_for("ends");
     let status = Command::new(&link).args(["-c", "exit 7"]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").status().expect("runs");
     let killed = Command::new(&link).args(["-c", "kill -TERM $$"]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").status().expect("runs");
     let _ = std::fs::remove_dir_all(&dir);
@@ -57,7 +57,7 @@ fn the_trampoline_ends_as_the_shell_ended() {
 
 #[test]
 fn a_hang_up_reaches_the_shell() {
-    let (dir, link) = link_named("hangup", "zsh");
+    let (dir, link) = bridge_for("hangup");
     let mut trampoline = Command::new(&link).args(["-c", "sleep 30"]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").spawn().expect("starts");
     std::thread::sleep(std::time::Duration::from_millis(300));
     // SAFETY: our own child.
@@ -69,8 +69,10 @@ fn a_hang_up_reaches_the_shell() {
 }
 
 #[test]
-fn called_by_its_own_name_it_is_the_bridge() {
-    // A stray variable never turns the bridge into a trampoline.
-    let out = Command::new(env!("CARGO_BIN_EXE_mcp-bridge")).arg("--help").env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").output().expect("runs");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("usage: mcp-bridge"));
+fn called_with_its_own_flags_it_is_the_bridge() {
+    // A stray variable never turns a bridge call into a trampoline.
+    for flag in ["--help", "--socket", "--terminal"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_mcp-bridge")).arg(flag).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").output().expect("runs");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("usage: mcp-bridge") || String::from_utf8_lossy(&out.stderr).contains("needs"), "{flag}: {out:?}");
+    }
 }

@@ -70,9 +70,11 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
   - plain commands (git, curl, lsof, caffeinate, sample, editors, `open`, sign-in helpers, checks) go through
     `provider_runtime::run` (`spawn`/`output`/`status`), the same helper with `std::process` handles;
   - terminal tabs fork through the pty library, which cannot disclaim. Their shell starts through `mcp-bridge`'s
-    trampoline instead (`crates/mcp-bridge/src/disclaim.rs`, reached by a private link named like the shell,
-    `crates/baaz/src/terminal/disclaim.rs`): it keeps the pty's session and posix_spawns the real shell disclaimed
-    (an exec cannot drop responsibility). Baaz records the shell's pid, the trampoline's child;
+    trampoline instead (`crates/mcp-bridge/src/disclaim.rs`, started by its own absolute path as the pty's
+    launcher, `PtyConfig::with_launcher`, from `crates/baaz/src/terminal/disclaim.rs`; no link or copy stands in for
+    it, so nothing the user can write sits between Baaz's choice and the exec): it keeps the pty's session and
+    posix_spawns the real shell disclaimed (an exec cannot drop responsibility). Baaz records the shell's pid, the
+    trampoline's child;
   - a ratchet (`crates/provider-runtime/tests/spawn_ratchet.rs`) fails on any `std::process` spawn, `exec`,
     `pre_exec`, as-Baaz call or `spawn_config` outside those paths.
 - **The driver serves only Baaz.** `baaz-desktop serve` reads a hello on an inherited fd 3 (a per-launch token and

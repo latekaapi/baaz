@@ -51,9 +51,9 @@ fn open(args: Vec<std::ffi::OsString>) -> ! {
 }
 
 fn main() {
-    let mut argv = std::env::args_os();
-    if let Some(program) = argv.next().as_deref().and_then(mcp_bridge::disclaim::requested) {
-        mcp_bridge::disclaim::run(program, argv.collect());
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(program) = mcp_bridge::disclaim::requested(args.first().map(|arg| arg.as_os_str())) {
+        mcp_bridge::disclaim::run(program, args);
     }
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--open") {
         open(std::env::args_os().skip(2).collect());
