@@ -89,3 +89,10 @@ The gate failed once in `every_desktop_tool_answers`: its kept screenshot was go
 parallel threads with one pid, and each driver's runs folder was named from the pid and the clock. On macOS the
 clock gives microseconds, so two drivers could get the same folder, and the first to drop removed the other's
 files. Each folder name now also carries a per-process counter.
+
+## A flaky land test on main (2026-12-17, not fixed here)
+
+`baaz-core` `land::tests::a_land_on_a_dirty_lead_carries_only_the_workers_change` failed once in a full
+`cargo test -p baaz-core --lib` and passed three times alone. Its `repo()` names the temp folder from the pid and
+the clock only, the same shape as the driver tests' shared runs folder fixed on 16 Dec: two tests starting in the
+same microsecond share a repo. A per-process counter in the name would fix it; outside this lane's scope.

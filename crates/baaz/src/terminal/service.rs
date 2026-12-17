@@ -881,15 +881,17 @@ impl Drop for TerminalService {
     }
 }
 
-/// Which driver answers this run's desktop calls: the scripted fixture app
-/// under tests and captures, else the `baaz-desktop` child beside Baaz's own
-/// executable.
+/// Which driver answers this run's desktop calls
+/// ([`crate::runtime::desktop_backend`]): the `baaz-desktop` child beside
+/// Baaz's own executable, or the scripted fixture app.
 fn desktop_driver() -> DesktopDriver {
-    if cfg!(test) || baaz_core::runtime::captures() {
-        return DesktopDriver::Scripted;
+    match crate::runtime::desktop_backend() {
+        crate::runtime::DesktopBackend::Scripted => DesktopDriver::Scripted,
+        crate::runtime::DesktopBackend::Native => {
+            let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("baaz-desktop")));
+            DesktopDriver::Native(beside.unwrap_or_else(|| PathBuf::from("baaz-desktop")))
+        }
     }
-    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("baaz-desktop")));
-    DesktopDriver::Native(beside.unwrap_or_else(|| PathBuf::from("baaz-desktop")))
 }
 
 fn send(reply: &mpsc::Sender<String>, id: &Value, ok: bool, payload: Value) {

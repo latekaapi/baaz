@@ -368,3 +368,23 @@ fn the_usage_fixture_reads_the_capture_epoch() {
         assert_eq!(status["usage"]["as_of"], epoch, "{provider} usage timestamp");
     }
 }
+
+/// The desktop tools reach the native driver only where the runtime says
+/// so: no other file picks a desktop backend, and the `desktop-fake`
+/// scenarios that seed captures sit behind the probe.
+#[test]
+fn the_desktop_backend_is_chosen_once_and_faked_only_under_the_probe() {
+    for (rel, text) in sources() {
+        let lines = non_test_lines(&text);
+        for (n, line) in lines.iter().enumerate() {
+            // The one place it is named: mapping the runtime's own choice.
+            let maps_the_runtime = line.contains("DesktopBackend::Scripted");
+            if line.contains("DesktopDriver::Scripted") && !maps_the_runtime && !rel.ends_with("desktop_tools.rs") {
+                panic!("{rel}:{}: picks the scripted desktop driver itself; ask runtime::desktop_backend()", n + 1);
+            }
+            if line.contains("desktop-fake") && !gated(&lines, n) {
+                panic!("{rel}:{}: desktop-fake outside the probe", n + 1);
+            }
+        }
+    }
+}

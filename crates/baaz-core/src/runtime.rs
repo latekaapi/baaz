@@ -52,6 +52,9 @@ pub struct Runtime {
     pub provider_factory: ProviderSource,
     /// The browser's stores: the person's, or in memory.
     pub browser_backend: BrowserBackend,
+    /// Who answers the desktop tools: the real Mac, or the scripted
+    /// fixture app.
+    pub desktop_backend: DesktopBackend,
     /// The capture-only presentation hooks ([`captures`]).
     captures: bool,
     scripted_acp: bool,
@@ -124,6 +127,17 @@ pub enum BrowserBackend {
     Memory,
 }
 
+/// Who answers the `desktop_*` tools this run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopBackend {
+    /// The `baaz-desktop` child, reading and driving the person's own apps;
+    /// it needs their Accessibility and Screen Recording grants.
+    Native,
+    /// The scripted fixture app in Baaz's own process: no other app, no
+    /// macOS permission.
+    Scripted,
+}
+
 impl BrowserBackend {
     /// Whether nothing of the browser's touches disk this run.
     pub fn in_memory(self) -> bool {
@@ -172,6 +186,7 @@ impl Runtime {
             clock: if capture { Clock::Frozen } else { Clock::Wall },
             provider_factory: ProviderSource { lanes: Lanes::Spawn, scripted: capture },
             browser_backend: if capture { BrowserBackend::Memory } else { BrowserBackend::Native },
+            desktop_backend: if capture { DesktopBackend::Scripted } else { DesktopBackend::Native },
             captures: capture,
             scripted_acp: false,
             adopt_launch_project: capture,
@@ -436,6 +451,13 @@ pub fn adopt_launch_project(from_args: bool) -> bool {
     INSTALLED.get().map_or_else(|| from_args || captures(), |runtime| runtime.adopt_launch_project)
 }
 
+/// Who answers the desktop tools this run. Only a run whose `main`
+/// installed a plain runtime reaches the real Mac: a capture, and a process
+/// with no runtime installed (every test), get the scripted fixture app.
+pub fn desktop_backend() -> DesktopBackend {
+    INSTALLED.get().map_or(DesktopBackend::Scripted, |runtime| runtime.desktop_backend)
+}
+
 /// The browser's stores this run.
 pub fn browser_backend() -> BrowserBackend {
     match INSTALLED.get() {
@@ -674,5 +696,16 @@ mod tests {
         assert!(!plain.provider_factory.scripted && !plain.state_dir.isolated);
         assert_eq!(plain.browser_backend, BrowserBackend::Native);
         assert_eq!(plain.provider_factory.lanes, Lanes::Spawn);
+    }
+
+    /// Only a plain run the app installed reaches the native desktop driver:
+    /// a capture, and a process with no runtime installed (every test), get
+    /// the scripted fixture app and never touch macOS permissions.
+    #[test]
+    fn only_an_installed_plain_run_drives_the_real_desktop() {
+        assert_eq!(Runtime::from_env(true).desktop_backend, DesktopBackend::Scripted);
+        assert_eq!(Runtime::from_env(false).desktop_backend, DesktopBackend::Native);
+        assert!(INSTALLED.get().is_none(), "tests never install a runtime");
+        assert_eq!(desktop_backend(), DesktopBackend::Scripted);
     }
 }
