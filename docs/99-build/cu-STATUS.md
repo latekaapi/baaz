@@ -1,14 +1,13 @@
 # 99 cu lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase / stage / row: Phase B; CU2–CU4 code written; rows wait on the Tier V batch, the check build, CU2.0 (Keychain) and owner steps
-- Next actions: 1) CU2.0 once the Keychain prompt is answered 2) check build (CU4.7) + release.sh --dry-run 3) Tier V batch: settings-desktop*, desktop-*-card, desktop-ask-delete, right-desktop*, sidebar-desktop-using, transcript-desktop-shot 4) CU3.4, CU4.3 (live, after CU-O2b) 5) stage gates + review
-- Rule 9 answered 17 Dec by the owner ("No, methods only"): no new Harness field, none retired; fields.Harness stays 26. Desktop state lives in TerminalService, RightFacts, SettingsFacts, ListFacts and SessionEntry; Harness gains methods only
+- Phase / stage / row: Phase B DONE; the audit round (2026-12-17) is fixed: 7 commits 6e0456ba..bc89c68f + Tier V entries 0b36b5ff, rows re-recorded
+- Next actions: none in the lane; the owner's reviewer rechecks before the merge
+- Rule 9 answered 17 Dec by the owner ("No, methods only"): no new Harness field, none retired; fields.Harness stays 26
 - Half-done: none
-- Kit commit: ca0422d8 (was 8d9d411a before the rebase; frozen files unchanged) · based on main: c058641f
-- Real turns used: Codex 0 · Claude Code 0 · Muse 0
-- Owner decisions (15 Dec, via the owner's session): tool_words test may stay red from CU1.4 to CU1.7; commits
-  carry no Co-Authored-By, trailer `Row: <id>`
+- Based on main: 170dcfc4
+- Real turns used: Codex 6 · Claude Code 1 · Muse 0 (the audit round used none)
+- Owner decisions (15 Dec, via the owner's session): commits carry no Co-Authored-By, trailer `Row: <id>`
 
 ## Log
 - 2026-12-15 baseline: mcp-bridge, provider-codex, transcript-core tests green on 3b13912f
@@ -107,6 +106,13 @@
 - 2026-12-17 CU3.4 VERIFIED 9be4dc9b — owner confirmed nothing jumped in front
 - 2026-12-17 CU3.2 VERIFIED fd705e79 — Stop checked live (CU-O5)
 - 2026-12-17 CU4.5 VERIFIED 5d0ae957 — owner reviewed the gallery walk: looks right
+- 2026-12-17 CU1.3 VERIFIED 6e0456ba — audit fix 1: only baaz-desktop answers as Baaz (disclaim, ratchet, driver launch check, live proof)
+- 2026-12-17 CU2.5 VERIFIED 61e27176 — audit fix 2: what a click/Return/Delete/typed line presses is read fresh
+- 2026-12-17 CU3.2 VERIFIED 542e6fbd — audit fix 3: nothing of a stopped turn runs after Stop
+- 2026-12-17 CU2.4 VERIFIED bff513b1 — audit fix 4: keys into a focused password field and every paste refused
+- 2026-12-17 CU1.1 VERIFIED 24b4e2d3 — audit fix 5: app tiers and Finder opens
+- 2026-12-17 CU4.1 VERIFIED b40d9436 — audit fix 6: launch args on the card and in the grant
+- 2026-12-17 CU4.2 VERIFIED bc89c68f — audit fix 7: private files, redacted typing, pruned images
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.

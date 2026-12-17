@@ -190,3 +190,11 @@ Left open:
 - **Stop ends the run within a second (CU-O5, live).** The owner pressed Stop in the Desktop pane. The last press landed
   20:48:14, Codex's turn was aborted 20:48:15, and nothing ran after. During the same run the owner kept Finder in front
   for 93 s while 13 background presses landed. Nothing took the front.
+
+- **Audit 2026-12-17 (independent review at 03947bcd).** One critical, two high, three medium and one low defect, all
+  fixed with tests (see cu-90-report.md "Audit fixes"). Left as they are, by design:
+  - Chromium's own helper processes (the in-app browser, started by CEF) still answer to macOS as Baaz. They run
+    Baaz's sandboxed browser, not agent commands; the spawn ratchet covers every process Baaz itself starts.
+  - The stand-in agent in the live proof never answered `model/list`, so the run-command half of the proof did not
+    run live; the helper and ratchet tests cover run commands.
+  - A replay now stops at a typed step, because the log no longer keeps the text; the person types it again.

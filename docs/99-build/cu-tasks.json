@@ -108,9 +108,9 @@
    "test_first": "desktop-core unit tests: tier_of(bundle) table; refusals for loginwindow/SecurityAgent/sh.baaz.app/secure field/cmd+q/menu 'Quit'; each fails first",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "07313d57",
-   "evidence": "cargo test -p desktop-core: safety::tests (12: tier_of_names_browsers_terminals_and_the_rest, an_app_that_claims_http_is_a_browser, system_security_surfaces_are_refused, baaz_itself_is_refused_by_bundle_and_by_pid, a_pid_showing_a_security_prompt_is_refused, a_secure_field_takes_no_typing, quit_switch_and_power_chords_are_refused, full_screen_needs_the_foreground_grant, quit_logout_and_power_menu_items_are_refused_by_title, the_read_tier_acts_on_nothing, the_click_tier_clicks_and_scrolls_only, a_refused_app_runs_no_step) + tools::tests (4); 16 passed; clippy -D warnings and doc -D warnings clean; check: none",
-   "notes": "red: all 12 safety tests failed against permissive stubs (tier_of -> Full, check_* -> Ok), e.g. 'panicked at crates/desktop-core/src/safety.rs:132:13' (tier_of table); the 4 tools tests were written with the types and passed first time (serde shape, not behaviour). Choices: every sh.baaz.* is refused (contract §8 default) EXCEPT sh.baaz.fixture, the test target; ctrl+cmd+f is the one chord the foreground grant lifts (spec §7 lists it 'unless foreground was granted'), every other listed chord and any power/eject chord is refused outright; menu titles match by first words (Quit…, Force Quit, Log Out…, Lock Screen, Restart…, Shut Down…, Sleep), English only; bundle ids compare without case; com.agilebits.* and com.apple.settings* added beside the spec's list. Built while CU0.2's first clean cua build ran (one row committed out of the approved order).;  | 2ad393db: chord_parts is public and normalises as cua reads key names (win, _ - space, one key per chord); typing needs a known target; Quit menu items refused when clicked by ref (safety tests 30 passed)",
+   "commit": "24b4e2d3",
+   "evidence": "audit fix 5: safety tier_of table and refused list extended; server finder_asks_before_it_opens_what_runs",
+   "notes": "red: all 12 safety tests failed against permissive stubs (tier_of -> Full, check_* -> Ok), e.g. 'panicked at crates/desktop-core/src/safety.rs:132:13' (tier_of table); the 4 tools tests were written with the types and passed first time (serde shape, not behaviour). Choices: every sh.baaz.* is refused (contract §8 default) EXCEPT sh.baaz.fixture, the test target; ctrl+cmd+f is the one chord the foreground grant lifts (spec §7 lists it 'unless foreground was granted'), every other listed chord and any power/eject chord is refused outright; menu titles match by first words (Quit…, Force Quit, Log Out…, Lock Screen, Restart…, Shut Down…, Sleep), English only; bundle ids compare without case; com.agilebits.* and com.apple.settings* added beside the spec's list. Built while CU0.2's first clean cua build ran (one row committed out of the approved order).;  | 2ad393db: chord_parts is public and normalises as cua reads key names (win, _ - space, one key per chord); typing needs a known target; Quit menu items refused when clicked by ref (safety tests 30 passed) | audit 2026-12-17: more terminals/editors click-only; scripting apps, launchers, Notification Center and password managers refused; Finder opening what runs asks",
    "owner_gate": ""
   },
   {
@@ -136,9 +136,9 @@
    "test_first": "desktop-driver tests drive the NDJSON loop with the Scripted backend (no TCC): every tool answers; unknown tool Err; child exit mid-call answers 'the desktop driver stopped'",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "9eba67e8",
-   "evidence": "crates/desktop-driver/tests/ndjson_server.rs (spawns baaz-desktop serve --scripted, talks desktop_core::wire): every_desktop_tool_answers, refs_go_stale_after_a_new_read, a_multi_step_act_reaches_the_fixture_state, refusals_and_unknown_tools_are_errors, a_child_that_exits_mid_call_answers_stopped, end_session_drops_the_sessions_snapshots (6 passed); src/native.rs: cuas_cursor_overlay_is_off_and_baaz_owns_permission_prompts, chords_use_cuas_key_names; desktop-core wire::tests (3); cd crates/desktop-driver && cargo test all green, clippy -D warnings clean; check-architecture green; check: none",
-   "notes": "red: ndjson_server: 5 of 6 failed against the CU0.2 binary (no serve command), e.g. 'panicked at tests/ndjson_server.rs:72:50' (desktop_apps); the mid-call test passed trivially then (the stub exited at once) and is meaningful only since serve exists. Finding while going green: with the runtime linked the binary aborted at load, 'Library not loaded: @rpath/libswift_Concurrency.dylib' (screencapturekit's Swift bridge; transitive rpath args are dropped by Cargo) — build.rs adds -rpath /usr/lib/swift as cua's own binary does. Design: the server does every check and all shaping for both backends; refusals (hard and tier) are checked for every step before any runs and answer Err with nothing done (CU2.4's 'Err, no card'); a stale ref or a backend failure answers Ok with stopped{step, reason}; an act with observe diff/tree starts a new snapshot and returns its name in an extra 'snapshot' field so refs in the diff are usable. Scripted backend = BaazFixture in memory (+ Safari, Terminal, sh.baaz.check, loginwindow for tier/refusal paths). Native backend maps the tools onto cua's call_tool (list_apps, list_windows, get_window_state, click, set_value, type_text, hotkey/press_key, scroll, invoke_menu, launch_app, end_session); it is compiled and unit-tested only — the spike (CU0.3/0.4) exercises it. Known native gaps, logged in cu-findings.md: claims_http is never true (no Info.plist read yet), desktop_launch env is refused.;  | Stage review fixes 2ad393db: red = the review ran the old scripted binary and saw done:2 typing into Password after a click, done:3 for cmd+q+win / cmd+s_pace / cmd+t-a-b, release of '4242' answering [], Safari's read named s1 like the fixture's; now ndjson_server 15 passed (typing_reaches_only_a_named_field_and_never_a_password, refused_chords_stay_refused_however_they_are_spelled, launch_takes_a_built_app_path_and_never_a_refused_app, a_ref_from_another_window_is_refused_by_name, refs_after_a_wait_come_from_its_snapshot, release_takes_a_pid_as_digits_and_a_bundle_id_in_any_case, a_screenshot_carries_its_jpeg_and_pixels_need_one, an_app_that_claims_http_is_read_only) + server unit tests (descendant refusal, pixel scaling). Deferred items in cu-findings.md",
+   "commit": "6e0456ba",
+   "evidence": "audit fix 1: provider-runtime tests/spawn_ratchet.rs (every spawn site goes through the disclaiming helper), session_spawn a_spawned_child_is_responsible_for_itself + a_child_spawned_as_baaz_answers_as_its_parent, mcp-bridge tests/disclaim_trampoline.rs (4), terminal::disclaim tests (a tab shell is responsible for itself), desktop-driver launched.rs (3), server a_request_that_does_not_say_what_was_allowed_is_refused; live in the signed check build: the agent's probe shell answered for itself, osascript raised a consent alert naming \"sh\" and timed out, screencapture failed (~/Projects/c91-wt/p99cu/evidence/audit-disclaim)",
+   "notes": "red: ndjson_server: 5 of 6 failed against the CU0.2 binary (no serve command), e.g. 'panicked at tests/ndjson_server.rs:72:50' (desktop_apps); the mid-call test passed trivially then (the stub exited at once) and is meaningful only since serve exists. Finding while going green: with the runtime linked the binary aborted at load, 'Library not loaded: @rpath/libswift_Concurrency.dylib' (screencapturekit's Swift bridge; transitive rpath args are dropped by Cargo) — build.rs adds -rpath /usr/lib/swift as cua's own binary does. Design: the server does every check and all shaping for both backends; refusals (hard and tier) are checked for every step before any runs and answer Err with nothing done (CU2.4's 'Err, no card'); a stale ref or a backend failure answers Ok with stopped{step, reason}; an act with observe diff/tree starts a new snapshot and returns its name in an extra 'snapshot' field so refs in the diff are usable. Scripted backend = BaazFixture in memory (+ Safari, Terminal, sh.baaz.check, loginwindow for tier/refusal paths). Native backend maps the tools onto cua's call_tool (list_apps, list_windows, get_window_state, click, set_value, type_text, hotkey/press_key, scroll, invoke_menu, launch_app, end_session); it is compiled and unit-tested only — the spike (CU0.3/0.4) exercises it. Known native gaps, logged in cu-findings.md: claims_http is never true (no Info.plist read yet), desktop_launch env is refused.;  | Stage review fixes 2ad393db: red = the review ran the old scripted binary and saw done:2 typing into Password after a click, done:3 for cmd+q+win / cmd+s_pace / cmd+t-a-b, release of '4242' answering [], Safari's read named s1 like the fixture's; now ndjson_server 15 passed (typing_reaches_only_a_named_field_and_never_a_password, refused_chords_stay_refused_however_they_are_spelled, launch_takes_a_built_app_path_and_never_a_refused_app, a_ref_from_another_window_is_refused_by_name, refs_after_a_wait_come_from_its_snapshot, release_takes_a_pid_as_digits_and_a_bundle_id_in_any_case, a_screenshot_carries_its_jpeg_and_pixels_need_one, an_app_that_claims_http_is_read_only) + server unit tests (descendant refusal, pixel scaling). Deferred items in cu-findings.md | audit 2026-12-17: disclaim for every child but baaz-desktop; driver serves only its Baaz (fd-3 token, parent check), requests need allow; cu-spec 5.1 updated",
    "owner_gate": ""
   },
   {
@@ -304,9 +304,9 @@
    "test_first": "service tests: Baaz pid; sh.baaz.check; loginwindow; secure field; cmd+q; menu Quit",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "852b8270",
-   "evidence": "hard_refusals_answer_an_error_and_draw_no_card (baaz service: helper of Baaz, sh.baaz.check, loginwindow, security prompt, secure field, cmd+q, menu Quit); an_app_the_person_has_not_allowed_asks_and_nothing_is_done (desktop-core: cmd+q refused before the ask)",
-   "notes": " | red: hard_refusals_answer_an_error_and_draw_no_card: \"a refused act draws no card either\" left 4 cards, right 1 (the app was asked about before the step checks). Security-prompt refusal now wired through Backend::shows_security_prompt (cua refuse_pid). check: none.",
+   "commit": "bff513b1",
+   "evidence": "audit fix 4: safety paste_is_refused_by_key_menu_or_button, keys_into_a_password_field_with_focus_now_are_refused; server keys_into_a_focused_password_field_and_pastes_are_refused",
+   "notes": " | red: hard_refusals_answer_an_error_and_draw_no_card: \"a refused act draws no card either\" left 4 cards, right 1 (the app was asked about before the step checks). Security-prompt refusal now wired through Backend::shows_security_prompt (cua refuse_pid). check: none. | audit 2026-12-17: focus read fresh before keys and ref-less typing; secure field refuses characters; every paste refused",
    "owner_gate": ""
   },
   {
@@ -318,9 +318,9 @@
    "test_first": "service test with injected clock: no answer by 600 s => stopped",
    "check": "Tier V desktop-ask-delete",
    "status": "VERIFIED",
-   "commit": "fd705e79",
-   "evidence": "Tier V desktop-ask-delete captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu); press fixes tested in desktop-core and service tests",
-   "notes": "page_tools.rs:82 | Written with the code; planted check: a classify that never asks fails a_delete_asks (\"the condition never came true\"). Code done; waits on Tier V desktop-ask-delete. | Press card: 'Press this?' with the title and app, Once / Deny only. The stage review's press fixes (one per act, pixel and key presses ask) landed in 9fa8afe0. Rule 9: methods only.",
+   "commit": "61e27176",
+   "evidence": "audit fix 2: server a_return_after_a_step_opens_a_sheet_is_asked_about_before_it_runs, what_a_key_or_a_typed_line_presses, a_click_at_a_point_asks_about_the_control_under_it (bare case), consequential desktop words; Tier V desktop-ask-delete looked at again",
+   "notes": "page_tools.rs:82 | Written with the code; planted check: a classify that never asks fails a_delete_asks (\"the condition never came true\"). Code done; waits on Tier V desktop-ask-delete. | Press card: 'Press this?' with the title and app, Once / Deny only. The stage review's press fixes (one per act, pixel and key presses ask) landed in 9fa8afe0. Rule 9: methods only. | audit 2026-12-17: fresh window + keyboard read before deciding and before each later step; Return, plain Delete, cmd shortcuts, typed newline ask when unseen; new desktop words",
    "owner_gate": ""
   },
   {
@@ -430,9 +430,9 @@
    "test_first": "harness test: Stop during a 10-step act => done<10; lock released; pending ask false",
    "check": "live: owner watches a fixture run and presses Stop (CU-O5)",
    "status": "VERIFIED",
-   "commit": "fd705e79",
-   "evidence": "stop_ends_an_act_part_way_and_frees_the_app; live CU-O5 2026-12-17: Stop from the Desktop pane ended the run within a second of the last press (21 of 150 landed, turn aborted, nothing after). ~/Projects/c91-wt/p99cu/evidence/CU-O5/{summary.txt,steps.jsonl,frontmost.txt,after-stop.png}",
-   "notes": "Written with the code; before it a stop could only land after the act (single-threaded serve). Waits on CU-O5 (owner presses Stop live). Rule 9: owner said \"No, methods only\"; no Harness field added. | Live CU-O5: owner watches a fixture run and presses Stop. Rule 9: methods only. | 2026-12-17: live check done with CU-O5 | owner confirmed, relayed 2026-12-17: \"Yes, stopped\"",
+   "commit": "542e6fbd",
+   "evidence": "audit fix 3: desktop_tools a_call_queued_behind_a_hung_act_never_runs_after_stop, server a_stop_ends_a_wait_at_once, service an_app_in_use_is_busy_for_other_sessions_until_the_turn_ends (ended turn refused, next turn busy)",
+   "notes": "Written with the code; before it a stop could only land after the act (single-threaded serve). Waits on CU-O5 (owner presses Stop live). Rule 9: owner said \"No, methods only\"; no Harness field added. | Live CU-O5: owner watches a fixture run and presses Stop. Rule 9: methods only. | 2026-12-17: live check done with CU-O5 | owner confirmed, relayed 2026-12-17: \"Yes, stopped\" | audit 2026-12-17: a stopped turn's calls are refused until its next turn begins; wait checks for a stop",
    "owner_gate": "CU-O5"
   },
   {
@@ -472,9 +472,9 @@
    "test_first": "service tests (Scripted); live: launch BaazFixture.app",
    "check": "frontmost unchanged",
    "status": "VERIFIED",
-   "commit": "acdded17",
-   "evidence": "live 2026-12-17 inside the CU1.9 turns: desktop_launch started BaazFixture in the background both times; a 200 ms frontmost sampler never saw sh.baaz.fixture in front (0 of 183 and 0 of all samples); ~/Projects/c91-wt/p99cu/evidence/CU1.9/*/frontmost.txt",
-   "notes": "planted: never asking fails 'the condition never came true'. Paths resolve through their existing ancestors (/tmp is /private/tmp). Live check (frontmost unchanged, BaazFixture.app) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live 'frontmost unchanged' waits on CU-O2b. Rule 9: methods only. | 2026-12-17 live check passed",
+   "commit": "b40d9436",
+   "evidence": "audit fix 6: service launching_an_app_outside_the_project_asks_first (in-project with args asks, quoted line), lane a_launch_is_asked_with_its_arguments; Tier V desktop-launch-card + desktop-launch-card-project captured and looked at (0b36b5ff)",
+   "notes": "planted: never asking fails 'the condition never came true'. Paths resolve through their existing ancestors (/tmp is /private/tmp). Live check (frontmost unchanged, BaazFixture.app) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live 'frontmost unchanged' waits on CU-O2b. Rule 9: methods only. | 2026-12-17 live check passed | audit 2026-12-17: launch card shows quoted args, grant tied to path+args, in-project asks unless full access",
    "owner_gate": "CU-O2b"
   },
   {
@@ -486,9 +486,9 @@
    "test_first": "desktop-core: log line has AX path (role+title chain) not just index; replay matcher re-resolves after reorder",
    "check": "desktop-runs/<session>/<run>.jsonl + JPEGs exist",
    "status": "VERIFIED",
-   "commit": "acdded17",
-   "evidence": "each_act_is_logged_with_paths_and_an_image_beside_the_run; steplog resolve tests",
-   "notes": "Written with the code, not run red (no log existed). The ref index is not logged; AX path (role+title chain) is, and resolve re-finds it after a reorder. Rule 9: owner said \"No, methods only\"; no Harness field added.",
+   "commit": "bc89c68f",
+   "evidence": "audit fix 7: server kept_images_are_private_and_pruned, a_type_with_no_ref_replays_into_the_field_before_it (stops for the person), steplog typed_text_is_logged_as_its_length, ndjson_server a_logged_run_replays_from_the_command_line; Tier V right-desktop, right-desktop-stopped show \"(4 characters)\"",
+   "notes": "Written with the code, not run red (no log existed). The ref index is not logged; AX path (role+title chain) is, and resolve re-finds it after a reorder. Rule 9: owner said \"No, methods only\"; no Harness field added. | audit 2026-12-17: umask 077, 0700/0600, typed text by length only, newest 50 images within 24 h",
    "owner_gate": ""
   },
   {

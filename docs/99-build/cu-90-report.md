@@ -42,7 +42,7 @@ The owner pressed Stop live (CU-O5): the run ended within a second ("Yes, stoppe
 - **Correction:** the check build, opened by its path, uses Baaz's default support folder, which it shares with the
   owner's Baaz. It has no state of its own. The lane's live runs used `BAAZ_STATE_DIR` (temp folders, or the lane's own
   state folder).
-- **Final gate:** see "Last gate" below. It ran on the branch rebased on main 3a2499f8, after the last code change.
+- **Final gate:** see "Last gate" below. It ran on the branch rebased on main 170dcfc4, after the audit fixes.
 - **Real turns used:** Codex 6, Claude Code 1, Muse 0, within the budget (Codex 8, Claude Code 1):
   - CU1.9: Codex 1, Claude Code 1.
   - CU4.5: Codex 2, one of them cut short by a ";" in the prompt.
@@ -51,9 +51,60 @@ The owner pressed Stop live (CU-O5): the run ended within a second ("Yes, stoppe
 - **Not done:** nothing was pushed, tagged, merged, notarised or released. Baselines for the new entries are for main
   after the merge (contract rule 3).
 
+## Audit fixes (2026-12-17)
+
+An independent review at 03947bcd found one critical, two high, three medium and one low defect. Each is fixed in
+its own commit with tests, on the branch rebased on main 170dcfc4:
+
+1. **Critical: agents answered to macOS as Baaz** (Row CU1.3). Every child Baaz spawns now disclaims macOS
+   responsibility (`responsibility_spawnattrs_setdisclaim`) through the shared posix_spawn helper, with no pre_exec:
+   provider CLIs and their tool children, ACP agents, run commands and checks, and every plain command
+   (`provider_runtime::run`). Terminal-tab shells start through an mcp-bridge trampoline that posix_spawns the real
+   shell disclaimed. A ratchet test (`provider-runtime/tests/spawn_ratchet.rs`) fails on any other spawn in
+   production code. Only `baaz-desktop` answers as Baaz. It serves only when its parent is the Baaz beside it that
+   sent a fresh token on an inherited fd 3 and macOS counts it as that Baaz's; Baaz's pid joins its exclusions, and
+   a request without `allow` is refused. cu-spec §5.1 says so. Live proof: see below.
+2. **High: the destructive-action ask could be skipped** (Row CU2.5). The window and the keyboard (focus, the
+   default button) are read fresh before a pixel click, a key or a typed line is decided, and again before every
+   later step of an act. A step that would now press something not asked about stops the act. Return, a plain
+   Delete with no text field in focus, ⌘ shortcuts other than copy/select/find/undo/move, and a typed newline ask when
+   their target is unknown. New words: Empty Trash, Discard, Don't Save, Replace, Unsubscribe, Confirm (and their
+   translations); Send, Pay, Buy and Purchase were already there.
+3. **High: queued acts ran after Stop** (Row CU3.2). A stopped turn's calls are refused until its next turn begins,
+   including one queued behind a hung act; no driver is started for them. `desktop_wait` stops at once.
+4. **Medium: secure-field and clipboard bypasses** (Row CU2.4). The focused element is read just before a key or a
+   ref-less type; character keys and typed text into a password field are refused. ⌘V and Paste menu items or
+   buttons are refused outright.
+5. **Medium: app tiers** (Row CU1.1). More terminals and editors are click-only. Script Editor, Automator, Shortcuts,
+   Spotlight, Raycast, Alfred, LaunchBar, Notification Center and the password managers LastPass, Dashlane, Keeper,
+   KeePassXC, Proton Pass and Enpass are refused (1Password and Bitwarden already were). In Finder, opening an app,
+   script, workflow or installer asks.
+6. **Medium: launch arguments** (Row CU4.1). The launch card shows the arguments, quoted as a shell would, and its
+   yes covers that path with those arguments only. An app built in the project asks too, except in full access.
+7. **Low: files, logs, images** (Row CU4.2). The driver runs under umask 077 and writes 0700 folders and 0600 files.
+   Logs keep the length of typed text, never the text, and a replay stops at such a step for the person. Each
+   session keeps its newest 50 images, none older than a day.
+
+**Live proof (granted, signed check build, 0 real turns).** In the check build (sh.baaz.check, holding Accessibility
+and Screen Recording), with the lane's own state folder, a stand-in `codex` on the login PATH started a probe as the
+agent's child shell. Each probe asked macOS who answers for it, then ran
+`osascript -e 'tell application "System Events" to get name of every process'` and `screencapture -x`:
+- Both probes answered for themselves (responsible: the probe shell, or the stand-in agent Baaz spawned), never for
+  Baaz's pid.
+- osascript did not run. It hung on a consent alert until the probe's 15 s alarm (exit 142). The alert reads "“sh”
+  wants access to control “System Events”": it names the probe's own process, not Baaz.
+- screencapture failed: "could not create image from display" (exit 1). No file was written.
+- The muse processes that Baaz spawned were responsible for themselves as well. Chromium's own Baaz Helper
+  processes (the in-app browser, sandboxed, started by CEF rather than by Baaz's spawn helper) remain Baaz's.
+- The run-command half did not run: the stand-in agent never answered `model/list`, so no session opened. The
+  `run` step needs one. Run commands go through the same helper, and the ratchet and helper tests cover them.
+- Evidence: ~/Projects/c91-wt/p99cu/evidence/audit-disclaim/ (probe outputs, the alert's picture). The alert stays
+  on screen until someone answers it; the lane never answers macOS prompts.
+
 ## What the owner does next
 
-Nothing is blocked. Optional: a real notarised release (`scripts/release.sh --distribute`) runs only on your word.
+Nothing is blocked. The live proof left a macOS alert on screen ("“sh” wants access to control “System
+Events”"); press Don't Allow. Optional: a real notarised release (`scripts/release.sh --distribute`) runs only on your word.
 
 Done on the owner's side: CU-O1 (Developer ID), CU-O2b (grant), CU-O3 (screen alert), CU-O5 (Stop live, 2026-12-17:
 pressed at about 20:48; the last press landed 20:48:14 and the turn was aborted 20:48:15), CU-O6 (the app: the
@@ -146,6 +197,11 @@ timing, then passed alone and in every later run.
 
 Images opened and judged, on the final code:
 
+- **Audit round (2026-12-17), on the audit fixes' build:** desktop-launch-card (new: "/Applications/Baaz
+  Fixture.app --profile 'demo run'", "is not built in this project"), desktop-launch-card-project (new: "is built in
+  this project", "--reset"), right-desktop and right-desktop-stopped (the typed step reads `type "Name" (4
+  characters)`), desktop-ask-delete (unchanged). Also the live consent alert from the disclaim proof, which names "sh".
+
 - The lane's 13 entries were captured and looked at after the last change to each screen: settings-desktop,
   settings-desktop-ready, settings-desktop-relaunch, desktop-grant-card, desktop-grant-card-click,
   desktop-grant-card-read, desktop-foreground-card, desktop-ask-delete, right-desktop, right-desktop-empty,
@@ -196,5 +252,6 @@ not repeat in the idle pass.
 
 ## Spec changes
 
-None by the lane. The spec's only change after the kit is the owner's signing update (new row CU2.0). Rule 9
+cu-spec §5.1, in the audit's first fix (rule 12): "Nothing else answers as Baaz" and "The driver serves only Baaz".
+Before that, none by the lane. The spec's only change after the kit is the owner's signing update (new row CU2.0). Rule 9
 answered: methods only, no new `Harness` field, `fields.Harness` stays at 26.
