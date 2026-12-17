@@ -359,10 +359,10 @@
    "behaviour": "Settings › Desktop shows the three checks and raises the replayd alert only on 'Take a test capture'",
    "test_first": "settings test with scripted statuses; no capture call before the button",
    "check": "Tier V settings-desktop*; live: CU-O3",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "8c98a448",
-   "evidence": "Tier V settings-desktop, -ready, -relaunch captured and opened (evidence/tierv-cu)",
-   "notes": "planted: a check that captures fails 'no capture before the button' (left 1, right 0). Redraws ride the desktop print (no new cx.notify). Waits on Tier V settings-desktop* and CU-O3. Rule 9: owner said \"No, methods only\"; no Harness field added. | Tier V done: not allowed / allowed / relaunch states read right. Live CU-O3 waits on the owner. Rule 9: methods only.",
+   "evidence": "Tier V settings-desktop* (earlier); live CU-O3: ~/Projects/c91-wt/p99cu/evidence/CU-O3/settings-desktop-after-test-capture.png shows Done after desktop-test-capture on the granted check build",
+   "notes": "planted: a check that captures fails 'no capture before the button' (left 1, right 0). Redraws ride the desktop print (no new cx.notify). Waits on Tier V settings-desktop* and CU-O3. Rule 9: owner said \"No, methods only\"; no Harness field added. | Tier V done: not allowed / allowed / relaunch states read right. Live CU-O3 waits on the owner. Rule 9: methods only. | 2026-12-17: live half done with CU-O3",
    "owner_gate": "CU-O3"
   },
   {
@@ -611,10 +611,10 @@
    "behaviour": "Answer macOS 15+'s one-time screen alert",
    "test_first": "n/a",
    "check": "In Settings > Desktop press Take a test capture; on 'requesting to bypass the system private window picker' choose Allow.",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "owner pressed Take a test capture and Allow (2026-12-17); the row stayed 'Not taken yet' (fixed in 7eb94cb4). Live after the fix, check build 2801f640 with temp state and the real driver: desktop-test-capture -> 'Test capture: Done', no new macOS alert; ~/Projects/c91-wt/p99cu/evidence/CU-O3/settings-desktop-after-test-capture.png",
+   "notes": "2026-12-17: owner's Allow given; silent 'Not taken yet' was a lane bug (driver cannot read macOS's consent record), fixed in 7eb94cb4 and checked live",
    "owner_gate": ""
   },
   {

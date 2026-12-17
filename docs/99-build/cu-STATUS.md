@@ -91,6 +91,8 @@
 - 2026-12-17 CU3.4 BLOCKED-OWNER  — guard half live-verified; owner-switch half waits for CU-O5
 - 2026-12-17 CU1.9 VERIFIED  — both providers list, read and click the fixture live
 - 2026-12-17 CU4.1 VERIFIED  — desktop_launch leaves the frontmost app alone
+- 2026-12-17 CU-O3 VERIFIED  — test capture row reads Done after a capture that worked
+- 2026-12-17 CU2.8 VERIFIED  — test capture works live and says Done
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
