@@ -50,6 +50,13 @@ def recognized(path, image):
     return pinned(image)
 
 
+# A fixed macOS system location, not anyone's home: cua-driver's app-search
+# roots (APP_DIRECTORY_PREFIXES in libs/cua-driver/rust/crates/platform-macos/
+# src/apps/mod.rs at the pinned rev c41cbc0c) are compiled into baaz-desktop.
+# Only these exact bytes are skipped; every other "/Users/" still counts.
+SYSTEM_LITERAL = b"/Users/Shared/Applications/"
+
+
 def unapproved(path, scanned, bare):
     # On a universal binary, strings can skip data after the last slice.
     # Include the entire file in this second count, even the signature.
@@ -57,7 +64,8 @@ def unapproved(path, scanned, bare):
         first = pos = image.find(b"/Users/")
         count = 0
         while pos >= 0:
-            count += 1
+            if image[pos:pos + len(SYSTEM_LITERAL)] != SYSTEM_LITERAL:
+                count += 1
             pos = image.find(b"/Users/", pos + 1)
         if scanned == bare == count == 1 and first > 0:
             if image[first - 1:first + 8] == b"\0/Users/\0" and recognized(path, image):

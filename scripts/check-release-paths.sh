@@ -13,8 +13,11 @@ bad=0
 while IFS= read -r -d '' binary; do
     kind=$(file -b "$binary")
     [[ $kind == *Mach-O* ]] || continue
+    # The one fixed system location in a shipped binary, "/Users/Shared/Applications/",
+    # is not counted (count-release-paths.py says where it comes from).
     counts=$(strings -a "$binary" | awk '
-        index($0, "/Users/") {n++}
+        { line = $0; gsub(/\/Users\/Shared\/Applications\//, "", line) }
+        index(line, "/Users/") {n++}
         $0 == "/Users/" {bare++}
         END {print n+0, bare+0}')
     hits=$(python3 "$scripts/count-release-paths.py" "$binary" "$counts")

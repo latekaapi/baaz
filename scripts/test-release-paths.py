@@ -119,6 +119,30 @@ class PathScan(unittest.TestCase):
             out.write("/Users/é/private-fixture\0".encode())
         self.scan(1)
 
+    def test_app_search_literal_in_the_driver(self):
+        shutil.copyfile("/usr/bin/true", self.other)
+        with self.other.open("ab") as out:
+            out.write(b"\0/System/Applications//Users/Shared/Applications//opt/homebrew-cask/Caskroom/\0")
+        self.scan(0)
+
+    def test_other_shared_path_still_counts(self):
+        shutil.copyfile("/usr/bin/true", self.other)
+        with self.other.open("ab") as out:
+            out.write(b"\0/Users/Shared/private-fixture/code.rs\0")
+        self.scan(1)
+
+    def test_shorter_app_search_literal_still_counts(self):
+        shutil.copyfile("/usr/bin/true", self.other)
+        with self.other.open("ab") as out:
+            out.write(b"\0/Users/Shared/Applications\0")
+        self.scan(1)
+
+    def test_home_path_beside_the_app_search_literal_still_counts(self):
+        shutil.copyfile("/usr/bin/true", self.other)
+        with self.other.open("ab") as out:
+            out.write(b"\0/Users/Shared/Applications//Users/private-fixture/src/code.rs\0")
+        self.scan(1)
+
     def test_scanner_failure_propagates(self):
         shutil.copyfile("/usr/bin/true", self.other)
         tool = self.root.parent / "strings"
