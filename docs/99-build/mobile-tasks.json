@@ -877,10 +877,10 @@
    "behaviour": "Rename/Archive/Unarchive/Move ops via Harness methods (rule 9), Mac's own refusal words, toasts after the fact",
    "test_first": "sessions::tests::remote per op incl. move to an unoffered target refused, archive of a busy worktree refused",
    "check": "cargo test -p baaz --bin baaz",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "6ec103b6",
+   "evidence": "a_phone_manages_a_session_through_the_row_verbs; a_phone_cannot_archive_a_busy_worktree_session; plant evidence/MC13/plant-move-anywhere.txt",
+   "notes": "rename via set_override so the Mac's rename field stays open",
    "owner_gate": ""
   },
   {
