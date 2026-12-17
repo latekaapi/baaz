@@ -1,8 +1,8 @@
 # 99 cu lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase / stage / row: Phase B started 2026-12-17; rebased on main c058641f; gate cu pre PASS after the rebase; next row CU1.7
-- Next actions: 1) CU1.7: Desktop family routed in TerminalService::execute to DesktopTools (Server + Scripted moved into desktop-core so Baaz runs them in-process under captures/tests) 2) CU1.8 runtime desktop_backend() 3) CU1.9 live turns (needs CU-O2b)
+- Phase / stage / row: Phase B; CU1.7 VERIFIED; next row CU1.8
+- Next actions: 1) CU1.8 runtime desktop_backend() (replace service.rs desktop_driver cfg(test) choice) + probe desktop-fake verb 2) CU1.9 live turns (needs CU-O2b) 3) CU1.10 Muse/ACP reach
 - Rule 9 question sent to the owner session 17 Dec; default until answered: no new Harness field, none retired
 - Half-done: none
 - Kit commit: ca0422d8 (was 8d9d411a before the rebase; frozen files unchanged) · based on main: c058641f
@@ -36,6 +36,8 @@
 - 2026-12-16 re-check on 1ee00a0d (re-signed, owner answered Keychain): reads PASS median 147 ms; input delivered (21/21 background, count 20, abc) but the frontmost check failed on the owner's own app switch (idle 0 s)
 - 2026-12-16 clean idle re-run of spike_background_input on 1ee00a0d: PASS (8 earlier attempts overlapped Astra batches, not counted)
 - 2026-12-17 Phase B: rebased on main c058641f (kit docs 00-contract/01-start taken from main; members line joins baaz-remote*, desktop-core); gate cu pre PASS
+
+- 2026-12-17 CU1.7 VERIFIED ec915df0 — Desktop family routed to DesktopTools (worker thread; Server+Scripted now in desktop-core); tool_words green
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.

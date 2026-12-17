@@ -191,10 +191,10 @@
    "behaviour": "The socket routes desktop calls to DesktopTools and nowhere else; each desktop tool has transcript words (tool_words.rs every_tool_baaz_gives_an_agent_has_words green)",
    "test_first": "service test: ToolFamily::Desktop reaches DesktopTools with Scripted backend; read-only mode refuses desktop_act (service.rs:747); 'routes once' test (service/tests.rs:252) extended",
    "check": "none",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "shared seam",
+   "status": "VERIFIED",
+   "commit": "ec915df0",
+   "evidence": "desktop_calls_reach_the_desktop_tools_and_nothing_else, desktop_rows_name_the_app, every_tool_baaz_gives_an_agent_has_words; cargo test -p baaz 1722 passed",
+   "notes": "shared seam | red: desktop_calls_reach_the_desktop_tools_and_nothing_else: unknown tool: desktop_apps (terminal_list, …). Adapted to the merged code: desktop-core's Server+Scripted run in-process in Baaz under tests/captures (moved from the driver binary), the native path is the baaz-desktop child beside the executable; DesktopTools answers on its own thread. Read-only refusal came free from mode_refusal (classes table).",
    "owner_gate": ""
   },
   {
