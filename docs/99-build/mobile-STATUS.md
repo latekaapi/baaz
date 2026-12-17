@@ -84,3 +84,6 @@
 - 2026-12-17 MC12 VERIFIED 5d62324d: provider catalog
 - 2026-12-17 MC13 VERIFIED 6ec103b6: manage ops on the real Mac
 - 2026-12-17 MC14 VERIFIED ffeaa98f: real diffs
+- 2026-12-17 MC15 VERIFIED 0deed735: sessions tab
+- 2026-12-17 MC16 VERIFIED 0deed735: project screen
+- 2026-12-17 MC17 VERIFIED 0deed735: history paging

@@ -905,9 +905,9 @@
    "behaviour": "Tabs Inbox · Sessions · Macs; Sessions tab: search, Mac chips, projects, Recent; skeleton while loading",
    "test_first": "e2e browse.spec (sim, two Macs)",
    "check": "npm run e2e",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
+   "status": "VERIFIED",
+   "commit": "0deed735",
+   "evidence": "e2e browse.spec sessions_tab_lists_projects_recent_and_searches_two_macs; axe sessions tab; screenshot sessions-tab.png",
    "notes": "",
    "owner_gate": ""
   },
@@ -919,10 +919,10 @@
    "behaviour": "Project screen: newest first, infinite scroll, Archived switch, New session here",
    "test_first": "e2e browse.spec",
    "check": "npm run e2e",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "0deed735",
+   "evidence": "e2e browse.spec project_screen_pages_newest_first_and_shows_archived; plant evidence/MC16",
+   "notes": "Browse.archived = archived only (findings)",
    "owner_gate": ""
   },
   {
@@ -933,10 +933,10 @@
    "behaviour": "Session history pages newest-first; older on scroll up keeping position; upserts placed by index",
    "test_first": "e2e history.spec on a 400-turn sim session",
    "check": "npm run e2e",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "0deed735",
+   "evidence": "e2e history.spec (400 turns, 3 stable runs); plant evidence/MC17",
+   "notes": "requests wait for the Mac's hello",
    "owner_gate": ""
   },
   {
