@@ -70,6 +70,7 @@
 - 2026-12-17 CU4.2 VERIFIED 894c002e — run-NNN.jsonl + JPEG per act
 - 2026-12-17 CU3.4 IN-PROGRESS 9236bf9f — focus guard between steps; live waits on CU-O2b
 - 2026-12-17 CU4.3 IN-PROGRESS 4ecaa4bb — replay by AX path; live waits on CU-O2b
+- 2026-12-17 CU2.0 IN-PROGRESS 34f8c26f — signed local builds; live re-grant check waits on CU-O2b
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
