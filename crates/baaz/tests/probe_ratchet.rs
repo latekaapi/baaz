@@ -370,17 +370,25 @@ fn the_usage_fixture_reads_the_capture_epoch() {
 }
 
 /// The desktop tools reach the native driver only where the runtime says
-/// so: no other file picks a desktop backend, and the `desktop-fake`
-/// scenarios that seed captures sit behind the probe.
+/// so: a desktop driver is named only by the module that runs it and by the
+/// one function that maps `runtime::desktop_backend()` onto it, and the
+/// `desktop-fake` scenarios that seed captures sit behind the probe.
 #[test]
 fn the_desktop_backend_is_chosen_once_and_faked_only_under_the_probe() {
     for (rel, text) in sources() {
         let lines = non_test_lines(&text);
+        // The mapping: from `fn desktop_driver` to the end of its body.
+        let mapping = lines.iter().position(|line| line.starts_with("fn desktop_driver() -> DesktopDriver {")).map(|start| {
+            let end = lines[start..].iter().position(|line| *line == "}").map_or(lines.len(), |n| start + n);
+            (start, end)
+        });
+        if let Some((start, end)) = mapping {
+            assert!(lines[start..end].iter().any(|line| line.contains("runtime::desktop_backend()")), "{rel}: desktop_driver asks the runtime");
+        }
         for (n, line) in lines.iter().enumerate() {
-            // The one place it is named: mapping the runtime's own choice.
-            let maps_the_runtime = line.contains("DesktopBackend::Scripted");
-            if line.contains("DesktopDriver::Scripted") && !maps_the_runtime && !rel.ends_with("desktop_tools.rs") {
-                panic!("{rel}:{}: picks the scripted desktop driver itself; ask runtime::desktop_backend()", n + 1);
+            let in_mapping = mapping.is_some_and(|(start, end)| (start..end).contains(&n));
+            if line.contains("DesktopDriver::") && !in_mapping && !rel.ends_with("desktop_tools.rs") {
+                panic!("{rel}:{}: picks a desktop driver itself; ask runtime::desktop_backend()", n + 1);
             }
             if line.contains("desktop-fake") && !gated(&lines, n) {
                 panic!("{rel}:{}: desktop-fake outside the probe", n + 1);

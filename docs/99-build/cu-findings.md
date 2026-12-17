@@ -96,3 +96,27 @@ files. Each folder name now also carries a per-process counter.
 `cargo test -p baaz-core --lib` and passed three times alone. Its `repo()` names the temp folder from the pid and
 the clock only, the same shape as the driver tests' shared runs folder fixed on 16 Dec: two tests starting in the
 same microsecond share a repo. A per-process counter in the name would fix it; outside this lane's scope.
+
+## CU1 stage review (2026-12-17)
+
+A rationale-blind review of c73cfead..96cef536 found no high-severity fault. Fixed:
+- A hung `baaz-desktop` child held every later desktop call until the bridge timed out. Each call now has a 90 s
+  limit; past it the child is ended and the call answers. A child that stops twice in a row rests for a minute
+  rather than being started on every call (the spec's "respawns it once").
+- A panic in the driver dropped the in-flight reply (the agent read "not available"); it now answers `stopped`
+  and the worker carries on with a fresh driver.
+- The child is started with the shared `ChildProcess` (own session, pid ledger, ended on drop), and its stderr
+  goes to `desktop-runs/driver.log` instead of nowhere.
+- Tests for the native lane with a stand-in child: a failed start, a stop then a fresh child, a hang then rest.
+- The probe ratchet now flags code that names either desktop driver outside the runtime mapping.
+
+Kept, with reasons:
+- One worker answers every session's desktop calls in order, so one session's 30 s `desktop_wait` delays
+  another session's read. The child's server is single-threaded; parallel calls need a multiplexed child. Fine
+  for v1 (one person, usually one desktop session); revisit if two sessions drive apps at once.
+- When a provider lane's id is aliased mid-session, desktop server state (snapshots, held apps, runs folder)
+  stays under the old id. Forget covers aliases (CU2.7 ends the driver session for every id it forgets); refs
+  from before an alias go stale, which the next read fixes.
+- `desktop-core` now holds the request server, which writes screenshots and encodes JPEGs, so it is no longer
+  "pure" as spec §5.3 says: it has no window-server or permission code, which is what mattered (tests and
+  captures run it with no macOS permission).
