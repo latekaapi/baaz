@@ -111,3 +111,20 @@ test("phone_shows_its_build_hash", async ({ page }, info) => {
     await sim.dispose();
   }
 });
+
+test("the_build_hash_is_of_the_code_the_phone_holds", async ({ page, context }) => {
+  // The hash is worked out from the files the service worker holds, not
+  // from whatever the server has now: offline it is still there.
+  const recorded = readFileSync("pwa/dist/build-hash.txt", "utf8").trim();
+  await page.goto("/");
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await page.goto("/macs");
+  const app = page.getByRole("region", { name: "This app" });
+  await expect(app.locator("[data-build]")).toHaveAttribute("data-build", recorded);
+  await context.setOffline(false);
+});

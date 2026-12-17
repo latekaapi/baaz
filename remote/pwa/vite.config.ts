@@ -17,7 +17,12 @@ function precache(): Plugin {
     generateBundle(_, bundle) {
       const built = Object.keys(bundle).filter((f) => f !== "sw.js" && !f.endsWith(".map") && !f.startsWith(".vite/"));
       const pub = readdirSync(`${root}public`);
-      const files = ["/", ...built.filter((f) => f !== "index.html").map((f) => `/${f}`), ...pub.map((f) => `/${f}`)].sort();
+      // The build record, the page itself and the worker are kept with the
+      // shell: the app's build hash is worked out from what this worker
+      // holds (the code the phone runs), never from the server's newer
+      // files, and offline too.
+      const record = ["/build.json", "/index.html", "/sw.js"];
+      const files = [...new Set(["/", ...record, ...built.filter((f) => f !== "index.html").map((f) => `/${f}`), ...pub.map((f) => `/${f}`)])].sort();
       const version = built.filter((f) => f.startsWith("assets/")).sort().join(",");
       const sw = bundle["sw.js"];
       if (!sw || sw.type !== "chunk") throw new Error("no sw.js chunk");
