@@ -98,7 +98,7 @@ export function ProjectScreen({ pairId, projectId }: { pairId: string; projectId
       ) : (
         <ul class="list" aria-label="Sessions">
           {shown.map((row) => (
-            <SessionRow key={row.id} link={link} row={row} />
+            <SessionRow key={row.id} link={link} row={row} done={() => void load(true)} />
           ))}
         </ul>
       )}

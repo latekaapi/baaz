@@ -8,6 +8,7 @@ import { NewSession } from "./screens/new";
 import { Pair } from "./screens/pair";
 import { ProjectScreen } from "./screens/project";
 import { Sessions } from "./screens/sessions";
+import { Toast } from "./screens/manage";
 import { Session } from "./screens/session";
 
 export { navigate, route } from "./model";
@@ -59,6 +60,7 @@ export function App() {
       <main class="main">
         <Screen />
       </main>
+      <Toast />
     </div>
   );
 }

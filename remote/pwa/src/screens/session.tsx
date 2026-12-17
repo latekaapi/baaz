@@ -9,6 +9,8 @@ import type { Ask, AskOption } from "../proto/wire";
 import { presenceText } from "../time";
 import { answerPlan, decide } from "../unlock";
 import { Turn } from "./blocks";
+import { Controls } from "./controls";
+import { ManageMenu } from "./manage";
 
 const ANSWER: Record<string, string> = {
   once: "Allow once",
@@ -199,6 +201,8 @@ function Earlier({ link, sid, first }: { link: MacLink; sid: string; first: numb
 export function Session({ pairId, sid }: { pairId: string; sid: string }) {
   const link = links.value.get(pairId);
   const answered = useSignal<{ ask: string; said: string } | null>(null);
+  // Opened from the archived list: it says Unarchive.
+  const archivedHere = useSignal(new URLSearchParams(location.search).has("archived"));
   const watched = useMemo(() => {
     // Opened by the person: kept for reading while the Mac sleeps (inline approvals are not).
     if (link) void markOpened(link.pairing.pair_id, sid);
@@ -234,9 +238,17 @@ export function Session({ pairId, sid }: { pairId: string; sid: string }) {
         <p class="row-meta">
           {link.pairing.mac_name}
           {provider ? <span class="badge">{provider}</span> : null}
-          {state?.header.mode ? ` · ${modeLabel(state.header.mode)}` : ""}
           {state?.header.busy ? " · Working" : ""}
         </p>
+        {state && <Controls link={link} sid={sid} header={state.header} asleep={readOnly} />}
+        {state && (
+          <ManageMenu
+            link={link}
+            // A session not in the live list is archived (or not listed yet).
+            session={{ id: sid, title: row?.title || state.header.title, project_id: row?.project_id ?? null, archived: !row && archivedHere.value }}
+            done={() => (archivedHere.value = !archivedHere.value)}
+          />
+        )}
         <button class="btn" type="button" onClick={() => navigate(`/s/${pairId}/${encodeURIComponent(sid)}/diff`)}>Changes</button>
       </header>
       {readOnly && (

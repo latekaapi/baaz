@@ -95,11 +95,13 @@ pub struct SimExtras {
     pub effort: Option<String>,
     pub archived: bool,
     pub project_id: String,
+    /// Only kept, no lane running: no controls until a message wakes it.
+    pub kept: bool,
 }
 
 impl Default for SimExtras {
     fn default() -> Self {
-        Self { name: None, effort: Some("medium".into()), archived: false, project_id: PROJECT_ID.into() }
+        Self { name: None, effort: Some("medium".into()), archived: false, project_id: PROJECT_ID.into(), kept: false }
     }
 }
 
@@ -209,7 +211,7 @@ impl SimMac {
         self.add(quiet("sim-old".into(), "Tidy the old branch".into(), old, base - 1, SimExtras { archived: true, ..SimExtras::default() }));
         for n in 0..QUIET_SESSIONS {
             let turns = vec![said(format!("q{n}-0"), true, format!("Quiet task {n}"))];
-            self.add(quiet(format!("sim-quiet-{n:02}"), format!("Quiet task {n}"), turns, base - 10_000 - n as u64 * 60_000, SimExtras::default()));
+            self.add(quiet(format!("sim-quiet-{n:02}"), format!("Quiet task {n}"), turns, base - 10_000 - n as u64 * 60_000, SimExtras { kept: true, ..SimExtras::default() }));
         }
     }
 
@@ -290,7 +292,7 @@ impl SimModel {
             cwd_name: "demo".into(),
             branch: sim.session.branch.clone(),
             busy: sim.busy,
-            controls: Some(Box::new(self.controls_of(sid))),
+            controls: (!sim.extras.kept).then(|| Box::new(self.controls_of(sid))),
         }
     }
 
@@ -378,6 +380,8 @@ impl SimModel {
                 self.counter += 1;
                 let n = self.counter;
                 let sim = self.sessions.get_mut(sid).expect("checked");
+                // A message wakes a kept session, as on the Mac.
+                sim.extras.kept = false;
                 reply_to(sim, n, text, now);
                 (ack(None), Some(sid.clone()))
             }
@@ -515,7 +519,8 @@ impl MacView for SimModel {
         let sim = self.sessions.get(sid)?;
         let caps = Self::providers().into_iter().find(|p| p.id == sim.provider).map(|p| p.caps).unwrap_or_default();
         let mode_cap = self.start_mode(&sim.extras.project_id, &sim.provider);
-        Some(SessionFacts { caps, asks: pending_asks(&sim.session), controls: Some(self.controls_of(sid)), mode_cap })
+        let controls = (!sim.extras.kept).then(|| self.controls_of(sid));
+        Some(SessionFacts { caps, asks: pending_asks(&sim.session), controls, mode_cap })
     }
 
     fn project_folder_exists(&self, project_id: &str) -> Option<bool> {

@@ -4,6 +4,7 @@ import type { MacLink } from "../conn";
 import { navigate } from "../model";
 import type { Row } from "../proto/wire";
 import { shortTime } from "../time";
+import { ManageMenu } from "./manage";
 
 const STATE: Record<string, string> = {
   needs_you: "Needs you",
@@ -18,10 +19,10 @@ export const sessionPath = (link: MacLink, sid: string) => `/s/${link.pairing.pa
 /** The agent's name as the Mac names it, else its id. */
 export const providerLabel = (link: MacLink, id: string) => link.list.value?.providers.find((p) => p.id === id)?.label ?? id;
 
-export function SessionRow({ link, row, mac }: { link: MacLink; row: Row; mac?: boolean }) {
+export function SessionRow({ link, row, mac, done }: { link: MacLink; row: Row; mac?: boolean; done?: () => void }) {
   return (
-    <li class="list-row" data-sid={row.id} data-mac={link.macId}>
-      <button class="row-button" type="button" onClick={() => navigate(sessionPath(link, row.id))}>
+    <li class="list-row list-row-menu" data-sid={row.id} data-mac={link.macId}>
+      <button class="row-button" type="button" onClick={() => navigate(sessionPath(link, row.id) + (row.archived ? "?archived" : ""))}>
         <span class="row-title">
           {row.title}
           {row.unread && <span class="dot dot-on dot-after" aria-label="Unread" role="img" />}
@@ -32,6 +33,7 @@ export function SessionRow({ link, row, mac }: { link: MacLink; row: Row; mac?: 
           {mac ? ` · ${link.pairing.mac_name}` : ""} · {shortTime(row.updated)}
         </span>
       </button>
+      <ManageMenu link={link} session={{ id: row.id, title: row.title, project_id: row.project_id, archived: row.archived }} done={done} />
     </li>
   );
 }
