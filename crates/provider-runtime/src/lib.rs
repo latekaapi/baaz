@@ -30,6 +30,7 @@
 #[cfg(not(target_os = "macos"))]
 compile_error!("provider-runtime (and so Baaz) builds for macOS only");
 
+pub mod account;
 mod backoff;
 pub mod env_path;
 pub mod launch_env;

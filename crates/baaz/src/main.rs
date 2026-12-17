@@ -935,6 +935,15 @@ fn prepare_state(dir: &std::path::Path) -> Option<PathBuf> {
     })
 }
 
+/// Whether the browser uses its real Safe Storage: a signed release's
+/// `LSEnvironment` says so in the Info.plist the running code was signed
+/// with (`open --env` cannot); a build with the probe also takes it from
+/// the environment.
+#[cfg(feature = "cef")]
+fn real_cef_keychain() -> bool {
+    provider_runtime::helper_seal::signed_environment("BAAZ_CEF_KEYCHAIN").is_some() || (cfg!(feature = "probe") && std::env::var_os("BAAZ_CEF_KEYCHAIN").is_some())
+}
+
 fn main() {
     // Claude Code's PostToolUse hook runs as this binary,
     // once per tool call: answer and leave before anything else starts.
@@ -1098,8 +1107,9 @@ fn main() {
         aui_cef::configure(aui_cef::Config {
             cache_dir: dir.join("Chromium"),
             // Ad-hoc signed builds re-prompt for the keychain item on every
-            // re-sign; a signed release sets BAAZ_CEF_KEYCHAIN.
-            mock_keychain: std::env::var_os("BAAZ_CEF_KEYCHAIN").is_none(),
+            // re-sign; a signed release sets BAAZ_CEF_KEYCHAIN in its
+            // Info.plist, read from the copy Baaz was signed with.
+            mock_keychain: !real_cef_keychain(),
             log_file: Some(dir.join("cef.log")),
         });
         // What clearing the sessions' sign-ins left behind, before Chromium

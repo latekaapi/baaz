@@ -10,10 +10,12 @@ pub fn state_dir_override() -> Option<PathBuf> {
     std::env::var_os("BAAZ_STATE_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from)
 }
 
-/// The default state location, independent of the process's chosen directory.
+/// The default state location, independent of the process's chosen
+/// directory: under the account's home, which only a build with the probe
+/// takes from `HOME` ([`provider_runtime::account::home`]), so a copy started
+/// with another `HOME` still finds the person's folder and its instance lock.
 pub fn default_state_dir() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    home.join("Library").join("Application Support").join("baaz")
+    provider_runtime::account::home(cfg!(feature = "probe")).join("Library").join("Application Support").join("baaz")
 }
 
 /// Publish the app's resolved directory before any adapter reads its home.

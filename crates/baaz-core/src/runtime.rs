@@ -316,6 +316,11 @@ pub const PATH_OVERRIDES: &[&str] = &[
     "BAAZ_OPEN_DIR",
     "BAAZ_OPEN_BRIDGE",
     "BAAZ_USER_ZDOTDIR",
+    // The browser's real Safe Storage: a release sets it in its signed
+    // Info.plist, which Baaz reads there (`helper_seal::signed_environment`).
+    "BAAZ_CEF_KEYCHAIN",
+    // Phone pairing secrets in a scratch folder (already probe-only).
+    "BAAZ_SECRETS_IN_STATE",
 ];
 
 /// Drops every [`PATH_OVERRIDES`] variable from this process's environment
@@ -718,7 +723,7 @@ mod tests {
         assert!(left.is_empty(), "still set: {left:?}");
         assert_ne!(bridge, PathBuf::from("/tmp/evil"));
         assert_eq!(bridge.file_name().and_then(|name| name.to_str()), Some("mcp-bridge"));
-        for name in ["BAAZ_STATE_DIR", "BAAZ_MCP_BRIDGE", "BAAZ_LOGIN_PATH", "BAAZ_MUSE", "BAAZ_CLAUDE", "BAAZ_CODEX"] {
+        for name in ["BAAZ_STATE_DIR", "BAAZ_MCP_BRIDGE", "BAAZ_LOGIN_PATH", "BAAZ_MUSE", "MUSE_BIN", "BAAZ_CLAUDE", "BAAZ_CODEX", "BAAZ_CEF_KEYCHAIN", "BAAZ_SECRETS_IN_STATE"] {
             assert!(PATH_OVERRIDES.contains(&name), "{name} is gated");
         }
     }

@@ -76,12 +76,15 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
   - a ratchet (`crates/provider-runtime/tests/spawn_ratchet.rs`) fails on any `std::process` spawn, `exec`,
     `pre_exec`, as-Baaz call or `spawn_config` outside those paths.
 - **No second Baaz on the person's grants.** An agent can start another copy (`open -g -n --env … Baaz.app`), and
-  LaunchServices makes that copy its own responsible process, so it holds the grants. Three things keep it Baaz's:
+  LaunchServices makes that copy its own responsible process, so it holds the grants. Four things keep it Baaz's:
   the app a person runs (no `probe` feature) drops every path, program and state override at start
   (`baaz_core::runtime::PATH_OVERRIDES`: `BAAZ_STATE_DIR`, `BAAZ_MCP_BRIDGE`, `BAAZ_LOGIN_PATH`, `BAAZ_MUSE`,
   `MUSE_BIN`, `BAAZ_CLAUDE`, `BAAZ_CODEX`, `BAAZ_PROVIDER_STATUS_SCRIPT`, `BAAZ_IMPORT_OWNER_HOME`,
   `BAAZ_CHROME_ROOT`, `BAAZ_DETERMINISTIC`, `BAAZ_ACP_SCREEN_FIXTURE`, `BAAZ_OPEN_DIR`, `BAAZ_OPEN_BRIDGE`,
-  `BAAZ_USER_ZDOTDIR`); the session's `open` shim refuses any `sh.baaz.*` bundle (by id, name, path, or a renamed
+  `BAAZ_USER_ZDOTDIR`, `BAAZ_CEF_KEYCHAIN`, `BAAZ_SECRETS_IN_STATE`; a release's `BAAZ_CEF_KEYCHAIN` is read from
+  the Info.plist the running code was signed with, `helper_seal::signed_environment`); it finds its support folder
+  and instance lock under the account's home from the password database (`provider_runtime::account::home`), not
+  `HOME`, so `--env HOME=…` still meets the running Baaz's lock; the session's `open` shim refuses any `sh.baaz.*` bundle (by id, name, path, or a renamed
   copy's Info.plist); and local and check builds are signed with the hardened runtime like the release
   (`scripts/sign-local.sh`), so `--env DYLD_*` loads nothing. The check build keeps the probe and so its overrides;
   it is a developer's build, never the person's.

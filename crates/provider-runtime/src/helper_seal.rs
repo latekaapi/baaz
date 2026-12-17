@@ -29,6 +29,7 @@ pub type CdHash = [u8; 20];
 pub struct Seal {
     contents: PathBuf,
     cdhashes: Vec<(&'static str, CdHash)>,
+    environment: Vec<(String, String)>,
 }
 
 static LAUNCH: OnceLock<Result<Seal, String>> = OnceLock::new();
@@ -80,7 +81,18 @@ impl Seal {
                 cdhashes.push((*helper, cdhash));
             }
         }
-        Ok(Seal { contents: contents.to_path_buf(), cdhashes })
+        let info = std::fs::read(contents.join("Info.plist")).map_err(|e| format!("Baaz's Info.plist could not be read: {e}"))?;
+        if special_slot(directory, 1)? != sha256(&info) {
+            return Err("Baaz's Info.plist is not the one it was signed with".into());
+        }
+        Ok(Seal { contents: contents.to_path_buf(), cdhashes, environment: launch_environment(&info) })
+    }
+
+    /// What the signed Info.plist's `LSEnvironment` sets `name` to: the
+    /// release's own switches, which the command that started Baaz cannot
+    /// change (`open --env` sets the process environment, not this).
+    pub fn signed_environment(&self, name: &str) -> Option<&str> {
+        self.environment.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
     }
 
     /// The code-directory hash the seal records for `program`, which must be
@@ -137,6 +149,11 @@ impl Seal {
 /// The CodeDirectory's resource slot: special slot 3, the hash of
 /// `CodeResources`.
 fn resource_slot(directory: &[u8]) -> Result<[u8; 32], String> {
+    special_slot(directory, 3)
+}
+
+/// The CodeDirectory's special slot `n` (1: Info.plist, 3: CodeResources).
+fn special_slot(directory: &[u8], n: usize) -> Result<[u8; 32], String> {
     let malformed = || "Baaz's code directory is malformed".to_owned();
     let word = |at: usize| directory.get(at..at + 4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize);
     // CodeDirectory: magic, length, version, flags, hashOffset (16),
@@ -145,11 +162,28 @@ fn resource_slot(directory: &[u8]) -> Result<[u8; 32], String> {
     let (hash_offset, special) = (word(16).ok_or_else(malformed)?, word(24).ok_or_else(malformed)?);
     let (size, kind) = (*directory.get(36).ok_or_else(malformed)? as usize, *directory.get(37).ok_or_else(malformed)?);
     // Only SHA-256 directories: the cdhash is that hash's first 20 bytes.
-    if kind != 2 || size != 32 || special < 3 || hash_offset < 3 * size {
+    if kind != 2 || size != 32 || n == 0 || special < n || hash_offset < n * size {
         return Err(malformed());
     }
-    let slot = directory.get(hash_offset - 3 * size..hash_offset - 2 * size).ok_or_else(malformed)?;
+    let slot = directory.get(hash_offset - n * size..hash_offset - (n - 1) * size).ok_or_else(malformed)?;
     Ok(slot.try_into().expect("32 bytes"))
+}
+
+/// The string entries of an Info.plist's `LSEnvironment` that Baaz reads.
+fn launch_environment(info: &[u8]) -> Vec<(String, String)> {
+    let Some(plist) = cf::property_list(info) else { return Vec::new() };
+    let Some(environment) = plist.get("LSEnvironment") else { return Vec::new() };
+    SIGNED_ENVIRONMENT.iter().filter_map(|name| environment.get(name).and_then(|value| value.text()).map(|value| ((*name).to_owned(), value))).collect()
+}
+
+/// The `LSEnvironment` switches a release sets that Baaz reads from its
+/// signed Info.plist rather than its environment.
+pub const SIGNED_ENVIRONMENT: &[&str] = &["BAAZ_CEF_KEYCHAIN"];
+
+/// The signed Info.plist's `LSEnvironment` value for `name`, from the seal
+/// read at launch; `None` without one.
+pub fn signed_environment(name: &str) -> Option<&'static str> {
+    launch().ok()?.signed_environment(name)
 }
 
 /// `files2["<helper>"].cdhash` from a CodeResources plist.
@@ -272,6 +306,8 @@ mod cf {
         fn CFRelease(cf: *const c_void);
         fn CFGetTypeID(cf: *const c_void) -> usize;
         fn CFDataGetTypeID() -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFStringGetCString(string: *const c_void, buffer: *mut u8, size: isize, encoding: u32) -> u8;
         fn CFDictionaryGetTypeID() -> usize;
         fn CFDataCreate(allocator: *const c_void, bytes: *const u8, length: isize) -> *const c_void;
         fn CFDataGetLength(data: *const c_void) -> isize;
@@ -344,6 +380,21 @@ mod cf {
                 }
                 Some(std::slice::from_raw_parts(CFDataGetBytePtr(self.0), CFDataGetLength(self.0) as usize).to_vec())
             }
+        }
+
+        /// A string's text (up to 1 KiB, as much as an environment
+        /// value here needs), or `None` for anything else.
+        pub(super) fn text(&self) -> Option<String> {
+            let mut buffer = [0u8; 1024];
+            // SAFETY: a live object; the type is checked; the buffer's
+            // size is passed and the text is copied out of it.
+            unsafe {
+                if CFGetTypeID(self.0) != CFStringGetTypeID() || CFStringGetCString(self.0, buffer.as_mut_ptr(), buffer.len() as isize, UTF8) == 0 {
+                    return None;
+                }
+            }
+            let end = buffer.iter().position(|byte| *byte == 0)?;
+            String::from_utf8(buffer[..end].to_vec()).ok()
         }
     }
 
@@ -418,7 +469,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&macos).unwrap();
         std::fs::write(
             app.join("Contents/Info.plist"),
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>sh.baaz.sealtest</string><key>CFBundleExecutable</key><string>Fake</string></dict></plist>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>sh.baaz.sealtest</string><key>CFBundleExecutable</key><string>Fake</string><key>LSEnvironment</key><dict><key>BAAZ_CEF_KEYCHAIN</key><string>1</string><key>BAAZ_STATE_DIR</key><string>/elsewhere</string></dict></dict></plist>\n",
         )
         .unwrap();
         std::fs::copy("/usr/bin/true", macos.join("Fake")).unwrap();
@@ -426,6 +477,25 @@ pub(crate) mod tests {
         sign(&macos.join("baaz-desktop"));
         sign(&app);
         app.canonicalize().unwrap()
+    }
+
+    /// The release switches come from the Info.plist the running code was
+    /// signed with, and only the ones Baaz reads that way; an Info.plist
+    /// changed after signing is refused with the rest of the seal.
+    #[test]
+    fn the_signed_info_plist_sets_the_release_switches() {
+        let dir = std::env::temp_dir().join(format!("baaz-seal-env-{}", std::process::id()));
+        let app = fake_app(&dir, "/usr/bin/true");
+        let seal = seal_of(&app).expect("the seal");
+        assert_eq!(seal.signed_environment("BAAZ_CEF_KEYCHAIN"), Some("1"));
+        assert_eq!(seal.signed_environment("BAAZ_STATE_DIR"), None, "only the switches Baaz reads from it");
+        let signature = signature_of_main(&app);
+        let info = app.join("Contents/Info.plist");
+        let edited = std::fs::read_to_string(&info).unwrap().replace("<string>1</string>", "<string>0</string>");
+        std::fs::write(&info, edited).unwrap();
+        let error = Seal::from_signature(&app.join("Contents"), &signature).expect_err("an edited Info.plist");
+        assert!(error.contains("Info.plist"), "{error}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The signature of `app`'s main executable as signed on disk now,
