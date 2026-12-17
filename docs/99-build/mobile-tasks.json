@@ -891,10 +891,10 @@
    "behaviour": "Diffs on the real Mac from the session's own turns, one entry per path, capped",
    "test_first": "bridge test: a session with two edits to one path lists it once with summed +/−",
    "check": "cargo test; sim and real both answer",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "ffeaa98f",
+   "evidence": "tests/diffs.rs 4 tests; bridge a_kept_session_diff_lists_each_path_once_across_all_its_turns; plants evidence/MC14",
+   "notes": "endpoint answers diffs for sim and Mac alike; approval changes counted once",
    "owner_gate": ""
   },
   {

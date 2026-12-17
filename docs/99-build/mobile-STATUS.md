@@ -83,3 +83,4 @@
 - 2026-12-17 MC11 VERIFIED 5d62324d: mode rules
 - 2026-12-17 MC12 VERIFIED 5d62324d: provider catalog
 - 2026-12-17 MC13 VERIFIED 6ec103b6: manage ops on the real Mac
+- 2026-12-17 MC14 VERIFIED ffeaa98f: real diffs
