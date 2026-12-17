@@ -357,3 +357,24 @@ fn a_stop_line_ends_a_running_act() {
     let again = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
     assert!(again["tree"].as_str().unwrap().contains("Count: 1"), "{again}");
 }
+
+/// `baaz-desktop replay <run.jsonl>` acts a logged run again on a fresh
+/// app and prints how far it got.
+#[test]
+fn a_logged_run_replays_from_the_command_line() {
+    let mut d = Driver::start();
+    let read = d.call("desktop_read", json!({"app": FIXTURE})).unwrap();
+    let steps = json!([
+        {"action": "click", "ref": ref_of(&read, "Increment")},
+        {"action": "click", "ref": ref_of(&read, "Increment")},
+        {"action": "type", "ref": ref_of(&read, "Name"), "text": "Baaz"},
+        {"action": "menu", "menu": ["Colour", "Blue"]},
+    ]);
+    let act = d.call("desktop_act", json!({"app": FIXTURE, "steps": steps})).unwrap();
+    let log = act["logged"]["log"].as_str().expect("a run log").to_owned();
+    let out = Command::new(env!("CARGO_BIN_EXE_baaz-desktop")).args(["replay", "--scripted", &log]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let replayed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(replayed["done"], 4, "{replayed}");
+    assert_eq!(replayed["of"], 4, "{replayed}");
+}

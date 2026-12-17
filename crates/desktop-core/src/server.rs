@@ -9,7 +9,7 @@ use crate::tools::{
     ActParams, ActResult, AppRef, AppRow, Call, Delivery, Observe, ReadParams, ReadResult, ReleaseResult, Since,
     Step, StepAction, Stopped, WaitParams, WaitResult, DIFF_CHARS, READ_PAGE_CHARS,
 };
-use crate::steplog::{path_of, summary, LoggedStep};
+use crate::steplog::{path_of, resolve, summary, LoggedStep};
 use crate::tree::{self, Node, Snapshots};
 use crate::wire::{Ask, Request, Response, Stops, END_SESSION, STOP};
 use serde_json::{json, Value};
@@ -355,6 +355,34 @@ impl<B: Backend> Server<B> {
             self.guard_held();
         }
         Ok(())
+    }
+
+    /// Replays a logged run as `session`: each step is acted afresh, with
+    /// every check an act makes, its element re-found by the logged AX path
+    /// in a new read of the app's window (a logged ref would name a snapshot
+    /// that is gone). Ends at the first step that does not land.
+    pub fn replay(&mut self, session: &str, run: &[LoggedStep], allow: Option<&crate::wire::Allow>) -> Result<Value, String> {
+        let of = run.len();
+        for (i, logged) in run.iter().enumerate() {
+            let app = AppRef::Bundle(logged.bundle_id.clone());
+            let mut step = logged.step.clone();
+            if !logged.path.is_empty() {
+                let resolved = self.resolve(&app)?;
+                let window = self.window_of(resolved.pid, None)?;
+                let (snapshot, nodes) = self.snapshot(session, resolved.pid, window)?;
+                let Some(index) = resolve(&logged.path, &nodes) else {
+                    let reason = format!("the window no longer shows what step {} acted on ({})", i + 1, summary(logged));
+                    return Ok(json!({"done": i, "of": of, "stopped": {"step": i, "reason": reason}}));
+                };
+                step.target = Some(format!("{snapshot}:{index}"));
+            }
+            let params = ActParams { app, window: None, steps: vec![step], observe: Observe::default(), foreground: false };
+            let act = self.act(session, &params, allow)?;
+            if act["done"] != 1 {
+                return Ok(json!({"done": i, "of": of, "stopped": {"step": i, "reason": act["stopped"]["reason"].clone()}}));
+            }
+        }
+        Ok(json!({"done": of, "of": of}))
     }
 
     /// Tells the backend which pids are held now ([`Backend::guard`]).
@@ -854,6 +882,40 @@ mod tests {
         let allow = Allow { apps: vec!["sh.baaz.fixture".into()], press: false, front: vec!["sh.baaz.fixture".into()] };
         let done = s.handle(&Request { id: 3, session: "s".into(), tool: "desktop_act".into(), params: act(json!([colour])), allow: Some(allow) }).unwrap();
         assert_eq!((done["done"].clone(), done["delivery"].clone()), (json!(1), json!("foreground")), "reported as foreground: {done}");
+    }
+
+    /// A logged run replays on a relaunched app to the same end state: each
+    /// step re-finds its element by the logged AX path, not its old ref.
+    #[test]
+    fn a_logged_run_replays_to_the_same_end_state() {
+        let mut first = server(vec![]);
+        let read = call(&mut first, "desktop_read", json!({"app": "sh.baaz.fixture"})).unwrap();
+        let tree = read["tree"].as_str().unwrap().to_owned();
+        let ref_of = |title: &str| {
+            let line = tree.lines().find(|l| l.contains(&format!("\"{title}\""))).unwrap();
+            format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap())
+        };
+        let steps = json!([
+            {"action": "click", "ref": ref_of("Increment")},
+            {"action": "click", "ref": ref_of("Increment")},
+            {"action": "click", "ref": ref_of("Increment")},
+            {"action": "type", "ref": ref_of("Name"), "text": "Baaz"},
+            {"action": "click", "ref": ref_of("Enabled")},
+            {"action": "menu", "menu": ["Colour", "Blue"]},
+        ]);
+        let act = call(&mut first, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": steps})).unwrap();
+        assert_eq!(act["done"], 6, "{act}");
+        let log = act[LOGGED]["log"].as_str().unwrap().to_owned();
+        let run: Vec<LoggedStep> = std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(run.len(), 6);
+
+        // The app relaunched: a fresh fixture and a fresh server.
+        let mut second = server(vec![]);
+        assert_ne!(second.backend.state, first.backend.state);
+        let replayed = second.replay("s", &run, None).unwrap();
+        assert_eq!(replayed["done"], 6, "{replayed}");
+        assert_eq!(second.backend.state.count, 3);
+        assert_eq!(second.backend.state, first.backend.state, "the same end state");
     }
 
     /// While a session holds an app its pid is guarded against bringing

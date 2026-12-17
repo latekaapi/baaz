@@ -256,3 +256,44 @@ fn spike_focus_guard_puts_the_front_app_back() {
     assert!(longest <= Duration::from_millis(500), "the fixture stayed in front {longest:?}");
     drop(fixture);
 }
+
+/// A recorded run replays to the same end state: six steps on the fixture,
+/// the fixture relaunched, `replay` on the run log, and the state the
+/// fixture writes is the same.
+#[test]
+#[ignore = "needs the spike app's grant and HIDIdleTime over 120 s"]
+fn spike_run_replays_to_the_same_end_state() {
+    let dir = scratch("replay");
+    let first = Fixture::start(&dir);
+    let (read, _) = drive(&dir, &[("desktop_read", json!({"app": FIXTURE}))]);
+    let read = &read[0];
+    let steps = json!([
+        {"action": "click", "ref": ref_of(read, "\"Increment\"")},
+        {"action": "click", "ref": ref_of(read, "\"Increment\"")},
+        {"action": "click", "ref": ref_of(read, "\"Increment\"")},
+        {"action": "type", "ref": ref_of(read, "\"Name\""), "text": "Baaz"},
+        {"action": "click", "ref": ref_of(read, "\"Enabled\"")},
+        {"action": "menu", "menu": ["Colour", "Blue"]},
+    ]);
+    // A new spike run is a new session: read again, then act on its refs.
+    let steps = serde_json::to_string(&steps).unwrap();
+    let (replies, _) = drive(
+        &dir,
+        &[("desktop_read", json!({"app": FIXTURE})), ("desktop_act", json!({"app": FIXTURE, "steps": serde_json::from_str::<Value>(&steps).unwrap()}))],
+    );
+    assert_eq!(replies[1]["done"], 6, "{}", replies[1]);
+    let log = replies[1]["logged"]["log"].as_str().expect("a run log").to_owned();
+    std::thread::sleep(Duration::from_millis(300));
+    let recorded = first.state();
+    drop(first);
+    std::thread::sleep(Duration::from_millis(500));
+
+    let replay_dir = scratch("replay-again");
+    let second = Fixture::start(&replay_dir);
+    let runs = replay_dir.join("runs");
+    let (out, err) = run_spike(&replay_dir, "", &["replay", "--runs", runs.to_str().unwrap(), &log]);
+    let replayed: Value = serde_json::from_str(out.trim()).unwrap_or_else(|_| panic!("{out}\n{err}"));
+    assert_eq!(replayed["done"], 6, "{replayed}\n{err}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(second.state(), recorded, "the same end state");
+}

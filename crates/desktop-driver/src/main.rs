@@ -4,6 +4,7 @@
 //! baaz-desktop serve [--scripted] [--runs <dir>] [--timings]
 //! baaz-desktop permissions
 //! baaz-desktop test-capture
+//! baaz-desktop replay [--scripted] [--runs <dir>] <run.jsonl>
 //! ```
 //!
 //! `serve` answers the line protocol of `desktop_core::wire` on stdin and
@@ -23,6 +24,11 @@
 //! `test-capture` captures a window of the process that started it (Baaz)
 //! and lets macOS show that alert now, while the person is looking at
 //! Settings › Desktop; the caller sets the environment that allows it.
+//!
+//! `replay` acts a logged run (`run-NNN.jsonl`, written beside each act's
+//! images) again, each step's element re-found by its AX path, and prints
+//! `{done, of}` and, if it ended early, why. Run by hand it allows what the
+//! bare driver allows; Baaz's cards are not in the loop.
 
 mod guard;
 mod native;
@@ -54,12 +60,7 @@ fn main() {
         }
         Some("serve") => {
             let scripted = args.iter().any(|a| a == "--scripted");
-            let runs = args
-                .iter()
-                .position(|a| a == "--runs")
-                .and_then(|i| args.get(i + 1))
-                .map(PathBuf::from)
-                .unwrap_or_else(|| std::env::temp_dir().join("baaz-desktop-runs"));
+            let runs = runs_dir(&args);
             let timings = args.iter().any(|a| a == "--timings");
             let own = vec![std::process::id() as i32, parent_pid()];
             let input = BufReader::new(stdin());
@@ -79,11 +80,49 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        Some("replay") => {
+            let scripted = args.iter().any(|a| a == "--scripted");
+            let runs = runs_dir(&args);
+            let Some(log) = args.iter().skip(1).rfind(|a| a.ends_with(".jsonl")) else {
+                eprintln!("baaz-desktop: replay needs a run-NNN.jsonl");
+                std::process::exit(2);
+            };
+            let own = vec![std::process::id() as i32, parent_pid()];
+            let result = read_run(log).and_then(|run| {
+                if scripted {
+                    server::Server::new(scripted::Scripted::default(), runs, own).replay("replay", &run, None)
+                } else {
+                    server::Server::new(native::Native::start(false)?, runs, own).replay("replay", &run, None)
+                }
+            });
+            match result {
+                Ok(out) => println!("{out}"),
+                Err(e) => {
+                    eprintln!("baaz-desktop: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         _ => {
-            eprintln!("usage: baaz-desktop serve [--scripted] [--runs <dir>] [--timings] | baaz-desktop permissions | baaz-desktop test-capture");
+            eprintln!("usage: baaz-desktop serve [--scripted] [--runs <dir>] [--timings] | baaz-desktop permissions | baaz-desktop test-capture | baaz-desktop replay [--scripted] [--runs <dir>] <run.jsonl>");
             std::process::exit(2);
         }
     }
+}
+
+/// `--runs <dir>`, else a folder in the temp dir.
+fn runs_dir(args: &[String]) -> PathBuf {
+    args.iter()
+        .position(|a| a == "--runs")
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("baaz-desktop-runs"))
+}
+
+/// The steps of a run log, one JSON line each.
+fn read_run(path: &str) -> Result<Vec<desktop_core::steplog::LoggedStep>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    text.lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).map_err(|e| format!("{path}: {e}"))).collect()
 }
 
 /// One screenshot of `pid`'s first window that is on screen.
