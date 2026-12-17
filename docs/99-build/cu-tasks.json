@@ -219,10 +219,10 @@
    "behaviour": "Codex and Claude Code sessions each list apps, read the fixture, click Increment",
    "test_first": "live: check build launched with `open -g -n -W --env BAAZ_STATE_DIR=<scratch> <explicit path>` (contract §4 exception; CU-O2b granted) — one Codex + one Claude Code turn",
    "check": "fixture state count==1; transcript shows the tool calls",
-   "status": "TODO",
+   "status": "BLOCKED-OWNER",
    "commit": "",
    "evidence": "",
-   "notes": "2 of the real-turn budget",
+   "notes": "2 of the real-turn budget | 2026-12-17: needs the check build signed with its baaz-desktop child (CU2.0) and granted (CU-O2b, done from Settings › Desktop, CU2.8); run after those.",
    "owner_gate": "CU-O2b"
   },
   {
@@ -233,10 +233,10 @@
    "behaviour": "Muse and an ACP agent reach the same tools",
    "test_first": "scripted ACP test lists desktop_*; Muse via tool_search in scripted adapter",
    "check": "optional live Muse turn only with owner OK",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "02017f11",
+   "evidence": "acp_agent_lists_and_calls_the_desktop_tools (mcp-bridge acp_relay), muse_reaches_the_desktop_tools_judged_by_the_tool_they_run (provider-muse)",
+   "notes": " | Could not fail first: the bridge registration (CU1.4) and classes table already give both providers the tools; these pin it. Planted check: classing desktop_act as read fails the Muse test (\"an act asks the person\"). No live Muse turn (needs owner OK; optional).",
    "owner_gate": ""
   },
   {

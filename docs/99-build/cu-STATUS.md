@@ -1,8 +1,8 @@
 # 99 cu lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase / stage / row: Phase B; CU1.8 VERIFIED; next CU1.9 (gated CU-O2b) then CU1.10
-- Next actions: 1) CU1.9 waits on CU-O2b (which needs CU2.0 signing first) 2) CU1.10 Muse/ACP reach 3) CU2.0 sign the check build
+- Phase / stage / row: Phase B; CU1 done except CU1.9 (BLOCKED-OWNER: CU2.0 + CU-O2b first); next CU2.0
+- Next actions: 1) CU2.0 sign the check build + ship baaz-desktop inside it 2) CU2.1–CU2.7 grants, tiers, refusals, locks, forget 3) CU2.8 Settings › Desktop, then stop for CU-O2b/CU-O3
 - Rule 9 question sent to the owner session 17 Dec; default until answered: no new Harness field, none retired
 - Half-done: none
 - Kit commit: ca0422d8 (was 8d9d411a before the rebase; frozen files unchanged) · based on main: c058641f
@@ -40,6 +40,8 @@
 - 2026-12-17 CU1.7 VERIFIED ec915df0 — Desktop family routed to DesktopTools (worker thread; Server+Scripted now in desktop-core); tool_words green
 
 - 2026-12-17 CU1.8 VERIFIED 56616f71 — runtime::desktop_backend(); ratchet pins the choice and desktop-fake behind the probe
+
+- 2026-12-17 CU1.10 VERIFIED 02017f11 — ACP lists+calls desktop tools; Muse judges them by the tool they run; CU1.9 BLOCKED-OWNER (needs CU2.0, CU-O2b)
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
