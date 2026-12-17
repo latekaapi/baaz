@@ -13,6 +13,7 @@
 //! nothing here acts on it.
 
 pub mod backend;
+pub mod consequential;
 pub mod safety;
 pub mod scripted;
 pub mod server;

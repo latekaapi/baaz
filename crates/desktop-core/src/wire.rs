@@ -42,6 +42,10 @@ pub struct Allow {
     /// Bundle ids of the apps the person said this session may use.
     #[serde(default)]
     pub apps: Vec<String>,
+    /// This call may press a control that sends, pays, deletes, uploads or
+    /// signs in ([`crate::consequential`]); asked about every time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub press: bool,
 }
 
 /// What an error that asks the person starts with; [`Ask::of`] reads it.
@@ -54,6 +58,8 @@ pub const ASK: &str = "ask: ";
 pub enum Ask {
     /// The first use of an app in a session.
     App { app: String, bundle_id: String, tier: crate::safety::Tier },
+    /// A control titled `title` that `word`s (Delete, Send, Pay, …).
+    Press { app: String, bundle_id: String, title: String, word: String },
 }
 
 impl Ask {

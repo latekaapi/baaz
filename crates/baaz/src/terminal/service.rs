@@ -380,6 +380,9 @@ pub enum AskKind {
     /// The first use of an app ([`Runs::App`]) in a session, which the
     /// agent may then use as far as its tier allows.
     DesktopApp(desktop_core::safety::Tier),
+    /// A control in that app that sends, pays, deletes, uploads or signs
+    /// in; asked every time.
+    DesktopPress,
 }
 
 /// An agent's terminal command, held back until the harness replies.
@@ -726,7 +729,7 @@ impl TerminalService {
         for job in jobs {
             self.execute(job, cx, modes);
         }
-        self.ask_desktop(cx);
+        self.ask_desktop(Instant::now(), cx);
         self.poll_runs(cx);
         self.poll_marks(cx);
         self.page_tools.poll_jobs(cx);
@@ -803,11 +806,9 @@ impl TerminalService {
         }
         // Other apps' windows: answered from the desktop tools' own thread.
         if family == Some(ToolFamily::Desktop) {
-            // The app the person said yes to for this call, if it was asked.
-            let mut allow = desktop_core::wire::Allow::default();
-            if let Some(((AskKind::DesktopApp(_), _), Runs::App { bundle_id, .. })) = &job.allowed {
-                allow.apps.push(bundle_id.clone());
-            }
+            // A first call allows nothing: what the person allows comes
+            // back on it ([`Self::ask_desktop`]).
+            let allow = desktop_core::wire::Allow::default();
             self.desktop_tools.call(Work { session, tool: job.tool, params: job.params, id: job.id, reply: job.reply, allow });
             return;
         }
@@ -1792,14 +1793,32 @@ impl TerminalService {
         hook(cx, TerminalAsk { session, kind, command, runs, reply });
     }
 
-    /// Desktop calls that came back with a question go on Baaz's card
-    /// ([`Self::ask_first`]); a yes sends the same call again, allowed.
-    fn ask_desktop(&self, cx: &mut App) {
+    /// Desktop calls that came back with a question go on Baaz's card in
+    /// the session that made them; a yes sends the same call again with
+    /// that much more allowed, and one nobody answers in 10 minutes answers
+    /// the agent itself.
+    fn ask_desktop(&self, now: Instant, cx: &mut App) {
+        self.desktop_tools.poll(now);
         for (ask, work) in self.desktop_tools.take_asks() {
-            let desktop_core::wire::Ask::App { app, bundle_id, tier } = ask;
-            let job = Job { id: work.id, session: work.session.clone(), tool: work.tool, params: work.params, reply: work.reply, allowed: None, aliases: HashMap::new() };
-            self.ask_first(work.session, ((AskKind::DesktopApp(tier), app.clone()), Runs::App { name: app, bundle_id }), job, cx);
+            use desktop_core::wire::Ask;
+            let (kind, command, runs) = match &ask {
+                Ask::App { app, bundle_id, tier } => (AskKind::DesktopApp(*tier), app.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
+                Ask::Press { app, bundle_id, title, .. } => (AskKind::DesktopPress, title.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
+            };
+            let session = work.session.clone();
+            let reply = self.desktop_tools.hold(&ask, work, now + desktop_tools::ASK_LIMIT);
+            let hook = self.shared.ask.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            match hook.as_ref() {
+                Some(hook) => hook(cx, TerminalAsk { session, kind, command, runs, reply }),
+                None => reply(Err("nobody can be asked about this here: nothing was read or done".to_owned())),
+            }
         }
+    }
+
+    /// As the pump does, at `now` (tests move the clock past the limit).
+    #[cfg(test)]
+    pub(crate) fn ask_desktop_at(&self, now: Instant, cx: &mut App) {
+        self.ask_desktop(now, cx);
     }
 
     fn close(&self, root: &Path, params: &Value, cx: &mut App) -> Result<Value, String> {

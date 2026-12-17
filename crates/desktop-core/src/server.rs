@@ -317,6 +317,8 @@ impl<B: Backend> Server<B> {
         // The element an earlier step of this act aimed at: a `type` with no
         // ref of its own types into it.
         let mut aimed: Option<(String, String)> = None;
+        // The first control a step presses that always asks (Delete, Send, …).
+        let mut presses: Option<(String, &'static str)> = None;
         for step in &p.steps {
             let target = self.target_index(session, app.pid, window, step);
             if let Ok(Some(i)) = target {
@@ -344,6 +346,14 @@ impl<B: Backend> Server<B> {
             if at_point && self.view(session, app.pid, window).last_shot.is_none() {
                 return Err("pixel x,y are taken against the latest desktop_screenshot of this window; take one first, or use a ref".into());
             }
+            let pressed = match step.action {
+                StepAction::Click | StepAction::DoubleClick => title.map(str::to_owned),
+                StepAction::Menu => step.menu.as_ref().and_then(|path| path.last().cloned()),
+                _ => None,
+            };
+            if presses.is_none() {
+                presses = pressed.and_then(|title| Some((title.clone(), crate::consequential::classify(&title)?)));
+            }
             if named.is_some() {
                 aimed = named;
             } else if at_point {
@@ -354,6 +364,9 @@ impl<B: Backend> Server<B> {
         if let Some(allow) = allow {
             if !allow.apps.iter().any(|allowed| allowed.eq_ignore_ascii_case(&app.bundle_id)) {
                 return Err(Ask::App { app: app.name, bundle_id: app.bundle_id, tier: app.tier }.to_error());
+            }
+            if let (Some((title, word)), false) = (&presses, allow.press) {
+                return Err(Ask::Press { app: app.name, bundle_id: app.bundle_id, title: title.clone(), word: (*word).to_owned() }.to_error());
             }
         }
         self.hold(session, &app);
@@ -528,7 +541,7 @@ mod tests {
     }
 
     fn gated(s: &mut Server<Scripted>, tool: &str, params: Value, apps: &[&str]) -> Result<Value, String> {
-        let allow = Allow { apps: apps.iter().map(|a| a.to_string()).collect() };
+        let allow = Allow { apps: apps.iter().map(|a| a.to_string()).collect(), press: false };
         s.handle(&Request { id: 1, session: "s".into(), tool: tool.into(), params, allow: Some(allow) })
     }
 
@@ -555,8 +568,22 @@ mod tests {
         assert!(after["tree"].as_str().unwrap().contains("Count: 0"), "nothing was done: {after}");
         // Hard refusals never ask: they are errors whatever is allowed.
         let mut own = server(vec![FIXTURE_PID]);
-        let refused = gated(&mut own, "desktop_read", fixture, &[]).unwrap_err();
+        let refused = gated(&mut own, "desktop_read", fixture.clone(), &[]).unwrap_err();
         assert!(Ask::of(&refused).is_none(), "{refused}");
+        // A control that deletes asks every time, even in an allowed app,
+        // and nothing runs until it is answered.
+        let fresh = gated(&mut s, "desktop_read", fixture.clone(), &["sh.baaz.fixture"]).unwrap();
+        let ref_of = |read: &Value, title: &str| {
+            let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains(&format!("\"{title}\""))).unwrap().to_owned();
+            format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap())
+        };
+        let both = json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": ref_of(&fresh, "Increment")}, {"action": "click", "ref": ref_of(&fresh, "Delete all")}]});
+        let asked = gated(&mut s, "desktop_act", both.clone(), &["sh.baaz.fixture"]).unwrap_err();
+        assert_eq!(Ask::of(&asked), Some(Ask::Press { app: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into(), title: "Delete all".into(), word: "Delete".into() }));
+        let allow = Allow { apps: vec!["sh.baaz.fixture".into()], press: true };
+        let done = s.handle(&Request { id: 2, session: "s".into(), tool: "desktop_act".into(), params: both, allow: Some(allow) }).unwrap();
+        assert_eq!(done["done"], 2, "with the press allowed, both steps run: {done}");
+        assert!(done["diff"].as_str().unwrap().contains("Count: 1"), "the first step ran only now: {done}");
         // A step no card can lift is refused before the app is asked about.
         let quit = gated(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "key", "keys": "cmd+q"}]}), &[]).unwrap_err();
         assert!(Ask::of(&quit).is_none() && quit.contains("cmd+q"), "{quit}");

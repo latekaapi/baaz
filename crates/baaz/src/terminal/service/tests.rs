@@ -357,6 +357,50 @@ fn hard_refusals_answer_an_error_and_draw_no_card(cx: &mut gpui::TestAppContext)
     assert_eq!(cards(), ["Baaz Fixture"], "a refused act draws no card either");
 }
 
+/// A control that deletes (or sends, pays, uploads, signs in) asks every
+/// time, even in an app the person allowed; the call waits for the answer
+/// up to 10 minutes, then answers stopped with nothing done, and a late
+/// answer changes nothing.
+#[gpui::test]
+fn a_delete_asks_and_waits_at_most_ten_minutes(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-press");
+    let asks: Arc<Mutex<Vec<TerminalAsk>>> = Default::default();
+    let held = asks.clone();
+    fx.service.set_ask_hook(move |_, ask| match ask.kind {
+        AskKind::DesktopApp(_) => (ask.reply)(Ok(())),
+        _ => held.lock().expect("asks").push(ask),
+    });
+    let tree = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture"})));
+    let line = tree["tree"].as_str().expect("a tree").lines().find(|line| line.contains("\"Delete all\"")).expect("the button").to_owned();
+    let delete = format!("{}:{}", tree["snapshot"].as_str().expect("a snapshot"), line.trim_start().trim_start_matches('[').split(']').next().expect("an index"));
+    let press = json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": delete}]});
+    // A yes presses it.
+    let (mut reader, id) = bsend(&fx, "desk-press", "desktop_act", press.clone());
+    drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+    let ask = asks.lock().expect("asks").pop().expect("an ask");
+    assert_eq!((ask.kind, ask.command.as_str()), (AskKind::DesktopPress, "Delete all"));
+    assert_eq!(ask.runs, Runs::App { name: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into() });
+    (ask.reply)(Ok(()));
+    let pressed = result(&breceive(cx, &fx, &mut reader, id));
+    assert!(pressed["diff"].as_str().unwrap_or_default().contains("Delete everything?"), "{pressed}");
+    // Nobody answers: still waiting just short of 10 minutes, stopped after.
+    let tree = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture", "query": "Delete"})));
+    let line = tree["tree"].as_str().expect("a tree").lines().find(|line| line.contains("\"Delete\"") && line.contains("AXButton")).unwrap_or_else(|| panic!("the sheet's button: {tree}")).to_owned();
+    let sheet = format!("{}:{}", tree["snapshot"].as_str().expect("a snapshot"), line.trim_start().trim_start_matches('[').split(']').next().expect("an index"));
+    let (mut reader, id) = bsend(&fx, "desk-press", "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": sheet}]}));
+    drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+    let late = asks.lock().expect("asks").pop().expect("an ask");
+    let asked_at = std::time::Instant::now();
+    cx.update(|cx| fx.service.ask_desktop_at(asked_at + Duration::from_secs(590), cx));
+    assert!(try_recv(&mut reader, id).is_none(), "still waiting at 590 s");
+    cx.update(|cx| fx.service.ask_desktop_at(asked_at + Duration::from_secs(601), cx));
+    let stopped = breceive(cx, &fx, &mut reader, id);
+    assert!(err_text(&stopped).starts_with("stopped:"), "{stopped}");
+    (late.reply)(Ok(()));
+    let after = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture", "query": "Delete"})));
+    assert!(after["tree"].as_str().expect("a tree").contains("Delete everything?"), "the sheet is still up: nothing was done: {after}");
+}
+
 /// a pane tool reaches the harness's hook with the
 /// bridge's own session and root and answers from there; with
 /// no hook it says the tools are not available.
@@ -1807,7 +1851,7 @@ fn a_push_waits_for_an_answer_and_a_line_is_checked_whole(cx: &mut gpui::TestApp
     let held = asks.clone();
     fx.service.set_ask_hook(move |_, ask| match ask.kind {
         AskKind::Push(_) => held.lock().expect("asks").push(ask),
-        AskKind::Command | AskKind::DesktopApp(_) => (ask.reply)(Ok(())),
+        AskKind::Command | AskKind::DesktopApp(_) | AskKind::DesktopPress => (ask.reply)(Ok(())),
     });
     let wait_ask = |cx: &mut gpui::TestAppContext, command: &str| {
         drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());

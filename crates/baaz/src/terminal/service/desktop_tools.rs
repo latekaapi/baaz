@@ -36,6 +36,13 @@ use std::time::{Duration, Instant};
 /// and an act's own waits are short. Below the bridge's read timeout.
 pub(crate) const CALL_LIMIT: Duration = Duration::from_secs(90);
 
+/// How long a call waits on the person's card before Baaz answers it
+/// itself. Below the bridge's read timeout (660 s).
+pub(crate) const ASK_LIMIT: Duration = Duration::from_secs(600);
+
+/// What a call that waited out [`ASK_LIMIT`] answers.
+pub(crate) const NOBODY_ANSWERED: &str = "stopped: nobody answered on Baaz's card within 10 minutes; nothing was done";
+
 /// How long a child that stopped twice in a row is left alone.
 pub(crate) const REST: Duration = Duration::from_secs(60);
 
@@ -67,8 +74,14 @@ pub(crate) struct Work {
 #[derive(Clone)]
 struct Asked {
     calls: Arc<Mutex<Vec<(Ask, Work)>>>,
+    /// Calls the person said yes to, to send again.
+    again: Arc<Mutex<Vec<Work>>>,
     wake: futures::channel::mpsc::UnboundedSender<()>,
 }
+
+/// A call held on a card: taken by the person's answer or by the limit,
+/// whichever comes first.
+type Held = Arc<Mutex<Option<Work>>>;
 
 pub(crate) struct DesktopTools {
     driver: DesktopDriver,
@@ -76,6 +89,8 @@ pub(crate) struct DesktopTools {
     runs: PathBuf,
     limit: Duration,
     asked: Asked,
+    /// Calls on a card, with when they stop waiting.
+    held: RefCell<Vec<(Instant, Held)>>,
     /// The worker, started on the first call.
     worker: RefCell<Option<mpsc::Sender<Work>>>,
 }
@@ -87,7 +102,7 @@ impl DesktopTools {
     }
 
     fn with_limit(driver: DesktopDriver, runs: PathBuf, wake: futures::channel::mpsc::UnboundedSender<()>, limit: Duration) -> Self {
-        DesktopTools { driver, runs, limit, asked: Asked { calls: Arc::default(), wake }, worker: RefCell::new(None) }
+        DesktopTools { driver, runs, limit, asked: Asked { calls: Arc::default(), again: Arc::default(), wake }, held: RefCell::default(), worker: RefCell::new(None) }
     }
 
     /// Hands one call to the worker; its reply goes to `work.reply` when the
@@ -105,9 +120,50 @@ impl DesktopTools {
     }
 
     /// The calls that came back with a question since the last look; each
-    /// is the service's to answer or send again.
+    /// is the service's to put on a card ([`Self::hold`]).
     pub(crate) fn take_asks(&self) -> Vec<(Ask, Work)> {
         std::mem::take(&mut *self.asked.calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+
+    /// Holds `work` on the card that asks `ask` until `deadline`. The
+    /// returned answer sends it again with `ask` allowed on a yes, answers
+    /// the agent with the reason on a no, and does nothing once the limit
+    /// has answered it ([`Self::poll`]).
+    pub(crate) fn hold(&self, ask: &Ask, work: Work, deadline: Instant) -> Box<dyn FnOnce(Result<(), String>) + Send> {
+        let held: Held = Arc::new(Mutex::new(Some(work)));
+        self.held.borrow_mut().push((deadline, held.clone()));
+        let asked = self.asked.clone();
+        let ask = ask.clone();
+        Box::new(move |answer| {
+            let Some(mut work) = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else { return };
+            if let Err(why) = answer {
+                return super::send(&work.reply, &work.id, false, json!({"error": why}));
+            }
+            match ask {
+                Ask::App { bundle_id, .. } => work.allow.apps.push(bundle_id),
+                Ask::Press { .. } => work.allow.press = true,
+            }
+            asked.again.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(work);
+            let _ = asked.wake.unbounded_send(());
+        })
+    }
+
+    /// Sends again the calls the person said yes to, and answers those
+    /// nobody answered by their deadline.
+    pub(crate) fn poll(&self, now: Instant) {
+        let again = std::mem::take(&mut *self.asked.again.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        for work in again {
+            self.call(work);
+        }
+        self.held.borrow_mut().retain(|(deadline, held)| {
+            let mut slot = held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if now >= *deadline {
+                if let Some(work) = slot.take() {
+                    super::send(&work.reply, &work.id, false, json!({"error": NOBODY_ANSWERED}));
+                }
+            }
+            slot.is_some()
+        });
     }
 }
 
@@ -319,6 +375,14 @@ mod tests {
     fn error(reply: &Value) -> String {
         assert_eq!(reply["ok"], false, "{reply}");
         reply["error"]["error"].as_str().unwrap_or_default().to_owned()
+    }
+
+    /// The desktop gate asks about the same controls as the browser's.
+    #[test]
+    fn the_desktop_gate_asks_about_the_browsers_words() {
+        let (words, phrases) = baaz_browser_core::automation::policy::button_words();
+        assert_eq!(words.as_slice(), desktop_core::consequential::WORDS);
+        assert_eq!(phrases, desktop_core::consequential::SIGN_IN_PHRASES);
     }
 
     #[test]

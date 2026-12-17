@@ -30,14 +30,16 @@ pub(crate) const OWN_PREFIX: &str = "baaz-ask-";
 impl AskKind {
     /// What the card says of `command`.
     fn question(self, command: &str, runs: Runs) -> Question {
-        if let (AskKind::DesktopApp(tier), Runs::App { name, bundle_id }) = (self, &runs) {
-            return Question::desktop_app(name, bundle_id, tier);
+        match (self, &runs) {
+            (AskKind::DesktopApp(tier), Runs::App { name, bundle_id }) => return Question::desktop_app(name, bundle_id, tier),
+            (AskKind::DesktopPress, Runs::App { name, .. }) => return Question::desktop_press(name, command),
+            _ => {}
         }
         let (reason, headline, allows) = match self {
             AskKind::Command => ("Baaz's terminal is your own shell: this runs with your access to this Mac.", "Run a command in the terminal?", Some(Allowed::Command)),
             AskKind::Push(Push::Plain) => (Push::Plain.reason(), "Send work to a remote?", Some(Allowed::Push)),
             AskKind::Push(Push::Force) => (Push::Force.reason(), "Replace or delete work on a remote?", None),
-            AskKind::DesktopApp(_) => unreachable!("a desktop app is asked about with its app"),
+            AskKind::DesktopApp(_) | AskKind::DesktopPress => unreachable!("an app is asked about with its app"),
         };
         if runs == Runs::Check {
             // One yes covers the check for as long as its work runs.
@@ -45,7 +47,7 @@ impl AskKind {
                 AskKind::Command => ("Baaz runs this itself to check the agent's work, with your access to this Mac.", "Run a command to check the work?"),
                 AskKind::Push(Push::Plain) => ("This check sends work to a remote, each time Baaz runs it for this work.", headline),
                 AskKind::Push(Push::Force) => ("This check replaces or deletes work on a remote, each time Baaz runs it for this work.", headline),
-                AskKind::DesktopApp(_) => unreachable!("a check runs no app"),
+                AskKind::DesktopApp(_) | AskKind::DesktopPress => unreachable!("a check runs no app"),
             };
             return Question::check(command, reason, headline, allows, "the check was not run and no task was made");
         }
@@ -135,6 +137,21 @@ impl Question {
             headline: format!("Let the agent use {name}?"),
             allows: Some(Allowed::DesktopApp(bundle_id.to_owned())),
             undone: "nothing was read or done in that app",
+        }
+    }
+
+    /// A control in another app that sends, pays, deletes, uploads or
+    /// signs in: asked every time, with no "This session".
+    fn desktop_press(app: &str, title: &str) -> Self {
+        Self {
+            terminal: None,
+            tool: crate::transcript::DESKTOP_PRESS,
+            body: ApprovalBodyKind::Other,
+            line: format!("“{}” in {app}", title.trim()),
+            reason: "Baaz asks every time an agent presses something that sends, pays, deletes, uploads or signs in.".to_owned(),
+            headline: format!("Let the agent press “{}” in {app}?", title.trim()),
+            allows: None,
+            undone: "nothing was pressed or done in that app",
         }
     }
 
@@ -250,7 +267,7 @@ impl SessionRuntime {
         // through on that, a push never does.
         // Another app is asked about in every mode and on every provider:
         // no provider's card covers it.
-        if matches!(kind, AskKind::DesktopApp(_)) {
+        if matches!(kind, AskKind::DesktopApp(_) | AskKind::DesktopPress) {
             return self.ask_person(kind.question(command, runs), reply, cx);
         }
         let asks = match self.mode() {

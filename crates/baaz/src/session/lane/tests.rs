@@ -957,6 +957,31 @@ fn an_app_is_asked_about_once_per_session_and_for_that_app_only(cx: &mut gpui::T
     }));
 }
 
+/// A control that deletes, sends or pays asks every time: Once or Don't
+/// allow, never This session.
+#[gpui::test]
+fn a_press_that_deletes_asks_every_time(cx: &mut gpui::TestAppContext) {
+    use crate::terminal::service::{AskKind, Runs};
+    use aui_protocol::{Block, PermissionMode};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (view, _tx) = open_lane_view_as(vc, "s-1", "codex");
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        rt.store.set_mode(PermissionMode::AllowAll);
+        for _ in 0..2 {
+            let runs = Runs::App { name: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into() };
+            rt.ask_terminal(AskKind::DesktopPress, "Delete all", runs, false, Box::new(|answer| assert!(answer.is_ok())), cx);
+            let Some(Block::Approval { id, command, tool, choices, body_kind, .. }) = rt.session().expect("session").turns.last().and_then(|turn| turn.blocks().first().cloned()) else { panic!("a card") };
+            assert_eq!(tool, crate::transcript::DESKTOP_PRESS);
+            assert_eq!(command, "“Delete all” in Baaz Fixture");
+            assert_eq!(crate::transcript::approval_title(body_kind, &tool), "Press this?");
+            assert_eq!(choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["once", "deny"]);
+            rt.decide(id, "once".into(), None, cx);
+        }
+    }));
+}
+
 /// docs/90 11.8, 12.1: in Auto a command through Baaz's
 /// terminal tools puts a card up on every provider — Once, This session,
 /// Deny — that answers the held call; Once frees nothing else; This

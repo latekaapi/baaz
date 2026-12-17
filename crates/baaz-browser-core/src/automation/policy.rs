@@ -45,6 +45,13 @@ const UPLOAD: &[&str] = &["upload", "subir", "téléverser", "hochladen", "carre
 const SIGN_IN: &[&str] = &["login", "signin", "acceder", "connexion", "anmelden", "entrar", "accedi", "लॉगिन"];
 const SIGN_IN_PHRASES: &[&str] = &["sign in", "log in", "iniciar sesión", "se connecter", "einloggen", "fazer login", "साइन इन"];
 
+/// The button words by the word on the card, in [`classify`]'s order, with
+/// the sign-in phrases: Baaz's desktop gate keeps a copy of them
+/// (`desktop_core::consequential`), and a test keeps the two equal.
+pub fn button_words() -> ([(&'static str, &'static [&'static str]); 5], &'static [&'static str]) {
+    ([(Reason::Upload.word(), UPLOAD), (Reason::Pay.word(), PAY), (Reason::SignIn.word(), SIGN_IN), (Reason::Delete.word(), DELETE), (Reason::Send.word(), SEND)], SIGN_IN_PHRASES)
+}
+
 /// docs/90 6.6: what `browser_navigate` and `browser_snapshot` add
 /// when the page is a login wall, so the hand-over is the obvious path.
 pub const LOGIN_WALL_NEXT: &str = "call browser_ask kind=login; the person signs in here";
