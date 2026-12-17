@@ -2084,3 +2084,33 @@ fn a_read_cards_path_opens_like_a_link(cx: &mut gpui::TestAppContext) {
         assert_eq!(*opened.borrow(), vec!["/ws/src/tally.py".to_owned()], "group={group}");
     }
 }
+
+/// A desktop screenshot pruned after a day says so in its card; one still
+/// on disk, a browser shot, and a call still running are left alone.
+#[test]
+fn a_pruned_desktop_shot_says_it_was_removed() {
+    use aui_protocol::{ToolBody, ToolStatus};
+    let dir = std::env::temp_dir().join(format!("baaz-pruned-shot-{}", std::process::id()));
+    let runs = dir.join("desktop-runs").join("s1");
+    std::fs::create_dir_all(&runs).unwrap();
+    let kept = runs.join("run-001-001.jpg");
+    std::fs::write(&kept, b"jpg").unwrap();
+    let body = |path: &std::path::Path| ToolBody::Browser { action: String::new(), screenshot: Some(path.display().to_string()), caption: None };
+    let caption = |body: &ToolBody| match body {
+        ToolBody::Browser { caption, .. } => caption.clone(),
+        _ => None,
+    };
+    let mut gone = body(&runs.join("run-001-002.jpg"));
+    super::note_a_pruned_shot(&mut gone, ToolStatus::Success);
+    assert_eq!(caption(&gone).as_deref(), Some(super::SHOT_REMOVED));
+    let mut there = body(&kept);
+    super::note_a_pruned_shot(&mut there, ToolStatus::Success);
+    assert_eq!(caption(&there), None);
+    let mut browser = body(&dir.join("shots").join("shot-1.png"));
+    super::note_a_pruned_shot(&mut browser, ToolStatus::Success);
+    assert_eq!(caption(&browser), None);
+    let mut running = body(&runs.join("run-001-003.jpg"));
+    super::note_a_pruned_shot(&mut running, ToolStatus::Running);
+    assert_eq!(caption(&running), None);
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -284,6 +284,7 @@ terminal-dock-light
 toast-header
 transcript-browser-shot
 transcript-desktop-shot
+transcript-desktop-shot-pruned
 transcript-find
 transcript-find-next
 transcript-folded

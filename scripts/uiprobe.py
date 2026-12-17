@@ -1258,6 +1258,12 @@ ENTRIES.update({
                                          "--replay", "fixtures/claude-code/synthetic-desktop-shot.jsonl",
                                          "--steps", "wait:1500;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-desktop-shot-state-")}},
+    # The same card a day later: the driver pruned the kept file, so the
+    # card says "Image removed after a day" over an empty stand-in.
+    "transcript-desktop-shot-pruned": {"shot": ["--no-connect", "--login", "signed-in",
+                                                "--replay", "fixtures/claude-code/synthetic-desktop-shot-pruned.jsonl",
+                                                "--steps", "wait:1500;end"],
+                                       "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-desktop-shot-pruned-state-")}},
 })
 
 #  (provider #4): a hand-written ACP recording replayed into the
