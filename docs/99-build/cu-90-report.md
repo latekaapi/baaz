@@ -170,6 +170,51 @@ and transcript-desktop-shot-pruned (new: the card reads "Image removed after a d
 draws the click ring over the empty space; that is a cosmetic follow-up. The desktop entries draw from the scripted
 backend and do not show the fixture's AX tree, so the "Log in" button changes none of them.
 
+## Audit round 3 (2026-12-18)
+
+The branch was rebased onto main 37c98dfd (the phone client) with no conflicts; the pre-rebase head is kept as
+`backup/99-cu-pre-rebase-1218`. The third review confirmed the desktop-tool fixes and left helper integrity. Each item
+is its own commit with tests (agentic-ui **v0.7.44** is now bb431c9d on its `plan/99-cu` branch; the tag is the
+owner's to push at the merge):
+
+1. **High: two as-Baaz spawns skipped the seal** (693027f5). Every as-Baaz spawn goes through
+   `session_spawn::spawn_in_new_session_as`; its Baaz arm reads the launch seal and starts the child only through
+   `spawn_sealed`, which checks first. `helper_check` is gone; outside an app nothing starts as Baaz. The spawn
+   ratchet (`every_as_baaz_spawn_checks_the_seal_first`) holds the shape.
+2. **High: the seal trusted the bundle on disk** (b9218e29). The seal is read at launch from the running code:
+   `SecCodeCopySelf`'s cdhash must equal the on-disk main executable's; the CodeDirectory's SHA-256 must be that
+   cdhash; its resource slot must be CodeResources' hash. Helpers are checked against the cdhash recorded there (the
+   same for team-signed and ad hoc builds). Test: swap the driver and re-sign the whole bundle ad hoc after the seal
+   was read; it is refused.
+3. **High: check-then-exec race** (752eb372). The driver starts with `POSIX_SPAWN_START_SUSPENDED`; the kernel's
+   cdhash for the new process (`SecCodeCopyGuestWithAttributes` by pid: our own unreaped, never-run child) must be
+   the sealed one before it gets `SIGCONT`; otherwise it is killed and reaped. No pre_exec. Test: a rename loop
+   swapping a signed `false` over the sealed `true` during 60 starts; `false` never runs and some starts are refused.
+   The "one-spawn window" finding is removed. The terminal tab no longer starts anything as Baaz (9f9f9d8c): Baaz
+   spawns `mcp-bridge --tty-shell` disclaimed, which takes the pty as its terminal and execs the shell.
+4. **Medium: library validation off in ad hoc builds** (408f26db). Went the identity way: an ad hoc copy of the
+   check build re-signed with library validation on could not load CEF ("mapping process and mapped file
+   (non-platform) have different Team IDs"). With an identity every process keeps library validation on (the
+   check build: no exception anywhere); an ad hoc build keeps the exception but `sign-local.sh` removes
+   baaz-desktop from it and says to set BAAZ_SIGN_IDENTITY.
+5. **Medium: a second instance through HOME** (22e5b2df). Without the probe the support folder and instance lock
+   sit under the account's home from `getpwuid_r(getuid())`, not `$HOME`. `BAAZ_CEF_KEYCHAIN` and
+   `BAAZ_SECRETS_IN_STATE` are dropped too; a release's `BAAZ_CEF_KEYCHAIN` is read from the Info.plist the running
+   code was signed with (CodeDirectory slot 1, checked at launch), so `--env` cannot switch it.
+
+**Live proof, round 3** (the signed check build rebuilt from 408f26db, lane state, 0 real turns, no TCC call).
+Evidence: ~/Projects/c91-wt/p99cu/evidence/CU1.3/round3-live. `codesign` shows the app, its helpers and baaz-desktop
+team-signed with the hardened runtime and no library-validation exception in any process. Opening the dock started
+the tab's `/bin/zsh` as Baaz's direct child, responsible for itself (the bridge exec'd into it), with no
+`baaz-shell-<pid>` folder. Opening a local Page started two `Baaz Helper (Renderer)` processes: CEF loads with library
+validation on. An ad hoc copy of the same build with library validation on did not load CEF at all
+(evidence/CU1.3/lv/baaz.err). Not shown live: the Settings › Desktop page, where the scripted step never drew
+past the sidebar's loading state in three tries. The suspended, checked driver start is covered by the unit tests
+on real signed binaries.
+
+**Owner note.** The everyday bundle is built by `bundle.sh` through `sign-local.sh`: built ad hoc, it now ships
+without baaz-desktop. Set `BAAZ_SIGN_IDENTITY` for the build that should have computer use.
+
 ## What the owner does next
 
 Nothing is blocked. The live proof left a macOS alert on screen ("“sh” wants access to control “System
