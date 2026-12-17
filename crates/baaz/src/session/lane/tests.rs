@@ -2610,8 +2610,9 @@ fn a_question_answers_through_the_runtime_alone(cx: &mut gpui::TestAppContext) {
     assert_eq!(answers[0].selected_label.as_deref(), Some("safe"));
 }
 
-/// A phone accepts a plan with no view open: the card settles, plan mode
-/// ends and the plan is asked for, as the card's Accept does.
+/// A phone accepts a plan with no view open, through the gate and the
+/// session's own verb: the card settles, plan mode ends and the plan is
+/// asked for, as the card's Accept does.
 #[gpui::test]
 fn a_plan_is_accepted_through_the_runtime_alone(cx: &mut gpui::TestAppContext) {
     use aui_protocol::{Block, Delta, PlanState, Turn, TurnMeta};
@@ -2643,9 +2644,11 @@ fn a_plan_is_accepted_through_the_runtime_alone(cx: &mut gpui::TestAppContext) {
     drop(view);
     vc.run_until_parked();
     let sent_before = handle.commands_of("submit-input").len();
-    let redrawn = vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.plan_action(&plan_id, crate::transcript::PlanAction::Accept, cx)));
-    vc.run_until_parked();
-    assert!(redrawn, "Baaz's own plan card settles here");
+    // Through the phone's own path: the gate, then the session's verb.
+    let mut gate = baaz_remote::command::CommandGate::default();
+    let plan = |action| baaz_remote::wire::Op::Plan { sid: "s-1".into(), ask_id: plan_id.clone(), action };
+    assert_eq!(phone_does(vc, &runtime, &mut gate, plan(baaz_remote::wire::PlanAction::Unknown)), Err(baaz_remote::wire::ErrorCode::BadRequest), "an action this Mac does not know");
+    phone_does(vc, &runtime, &mut gate, plan(baaz_remote::wire::PlanAction::Accept)).expect("the phone accepts the plan");
     vc.update(|_, cx| {
         let rt = runtime.read(cx);
         assert!(matches!(rt.plan_block(&plan_id), Some(Block::Plan { state: PlanState::Accepted, .. })), "{:?}", rt.plan_block(&plan_id));
