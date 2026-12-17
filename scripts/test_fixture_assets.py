@@ -43,6 +43,13 @@ class FixtureAssets(unittest.TestCase):
         self.assertIn(path, capture)
         self.assertEqual((ROOT / path).read_bytes()[:8], bytes.fromhex("89504e470d0a1a0a"))
 
+    def test_desktop_screenshot_capture_names_its_jpeg(self):
+        path = "fixtures/claude-code/synthetic-desktop-shot.jpg"
+        capture = (ROOT / "fixtures/claude-code/synthetic-desktop-shot.jsonl").read_text()
+        self.assertIn(path, capture)
+        self.assertIn("mcp__baaz__desktop_screenshot", capture)
+        self.assertEqual((ROOT / path).read_bytes()[:3], bytes.fromhex("ffd8ff"))
+
     def test_files_views_ignore_checkout_metadata_and_unrelated_names(self):
         # The adapter sets its temporary root on import. Run a copy beside
         # unrelated checkout files and restore the test runner's tempdir.

@@ -1537,13 +1537,25 @@ fn a_partial_tool_input_reads_what_has_closed_so_far() {
 /// "baaz · browser_screenshot" row.
 #[test]
 fn a_baaz_screenshot_is_a_browser_card_with_the_picture() {
+    screenshot_card_on_claude("browser_screenshot", "/state/agent-shots/s/shot-01.png");
+}
+
+/// A `desktop_screenshot` (another app's window) folds into the same card
+/// with its kept picture, as a browser shot does.
+#[test]
+fn a_desktop_screenshot_is_the_same_card_with_the_picture() {
+    screenshot_card_on_claude("desktop_screenshot", "/state/desktop-runs/s/shot-03.jpg");
+}
+
+fn screenshot_card_on_claude(tool: &str, path: &str) {
+    let file = path.rsplit('/').next().expect("a file");
     let call = serde_json::json!({
         "type": "assistant",
-        "message": {"id": "msg-shot", "content": [{"type": "tool_use", "id": "toolu_shot", "name": "mcp__baaz__browser_screenshot", "input": {}}]},
+        "message": {"id": "msg-shot", "content": [{"type": "tool_use", "id": "toolu_shot", "name": format!("mcp__baaz__{tool}"), "input": {}}]},
         "session_id": "s", "uuid": "u-shot", "parent_tool_use_id": null,
     })
     .to_string();
-    let text = format!("{}/state/agent-shots/s/shot-01.png. {}", mcp_bridge::browser::SCREENSHOT_SAVED, mcp_bridge::browser::SCREENSHOT_SHOWN);
+    let text = format!("{}{path}. {}", mcp_bridge::browser::SCREENSHOT_SAVED, mcp_bridge::browser::SCREENSHOT_SHOWN);
     let result = serde_json::json!({
         "type": "user",
         "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_shot", "content": [
@@ -1567,8 +1579,8 @@ fn a_baaz_screenshot_is_a_browser_card_with_the_picture() {
         .collect();
     assert_eq!(cards.first().map(|card| (card.0.as_str(), card.2)), Some(("Take a screenshot", ToolStatus::Running)));
     let (verb, target, status, body) = cards.last().expect("settled");
-    assert_eq!((verb.as_str(), target.as_str(), *status), ("Took a screenshot", "shot-01.png", ToolStatus::Success));
-    assert_eq!(body, &ToolBody::Browser { action: String::new(), screenshot: Some("/state/agent-shots/s/shot-01.png".to_owned()), caption: None });
+    assert_eq!((verb.as_str(), target.as_str(), *status), ("Took a screenshot", file, ToolStatus::Success));
+    assert_eq!(body, &ToolBody::Browser { action: String::new(), screenshot: Some(path.to_owned()), caption: None });
 }
 
 #[test]

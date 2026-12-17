@@ -2302,13 +2302,25 @@ fn a_picture_codex_makes_is_shown_and_one_it_looks_at_is_a_read() {
 /// kept picture in it, named by its file — never an MCP row.
 #[test]
 fn a_baaz_screenshot_is_a_browser_card_with_the_picture() {
+    screenshot_card_on_codex("browser_screenshot", "/state/agent-shots/s/shot-02.png");
+}
+
+/// A `desktop_screenshot` (another app's window) folds into the same card
+/// with its kept picture, as a browser shot does.
+#[test]
+fn a_desktop_screenshot_is_the_same_card_with_the_picture() {
+    screenshot_card_on_codex("desktop_screenshot", "/state/desktop-runs/s/shot-03.jpg");
+}
+
+fn screenshot_card_on_codex(tool: &str, path: &str) {
+    let file = path.rsplit('/').next().expect("a file");
     let item = |method: &str, status: &str, result: serde_json::Value| {
         frame_of(serde_json::json!({"method": method, "params": {"threadId": "th", "turnId": "t-1", "item": {
-            "type": "mcpToolCall", "id": "call_shot", "server": "baaz", "tool": "browser_screenshot", "status": status,
+            "type": "mcpToolCall", "id": "call_shot", "server": "baaz", "tool": tool, "status": status,
             "arguments": {}, "result": result, "error": null, "durationMs": 420,
         }}}))
     };
-    let text = format!("{}/state/agent-shots/s/shot-02.png. {}", mcp_bridge::browser::SCREENSHOT_SAVED, mcp_bridge::browser::SCREENSHOT_SHOWN);
+    let text = format!("{}{path}. {}", mcp_bridge::browser::SCREENSHOT_SAVED, mcp_bridge::browser::SCREENSHOT_SHOWN);
     let mut fold = CodexFold::new();
     fold.apply(&frame_of(serde_json::json!({"method": "turn/started", "params": {"threadId": "th", "turn": {"id": "t-1", "status": "inProgress", "items": []}}})));
     let mut deltas = fold.apply(&item("item/started", "inProgress", serde_json::Value::Null));
@@ -2328,8 +2340,8 @@ fn a_baaz_screenshot_is_a_browser_card_with_the_picture() {
     assert_eq!(cards.iter().filter(|card| card.0).count(), 1, "one card: {cards:?}");
     assert_eq!((cards[0].1.as_str(), cards[0].3), ("Take a screenshot", ToolStatus::Running));
     let last = cards.last().expect("settled");
-    assert_eq!((last.1.as_str(), last.2.as_str(), last.3), ("Took a screenshot", "shot-02.png", ToolStatus::Success));
-    assert_eq!(last.4, ToolBody::Browser { action: String::new(), screenshot: Some("/state/agent-shots/s/shot-02.png".to_owned()), caption: None });
+    assert_eq!((last.1.as_str(), last.2.as_str(), last.3), ("Took a screenshot", file, ToolStatus::Success));
+    assert_eq!(last.4, ToolBody::Browser { action: String::new(), screenshot: Some(path.to_owned()), caption: None });
 }
 
 /// docs/90 2.11b: a held ask Codex withdraws before its turn comes is

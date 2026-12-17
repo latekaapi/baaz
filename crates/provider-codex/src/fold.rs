@@ -907,12 +907,12 @@ fn item_card(item: &Item, running: bool) -> Option<Block> {
     }
 }
 
-/// docs/90 7.9: Baaz's own `browser_screenshot` call as a Browser
-/// card with the kept picture in it (named by the result's own line,
+/// docs/90 7.9: Baaz's own `browser_screenshot` (or `desktop_screenshot`,
+/// another app's window) call as a Browser card with the kept picture in it (named by the result's own line,
 /// [`mcp_bridge::browser::screenshot_path`]), not an MCP row; `None` for
 /// any other call. A refused or failed call reads so, with no picture.
 fn screenshot_card(item: &Item, running: bool) -> Option<(ToolStatus, Block)> {
-    if item.mcp_server() != crate::terminal::SERVER_NAME || item.mcp_tool() != "browser_screenshot" {
+    if item.mcp_server() != crate::terminal::SERVER_NAME || !matches!(item.mcp_tool(), "browser_screenshot" | "desktop_screenshot") {
         return None;
     }
     let status = match item.status() {
