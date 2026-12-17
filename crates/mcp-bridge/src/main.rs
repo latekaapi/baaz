@@ -42,6 +42,10 @@ fn open(args: Vec<std::ffi::OsString>) -> ! {
     let text: Option<Vec<String>> = args.iter().map(|arg| arg.to_str().map(str::to_owned)).collect();
     let target = open::OpenTarget::from_env(|name| std::env::var(name).ok());
     let cwd = std::env::current_dir().unwrap_or_default();
+    if open::opens_baaz(&args, &cwd) {
+        eprintln!("open: Baaz is not opened from a session");
+        std::process::exit(1);
+    }
     if text.is_some_and(|text| open::shown_in_page(&text, &cwd, target.as_ref(), open::REPLY_TIMEOUT)) {
         std::process::exit(0);
     }

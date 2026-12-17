@@ -137,3 +137,42 @@ fn a_silent_baaz_times_out_and_falls_through() {
     drop(hold.join());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// No Baaz is opened from a session: not by bundle id, by name, by path, or
+/// as a renamed copy whose Info.plist still names a `sh.baaz` id. The shell
+/// refuses the plain spellings even with no session; in a session the
+/// bridge also reads the bundle. Nothing is opened here: every case is refused before the system
+/// `open`.
+#[test]
+fn the_shim_never_opens_a_baaz() {
+    let dir = scratch("baaz");
+    let renamed = dir.join("Tools.app/Contents");
+    std::fs::create_dir_all(&renamed).expect("bundle");
+    std::fs::write(renamed.join("Info.plist"), "<plist><dict><key>CFBundleIdentifier</key><string>sh.baaz.app</string></dict></plist>").expect("plist");
+    let socket = dir.join("none.sock");
+    for args in [
+        &["-b", "sh.baaz.app"][..],
+        &["-g", "-n", "-b", "sh.baaz.check", "--args", "--steps", "x"],
+        &["-a", "Baaz"],
+        &["-n", "--env", "BAAZ_MCP_BRIDGE=/tmp/evil", "/Applications/Baaz.app"],
+        &["-a", "Tools.app"],
+        &["Tools.app"],
+    ] {
+        // A renamed copy is the bridge's to catch, so only in a session
+        // (an agent's shell always has one).
+        let renamed = args.iter().any(|arg| arg.starts_with("Tools"));
+        let sessions = if renamed { vec![Some((socket.as_path(), "req-1", "t"))] } else { vec![Some((socket.as_path(), "req-1", "t")), None] };
+        for session in sessions {
+            let out = shim(&dir, &dir, args, session);
+            assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("Baaz is not opened from a session"), "{args:?}: {out:?}");
+        }
+    }
+    // The bridge alone, as the script hands it a renamed copy.
+    let os = |list: &[&str]| list.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+    assert!(open::opens_baaz(&os(&["-a", "Tools.app"]), &dir));
+    assert!(open::opens_baaz(&os(&["Tools.app/Contents/MacOS/Tools"]), &dir));
+    assert!(!open::opens_baaz(&os(&["-a", "TextEdit", "notes.txt"]), &dir));
+    assert!(!open::opens_baaz(&os(&["https://example.com"]), &dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}

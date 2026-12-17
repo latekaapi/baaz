@@ -47,6 +47,13 @@ pub const TICKET_ENV: &str = "BAAZ_OPEN_TICKET";
 pub const SCRIPT: &str = "#!/bin/sh
 # Baaz's open: a web page or html file goes to this session's Page in Baaz;
 # everything else, and anything when Baaz cannot be reached, to /usr/bin/open.
+# Never another Baaz: a copy started from here would hold the person's grants.
+for arg in \"$@\"; do
+  case \"$arg\" in
+    sh.baaz|sh.baaz.*|[Bb]aaz|[Bb]aaz.app|*/[Bb]aaz.app|*/[Bb]aaz.app/*)
+      echo \"open: Baaz is not opened from a session\" >&2; exit 1 ;;
+  esac
+done
 if [ -n \"$BAAZ_OPEN_SESSION\" ] && [ -x \"$BAAZ_OPEN_BRIDGE\" ]; then
   exec \"$BAAZ_OPEN_BRIDGE\" --open -- \"$@\"
 fi

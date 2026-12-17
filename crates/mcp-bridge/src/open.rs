@@ -140,6 +140,56 @@ pub fn show(target: &OpenTarget, url: &str, timeout: Duration) -> Result<(), Str
         .to_owned())
 }
 
+/// The bundle ids `open` never starts from a session: any Baaz build's
+/// (`sh.baaz.app`, `sh.baaz.check`, their helpers).
+pub const BAAZ_ID_PREFIX: &str = "sh.baaz";
+
+/// Whether `open <args>` would start a Baaz: `-b sh.baaz…`, `-a` naming Baaz
+/// or a bundle that is one, or any argument inside an `.app` whose
+/// `Info.plist` names a `sh.baaz` id (so a renamed copy is caught too). A
+/// second Baaz started by an agent is its own responsible process and holds
+/// the person's grants.
+pub fn opens_baaz(args: &[std::ffi::OsString], cwd: &Path) -> bool {
+    let is_baaz_id = |id: &str| id.to_ascii_lowercase().starts_with(BAAZ_ID_PREFIX);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let text = arg.to_string_lossy();
+        match text.as_ref() {
+            "-b" => {
+                if args.next().is_some_and(|id| is_baaz_id(&id.to_string_lossy())) {
+                    return true;
+                }
+            }
+            "-a" => {
+                let Some(app) = args.next() else { continue };
+                let name = app.to_string_lossy();
+                let bare = name.trim_end_matches('/').rsplit('/').next().unwrap_or("").trim_end_matches(".app").to_ascii_lowercase();
+                if bare.starts_with("baaz") || bundle_of(&cwd.join(app)).is_some_and(|id| is_baaz_id(&id)) {
+                    return true;
+                }
+            }
+            _ if text.starts_with("--env") || text.starts_with('-') => {}
+            _ => {
+                if is_baaz_id(&text) || bundle_of(&cwd.join(arg)).is_some_and(|id| is_baaz_id(&id)) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The bundle id of the `.app` at or above `path`, read from its
+/// `Contents/Info.plist` (XML or binary: the id is plain text in both).
+fn bundle_of(path: &Path) -> Option<String> {
+    let app = path.ancestors().find(|dir| dir.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("app")))?;
+    let plist = std::fs::read(app.join("Contents/Info.plist")).ok()?;
+    let text = String::from_utf8_lossy(&plist);
+    let at = text.to_ascii_lowercase().find(BAAZ_ID_PREFIX)?;
+    let id: String = text[at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').collect();
+    Some(id)
+}
+
 /// Whether `open <args>` was shown in the Page; `false` means: run the
 /// system's `open` with `args`. `target` is `None` outside a session.
 pub fn shown_in_page(args: &[String], cwd: &Path, target: Option<&OpenTarget>, timeout: Duration) -> bool {
