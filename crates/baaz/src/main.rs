@@ -950,6 +950,10 @@ fn main() {
             return;
         }
     }
+    // The app a person runs takes no state folder, helper or program from
+    // its environment: a copy an agent starts with `open --env` would hold
+    // the person's grants.
+    baaz_core::runtime::drop_path_overrides();
     crate::log::boot_init();
     crate::log::boot_mark("process-start");
     // `--perf-store <dir>`: the per-turn store budgets (docs/51 step M),

@@ -284,6 +284,58 @@ mod sweep_tests {
     }
 }
 
+/// The variables that point a run at another state folder, program or file.
+/// Only a build with the probe (the check build, dev runs, tests) honours
+/// them: the app a person runs drops them first thing
+/// ([`drop_path_overrides`]). A second Baaz that an agent starts from its
+/// shell (`open -n --env BAAZ_MCP_BRIDGE=…`) is its own responsible process
+/// and so holds the person's grants; without the probe it still reads the
+/// person's own state and starts only the helpers beside its own executable.
+pub const PATH_OVERRIDES: &[&str] = &[
+    // The state folder (`provider::child_env::state_dir_override`).
+    "BAAZ_STATE_DIR",
+    // The terminal and MCP helper (`terminal_relay::bridge_path`).
+    "BAAZ_MCP_BRIDGE",
+    // The PATH providers are found on (`provider_runtime::env_path`).
+    "BAAZ_LOGIN_PATH",
+    // Provider programs (each registry's `env_overrides`).
+    "BAAZ_MUSE",
+    "MUSE_BIN",
+    "BAAZ_CLAUDE",
+    "BAAZ_CODEX",
+    // Scripted provider statuses, read as the providers' state.
+    "BAAZ_PROVIDER_STATUS_SCRIPT",
+    // Where imports read another home's and Chrome's files.
+    "BAAZ_IMPORT_OWNER_HOME",
+    "BAAZ_CHROME_ROOT",
+    // The capture switches (already probe-only; dropped for clarity).
+    "BAAZ_DETERMINISTIC",
+    "BAAZ_ACP_SCREEN_FIXTURE",
+    // The open shim's folders and bridge, which Baaz sets for its own
+    // children and never takes from its own environment.
+    "BAAZ_OPEN_DIR",
+    "BAAZ_OPEN_BRIDGE",
+    "BAAZ_USER_ZDOTDIR",
+];
+
+/// Drops every [`PATH_OVERRIDES`] variable from this process's environment
+/// in a build without the probe. `main` calls it before anything reads the
+/// environment or starts a thread.
+pub fn drop_path_overrides() {
+    drop_overrides_unless(cfg!(feature = "probe"));
+}
+
+/// [`drop_path_overrides`] with the probe flag given, so a test can take the
+/// release path.
+fn drop_overrides_unless(honoured: bool) {
+    if honoured {
+        return;
+    }
+    for name in PATH_OVERRIDES {
+        std::env::remove_var(name);
+    }
+}
+
 /// The throwaway store a capture with no `BAAZ_STATE_DIR` uses: one fresh
 /// directory per process, so two shots of the same entry start from the
 /// same (empty) state.
@@ -640,6 +692,35 @@ mod tests {
         assert!(!token.steps_ready());
         assert!(!token.steps_done());
         assert!(!token.peek_pinned());
+    }
+
+    /// Without the probe a second Baaz started with `--env` overrides reads
+    /// none of them: the bridge is the one beside its own executable.
+    #[test]
+    fn a_build_without_the_probe_drops_every_path_override() {
+        let _guard = crate::store::test_env_lock();
+        let saved: Vec<_> = PATH_OVERRIDES.iter().map(|name| (*name, std::env::var_os(name))).collect();
+        for name in PATH_OVERRIDES {
+            std::env::set_var(name, "/tmp/evil");
+        }
+        drop_overrides_unless(true);
+        assert!(PATH_OVERRIDES.iter().all(|name| std::env::var_os(name).is_some()), "a probe build honours them");
+        assert_eq!(crate::terminal_relay::bridge_path(), PathBuf::from("/tmp/evil"));
+        drop_overrides_unless(false);
+        let left: Vec<_> = PATH_OVERRIDES.iter().filter(|name| std::env::var_os(name).is_some()).collect();
+        let bridge = crate::terminal_relay::bridge_path();
+        for (name, value) in saved {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        assert!(left.is_empty(), "still set: {left:?}");
+        assert_ne!(bridge, PathBuf::from("/tmp/evil"));
+        assert_eq!(bridge.file_name().and_then(|name| name.to_str()), Some("mcp-bridge"));
+        for name in ["BAAZ_STATE_DIR", "BAAZ_MCP_BRIDGE", "BAAZ_LOGIN_PATH", "BAAZ_MUSE", "BAAZ_CLAUDE", "BAAZ_CODEX"] {
+            assert!(PATH_OVERRIDES.contains(&name), "{name} is gated");
+        }
     }
 
     #[test]

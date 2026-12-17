@@ -77,6 +77,16 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
     trampoline's child;
   - a ratchet (`crates/provider-runtime/tests/spawn_ratchet.rs`) fails on any `std::process` spawn, `exec`,
     `pre_exec`, as-Baaz call or `spawn_config` outside those paths.
+- **No second Baaz on the person's grants.** An agent can start another copy (`open -g -n --env … Baaz.app`), and
+  LaunchServices makes that copy its own responsible process, so it holds the grants. Three things keep it Baaz's:
+  the app a person runs (no `probe` feature) drops every path, program and state override at start
+  (`baaz_core::runtime::PATH_OVERRIDES`: `BAAZ_STATE_DIR`, `BAAZ_MCP_BRIDGE`, `BAAZ_LOGIN_PATH`, `BAAZ_MUSE`,
+  `MUSE_BIN`, `BAAZ_CLAUDE`, `BAAZ_CODEX`, `BAAZ_PROVIDER_STATUS_SCRIPT`, `BAAZ_IMPORT_OWNER_HOME`,
+  `BAAZ_CHROME_ROOT`, `BAAZ_DETERMINISTIC`, `BAAZ_ACP_SCREEN_FIXTURE`, `BAAZ_OPEN_DIR`, `BAAZ_OPEN_BRIDGE`,
+  `BAAZ_USER_ZDOTDIR`); the session's `open` shim refuses any `sh.baaz.*` bundle (by id, name, path, or a renamed
+  copy's Info.plist); and local and check builds are signed with the hardened runtime like the release
+  (`scripts/sign-local.sh`), so `--env DYLD_*` loads nothing. The check build keeps the probe and so its overrides;
+  it is a developer's build, never the person's.
 - **The driver serves only Baaz.** `baaz-desktop serve` reads a hello on an inherited fd 3 (a per-launch token and
   Baaz's pid; never the environment, which an agent can read) and refuses to serve unless that pid is its parent,
   the parent runs the Baaz executable beside it, and macOS counts the driver as that parent's
