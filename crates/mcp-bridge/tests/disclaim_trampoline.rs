@@ -18,12 +18,12 @@ fn bridge_for(test: &str) -> (std::path::PathBuf, &'static str) {
 
 #[test]
 fn a_shell_started_through_the_bridge_is_responsible_for_itself() {
-    let (dir, link) = bridge_for("responsible");
+    let (dir, bridge) = bridge_for("responsible");
     let report = dir.join("report");
     // The shell reports its own pid and whether the variable reached it,
     // then waits so the test can ask about it while it runs.
     let script = format!("echo $$ ${{BAAZ_DISCLAIM_PROGRAM:-gone}} > {}; sleep 3", report.display());
-    let mut trampoline = Command::new(&link).args(["-c", &script]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").spawn().expect("starts");
+    let mut trampoline = Command::new(bridge).args(["-c", &script]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").spawn().expect("starts");
     let mut line = String::new();
     for _ in 0..100 {
         line = std::fs::read_to_string(&report).unwrap_or_default();
@@ -46,9 +46,9 @@ fn a_shell_started_through_the_bridge_is_responsible_for_itself() {
 
 #[test]
 fn the_trampoline_ends_as_the_shell_ended() {
-    let (dir, link) = bridge_for("ends");
-    let status = Command::new(&link).args(["-c", "exit 7"]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").status().expect("runs");
-    let killed = Command::new(&link).args(["-c", "kill -TERM $$"]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").status().expect("runs");
+    let (dir, bridge) = bridge_for("ends");
+    let status = Command::new(bridge).args(["-c", "exit 7"]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").status().expect("runs");
+    let killed = Command::new(bridge).args(["-c", "kill -TERM $$"]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").status().expect("runs");
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(status.code(), Some(7));
     use std::os::unix::process::ExitStatusExt as _;
@@ -57,8 +57,8 @@ fn the_trampoline_ends_as_the_shell_ended() {
 
 #[test]
 fn a_hang_up_reaches_the_shell() {
-    let (dir, link) = bridge_for("hangup");
-    let mut trampoline = Command::new(&link).args(["-c", "sleep 30"]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").spawn().expect("starts");
+    let (dir, bridge) = bridge_for("hangup");
+    let mut trampoline = Command::new(bridge).args(["-c", "sleep 30"]).env("BAAZ_DISCLAIM_PROGRAM", "/bin/sh").spawn().expect("starts");
     std::thread::sleep(std::time::Duration::from_millis(300));
     // SAFETY: our own child.
     unsafe { libc::kill(trampoline.id() as libc::pid_t, libc::SIGHUP) };
