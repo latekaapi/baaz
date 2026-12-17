@@ -21,6 +21,30 @@ export interface ListState {
   providers: ProviderInfo[];
 }
 
+/** A list snapshot still arriving: its parts so far. */
+export interface PendingList {
+  state: ListState;
+  next: number;
+  parts: number;
+}
+
+/**
+ * One part of a list snapshot taken in: `done` is the whole list once the
+ * last part is in. A part that does not follow (a new snapshot started)
+ * starts over from it.
+ */
+export function gatherList(pending: PendingList | null, msg: Extract<MacMsg, { t: "list_snapshot" }>): { pending: PendingList | null; done: ListState | null } {
+  const { stream_epoch: epoch, seq, rows, projects, providers } = msg;
+  const part = msg.part ?? 0;
+  const parts = msg.parts ?? 1;
+  const follows = pending && part === pending.next && pending.state.epoch === epoch && pending.state.seq === seq;
+  if (!follows && part !== 0) return { pending: null, done: null };
+  const state: ListState = follows
+    ? { ...pending.state, rows: [...pending.state.rows, ...rows], projects: projects.length ? projects : pending.state.projects, providers: providers.length ? providers : pending.state.providers }
+    : { epoch, seq, rows, projects, providers };
+  return part + 1 >= parts ? { pending: null, done: state } : { pending: { state, next: part + 1, parts }, done: null };
+}
+
 /** A list delta applied, or `gap` when the phone must re-subscribe. */
 export function applyList(list: ListState | null, epoch: number, seq: number, ops: ListOp[]): ListState | "gap" | null {
   const step = follow(list && { epoch: list.epoch, seq: list.seq }, epoch, seq);

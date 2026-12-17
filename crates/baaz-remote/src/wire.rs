@@ -177,12 +177,16 @@ pub struct ProviderInfo {
     pub caps: Vec<String>,
 }
 
-/// The whole list.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// The live list, in parts: rows that are not idle and the newest idle
+/// ones ([`crate::endpoint::IDLE_ROWS`]); every part fits a frame. Projects
+/// and providers ride in part 0. An older phone reads one part as the list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ListSnapshot {
     pub stream_epoch: u64,
     pub seq: u64,
+    pub part: u32,
+    pub parts: u32,
     pub rows: Vec<Row>,
     pub projects: Vec<Project>,
     pub providers: Vec<ProviderInfo>,
@@ -196,6 +200,12 @@ pub enum ListOp {
     RowRemoved { id: String },
     #[serde(other)]
     Unknown,
+}
+
+impl Default for ListSnapshot {
+    fn default() -> Self {
+        Self { stream_epoch: 0, seq: 0, part: 0, parts: 1, rows: Vec::new(), projects: Vec::new(), providers: Vec::new() }
+    }
 }
 
 /// Changes to the list, one seq.

@@ -176,7 +176,7 @@ impl Endpoint {
         ));
         self.list_conns.insert(conn);
         match self.list.catch_up(hello.have.list) {
-            CatchUp::Snapshot => out.push((conn, self.list_snapshot(model))),
+            CatchUp::Snapshot => out.extend(self.list_snapshot(model).into_iter().map(|part| (conn, part))),
             CatchUp::Replay(changes) => out.extend(
                 changes.into_iter().map(|(seq, ops)| (conn, MacMsg::ListDelta(ListDelta { stream_epoch: self.epoch, seq, ops }))),
             ),
@@ -184,16 +184,30 @@ impl Endpoint {
         out
     }
 
-    fn list_snapshot(&self, model: &dyn Model) -> MacMsg {
+    /// The live list in parts, each fitting a frame.
+    fn list_snapshot(&self, model: &dyn Model) -> Vec<MacMsg> {
         let mut rows: Vec<Row> = self.rows.values().cloned().collect();
         rows.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
-        MacMsg::ListSnapshot(ListSnapshot {
-            stream_epoch: self.epoch,
-            seq: self.list.head(),
-            rows,
-            projects: model.projects(),
-            providers: model.providers(),
-        })
+        let (projects, providers) = (model.projects(), model.providers());
+        let head = serde_json::to_vec(&(&projects, &providers)).map_or(0, |b| b.len());
+        let groups = fit_by_size(rows, TURN_CAP.saturating_sub(head));
+        let parts = groups.len() as u32;
+        groups
+            .into_iter()
+            .enumerate()
+            .map(|(i, rows)| {
+                let first = i == 0;
+                MacMsg::ListSnapshot(ListSnapshot {
+                    stream_epoch: self.epoch,
+                    seq: self.list.head(),
+                    part: i as u32,
+                    parts,
+                    rows,
+                    projects: if first { projects.clone() } else { Vec::new() },
+                    providers: if first { providers.clone() } else { Vec::new() },
+                })
+            })
+            .collect()
     }
 
     /// The sessions some phone is subscribed to.
@@ -304,7 +318,7 @@ impl Endpoint {
     /// Every row against the last ones sent: an upsert for each new or
     /// changed row, a removal for each gone, one seq for all of them.
     pub fn list_changed(&mut self, model: &dyn Model) -> Vec<(ConnId, MacMsg)> {
-        let now: HashMap<String, Row> = model.rows().into_iter().map(|r| (r.id.clone(), r)).collect();
+        let now: HashMap<String, Row> = live_window(model.rows()).into_iter().map(|r| (r.id.clone(), r)).collect();
         let mut ops: Vec<ListOp> = Vec::new();
         let mut gone: Vec<&String> = self.rows.keys().filter(|id| !now.contains_key(*id)).collect();
         gone.sort();
@@ -316,12 +330,17 @@ impl Endpoint {
         self.push_list(ops)
     }
 
+    /// Each group of ops that fits a frame gets its own seq.
     fn push_list(&mut self, ops: Vec<ListOp>) -> Vec<(ConnId, MacMsg)> {
-        if ops.is_empty() {
-            return Vec::new();
+        let mut out = Vec::new();
+        for ops in fit_by_size(ops, TURN_CAP) {
+            if ops.is_empty() {
+                continue;
+            }
+            let seq = self.list.push(ops.clone());
+            out.extend(self.list_conns.iter().map(|conn| (*conn, MacMsg::ListDelta(ListDelta { stream_epoch: self.epoch, seq, ops: ops.clone() }))));
         }
-        let seq = self.list.push(ops.clone());
-        self.list_conns.iter().map(|conn| (*conn, MacMsg::ListDelta(ListDelta { stream_epoch: self.epoch, seq, ops: ops.clone() }))).collect()
+        out
     }
 
     /// After `sid` changed: its list row (to every hello'd connection) and
@@ -375,6 +394,37 @@ impl Endpoint {
         self.streams.remove(old);
         self.list_changed(model)
     }
+}
+
+/// How many idle rows the live list keeps, newest first; the rest are
+/// browsed for (spec M5 §4.2).
+pub const IDLE_ROWS: usize = 50;
+
+/// The rows a phone's live list holds: every row that is not idle (the
+/// Inbox), and the newest idle ones.
+fn live_window(rows: Vec<Row>) -> Vec<Row> {
+    let (mut idle, mut live): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|row| row.state == RowState::Idle);
+    idle.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.id.cmp(&b.id)));
+    idle.truncate(IDLE_ROWS);
+    live.extend(idle);
+    live
+}
+
+/// Items grouped in order so each group's JSON stays within `cap` bytes
+/// (one item bigger than `cap` goes alone).
+fn fit_by_size<T: serde::Serialize>(items: Vec<T>, cap: usize) -> Vec<Vec<T>> {
+    let mut groups: Vec<Vec<T>> = vec![Vec::new()];
+    let mut size = 0;
+    for item in items {
+        let bytes = serde_json::to_vec(&item).map_or(0, |b| b.len()) + 1;
+        if size + bytes > cap && !groups.last().is_some_and(Vec::is_empty) {
+            groups.push(Vec::new());
+            size = 0;
+        }
+        size += bytes;
+        groups.last_mut().expect("one group").push(item);
+    }
+    groups
 }
 
 /// Group session ops so each group's delta fits [`TURN_CAP`].

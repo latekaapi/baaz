@@ -102,6 +102,8 @@ fn m2p() -> Vec<(&'static str, MacMsg)> {
         ("m2p-list_snapshot", MacMsg::ListSnapshot(ListSnapshot {
             stream_epoch: 7,
             seq: 3,
+            part: 0,
+            parts: 1,
             rows: vec![row()],
             projects: vec![Project { id: "p-1".into(), name: "app".into() }],
             providers: vec![ProviderInfo { id: "codex".into(), label: "Codex".into(), enabled: true, caps: vec!["plan".into(), "stop".into()] }],

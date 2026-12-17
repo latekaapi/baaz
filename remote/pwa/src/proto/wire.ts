@@ -77,7 +77,7 @@ export interface DiffHunk { header: string; lines: DiffLine[] }
 
 export type MacMsg =
   | { t: "hello"; proto: string; min: number; max: number; mac: { name: string; baaz_version: string }; stream_epoch: number; list_seq: number; now: number }
-  | { t: "list_snapshot"; stream_epoch: number; seq: number; rows: Row[]; projects: Project[]; providers: ProviderInfo[] }
+  | { t: "list_snapshot"; stream_epoch: number; seq: number; part: number; parts: number; rows: Row[]; projects: Project[]; providers: ProviderInfo[] }
   | { t: "list_delta"; stream_epoch: number; seq: number; ops: ListOp[] }
   | { t: "sess_snapshot"; sid: string; stream_epoch: number; sseq: number; header: SessHeader; part: number; parts: number; turns: WireTurn[]; asks: Ask[] }
   | { t: "sess_delta"; sid: string; stream_epoch: number; sseq: number; ops: SessOp[] }
@@ -230,7 +230,8 @@ export function decodeMac(v: unknown): MacMsg {
     }
     case "list_snapshot":
       return {
-        t: "list_snapshot", stream_epoch: exact(o.stream_epoch), seq: exact(o.seq), rows: arr(o.rows, row),
+        // An older Mac sends the list in one piece, with no part fields.
+        t: "list_snapshot", stream_epoch: exact(o.stream_epoch), seq: exact(o.seq), part: o.part === undefined ? 0 : num(o.part), parts: o.parts === undefined ? 1 : Math.max(1, num(o.parts)), rows: arr(o.rows, row),
         projects: arr(o.projects, (p) => ({ id: str(obj(p).id), name: str(obj(p).name) })),
         providers: arr(o.providers, (p) => {
           const x = obj(p);

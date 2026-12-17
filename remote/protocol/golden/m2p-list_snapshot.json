@@ -2,6 +2,8 @@
   "t": "list_snapshot",
   "stream_epoch": 7,
   "seq": 3,
+  "part": 0,
+  "parts": 1,
   "rows": [
     {
       "id": "s-1",

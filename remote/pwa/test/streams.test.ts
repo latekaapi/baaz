@@ -2,7 +2,7 @@
 // state and re-subscribes, snapshots arrive in parts.
 import { describe, expect, it } from "vitest";
 import type { MacMsg, SessHeader, WireTurn } from "../src/proto/wire";
-import { applyList, follow, reduceSess, type ListState } from "../src/streams";
+import { applyList, follow, gatherList, reduceSess, type ListState } from "../src/streams";
 
 const header: SessHeader = { title: "T", provider: "codex", model: "", mode: "on_request", plan: false, cwd_name: "demo", branch: null, busy: false };
 const turn = (id: string, text = id): WireTurn => ({ id, role: "assistant", at: null, finished: true, failed: false, truncated: false, blocks: [{ kind: "text", text }] });
@@ -57,5 +57,27 @@ describe("streams", () => {
     const removed = applyList(added as ListState, 1, 4, [{ op: "row_removed", id: "r" }]);
     expect(removed !== "gap" && removed?.rows).toEqual([]);
     expect(applyList(list, 1, 9, [])).toBe("gap");
+  });
+
+  it("a list snapshot in parts is shown once every part is in", () => {
+    const row = (id: string) => ({ id, title: id, project_id: null, provider: "codex", state: "idle" as const, need: null, last_ask: null, updated: 1, pinned: false, archived: false });
+    const part = (n: number, parts: number, ids: string[], seq = 7) =>
+      ({ t: "list_snapshot", stream_epoch: 9, seq, part: n, parts, rows: ids.map(row), projects: n === 0 ? [{ id: "p", name: "P" }] : [], providers: [] }) as Extract<MacMsg, { t: "list_snapshot" }>;
+    let step = gatherList(null, part(0, 3, ["a", "b"]));
+    expect(step.done).toBeNull();
+    step = gatherList(step.pending, part(1, 3, ["c"]));
+    expect(step.done).toBeNull();
+    step = gatherList(step.pending, part(2, 3, ["d"]));
+    expect(step.done?.rows.map((r) => r.id)).toEqual(["a", "b", "c", "d"]);
+    expect(step.done?.projects).toEqual([{ id: "p", name: "P" }]);
+    // One part (an older Mac sends no part fields): shown at once.
+    const whole = { ...part(0, 1, ["x"]) } as Record<string, unknown>;
+    delete whole.part;
+    delete whole.parts;
+    expect(gatherList(null, whole as Extract<MacMsg, { t: "list_snapshot" }>).done?.rows.map((r) => r.id)).toEqual(["x"]);
+    // A newer snapshot starting over drops the unfinished one.
+    step = gatherList(gatherList(null, part(0, 2, ["a"])).pending, part(0, 2, ["z"], 8));
+    step = gatherList(step.pending, part(1, 2, ["y"], 8));
+    expect(step.done?.rows.map((r) => r.id)).toEqual(["z", "y"]);
   });
 });

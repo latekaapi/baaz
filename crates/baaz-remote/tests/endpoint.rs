@@ -209,3 +209,44 @@ fn a_second_subscriber_does_not_swallow_the_firsts_change() {
     out.extend(endpoint.changed(&model, "s"));
     assert_eq!(upserts_to(&out, 1), ["u19"]);
 }
+
+/// A Mac with thousands of sessions: the phone's live list holds only what
+/// is not idle and the 50 newest, and every frame fits (the relay closes a
+/// socket on a bigger one), however the rows arrive.
+#[test]
+fn a_large_mac_sends_a_bounded_live_list() {
+    use baaz_remote::project::FRAME_CAP;
+    let many = |n: usize, title: &str| -> Vec<Row> {
+        (0..n)
+            .map(|i| Row {
+                id: format!("s-{i:05}"),
+                title: format!("{title} {i} {}", "a long session title ".repeat(4)),
+                updated: i as u64,
+                state: if i % 3 == 0 { RowState::DoneUnread } else { RowState::Idle },
+                ..Row::default()
+            })
+            .collect()
+    };
+    let fits = |out: &[(u32, MacMsg)]| {
+        for (_, msg) in out {
+            let bytes = serde_json::to_vec(msg).expect("encodes").len();
+            assert!(bytes <= FRAME_CAP, "a {bytes}-byte frame");
+        }
+    };
+    let live = |rows: &[Row]| rows.iter().filter(|r| r.state != RowState::Idle).count() + rows.iter().filter(|r| r.state == RowState::Idle).rev().take(50).count();
+    let mut model = Rows(many(3000, "Session"));
+    let mut mac = Endpoint::new(9);
+    let first = mac.handle(&mut model, 1, hello(None), 0);
+    fits(&first);
+    let sent: usize = first
+        .iter()
+        .map(|(_, m)| match m {
+            MacMsg::ListSnapshot(s) => s.rows.len(),
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(sent, live(&model.0), "non-idle rows and the 50 newest idle ones, in parts");
+    // Every row changes at once (a rename sweep): the deltas fit too.
+    model.0 = many(3000, "Renamed");
+    fits(&mac.list_changed(&model));
+}

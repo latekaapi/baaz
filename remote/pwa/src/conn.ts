@@ -7,7 +7,7 @@ import { decodeMac, MAX_VERSION, MIN_VERSION, PROTO, type ErrorCode, type MacMsg
 import { cachedList, cachedSession, keepList, keepSession, readSkew, readWindow, writeSkew, writeWindow } from "./cache";
 import { browserPush, pushSubscription, type PushEnv } from "./pushsub";
 import { ReplayWindow, senderEpoch } from "./proto/replay";
-import { applyList, reduceSess, type ListState, type SessState } from "./streams";
+import { applyList, gatherList, reduceSess, type ListState, type PendingList, type SessState } from "./streams";
 import { readCache, writeCache, type Pairing } from "./store";
 
 const readCacheText = (key: string) => readCache<string>(key).catch(() => undefined);
@@ -37,6 +37,8 @@ export class MacLink {
   private pendingCmds = new Map<string, (o: Outcome) => void>();
   readonly presence = signal<Presence>({ online: null, lastSeen: null });
   readonly list = signal<ListState | null>(null);
+  /** A list snapshot whose parts are still arriving. */
+  private pendingList: PendingList | null = null;
   /** Whether the socket to the relay is open. */
   readonly connected = signal(false);
   private ws: WebSocket | null = null;
@@ -275,9 +277,12 @@ export class MacLink {
       return;
     }
     if (msg.t === "list_snapshot") {
-      const { stream_epoch: epoch, seq, rows, projects, providers } = msg;
-      this.list.value = { epoch, seq, rows, projects, providers };
-      void keepList(this.pairing.pair_id, this.list.value);
+      const step = gatherList(this.pendingList, msg);
+      this.pendingList = step.pending;
+      if (step.done) {
+        this.list.value = step.done;
+        void keepList(this.pairing.pair_id, step.done);
+      }
     } else if (msg.t === "list_delta") {
       const next = applyList(this.list.value, msg.stream_epoch, msg.seq, msg.ops);
       if (next === "gap") {
