@@ -168,3 +168,18 @@ Left open:
 - A card still shows after Baaz answered its call (no answer in time). A late yes does nothing, but its
   "This session" still allows the app for the session. Withdrawing a card needs a hook into the session
   runtime's card list.
+
+## Live checks (2026-12-17)
+
+- **The test capture looked like it did nothing (CU-O3).** The driver cannot read macOS's record of the capture
+  alert's answer, so after the owner pressed Allow the row stayed at "Not taken yet" with its button. Fixed in
+  7eb94cb4: a test capture that worked is the proof, noted per app. Checked live.
+- **gpui apps show almost no accessibility tree.** In the CU4.5 walk of the agentic-ui gallery, `desktop_read` saw only
+  the window controls. The agent switched to screenshots and pixel clicks, all delivered in the background, and the
+  walk worked. Apps built with gpui are screenshot-and-point targets until gpui exposes its tree.
+- **Claude Code passed a relative path to `desktop_launch`** and got "takes the absolute path of a built .app bundle".
+  It recovered on its own. Resolving paths against the session's folder would save that round trip (follow-up).
+- **The release path gate was loosened by one pinned literal (owner approved).** cua-driver compiles the macOS system
+  folder "/Users/Shared/Applications/" into baaz-desktop. c3d31e5e skips exactly those bytes; every other "/Users/"
+  still counts.
+

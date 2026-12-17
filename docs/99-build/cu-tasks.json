@@ -529,8 +529,8 @@
    "check": "owner reviews report",
    "status": "BLOCKED-OWNER",
    "commit": "5c608b10",
-   "evidence": "skills/desktop-app-walk/SKILL.md; walk_skill tests",
-   "notes": "Waits on CU-O6: owner names the one app to walk and reviews the report. Rule 9: methods only.",
+   "evidence": "live 2026-12-17, one Codex turn on the check build: launched AuiGallery in the background, read it, then (its AX tree shows only the window controls) used screenshots and seven background pixel clicks to visit Typography, Icons and marks, Card, Control states, Command palette, Worktree rows, Header identity and markers, and reported one line per entry with its screenshot. ~/Projects/c91-wt/p99cu/evidence/CU4.5/{tool-calls.txt,shot-*.jpg}. Waits for the owner to review the report.",
+   "notes": "Waits on CU-O6: owner names the one app to walk and reviews the report. Rule 9: methods only. | 2026-12-17: walked; an earlier attempt was cut by a ';' in the prompt (--steps splits on it), costing one Codex turn. Real turns now: Codex 3, Claude Code 1.",
    "owner_gate": "CU-O6"
   },
   {
@@ -639,10 +639,10 @@
    "behaviour": "Name the owner app (repo + build command) for CU4.5 and the real-turn budget",
    "test_first": "n/a",
    "check": "owner replies in chat",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "owner, relayed 2026-12-17: \"You can use any simple app - use baaz itself if dogfooding is possible.\" Baaz refuses itself by design and the check build shares the owner's state, so the lane chose the agentic-ui gallery (aui-gallery at agentic-ui 2dbec52, built into the lane's own target dir, wrapped as AuiGallery.app, sh.aui.gallery).",
+   "notes": "2026-12-17: app = agentic-ui gallery; real-turn budget unchanged (Codex <= 8, Claude Code 1)",
    "owner_gate": ""
   }
  ]
