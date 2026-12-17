@@ -10,7 +10,7 @@
    "test_first": "scripts/desktop-fixture.sh builds BaazFixture.app; a test runs it with --self-test --state <tmp> and asserts the JSON (no TCC: the fixture clicks its own controls in-process)",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "39d8ebc5",
+   "commit": "27ac6211",
    "evidence": "crates/desktop-driver/tests/fixture_selftest.rs: self_test_writes_the_state_it_reached, the_bundle_names_the_fixture_and_is_a_normal_app (cd crates/desktop-driver && cargo test --test fixture_selftest: 2 passed); check: none",
    "notes": "§10. red: fixture_selftest: panicked at tests/fixture_selftest.rs:19 'desktop-fixture.sh failed' (no script, no fixture); then red again on 'no Colour > Blue menu item' (untitled menu bar item) before the fix. --self-test builds the window but never runs the event loop or orders it front, policy .accessory, and fails if NSApp.isActive. Added a Colour menu (mirrors the pop-up) and a Quit item, which spec §9's selftest walk and the menu-Quit refusal need. Typed/AX-set values send no action, so a 0.2 s poll keeps the state file true in the windowed mode. Test lives in crates/desktop-driver (own workspace, created here as a skeleton; CU0.2 adds cua).",
    "owner_gate": ""
@@ -24,7 +24,7 @@
    "test_first": "cargo build -p desktop-driver; licence ratchet (CU0.5) green",
    "check": "record clean build time, binary size, cargo tree -d delta; root Cargo.lock unchanged except the desktop-core entry (desktop-driver is its own workspace, cu-spec §5.2)",
    "status": "VERIFIED",
-   "commit": "74c62383",
+   "commit": "4571b1db",
    "evidence": "cd crates/desktop-driver && cargo build (ok) + cargo test --test licence_ratchet (3 passed over 505 locked packages: no perception/ort/onnx, no GPL/AGPL/unlicensed). Numbers: clean debug build incl. git fetch 4m40s (296 s user); release 1m59s; baaz-desktop debug 1.9 MB, release 1.15 MB, stripped 0.79 MB (only the permissions probe linked so far; re-measured in cu-10-spike.md once the native backend links the runtime); otool minos 11.0, sdk 27.2; cargo tree -d -e normal in the driver workspace: 37 duplicate lines (objc2 0.5/0.6, thiserror 1/2, rand 0.8/0.10, syn 2/3…); root Cargo.lock: unchanged by the driver (its only change on the branch is the desktop-core entry from CU1.1), root cargo tree -d unchanged at 73 lines",
    "notes": "red: n/a for a link step; the failing state was 'no crate, no cua dependency' and the guard is CU0.5's ratchet, written and seen failing first. Pinned git deps cua-driver-sdk + cua-driver-contract at c41cbc0c. As cu-spec §5.2 predicted, platform-macos turns on cua-driver-core's default features, so regorus (rego), rquickjs (QuickJS), tokio-tungstenite + native-tls, uniffi 0.31 and screencapturekit 8.0.1 are in the driver's lock; zune-core is pinned at =0.5.1 there (Baaz has 0.5.3: the separate workspace is what keeps them apart). Git-pin vs fork: git pin kept for now; the evidence for a fork (those features cannot be turned off from outside) goes to cu-10-spike.md for CU0.7. baaz-desktop permissions only asks macOS (AXIsProcessTrusted, CGPreflightScreenCaptureAccess) and never prompts; not run from the shell (it would report the Claude app's grants).",
    "owner_gate": ""
@@ -38,7 +38,7 @@
    "test_first": "launched with `open -g -n -W` on the explicit .app path (never exec'd from the shell); first assert the spike reports AXIsProcessTrusted()==false and CGPreflightScreenCaptureAccess()==false BEFORE CU-O2a — if either is true the launch chain is wrong, stop. Then: ignored test spike_reads_fixture run inside the spike .app (TCC from CU-O2a)",
    "check": "tree has the 9 fixture controls; PNG has the window's size; <=300 ms median of 20",
    "status": "VERIFIED",
-   "commit": "b8b46abe",
+   "commit": "a0ed8688",
    "evidence": "evidence/CU0.3/run-pass-1.txt, run-1..3.txt, summary.txt, untrusted-start.txt",
    "notes": "needs CU-O1 then CU-O2a. Sign the spike with the Apple Development identity (BAAZ_SIGN_IDENTITY, from `security find-identity`), hardened runtime off for the spike; build it once: the spike is the baaz-desktop NDJSON server in an .app driven over files, so a test change needs no rebuild;  | Phase A: waits on CU-O1 (no signing identity: security find-identity shows 0) then CU-O2a. Prepared at 3420247b: scripts/desktop-spike.sh (exits 3 without BAAZ_SIGN_IDENTITY), crates/desktop-driver/tests/spike_live.rs spike_starts_untrusted + spike_reads_fixture (ignored), serve --timings for the 300 ms median; plan in cu-10-spike.md | 2026-12-16: signed spike built (scripts/desktop-spike.sh, Apple Development identity, codesign --verify --strict ok); spike_starts_untrusted PASSED before any grant (accessibility=false, screen_recording=false), evidence/CU0.3/untrusted-start.txt. Now waits only on CU-O2a. | 2026-12-16 VERIFIED: 9/9 controls, shot matches the window, medians 158/156/160/148 ms (<=300). Live fixes 1493cde9 (launchd not own pid), 73f26bc5 (elements tree + text-only rows), 9685ca20 (timings, reply files). | 2026-12-16 rationale-blind review of the live fixes: text rows out of reading order, quadratic merge, text-only refusal after earlier steps ran: fixed 1ee00a0d (unit tests, gate). Live re-run on 1ee00a0d pending: codesign now fails errSecInternalComponent (login keychain will not release the key unattended), so the rebuilt spike is unsigned; the numbers above are from 9685ca20/aab7251f. | 2026-12-16 re-signed (owner answered the Keychain prompt) and re-run on 1ee00a0d: PASS, median 147 ms (a run overlapping an Astra batch also passed, 140 ms, not counted); labels now in reading order (evidence/CU0.3/recheck-1ee00a0d).",
    "owner_gate": "CU-O2a"
@@ -52,7 +52,7 @@
    "test_first": "launched as in CU0.3; ignored test spike_background_input: Increment x20 + type 'abc'",
    "check": "frontmost bundle id and CGEventGetLocation identical before/after; state count==20 in >=19/20 runs",
    "status": "VERIFIED",
-   "commit": "2c1fbda5",
+   "commit": "f70811aa",
    "evidence": "evidence/CU0.4/summary.txt, run-*.txt (round1/ = first 18/20 round)",
    "notes": "HIDIdleTime>120 s first;  | Phase A: waits on CU-O1 then CU-O2a. spike_background_input (ignored) is written: 20 clicks + type abc, compares lsappinfo front and the CGEvent pointer before/after; run it 20 times after wait-idle | 2026-12-16: CU-O1 Apple Development part done, spike built and starts untrusted; waits on CU-O2a. | 2026-12-16 VERIFIED: 20/20 clean runs (count 20, abc, front + pointer unchanged), each after wait-idle; runs overlapping another lane's capture batch counted CONTAMINATED and rerun (9; 5 failed, all its pointer park or check build). Round 1 18/20, both failures that park. | 2026-12-16 re-run once on 1ee00a0d with the owner at the Mac (idle 0 s, owner-cleared): all 21 steps delivered in the background, count 20, name abc; the frontmost check failed Gemini to Chrome, the owner switching apps; 1ee00a0d does not touch delivery (evidence/CU0.4/recheck-1ee00a0d). | 2026-12-16 clean re-run on 1ee00a0d after wait-idle, no Astra capture at start or end: PASS (count 20, abc, front + pointer unchanged), evidence/CU0.4/recheck3-1ee00a0d attempt 3. Eight attempts before it overlapped Astra batches (6 passed; failures were its pointer park, an unrecorded one, and the screen locking mid-run).",
    "owner_gate": "CU-O2a"
@@ -66,7 +66,7 @@
    "test_first": "crates/desktop-driver/tests/licence_ratchet.rs parses Cargo.lock: no cua-perception / ort / onnx; plants a fake entry with --self-test to see it fail",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "1c1b29a2",
+   "commit": "65b64dbb",
    "evidence": "crates/desktop-driver/tests/licence_ratchet.rs: the_lock_has_no_perception_code, no_package_declares_a_copyleft_or_missing_licence, the_ratchet_catches_planted_entries (3 passed); planted 'cua-perception' appended to Cargo.lock and the built test binary run directly: 'forbidden in crates/desktop-driver/Cargo.lock: [\"cua-perception\"]' FAILED, lock restored, 3 passed",
    "notes": "red: licence_ratchet: the_ratchet_catches_planted_entries panicked 'left: []' against a stub checker. cua's cua-perception crate declares MIT (license.workspace), so the guard is by name (cua-perception, ort, ort-sys, omniparser, onnx*, ort-*, tract-onnx); a second test reads every package's licence from cargo metadata (--locked, host platform) and fails on GPL/AGPL or a missing licence. The 'self-test' is a planted-entry test that always runs (libtest takes no --self-test flag). Planting into Cargo.lock under cargo test does not work: cargo normalises the lock and drops an orphan entry first, so the demo ran the built test binary directly. cargo metadata needs the network once (no --offline).",
    "owner_gate": ""
@@ -82,7 +82,7 @@
    "status": "DEFERRED",
    "commit": "",
    "evidence": "",
-   "notes": "feeds Q5;  | DEFERRED (owner-approved 2026-12-15): no built gpui app on disk in this worktree and the read needs the CU-O2a grant; answered in Phase B on the CU-O6 app if it is gpui",
+   "notes": "feeds Q5;  | DEFERRED (owner-approved 2026-12-15): no built gpui app on disk in this worktree and the read needs the CU-O2a grant; answered in Phase B on the CU-O6 app if it is gpui | 2026-12-17 answer from the CU4.5 walk: the agentic-ui gallery (gpui) exposes only its window controls to desktop_read; agents fall back to screenshots and pixel clicks, which work in the background. Stays DEFERRED per the owner.",
    "owner_gate": "CU-O2a"
   },
   {
@@ -94,7 +94,7 @@
    "test_first": "docs/99-build/cu-10-spike.md: table of CU0.2–0.6 numbers",
    "check": "GO = CU0.3, CU0.4 and CU0.5 all VERIFIED. NO-GO or unproven = stop the lane after Phase A and report; do not write another driver",
    "status": "VERIFIED",
-   "commit": "f201d640",
+   "commit": "e2b25057",
    "evidence": "docs/99-build/cu-10-spike.md",
    "notes": "owner reads before CU1;  | Phase A: cu-10-spike.md written with the CU0.2/CU0.5 numbers and verdict UNPROVEN; GO needs CU0.3 + CU0.4 VERIFIED, which wait on CU-O1 then CU-O2a | 2026-12-16: CU-O1 Apple Development part done, spike built and starts untrusted; waits on CU-O2a. | 2026-12-16 VERIFIED: verdict GO written (CU0.3, CU0.4, CU0.5 VERIFIED).",
    "owner_gate": "CU-O2a"
@@ -108,7 +108,7 @@
    "test_first": "desktop-core unit tests: tier_of(bundle) table; refusals for loginwindow/SecurityAgent/sh.baaz.app/secure field/cmd+q/menu 'Quit'; each fails first",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "e7c02db2",
+   "commit": "07313d57",
    "evidence": "cargo test -p desktop-core: safety::tests (12: tier_of_names_browsers_terminals_and_the_rest, an_app_that_claims_http_is_a_browser, system_security_surfaces_are_refused, baaz_itself_is_refused_by_bundle_and_by_pid, a_pid_showing_a_security_prompt_is_refused, a_secure_field_takes_no_typing, quit_switch_and_power_chords_are_refused, full_screen_needs_the_foreground_grant, quit_logout_and_power_menu_items_are_refused_by_title, the_read_tier_acts_on_nothing, the_click_tier_clicks_and_scrolls_only, a_refused_app_runs_no_step) + tools::tests (4); 16 passed; clippy -D warnings and doc -D warnings clean; check: none",
    "notes": "red: all 12 safety tests failed against permissive stubs (tier_of -> Full, check_* -> Ok), e.g. 'panicked at crates/desktop-core/src/safety.rs:132:13' (tier_of table); the 4 tools tests were written with the types and passed first time (serde shape, not behaviour). Choices: every sh.baaz.* is refused (contract §8 default) EXCEPT sh.baaz.fixture, the test target; ctrl+cmd+f is the one chord the foreground grant lifts (spec §7 lists it 'unless foreground was granted'), every other listed chord and any power/eject chord is refused outright; menu titles match by first words (Quit…, Force Quit, Log Out…, Lock Screen, Restart…, Shut Down…, Sleep), English only; bundle ids compare without case; com.agilebits.* and com.apple.settings* added beside the spec's list. Built while CU0.2's first clean cua build ran (one row committed out of the approved order).;  | 2ad393db: chord_parts is public and normalises as cua reads key names (win, _ - space, one key per chord); typing needs a known target; Quit menu items refused when clicked by ref (safety tests 30 passed)",
    "owner_gate": ""
@@ -122,7 +122,7 @@
    "test_first": "desktop-core tests: 400-node tree diff after one change <=2000 chars; read page <=6000 chars with next_cursor; refs invalidated on new snapshot",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "34c3d1a7",
+   "commit": "b254ff42",
    "evidence": "cargo test -p desktop-core tree: one_change_in_a_400_node_tree_is_a_short_diff, a_huge_diff_is_capped_and_says_so, added_and_removed_elements_are_marked, a_read_page_fits_and_the_cursor_walks_the_whole_tree, one_overlong_line_still_makes_progress, refs_resolve_only_into_the_current_snapshot, a_line_is_index_role_title_and_value, render_indents_by_depth_and_a_query_keeps_ancestors (24 passed in the crate); clippy/doc -D warnings clean; check: none",
    "notes": "red: all 8 tree tests failed against stubs (empty line/render/page/diff, resolve -> Ok(0)), e.g. 'panicked at crates/desktop-core/src/tree.rs:147:9' (400-node diff). One fix after green-attempt was test data (the builder made 401 nodes). Diff identity = role+title chain of the element and its ancestors plus sibling occurrence, not the index (indices shift); '~' when value, enabled or frame changed. App text is flattened to one line with quotes escaped so a window title cannot forge tree lines. A query keeps matches plus ancestors and shows frames. The 6,000 page and 2,000 diff budgets are asserted on 400-node trees; an over-budget diff ends with '… and N more changes'.",
    "owner_gate": ""
@@ -136,7 +136,7 @@
    "test_first": "desktop-driver tests drive the NDJSON loop with the Scripted backend (no TCC): every tool answers; unknown tool Err; child exit mid-call answers 'the desktop driver stopped'",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "08dcb77e",
+   "commit": "9eba67e8",
    "evidence": "crates/desktop-driver/tests/ndjson_server.rs (spawns baaz-desktop serve --scripted, talks desktop_core::wire): every_desktop_tool_answers, refs_go_stale_after_a_new_read, a_multi_step_act_reaches_the_fixture_state, refusals_and_unknown_tools_are_errors, a_child_that_exits_mid_call_answers_stopped, end_session_drops_the_sessions_snapshots (6 passed); src/native.rs: cuas_cursor_overlay_is_off_and_baaz_owns_permission_prompts, chords_use_cuas_key_names; desktop-core wire::tests (3); cd crates/desktop-driver && cargo test all green, clippy -D warnings clean; check-architecture green; check: none",
    "notes": "red: ndjson_server: 5 of 6 failed against the CU0.2 binary (no serve command), e.g. 'panicked at tests/ndjson_server.rs:72:50' (desktop_apps); the mid-call test passed trivially then (the stub exited at once) and is meaningful only since serve exists. Finding while going green: with the runtime linked the binary aborted at load, 'Library not loaded: @rpath/libswift_Concurrency.dylib' (screencapturekit's Swift bridge; transitive rpath args are dropped by Cargo) — build.rs adds -rpath /usr/lib/swift as cua's own binary does. Design: the server does every check and all shaping for both backends; refusals (hard and tier) are checked for every step before any runs and answer Err with nothing done (CU2.4's 'Err, no card'); a stale ref or a backend failure answers Ok with stopped{step, reason}; an act with observe diff/tree starts a new snapshot and returns its name in an extra 'snapshot' field so refs in the diff are usable. Scripted backend = BaazFixture in memory (+ Safari, Terminal, sh.baaz.check, loginwindow for tier/refusal paths). Native backend maps the tools onto cua's call_tool (list_apps, list_windows, get_window_state, click, set_value, type_text, hotkey/press_key, scroll, invoke_menu, launch_app, end_session); it is compiled and unit-tested only — the spike (CU0.3/0.4) exercises it. Known native gaps, logged in cu-findings.md: claims_http is never true (no Info.plist read yet), desktop_launch env is refused.;  | Stage review fixes 2ad393db: red = the review ran the old scripted binary and saw done:2 typing into Password after a click, done:3 for cmd+q+win / cmd+s_pace / cmd+t-a-b, release of '4242' answering [], Safari's read named s1 like the fixture's; now ndjson_server 15 passed (typing_reaches_only_a_named_field_and_never_a_password, refused_chords_stay_refused_however_they_are_spelled, launch_takes_a_built_app_path_and_never_a_refused_app, a_ref_from_another_window_is_refused_by_name, refs_after_a_wait_come_from_its_snapshot, release_takes_a_pid_as_digits_and_a_bundle_id_in_any_case, a_screenshot_carries_its_jpeg_and_pixels_need_one, an_app_that_claims_http_is_read_only) + server unit tests (descendant refusal, pixel scaling). Deferred items in cu-findings.md",
    "owner_gate": ""
@@ -150,7 +150,7 @@
    "test_first": "mcp-bridge tests: tools/list has 8 desktop_* with annotations from TOOL_TABLE; tool_search finds them; ratchet: a desktop tool without a row fails",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "ff2d4f27",
+   "commit": "ec8787c8",
    "evidence": "cargo test -p mcp-bridge: tests/desktop_tools.rs (the_bridge_lists_the_drivers_eight_tools, reads_say_read_only_and_acts_say_destructive, tool_search_finds_the_desktop_tools_and_none_is_always_on, the_instructions_route_and_fence) + tests/tool_classes.rs tools_list_advertises_the_tables_annotations (extended with the 8 rows) and every_registered_tool_has_a_class_and_every_class_a_tool (the ratchet: a desktop tool without a row, or a row without a tool, fails); whole mcp-bridge green; TOOL_TABLE readers green: cargo test -p transcript-core -p provider-claude-code -p provider-codex -p provider-muse -p provider-acp (40 result lines ok, 0 failed); clippy -D warnings clean; check: none",
    "notes": "red: tool_classes tools_list_advertises_the_tables_annotations 'panicked at crates/mcp-bridge/tests/tool_classes.rs:109:5' (8 desktop rows missing); desktop_tools did not compile ('cannot find value DESKTOP_TOOL_NAMES in module names'). TOOL_TABLE 53 -> 61; a new Desktop family in the tool catalog (reads: apps, windows, read, screenshot, wait, release; destructive acts: launch, act). desktop_tools pins the bridge's names to desktop_core::tools::TOOL_NAMES (mcp-bridge dev-dependency on desktop-core; the root lock's only change). The schema's 'app' is a string (the bridge's validator takes one type per property): digits are a pid, and baaz-desktop now accepts that (ndjson_server checks both forms). tool_search's own description names the new family so a Muse session finds it. Expected and owner-approved: crates/baaz tool_words.rs every_tool_baaz_gives_an_agent_has_words is red from here until CU1.7 (not built or run in Phase A; cu-findings.md). Until CU1.7 the socket does not route desktop_* (a call gets the service's generic answer); this is never bundled.",
    "owner_gate": ""
@@ -164,7 +164,7 @@
    "test_first": "mcp-bridge test against a fake socket (pattern: crates/mcp-bridge/tests/terminal_relay.rs)",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "f61cbe92",
+   "commit": "8371e959",
    "evidence": "crates/mcp-bridge/tests/desktop_relay.rs (fake Baaz socket, real serve_loop): a_desktop_screenshot_reaches_the_model_as_an_image_and_its_kept_path, a_read_with_a_screenshot_keeps_its_tree_as_text_beside_the_image, other_desktop_calls_forward_as_text (3 passed); cargo test -p mcp-bridge all green; clippy clean; check: none",
    "notes": "red: desktop_relay: 2 of 3 failed before the shaping, e.g. 'panicked at crates/mcp-bridge/tests/desktop_relay.rs:135:9' (content[0] was text, not an image). The wire the socket will answer (Phase B DesktopTools): desktop_screenshot result {image_base64, mime, path, width, height}; desktop_read with screenshot:true nests the same under 'image'. The bridge turns it into an MCP image block (mime from the result, JPEG by default) followed by the browser's own 'Saved as <path>. ...' line, so mcp_bridge::browser::screenshot_path reads the kept file for the transcript card (CU4.4); a read keeps its tree JSON as a text block before the image, with no base64 left in text. The fake socket reuses browser_tools.rs's server verbatim.",
    "owner_gate": ""
@@ -178,7 +178,7 @@
    "test_first": "provider-codex test: BUNDLED_SERVERS keeps computer-use and cua_repl (terminal.rs:188)",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "2bd356b6",
+   "commit": "fb696adc",
    "evidence": "crates/provider-codex/tests/computer_use_off.rs: every_codex_child_spawns_with_codexs_computer_use_disabled (1 passed; provider-codex all green, clippy clean). Planted: removed \"computer-use\" from BUNDLED_SERVERS -> 'relay: computer-use is disabled: [...]' FAILED; file restored from a copy (git diff empty)",
    "notes": "red: the behaviour already held (as the plan said: 'likely exists; extend'), so the test could not fail on the tree; it was shown failing on planted code instead. Stronger than the existing the_bundled_set_names_what_the_probe_saw: it checks the spawn argv itself carries the exact full-table '-c mcp_servers.<name>={enabled=false,command=\"/bin/true\"}' for computer-use and cua_repl, with and without a relay, in its own test binary with CODEX_HOME at an empty folder (so this Mac's own config, which also names computer-use, cannot mask a removal). Gap logged in cu-findings.md for an owner decision: with 'use my own MCP servers' on, no disables ride at all, so Codex's computer use would run beside desktop_*; fixing it is provider code (Phase B).",
    "owner_gate": ""
@@ -192,7 +192,7 @@
    "test_first": "service test: ToolFamily::Desktop reaches DesktopTools with Scripted backend; read-only mode refuses desktop_act (service.rs:747); 'routes once' test (service/tests.rs:252) extended",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "bd3b546f",
+   "commit": "a2fce74b",
    "evidence": "desktop_calls_reach_the_desktop_tools_and_nothing_else, desktop_rows_name_the_app, every_tool_baaz_gives_an_agent_has_words; cargo test -p baaz 1722 passed",
    "notes": "shared seam | red: desktop_calls_reach_the_desktop_tools_and_nothing_else: unknown tool: desktop_apps (terminal_list, …). Adapted to the merged code: desktop-core's Server+Scripted run in-process in Baaz under tests/captures (moved from the driver binary), the native path is the baaz-desktop child beside the executable; DesktopTools answers on its own thread. Read-only refusal came free from mode_refusal (classes table).",
    "owner_gate": ""
@@ -206,7 +206,7 @@
    "test_first": "runtime test: captures() => desktop_backend()==Scripted; probe_ratchet: desktop-fake verb only under probe",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "d8bc0a35",
+   "commit": "c13905f0",
    "evidence": "only_an_installed_plain_run_drives_the_real_desktop (baaz-core), the_desktop_backend_is_chosen_once_and_faked_only_under_the_probe (probe_ratchet)",
    "notes": "runtime.rs:54/380 | red: only_an_installed_plain_run_drives_the_real_desktop: no field `desktop_backend` on Runtime; ratchet red: terminal/service.rs:889 picks the scripted desktop driver itself. runtime::desktop_backend(): installed plain runtime -> Native, capture or no runtime (tests) -> Scripted. The desktop-fake verb itself lands with its first scenario (CU2.8); the ratchet already pins it behind the probe.",
    "owner_gate": ""
@@ -220,7 +220,7 @@
    "test_first": "live: check build launched with `open -g -n -W --env BAAZ_STATE_DIR=<scratch> <explicit path>` (contract §4 exception; CU-O2b granted) — one Codex + one Claude Code turn",
    "check": "fixture state count==1; transcript shows the tool calls",
    "status": "VERIFIED",
-   "commit": "",
+   "commit": "2d17d782",
    "evidence": "live 2026-12-17, check build (signed, granted) with the lane's state: one Codex turn and one Claude Code turn each ran desktop_launch, desktop_apps, desktop_read (after the 'Use this app' card, answered This session), desktop_act click Increment (done 1/1, delivery background), desktop_read: Count 0 -> 1, and answered 1. ~/Projects/c91-wt/p99cu/evidence/CU1.9/{codex,claude-code}/tool-calls.txt (from each provider's own transcript)",
    "notes": "2 of the real-turn budget | 2026-12-17: needs the check build signed with its baaz-desktop child (CU2.0) and granted (CU-O2b, done from Settings › Desktop, CU2.8); run after those. | 2026-12-17: real turns used Codex 1, Claude Code 1. Claude Code first passed a relative path to desktop_launch and got 'takes the absolute path of a built .app bundle', then retried.",
    "owner_gate": "CU-O2b"
@@ -234,7 +234,7 @@
    "test_first": "scripted ACP test lists desktop_*; Muse via tool_search in scripted adapter",
    "check": "optional live Muse turn only with owner OK",
    "status": "VERIFIED",
-   "commit": "9089770e",
+   "commit": "8e9978b4",
    "evidence": "acp_agent_lists_and_calls_the_desktop_tools (mcp-bridge acp_relay), muse_reaches_the_desktop_tools_judged_by_the_tool_they_run (provider-muse)",
    "notes": " | Could not fail first: the bridge registration (CU1.4) and classes table already give both providers the tools; these pin it. Planted check: classing desktop_act as read fails the Muse test (\"an act asks the person\"). No live Muse turn (needs owner OK; optional).",
    "owner_gate": ""
@@ -248,7 +248,7 @@
    "test_first": "script test: build twice with a source change between; `codesign -dr - ` designated requirement is identical both times and names the Team ID (fails today: ad hoc → cdhash requirement)",
    "check": "live: after CU-O2b, rebuild the check build and confirm AXIsProcessTrusted() is still true without re-granting",
    "status": "VERIFIED",
-   "commit": "4d38a74d",
+   "commit": "66ccf0b6",
    "evidence": "~/Projects/c91-wt/p99cu/evidence/CU2.0/settings-desktop-after-rebuild.png: after CU-O2b the check build was rebuilt (7eb94cb4, new Baaz binary, same designated requirement naming the team), launched with temp state and the live driver; Settings › Desktop reads Accessibility Allowed and Screen Recording Allowed with no re-grant. The shell's own permissions call is no evidence (an ad hoc driver also says true there); the page is.",
    "notes": "red: the parser read nothing (implicit requirements print '# designated =>'); with that fixed, the implicit identity requirement pinned leaf[subject.CN], not the team, so the app now gets an explicit requirement: identifier + anchor apple generic + leaf[subject.OU] = Team ID read from the certificate at run time. bundle.sh signs through sign-local.sh. Live check (rebuild, AXIsProcessTrusted still true) waits on CU-O2b; the check build must be built with BAAZ_SIGN_IDENTITY exported. Rule 9: methods only, no Harness field. | Owner (CU-O1/CU-O2b): export BAAZ_SIGN_IDENTITY from security find-identity, scripts/baaz-check.sh build, grant in Settings › Desktop, rebuild, confirm Accessibility still Allowed without re-granting. Rule 9: methods only. | 2026-12-17 live: grant survived a rebuild",
    "owner_gate": "CU-O1"
@@ -262,7 +262,7 @@
    "test_first": "session test (OwnAsks): AskKind::DesktopApp card; deny => fixture state unchanged (Scripted)",
    "check": "Tier V desktop-grant-card*",
    "status": "VERIFIED",
-   "commit": "8c98a448",
+   "commit": "7b98cc4e",
    "evidence": "Tier V desktop-grant-card, -click, -read captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu)",
    "notes": "own_ask.rs | red: an_app_the_person_has_not_allowed_asks_and_nothing_is_done: unwrap_err on Ok (desktop_windows answered with no grant). Code done; waits on the Tier V desktop-grant-card* captures (probe verb, later in CU2). | Cards read per tier: full 'click, type and choose menu items', click 'click and scroll; it cannot type', read 'take pictures; it cannot act'; Once / This session / Deny. Rule 9: methods only.",
    "owner_gate": ""
@@ -276,7 +276,7 @@
    "test_first": "session test: 2nd act no card; other app still asks; relaunch clears",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "c13b5c19",
+   "commit": "4ad466ef",
    "evidence": "an_app_is_asked_about_once_per_session_and_for_that_app_only (session lane tests): This session covers the app, another app still asks, Once covers one call, a new runtime asks again",
    "notes": " | Landed with CU2.1 (same ask path). Planted check: Allowed::DesktopApp(String::new()) (one grant for every app) fails \"another app still asks\". check: none.",
    "owner_gate": ""
@@ -290,7 +290,7 @@
    "test_first": "service tests: browser act refused; IDE type refused; IDE click allowed; tool_run route same answers",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "a9b07fbc",
+   "commit": "27c0524c",
    "evidence": "an_apps_tier_limits_what_an_agent_may_do_there (baaz service), a_desktop_call_through_tool_run_reaches_baaz_as_itself (mcp-bridge desktop_relay)",
    "notes": " | Could not fail first: the tiers came with Phase A (desktop-core); these pin them through the socket and through tool_run. Planted check: dropping com.apple.terminal from CLICK_TIER fails the service test (the type step was done). check: none.",
    "owner_gate": ""
@@ -304,7 +304,7 @@
    "test_first": "service tests: Baaz pid; sh.baaz.check; loginwindow; secure field; cmd+q; menu Quit",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "53e342a8",
+   "commit": "852b8270",
    "evidence": "hard_refusals_answer_an_error_and_draw_no_card (baaz service: helper of Baaz, sh.baaz.check, loginwindow, security prompt, secure field, cmd+q, menu Quit); an_app_the_person_has_not_allowed_asks_and_nothing_is_done (desktop-core: cmd+q refused before the ask)",
    "notes": " | red: hard_refusals_answer_an_error_and_draw_no_card: \"a refused act draws no card either\" left 4 cards, right 1 (the app was asked about before the step checks). Security-prompt refusal now wired through Backend::shows_security_prompt (cua refuse_pid). check: none.",
    "owner_gate": ""
@@ -318,7 +318,7 @@
    "test_first": "service test with injected clock: no answer by 600 s => stopped",
    "check": "Tier V desktop-ask-delete",
    "status": "VERIFIED",
-   "commit": "186d4e45",
+   "commit": "fd705e79",
    "evidence": "Tier V desktop-ask-delete captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu); press fixes tested in desktop-core and service tests",
    "notes": "page_tools.rs:82 | Written with the code; planted check: a classify that never asks fails a_delete_asks (\"the condition never came true\"). Code done; waits on Tier V desktop-ask-delete. | Press card: 'Press this?' with the title and app, Once / Deny only. The stage review's press fixes (one per act, pixel and key presses ask) landed in 9fa8afe0. Rule 9: methods only.",
    "owner_gate": ""
@@ -332,7 +332,7 @@
    "test_first": "service tests: second session busy; end_asks_of path (events.rs:194) releases",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "4f27794e",
+   "commit": "8c1a0093",
    "evidence": "one_session_uses_an_app_at_a_time_until_it_lets_go (desktop-core), an_app_in_use_is_busy_for_other_sessions_until_the_turn_ends (service), a_turn_end_lets_go_of_the_apps_its_agent_used (harness events)",
    "notes": " | red: one_session_uses_an_app_at_a_time_until_it_lets_go: unwrap_err on Ok (session b read the app a held). Planted check: removing end_desktop_of from events.rs fails the harness test (busy). Stop ends the turn through the same path; its live check is CU3.2/CU-O5. check: none.",
    "owner_gate": ""
@@ -346,7 +346,7 @@
    "test_first": "tests on both enumerations (app/list.rs:331; baaz-core sessions.rs)",
    "check": "commit lists holders",
    "status": "VERIFIED",
-   "commit": "ce22dd42",
+   "commit": "8f8cc25c",
    "evidence": "forgetting_a_session_frees_its_apps_and_answers_its_waiting_calls (service; window enumeration), forgetting_offers_only_the_transcript_in_baazs_home (baaz-core forget_plan; core enumeration), forget_names_the_folder_the_driver_writes",
    "notes": "rule 10 | Written with the code; planted check: without desktop_tools.forget the service test hangs on the held call (\"no reply after draining\"). Holders listed in the commit message.",
    "owner_gate": ""
@@ -360,7 +360,7 @@
    "test_first": "settings test with scripted statuses; no capture call before the button",
    "check": "Tier V settings-desktop*; live: CU-O3",
    "status": "VERIFIED",
-   "commit": "8c98a448",
+   "commit": "7b98cc4e",
    "evidence": "Tier V settings-desktop* (earlier); live CU-O3: ~/Projects/c91-wt/p99cu/evidence/CU-O3/settings-desktop-after-test-capture.png shows Done after desktop-test-capture on the granted check build",
    "notes": "planted: a check that captures fails 'no capture before the button' (left 1, right 0). Redraws ride the desktop print (no new cx.notify). Waits on Tier V settings-desktop* and CU-O3. Rule 9: owner said \"No, methods only\"; no Harness field added. | Tier V done: not allowed / allowed / relaunch states read right. Live CU-O3 waits on the owner. Rule 9: methods only. | 2026-12-17: live half done with CU-O3",
    "owner_gate": "CU-O3"
@@ -374,7 +374,7 @@
    "test_first": "service test: act needing foreground without grant => stopped; with grant delivery==foreground",
    "check": "Tier V desktop-foreground-card",
    "status": "VERIFIED",
-   "commit": "8c98a448",
+   "commit": "7b98cc4e",
    "evidence": "Tier V desktop-foreground-card captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu)",
    "notes": " | Written with the code. Planted check: a pop-up that opens from the background fails the desktop-core test (unwrap_err on Ok, delivery foreground). Native: cua escalation.recommended == foreground triggers it (live behaviour unchecked until CU-O2b). Waits on Tier V desktop-foreground-card. | Card: 'Bring this app to the front?' says the step is not taken in the background and that the front moves over the person's work. Rule 9: methods only.",
    "owner_gate": ""
@@ -388,7 +388,7 @@
    "test_first": "bridge test: tree text inside app-content markers; instructions say data",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "1f8dccd3",
+   "commit": "138232d4",
    "evidence": "the_instructions_say_app_text_is_data (mcp-bridge desktop_relay), what_an_app_shows_reaches_the_agent_fenced_as_data + app_text_is_fenced_with_a_marker_the_app_cannot_close (desktop-core)",
    "notes": " | Fenced at the source (desktop-core server) so the socket, tool_run, ACP and the transcript all get it; the bridge test pins the instructions. Written with the code, not run red; before it the tree began \"[0] AXWindow\" with no marker (the Phase A tests show it). Planted check: an unfenced read tree fails what_an_app_shows_reaches_the_agent_fenced_as_data. Titles in desktop_windows not fenced (cu-findings.md). check: none.",
    "owner_gate": ""
@@ -402,7 +402,7 @@
    "test_first": "unit test with an injected OS version 14.x: no Settings › Desktop section, tools/list has no desktop_*; 15.0 shows both",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "15cfb33d 03a4785b",
+   "commit": "3d6dd17c 267b0811",
    "evidence": "the_desktop_tools_are_offered_from_macos_15_only; desktop_section_is_registered_from_macos_15_only (894c002e)",
    "notes": " | Tools half done; planted check: supported_on always true fails the tools/list test (Some(14) lists desktop_*). The Settings › Desktop half lands with CU2.8. | Settings half in 894c002e (section_shown_on). 1b345617 reorders register_baaz_tools_on so browser_z7b's source check reads the body. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": ""
@@ -416,7 +416,7 @@
    "test_first": "view tests (Scripted) + a11y ratchet + flat gate",
    "check": "Tier V right-desktop right-desktop-empty right-desktop-stopped",
    "status": "VERIFIED",
-   "commit": "8c98a448",
+   "commit": "7b98cc4e",
    "evidence": "Tier V right-desktop, -empty, -stopped captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu)",
    "notes": "RightKind | No view tests exist for pane screens; written with the code, not run red (the activity book did not exist). The agent never sees the 'logged' entry. Waits on Tier V right-desktop*. Rule 9: owner said \"No, methods only\"; no Harness field added. | First pass: right-desktop(-stopped) never settled (log times from the driver's wall clock differ per run) and the pointer ring was nearly invisible and clipped at the edge; fixed in b5a1b926 (frozen clock in captures; aui agent-cursor look, kept inside the image). Rule 9: methods only.",
    "owner_gate": ""
@@ -430,7 +430,7 @@
    "test_first": "harness test: Stop during a 10-step act => done<10; lock released; pending ask false",
    "check": "live: owner watches a fixture run and presses Stop (CU-O5)",
    "status": "BLOCKED-OWNER",
-   "commit": "186d4e45",
+   "commit": "fd705e79",
    "evidence": "stop_ends_an_act_part_way_and_frees_the_app (also checks the row clears)",
    "notes": "Written with the code; before it a stop could only land after the act (single-threaded serve). Waits on CU-O5 (owner presses Stop live). Rule 9: owner said \"No, methods only\"; no Harness field added. | Live CU-O5: owner watches a fixture run and presses Stop. Rule 9: methods only.",
    "owner_gate": "CU-O5"
@@ -444,7 +444,7 @@
    "test_first": "row test",
    "check": "Tier V sidebar-desktop-using",
    "status": "VERIFIED",
-   "commit": "8c98a448",
+   "commit": "7b98cc4e",
    "evidence": "Tier V sidebar-desktop-using captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu)",
    "notes": "Waits on Tier V sidebar-desktop-using. Rule 9: owner said \"No, methods only\"; no Harness field added. | Row reads 'Working · using Baaz Fixture'. Rule 9: methods only.",
    "owner_gate": ""
@@ -458,7 +458,7 @@
    "test_first": "fixture --self-activate; ignored live test",
    "check": "frontmost restored in <=500 ms, not when the owner switched",
    "status": "BLOCKED-OWNER",
-   "commit": "28df273f",
+   "commit": "9be4dc9b",
    "evidence": "a_held_app_is_guarded_until_it_is_let_go; ignored live spike_focus_guard_puts_the_front_app_back",
    "notes": "cua focus_arbiter.rs | red: 'held: guarded' (left [] right [FIXTURE_PID]). Rides cua's focus_steal leases, renewed every 3 s. The live check (restored <= 500 ms; an owner switch not undone, by hand) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live waits on CU-O2b (granted spike/check build). Rule 9: methods only. | 2026-12-17 live: spike_focus_guard_puts_the_front_app_back passed (fixture self-activates, front app back, <=500 ms) on the rebuilt granted spike; evidence/CU3.4/spike-live.txt. Left: the by-hand half (an owner switch is not undone), done with CU-O5.",
    "owner_gate": "CU-O2b"
@@ -472,7 +472,7 @@
    "test_first": "service tests (Scripted); live: launch BaazFixture.app",
    "check": "frontmost unchanged",
    "status": "VERIFIED",
-   "commit": "245fab6e",
+   "commit": "acdded17",
    "evidence": "live 2026-12-17 inside the CU1.9 turns: desktop_launch started BaazFixture in the background both times; a 200 ms frontmost sampler never saw sh.baaz.fixture in front (0 of 183 and 0 of all samples); ~/Projects/c91-wt/p99cu/evidence/CU1.9/*/frontmost.txt",
    "notes": "planted: never asking fails 'the condition never came true'. Paths resolve through their existing ancestors (/tmp is /private/tmp). Live check (frontmost unchanged, BaazFixture.app) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live 'frontmost unchanged' waits on CU-O2b. Rule 9: methods only. | 2026-12-17 live check passed",
    "owner_gate": "CU-O2b"
@@ -486,7 +486,7 @@
    "test_first": "desktop-core: log line has AX path (role+title chain) not just index; replay matcher re-resolves after reorder",
    "check": "desktop-runs/<session>/<run>.jsonl + JPEGs exist",
    "status": "VERIFIED",
-   "commit": "245fab6e",
+   "commit": "acdded17",
    "evidence": "each_act_is_logged_with_paths_and_an_image_beside_the_run; steplog resolve tests",
    "notes": "Written with the code, not run red (no log existed). The ref index is not logged; AX path (role+title chain) is, and resolve re-finds it after a reorder. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": ""
@@ -500,7 +500,7 @@
    "test_first": "live: record 6 fixture steps; relaunch fixture; replay; state JSON equal",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "b27ed4d8",
+   "commit": "1ce5e10c",
    "evidence": "live 2026-12-17: spike_run_replays_to_the_same_end_state passed on the granted spike rebuilt from 7eb94cb4 (six steps, fixture relaunched, replay, equal state JSON); ~/Projects/c91-wt/p99cu/evidence/CU4.3/spike-live.txt",
    "notes": "tool or desktop_act {replay} | red: Server has no replay / the CLI printed its usage line. Scripted replay gives the same FixtureState. The live check (record 6 steps, relaunch, replay, state JSON equal) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live waits on CU-O2b. Rule 9: methods only. | 2026-12-17 live check passed",
    "owner_gate": "CU-O2b"
@@ -514,7 +514,7 @@
    "test_first": "transcript card test reading the kept path (browser.rs:200-207 pattern)",
    "check": "Tier V transcript-desktop-shot",
    "status": "VERIFIED",
-   "commit": "c0ca40ad",
+   "commit": "65b88e0a",
    "evidence": "Tier V transcript-desktop-shot captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu)",
    "notes": "adds an entry | red (Claude Code): 'a Browser card, not Mcp { server: baaz, tool: desktop_screenshot }'; Codex half written with the same change, not run red separately. Waits on Tier V transcript-desktop-shot. Rule 9: owner said \"No, methods only\"; no Harness field added. | The screenshot card shows the fixture window picture under 'Took a screenshot synthetic-desktop-shot.jpg', as browser shots do. Rule 9: methods only.",
    "owner_gate": ""
@@ -528,7 +528,7 @@
    "test_first": "live (CU-O6 app): build -> launch -> walk -> report; Codex turns",
    "check": "owner reviews report",
    "status": "BLOCKED-OWNER",
-   "commit": "5c608b10",
+   "commit": "5d0ae957",
    "evidence": "live 2026-12-17, one Codex turn on the check build: launched AuiGallery in the background, read it, then (its AX tree shows only the window controls) used screenshots and seven background pixel clicks to visit Typography, Icons and marks, Card, Control states, Command palette, Worktree rows, Header identity and markers, and reported one line per entry with its screenshot. ~/Projects/c91-wt/p99cu/evidence/CU4.5/{tool-calls.txt,shot-*.jpg}. Waits for the owner to review the report.",
    "notes": "Waits on CU-O6: owner names the one app to walk and reviews the report. Rule 9: methods only. | 2026-12-17: walked; an earlier attempt was cut by a ';' in the prompt (--steps splits on it), costing one Codex turn. Real turns now: Codex 3, Claude Code 1.",
    "owner_gate": "CU-O6"
@@ -542,7 +542,7 @@
    "test_first": "skill file + scripted test that the steps it names exist",
    "check": "none",
    "status": "VERIFIED",
-   "commit": "5c608b10",
+   "commit": "5d0ae957",
    "evidence": "desktop-core tests/walk_skill.rs",
    "notes": "skills/desktop-app-walk/SKILL.md; planted: a made-up step action fails 'clack is not a step action'. Rule 9: owner said \"No, methods only\"; no Harness field added.",
    "owner_gate": ""
@@ -556,7 +556,7 @@
    "test_first": "bundle test/ratchet: Contents/MacOS/baaz-desktop and Resources/THIRD_PARTY_NOTICES-cua.md present",
    "check": "build both bundles; scripts/release.sh (from Astra's merge) signs Contents/MacOS/baaz-desktop with the Developer ID identity, hardened runtime and a timestamp, and its signature check covers it (release.sh --dry-run passes)",
    "status": "VERIFIED",
-   "commit": "8c98a448",
+   "commit": "7b98cc4e",
    "evidence": "2026-12-17 on main 3a2499f8 + c3d31e5e: scripts/release.sh --dry-run exits 0 (notices 654 crates, payload path check: baaz-desktop 0 home path strings, dmg verified); in the image baaz-desktop is signed (adhoc,runtime) and codesign --verify --deep --strict of the app passes. ~/Projects/c91-wt/p99cu/evidence/CU4.7/release-dry-run.txt. --distribute (Developer ID + timestamp) not run: waits for the owner's word.",
    "notes": "after Astra's signing | planted: without release.sh's sign line the ratchet fails 'release.sh signs the driver'. Waiting on the check: build the bundle + release.sh --dry-run. Gap in cu-findings: release-notices.py does not read the driver's graph. Rule 9: owner said \"No, methods only\"; no Harness field added. | release.sh --dry-run not run here: release-notices.py needs cargo-about, not installed in this environment (a new tool: ask first). Owner: CEF_PATH=<CEF 158> scripts/release.sh --dry-run, then --distribute; per-binary signature check walks every Mach-O incl. baaz-desktop. Rule 9: methods only. | 2026-12-17: cargo-about 0.9.3 installed (owner said yes). release.sh --dry-run stops in test-release-notices.py before any signing: 'Empty dependency or license list' because cargo about --workspace lists baaz-remote-sim (main's mobile lane, not shipped) while cargo tree of the app does not (656 vs 655). Not cu code; a fix to scripts/release-notices.py belongs on main. evidence/CU4.7/release-dry-run.txt. Unblocks when main's dry run passes; then rerun here. | 2026-12-17: owner approved loosening the release path gate by one pinned literal (cua's /Users/Shared/Applications/), c3d31e5e; cargo-about 0.9.3 installed with --features cli",
    "owner_gate": "CU-O1"
@@ -584,7 +584,7 @@
    "test_first": "n/a",
    "check": "After CU-O1 exists and the lane has built the signed spike once: System Settings > Privacy & Security > Accessibility and > Screen Recording & System Audio: add target/cu0/BaazDesktopSpike.app (+), turn on; allow the replayd alert once; remove both rows after CU0.",
    "status": "VERIFIED",
-   "commit": "0bf0590e",
+   "commit": "dd652162",
    "evidence": "evidence/CU0.3/run-pass-1.txt and evidence/CU0.4/summary.txt (reads and background input that need both grants passed)",
    "notes": "2026-12-16 DONE by the owner: BaazDesktopSpike.app granted Accessibility and Screen & System Audio Recording; spike permissions report true/true across rebuilds signed with the same identity.",
    "owner_gate": ""
@@ -597,10 +597,10 @@
    "behaviour": "Grant the check build sh.baaz.check once (signed by CU-O1)",
    "test_first": "n/a",
    "check": "Open the check build's Settings > Desktop; press each Open System Settings; turn on 'Baaz' (sh.baaz.check); press Relaunch Baaz.",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "owner, 2026-12-17: Settings › Desktop of the signed check build showed Accessibility Allowed and Screen Recording Allowed (no Relaunch needed: Baaz's process already had the answer). Rechecked by the lane on the rebuilt check build: ~/Projects/c91-wt/p99cu/evidence/CU2.0/settings-desktop-after-rebuild.png",
+   "notes": "2026-12-17: the check build opened by path uses Baaz's default support folder (shared with the owner's Baaz); the lane's own live runs use BAAZ_STATE_DIR",
    "owner_gate": ""
   },
   {
