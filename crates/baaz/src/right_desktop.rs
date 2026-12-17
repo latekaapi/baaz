@@ -62,7 +62,7 @@ pub(crate) fn desktop_body(activity: Option<&Activity>, width: f32, cx: &mut Con
         .child(
             div()
                 .flex_1()
-                .min_w(px(0.0))
+                .min_w_0()
                 .truncate()
                 .text_role(TextRole::Body, cx)
                 .text_color(p.fg)
@@ -129,6 +129,7 @@ pub(crate) fn desktop_body(activity: Option<&Activity>, width: f32, cx: &mut Con
         .id("right-desktop-log")
         .w_full()
         .px(px(LIST_INSET))
+        .gap(px(scale::SP_1))
         .role(gpui::Role::List)
         .aria_label("Steps")
         .children(lines.enumerate().map(|(i, line)| {
@@ -137,7 +138,6 @@ pub(crate) fn desktop_body(activity: Option<&Activity>, width: f32, cx: &mut Con
                 .id(SharedString::from(format!("right-desktop-line-{i}")))
                 .w_full()
                 .px(px(scale::SP_2))
-                .py(px(2.0))
                 .truncate()
                 .role(gpui::Role::ListItem)
                 .aria_label(SharedString::from(text.clone()))

@@ -27,6 +27,28 @@ use provider::shell_guard::Push;
 /// a provider waits on.
 pub(crate) const OWN_PREFIX: &str = "baaz-ask-";
 
+/// The tool of Baaz's own card for the first use of another app.
+pub(crate) const DESKTOP_APP: &str = "desktop_app";
+/// The tool of Baaz's own card for a control in another app that sends,
+/// pays, deletes, uploads or signs in.
+pub(crate) const DESKTOP_PRESS: &str = "desktop_press";
+/// The tool of Baaz's own card for bringing another app to the front.
+pub(crate) const DESKTOP_FRONT: &str = "desktop_front";
+/// The tool of Baaz's own card for starting an app from outside the
+/// project.
+pub(crate) const DESKTOP_LAUNCH: &str = "desktop_launch_outside";
+
+/// A desktop card's question and what it lets the agent do, by its tool.
+pub(crate) fn desktop_card(tool: &str) -> Option<(&'static str, &'static str)> {
+    Some(match tool {
+        DESKTOP_APP => ("Use this app", "use another app on this Mac"),
+        DESKTOP_PRESS => ("Press this", "press something in another app"),
+        DESKTOP_FRONT => ("Bring this app to the front", "bring another app to the front"),
+        DESKTOP_LAUNCH => ("Start this app", "start an app from outside the project"),
+        _ => return None,
+    })
+}
+
 impl AskKind {
     /// What the card says of `command`.
     fn question(self, command: &str, runs: Runs) -> Question {
@@ -136,7 +158,7 @@ impl Question {
         };
         Self {
             terminal: None,
-            tool: crate::transcript::DESKTOP_APP,
+            tool: DESKTOP_APP,
             body: ApprovalBodyKind::Other,
             line: name.to_owned(),
             reason: reason.to_owned(),
@@ -151,7 +173,7 @@ impl Question {
     fn desktop_press(app: &str, title: &str) -> Self {
         Self {
             terminal: None,
-            tool: crate::transcript::DESKTOP_PRESS,
+            tool: DESKTOP_PRESS,
             body: ApprovalBodyKind::Other,
             line: format!("“{}” in {app}", title.trim()),
             reason: "Baaz asks every time an agent presses something that sends, pays, deletes, uploads or signs in.".to_owned(),
@@ -166,7 +188,7 @@ impl Question {
     fn desktop_front(app: &str, bundle_id: &str) -> Self {
         Self {
             terminal: None,
-            tool: crate::transcript::DESKTOP_FRONT,
+            tool: DESKTOP_FRONT,
             body: ApprovalBodyKind::Other,
             line: app.to_owned(),
             reason: format!("{app} does not take this step in the background. Bringing it to the front moves it over what you are doing."),
@@ -182,7 +204,7 @@ impl Question {
     fn desktop_launch(app: &str, path: &str) -> Self {
         Self {
             terminal: None,
-            tool: crate::transcript::DESKTOP_LAUNCH,
+            tool: DESKTOP_LAUNCH,
             body: ApprovalBodyKind::Other,
             line: path.to_owned(),
             reason: format!("{app} is not built in this project. It starts in the background and runs with your access to this Mac."),

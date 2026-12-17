@@ -57,7 +57,9 @@ use serde_json::{Value, json};
 use super::{TabOwner, TerminalHost, title_from_command};
 mod desktop_tools;
 use desktop_tools::{DesktopDriver, DesktopTools, Work};
-pub(crate) use desktop_tools::{Activity, ActivityLine, Check, Checked, Setup, SetupView};
+pub(crate) use desktop_tools::{Activity, ActivityLine, Check, Checked, SetupView};
+#[cfg(any(test, feature = "probe"))]
+pub(crate) use desktop_tools::Setup;
 mod page_tools;
 use page_tools::PageTools;
 pub(crate) use page_tools::{AgentActivity, TabsCall, answer_tabs, browser_url_allowed, WAKE_TAB};

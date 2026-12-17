@@ -3393,8 +3393,7 @@ fn gated_tool_block(tool_use_id: &str, site: &ToolSite, status: ToolStatus) -> O
     Some(card.body(body).block())
 }
 
-/// Whether `name` is Baaz's own `browser_screenshot` (docs/90 7.9) or
-/// `desktop_screenshot` (another app's window): both keep their picture.
+/// Whether `name` is Baaz's own `browser_screenshot` or `desktop_screenshot` (docs/90 7.9).
 fn is_screenshot_tool(name: &str) -> bool {
     mcp_split(name).is_some_and(|(server, tool)| server == crate::terminal::SERVER_NAME && (tool == "browser_screenshot" || tool == "desktop_screenshot"))
 }

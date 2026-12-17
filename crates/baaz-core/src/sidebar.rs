@@ -168,7 +168,7 @@ pub struct SessionEntry {
     /// The other Mac app this session's agent is using through Baaz's
     /// desktop tools, from its first act until its turn ends. Stamped by
     /// the window on every list build — never stored, never on the wire —
-    /// and read by the app's row status ("using <App>").
+    /// and read by the app's row status (`using <App>`).
     pub using_app: Option<String>,
     /// How many web pages (tabs of its own) this session owns. Stamped by the window from the browser's tab ownership on
     /// every list build — never stored, never on the wire — and read by the

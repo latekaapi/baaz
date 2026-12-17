@@ -357,7 +357,7 @@ impl DesktopTools {
 
     /// What Settings › Desktop shows now.
     pub(crate) fn setup(&self) -> SetupView {
-        self.setup.lock().expect("desktop setup").clone()
+        self.setup.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
     }
 
     /// The setup check, to run off the UI thread; `None` while one is
@@ -367,7 +367,7 @@ impl DesktopTools {
         let check = self.setup_check();
         let view = self.setup.clone();
         {
-            let mut view = view.lock().expect("desktop setup");
+            let mut view = view.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if view.checking {
                 return None;
             }
@@ -378,7 +378,7 @@ impl DesktopTools {
         Some(Box::new(move || {
             let checked = check();
             {
-                let mut view = view.lock().expect("desktop setup");
+                let mut view = view.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 view.checking = false;
                 view.checked = Some(checked);
             }
@@ -410,7 +410,7 @@ impl DesktopTools {
             DesktopDriver::Scripted => {
                 let scripted = self.scripted_setup.clone();
                 Box::new(move || {
-                    let mut scripted = scripted.lock().expect("scripted setup");
+                    let mut scripted = scripted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     scripted.captures += 1;
                     scripted.setup.capture_consented = true;
                     Ok(())
@@ -419,7 +419,7 @@ impl DesktopTools {
         };
         let view = self.setup.clone();
         {
-            let mut view = view.lock().expect("desktop setup");
+            let mut view = view.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if view.capturing {
                 return None;
             }
@@ -431,7 +431,7 @@ impl DesktopTools {
             let captured = capture();
             let checked = check();
             {
-                let mut view = view.lock().expect("desktop setup");
+                let mut view = view.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 view.capturing = false;
                 view.capture = Some(captured);
                 view.checked = Some(checked);
@@ -464,7 +464,7 @@ impl DesktopTools {
             DesktopDriver::Scripted => {
                 let scripted = self.scripted_setup.clone();
                 Box::new(move || {
-                    let scripted = scripted.lock().expect("scripted setup");
+                    let scripted = scripted.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     Ok(Checked { setup: scripted.setup, own_screen_recording: scripted.own_screen_recording })
                 })
             }
@@ -475,14 +475,14 @@ impl DesktopTools {
     /// scripted scenarios); clears what the page last showed.
     #[cfg(any(test, feature = "probe"))]
     pub(crate) fn script_setup(&self, setup: Setup, own_screen_recording: bool) {
-        *self.scripted_setup.lock().expect("scripted setup") = ScriptedSetup { setup, own_screen_recording, captures: 0 };
-        *self.setup.lock().expect("desktop setup") = SetupView::default();
+        *self.scripted_setup.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = ScriptedSetup { setup, own_screen_recording, captures: 0 };
+        *self.setup.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = SetupView::default();
     }
 
     /// How many test captures the scripted driver took.
     #[cfg(test)]
     pub(crate) fn scripted_captures(&self) -> u32 {
-        self.scripted_setup.lock().expect("scripted setup").captures
+        self.scripted_setup.lock().unwrap_or_else(std::sync::PoisonError::into_inner).captures
     }
 
     /// Hands one call to the worker; its reply goes to `work.reply` when the

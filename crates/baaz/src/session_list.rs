@@ -54,7 +54,7 @@ pub(crate) struct ListFacts {
     /// Pages (tabs of its own) per session: what each row's
     /// "N pages" says.
     pub(crate) pages: Vec<(String, u32)>,
-    /// The app each session's agent is using: its row's "using <App>".
+    /// The app each session's agent is using: its row's `using <App>`.
     pub(crate) using: Vec<(String, String)>,
 }
 

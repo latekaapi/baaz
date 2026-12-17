@@ -33,15 +33,15 @@ pub struct Stops(std::sync::Mutex<std::collections::HashSet<String>>);
 
 impl Stops {
     pub fn stop(&self, session: &str) {
-        self.0.lock().expect("stops").insert(session.to_owned());
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(session.to_owned());
     }
 
     pub fn stopped(&self, session: &str) -> bool {
-        self.0.lock().expect("stops").contains(session)
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(session)
     }
 
     pub fn clear(&self, session: &str) {
-        self.0.lock().expect("stops").remove(session);
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(session);
     }
 }
 

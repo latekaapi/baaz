@@ -912,7 +912,7 @@ fn an_app_is_asked_about_once_per_session_and_for_that_app_only(cx: &mut gpui::T
                 rx
             };
             let card = |rt: &SessionRuntime| match rt.session().expect("session").turns.last().and_then(|turn| turn.blocks().first().cloned()) {
-                Some(Block::Approval { id, command, reason, tool, choices, body_kind, .. }) if tool == crate::transcript::DESKTOP_APP => {
+                Some(Block::Approval { id, command, reason, tool, choices, body_kind, .. }) if tool == crate::session::own_ask::DESKTOP_APP => {
                     assert_eq!(crate::transcript::approval_title(body_kind, &tool), "Use this app?");
                     assert_eq!(crate::transcript::approval_subtitle(body_kind, &tool, ""), "The agent wants to use another app on this Mac");
                     Some((id, command, reason, choices))
@@ -973,7 +973,7 @@ fn a_press_that_deletes_asks_every_time(cx: &mut gpui::TestAppContext) {
             let runs = Runs::App { name: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into() };
             rt.ask_terminal(AskKind::DesktopPress, "Delete all", runs, false, Box::new(|answer| assert!(answer.is_ok())), cx);
             let Some(Block::Approval { id, command, tool, choices, body_kind, .. }) = rt.session().expect("session").turns.last().and_then(|turn| turn.blocks().first().cloned()) else { panic!("a card") };
-            assert_eq!(tool, crate::transcript::DESKTOP_PRESS);
+            assert_eq!(tool, crate::session::own_ask::DESKTOP_PRESS);
             assert_eq!(command, "“Delete all” in Baaz Fixture");
             assert_eq!(crate::transcript::approval_title(body_kind, &tool), "Press this?");
             assert_eq!(choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["once", "deny"]);
