@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import struct
+import sys
 import zlib
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -35,15 +36,39 @@ def png(size: int, fill: tuple, ink: tuple, ring_scale: float) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(rows), 9)) + chunk(b"IEND", b"")
 
 
-def main() -> None:
+ICONS = (("icon-192.png", 192, 1.0), ("icon-512.png", 512, 1.0), ("icon-maskable-512.png", 512, 0.8))
+
+
+def main() -> int:
+    """Writes the icons; with `--check`, writes nothing and fails when a
+    committed icon is missing or differs from what the tokens draw (a fresh
+    clone builds from the committed ones, so they must stay in step)."""
+    out = HERE / "pwa" / "public"
+    check = "--check" in sys.argv
+    if check:
+        missing = [name for name, _, _ in ICONS if not (out / name).exists()]
+        for name in missing:
+            print(f"icons: pwa/public/{name} is missing; run npm run tokens and commit it")
+        if missing:
+            return 1
+    if not SOURCE.exists():
+        print("icons: no aui token source; set AUI_SOURCE_DIR")
+        return 0 if check else 1
     tokens = json.loads(SOURCE.read_text())
     fill, ink = rgb(tokens["light"]["accent"]), rgb(tokens["light"]["surface-1"])
-    out = HERE / "pwa" / "public"
     out.mkdir(parents=True, exist_ok=True)
-    for name, size, scale in (("icon-192.png", 192, 1.0), ("icon-512.png", 512, 1.0), ("icon-maskable-512.png", 512, 0.8)):
-        (out / name).write_bytes(png(size, fill, ink, scale))
-        print(f"icons: wrote pwa/public/{name}")
+    stale = []
+    for name, size, scale in ICONS:
+        drawn = png(size, fill, ink, scale)
+        if check:
+            if (out / name).read_bytes() != drawn:
+                stale.append(name)
+                print(f"icons: pwa/public/{name} is stale; run npm run tokens")
+        else:
+            (out / name).write_bytes(drawn)
+            print(f"icons: wrote pwa/public/{name}")
+    return 1 if stale else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

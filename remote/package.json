@@ -12,7 +12,7 @@
     "relay:keys": "node scripts/relay-keys.mjs",
     "deploy": "node scripts/deploy.mjs",
     "two-macs": "scripts/two-macs.sh",
-    "lint": "python3 scripts/relay-lint.py --self-test && python3 scripts/relay-lint.py && python3 scripts/pwa-lint.py --self-test && python3 scripts/pwa-lint.py && python3 scripts/tokens.py --check",
+    "lint": "python3 scripts/relay-lint.py --self-test && python3 scripts/relay-lint.py && python3 scripts/pwa-lint.py --self-test && python3 scripts/pwa-lint.py && python3 scripts/tokens.py --check && python3 scripts/make-icons.py --check",
     "tokens": "python3 scripts/tokens.py && python3 scripts/make-icons.py",
     "build": "vite build --config pwa/vite.config.ts && node scripts/size-gate.mjs",
     "e2e": "npm run build && playwright test",
