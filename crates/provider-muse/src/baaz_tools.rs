@@ -167,6 +167,27 @@ mod tests {
         assert_eq!((decided.approval_id.as_str(), decided.session_id.as_str(), decided.requirement_id.source_index), ("a-1", "s-1", 0));
     }
 
+    /// Muse reaches the desktop tools through tool_search and tool_run and
+    /// the host judges them by the tool they run: a read runs, an act asks
+    /// the person with no standing yes, an act through tool_search is
+    /// refused, and a Read-only session only reads.
+    #[test]
+    fn muse_reaches_the_desktop_tools_judged_by_the_tool_they_run() {
+        use PermissionMode::*;
+        let allow = Some("allow_once".to_owned());
+        let abort = Some("abort".to_owned());
+        let read = json!({"call": "desktop_read", "arguments": {"app": "sh.baaz.fixture"}});
+        let act = json!({"call": "desktop_act", "arguments": {"app": "sh.baaz.fixture", "steps": []}});
+        assert_eq!(choice("mcp__baaz__tool_search", json!({"query": "desktop"}), PromptUnmatched), allow);
+        assert_eq!(choice("mcp__baaz__tool_search", read.clone(), PromptUnmatched), allow);
+        assert_eq!(choice("mcp__baaz__tool_run", act.clone(), PromptUnmatched), None, "an act asks the person");
+        assert_eq!(choice("mcp__baaz__tool_search", act.clone(), PromptUnmatched), abort);
+        let labels: Vec<_> = crate::fold::approval_choices(&request("mcp__baaz__tool_run", act.clone())).into_iter().map(|choice| choice.label).collect();
+        assert_eq!(labels, ["Once", "Deny"]);
+        assert_eq!(choice("mcp__baaz__tool_search", read, DenyUnmatched), allow);
+        assert_eq!(choice("mcp__baaz__tool_run", act, DenyUnmatched), abort);
+    }
+
     /// A Muse reviewer opens the app, reads the diff and reports, and
     /// nothing it asks for reaches the person.
     #[test]

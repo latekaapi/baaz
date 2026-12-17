@@ -17,7 +17,9 @@ Each spawn takes the next `--plan` (the last one repeats), counted in
 * `crash-at-start` — the same at the first update after a prompt;
 * `die` — write stderr and exit 1 before reading anything;
 * `silent-initialize` — read and log initialize without answering it;
-* `bridge-call` — use the session's stdio MCP server to list its terminals.
+* `bridge-call` — use the session's stdio MCP server to list its terminals;
+* `bridge-desktop` — list the session's MCP tools into `<cwd>/tools.json`,
+  then call `desktop_apps` through it.
 
 A recording is a script of envelopes, `{"_dir": "client->agent" |
 "agent->client", "frame": ...}`, plus `{"_dir": "agent->client", "exit": 1,
@@ -180,6 +182,8 @@ class Play:
             self.servers = frame["params"].get("mcpServers", [])
         if method == "session/prompt" and self.mode == "bridge-call":
             self.call_bridge()
+        if method == "session/prompt" and self.mode == "bridge-desktop":
+            self.call_bridge_desktop()
         if method == "initialize" and self.mode == "silent-initialize":
             return
         at = self.find(method)
@@ -212,6 +216,28 @@ class Play:
                                 stdout=subprocess.PIPE, check=True, timeout=10)
         replies = [json.loads(line) for line in answer.stdout.splitlines()]
         result = next(reply for reply in replies if reply["id"] == 2)
+        assert "error" not in result and not result["result"].get("isError"), result
+
+    def call_bridge_desktop(self):
+        [server] = self.servers
+        env = dict(os.environ, **{pair["name"]: pair["value"] for pair in server["env"]})
+        frames = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                        "clientInfo": {"name": "stand-in", "version": "1"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+             "params": {"name": "desktop_apps", "arguments": {}}},
+        ]
+        answer = subprocess.run([server["command"], *server["args"]], env=env, text=True,
+                                input="".join(json.dumps(frame) + "\n" for frame in frames),
+                                stdout=subprocess.PIPE, check=True, timeout=10)
+        replies = {reply.get("id"): reply for reply in map(json.loads, answer.stdout.splitlines())}
+        names = [tool["name"] for tool in replies[2]["result"]["tools"]]
+        with open(os.path.join(self.cwd, "tools.json"), "w") as out:
+            json.dump(names, out)
+        result = replies[3]
         assert "error" not in result and not result["result"].get("isError"), result
 
     def play_on(self):

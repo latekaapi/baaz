@@ -10,6 +10,31 @@ use serde_json::{Value, json};
 
 #[test]
 fn acp_agent_calls_the_stdio_bridge_with_its_session_token() {
+    let (request_id, scratch, request) = relay_one_call("bridge-call", json!({"tabs": []}));
+    assert_eq!(request["tool"], "terminal_list");
+    assert_eq!(request["session"], request_id);
+    assert_eq!(request["token"], provider::bridge_token::token_for(&request_id));
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+/// An ACP agent sees every desktop tool in the session's bridge and its
+/// call reaches Baaz's socket like any other.
+#[test]
+fn acp_agent_lists_and_calls_the_desktop_tools() {
+    let (request_id, scratch, request) = relay_one_call("bridge-desktop", json!([]));
+    assert_eq!(request["tool"], "desktop_apps");
+    assert_eq!(request["session"], request_id);
+    let listed: Vec<String> = serde_json::from_str(&std::fs::read_to_string(scratch.join("tools.json")).unwrap()).unwrap();
+    for name in mcp_bridge::names::DESKTOP_TOOL_NAMES {
+        assert!(listed.iter().any(|tool| tool == name), "{name} missing from {listed:?}");
+    }
+    std::fs::remove_dir_all(scratch).unwrap();
+}
+
+/// Runs one scripted ACP turn in `mode` against a stand-in relay socket that
+/// answers the bridge's one call with `result`: the session's request id,
+/// its scratch folder (its workspace), and the request the relay received.
+fn relay_one_call(mode: &str, result: Value) -> (String, PathBuf, Value) {
     let request_id = provider::new_request_id();
     let scratch = PathBuf::from(format!("/tmp/baaz-mcp-{request_id}"));
     std::fs::create_dir(&scratch).unwrap();
@@ -18,7 +43,7 @@ fn acp_agent_calls_the_stdio_bridge_with_its_session_token() {
     listener.set_nonblocking(true).unwrap();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let agent = root.join("crates/provider-acp/tests/fixtures/acp_agent.py");
-    let plan = format!("{}#bridge-call", root.join("fixtures/acp/answer.jsonl").display());
+    let plan = format!("{}#{mode}", root.join("fixtures/acp/answer.jsonl").display());
     let args = [
         "python3".into(), agent.to_string_lossy().into_owned(),
         "--state".into(), scratch.to_string_lossy().into_owned(), "--plan".into(), plan,
@@ -36,7 +61,7 @@ fn acp_agent_calls_the_stdio_bridge_with_its_session_token() {
     let events = provider.events();
     provider.send(Command::SubmitInput {
         request_id: provider::new_request_id(), session_id,
-        parts: vec![SubmissionPart::Text("List the terminal tabs.".into())], display_text: None, effort: None,
+        parts: vec![SubmissionPart::Text("Use one of Baaz's tools.".into())], display_text: None, effort: None,
     }).unwrap();
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut stream = loop {
@@ -52,10 +77,7 @@ fn acp_agent_calls_the_stdio_bridge_with_its_session_token() {
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line).unwrap();
     let request: Value = serde_json::from_str(&line).unwrap();
-    assert_eq!(request["tool"], "terminal_list");
-    assert_eq!(request["session"], request_id);
-    assert_eq!(request["token"], provider::bridge_token::token_for(&request_id));
-    writeln!(stream, "{}", json!({"id":request["id"],"ok":true,"result":{"tabs":[]}})).unwrap();
+    writeln!(stream, "{}", json!({"id": request["id"], "ok": true, "result": result})).unwrap();
     loop {
         match events.recv_deadline(deadline).expect("the scripted turn finishes once it receives the tool result") {
             ProviderEvent::TurnSettled { outcome, .. } => {
@@ -67,5 +89,5 @@ fn acp_agent_calls_the_stdio_bridge_with_its_session_token() {
         }
     }
     provider.shutdown();
-    std::fs::remove_dir_all(scratch).unwrap();
+    (request_id, scratch, request)
 }
