@@ -1,5 +1,5 @@
 //! When the Mac pushes to its phones (spec §5.1): the same moves the
-//! Mac's own notifications report ([`attention::transitions`]), with the
+//! Mac's own notifications report ([`crate::attention::transitions`]), with the
 //! bridge's own last look, to every paired phone that is not muted and
 //! sent a push subscription — and only while the person is away from the
 //! Mac (Baaz not in front, or no input for two minutes).
