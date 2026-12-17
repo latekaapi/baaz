@@ -34,11 +34,13 @@ pub const BAAZ_CHILD_PID: i32 = 4308;
 
 pub struct Scripted {
     pub state: FixtureState,
+    /// What the server last asked to guard ([`Backend::guard`]).
+    pub guarded: Vec<i32>,
 }
 
 impl Default for Scripted {
     fn default() -> Self {
-        Scripted { state: FixtureState { colour: "Red".into(), ..FixtureState::default() } }
+        Scripted { state: FixtureState { colour: "Red".into(), ..FixtureState::default() }, guarded: Vec::new() }
     }
 }
 
@@ -248,4 +250,8 @@ impl Backend for Scripted {
     }
 
     fn end_session(&mut self, _session: &str) {}
+
+    fn guard(&mut self, pids: &[i32]) {
+        self.guarded = pids.to_vec();
+    }
 }

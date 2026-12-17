@@ -24,6 +24,7 @@
 //! and lets macOS show that alert now, while the person is looking at
 //! Settings › Desktop; the caller sets the environment that allows it.
 
+mod guard;
 mod native;
 
 use desktop_core::{scripted, server};

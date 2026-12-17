@@ -193,6 +193,7 @@ impl<B: Backend> Server<B> {
             self.stops.clear(session);
             self.backend.end_session(session);
             let released = self.sessions.remove(session).map(|s| s.held.into_iter().collect()).unwrap_or_default();
+            self.guard_held();
             return to_value(ReleaseResult { released });
         }
         let call = Call::parse(&request.tool, request.params.clone())?;
@@ -272,6 +273,7 @@ impl<B: Backend> Server<B> {
                         state.views.retain(|(p, _), _| *p != pid);
                     }
                 }
+                self.guard_held();
                 to_value(ReleaseResult { released })
             }
         }
@@ -347,9 +349,24 @@ impl<B: Backend> Server<B> {
     fn claim(&mut self, session: &str, app: &Resolved) -> Result<(), String> {
         self.free(session, app)?;
         let state = self.sessions.entry(session.to_owned()).or_default();
-        state.held.insert(app.bundle_id.clone());
+        let new = state.held.insert(app.bundle_id.clone());
         state.pids.insert(app.bundle_id.clone(), app.pid);
+        if new {
+            self.guard_held();
+        }
         Ok(())
+    }
+
+    /// Tells the backend which pids are held now ([`Backend::guard`]).
+    fn guard_held(&mut self) {
+        let mut pids: Vec<i32> = self
+            .sessions
+            .values()
+            .flat_map(|state| state.held.iter().filter_map(|bundle| state.pids.get(bundle).copied()))
+            .collect();
+        pids.sort_unstable();
+        pids.dedup();
+        self.backend.guard(&pids);
     }
 
     /// Reads the window's tree into a new snapshot; returns its name and nodes.
@@ -837,6 +854,23 @@ mod tests {
         let allow = Allow { apps: vec!["sh.baaz.fixture".into()], press: false, front: vec!["sh.baaz.fixture".into()] };
         let done = s.handle(&Request { id: 3, session: "s".into(), tool: "desktop_act".into(), params: act(json!([colour])), allow: Some(allow) }).unwrap();
         assert_eq!((done["done"].clone(), done["delivery"].clone()), (json!(1), json!("foreground")), "reported as foreground: {done}");
+    }
+
+    /// While a session holds an app its pid is guarded against bringing
+    /// itself to the front; a release or the session's end lets go.
+    #[test]
+    fn a_held_app_is_guarded_until_it_is_let_go() {
+        let mut s = server(vec![]);
+        let fixture = json!({"app": "sh.baaz.fixture"});
+        assert!(s.backend.guarded.is_empty());
+        call(&mut s, "desktop_read", fixture.clone()).unwrap();
+        assert_eq!(s.backend.guarded, [FIXTURE_PID], "held: guarded");
+        call(&mut s, "desktop_release", fixture.clone()).unwrap();
+        assert!(s.backend.guarded.is_empty(), "released: let go");
+        call(&mut s, "desktop_read", fixture).unwrap();
+        assert_eq!(s.backend.guarded, [FIXTURE_PID]);
+        s.handle(&Request { id: 9, session: "s".into(), tool: END_SESSION.into(), params: json!({}), allow: None }).unwrap();
+        assert!(s.backend.guarded.is_empty(), "the session's end lets go");
     }
 
     #[test]

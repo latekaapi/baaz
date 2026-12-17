@@ -70,6 +70,10 @@ pub trait Backend {
     fn screenshot(&mut self, session: &str, pid: i32, window: u32) -> Result<Shot, String>;
     /// Cancels the session's work in the driver.
     fn end_session(&mut self, _session: &str) {}
+    /// The pids some session holds now, after every change: an app among
+    /// them that brings itself to the front is put back behind what the
+    /// person had in front (unless the person switched to it).
+    fn guard(&mut self, _pids: &[i32]) {}
 }
 
 /// Encodes RGB pixels as a JPEG, scaled so the longest edge is at most 1280.

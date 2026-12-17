@@ -36,6 +36,8 @@ pub struct Native {
     claims_http: HashMap<String, bool>,
     /// Write each cua call's milliseconds to stderr (`serve --timings`).
     trace: bool,
+    /// Puts the person's app back when a held app brings itself forward.
+    guard: crate::guard::Guard,
 }
 
 impl Native {
@@ -49,7 +51,7 @@ impl Native {
             let _guard = runtime.enter();
             CuaDriver::try_create_for_host(host_options()).map_err(|e| format!("start cua-driver: {e}"))?
         };
-        Ok(Native { runtime, driver, claims_http: HashMap::new(), trace })
+        Ok(Native { runtime, driver, claims_http: HashMap::new(), trace, guard: crate::guard::Guard::default() })
     }
 
     /// One cua tool call; its structured result, or its text as the error.
@@ -405,6 +407,10 @@ impl Backend for Native {
 
     fn end_session(&mut self, session: &str) {
         let _ = self.call("end_session", json!({"session": session}));
+    }
+
+    fn guard(&mut self, pids: &[i32]) {
+        self.guard.set(pids);
     }
 }
 

@@ -88,12 +88,16 @@ struct Fixture {
 
 impl Fixture {
     fn start(dir: &Path) -> Fixture {
+        Fixture::start_with(dir, &[])
+    }
+
+    fn start_with(dir: &Path, extra: &[&str]) -> Fixture {
         let built = Command::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/desktop-fixture.sh")).output().unwrap();
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let app = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
         let state = dir.join("state.json");
         let status =
-            Command::new("/usr/bin/open").args(["-g", "-n"]).arg(&app).arg("--args").arg("--state").arg(&state).status().unwrap();
+            Command::new("/usr/bin/open").args(["-g", "-n"]).arg(&app).arg("--args").arg("--state").arg(&state).args(extra).status().unwrap();
         assert!(status.success());
         for _ in 0..50 {
             if state.exists() {
@@ -208,4 +212,47 @@ fn spike_background_input() {
     let state = fixture.state();
     assert_eq!(state["count"], 20, "{state}");
     assert_eq!(state["name"], "abc", "{state}");
+}
+
+/// A held app that brings itself to the front is put back at once: the
+/// fixture activates itself during an act's wait, and the app that was in
+/// front is in front again within 500 ms. (That a switch the person makes
+/// is never undone is checked by hand: it needs real input.)
+#[test]
+#[ignore = "needs the spike app's grant and HIDIdleTime over 120 s"]
+fn spike_focus_guard_puts_the_front_app_back() {
+    let dir = scratch("guard");
+    let fixture = Fixture::start_with(&dir, &["--self-activate", "3"]);
+    let front = frontmost();
+    assert_ne!(front, FIXTURE, "start with another app in front");
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let sampler = std::thread::spawn({
+        let done = done.clone();
+        move || {
+            let (mut longest, mut since) = (Duration::ZERO, None::<std::time::Instant>);
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                let ahead = frontmost() == FIXTURE;
+                match (ahead, since) {
+                    (true, None) => since = Some(std::time::Instant::now()),
+                    (false, Some(at)) => {
+                        longest = longest.max(at.elapsed());
+                        since = None;
+                    }
+                    _ => {}
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            since.map_or(longest, |at| longest.max(at.elapsed()))
+        }
+    });
+    let (replies, _) = drive(
+        &dir,
+        &[("desktop_read", json!({"app": FIXTURE})), ("desktop_act", json!({"app": FIXTURE, "steps": [{"action": "wait", "ms": 5000}]}))],
+    );
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    let longest = sampler.join().unwrap();
+    assert_eq!(replies[1]["done"], 1, "{}", replies[1]);
+    assert_eq!(frontmost(), front, "the person's app is in front again");
+    assert!(longest <= Duration::from_millis(500), "the fixture stayed in front {longest:?}");
+    drop(fixture);
 }
