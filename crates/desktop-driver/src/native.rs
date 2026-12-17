@@ -429,6 +429,10 @@ impl Backend for Native {
             if let Some(focused) = copy_element_attr(app, "AXFocusedUIElement") {
                 keyboard.role = copy_string_attr(focused, "AXRole");
                 keyboard.subrole = copy_string_attr(focused, "AXSubrole");
+                keyboard.title = copy_string_attr(focused, "AXTitle")
+                    .filter(|title| !title.is_empty())
+                    .or_else(|| copy_string_attr(focused, "AXDescription"))
+                    .filter(|title| !title.is_empty());
                 CFRelease(focused as _);
             }
             if let Some(window) = copy_element_attr(app, "AXFocusedWindow") {

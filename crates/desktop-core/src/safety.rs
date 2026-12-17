@@ -639,7 +639,7 @@ mod tests {
     #[test]
     fn keys_into_a_password_field_with_focus_now_are_refused() {
         use crate::backend::Keyboard;
-        let secure = Keyboard { role: Some("AXTextField".into()), subrole: Some("AXSecureTextField".into()), default_button: None };
+        let secure = Keyboard { role: Some("AXTextField".into()), subrole: Some("AXSecureTextField".into()), title: None, default_button: None };
         let plain = Keyboard { role: Some("AXTextField".into()), ..Keyboard::default() };
         let key = |keys: &str| Step { keys: Some(keys.into()), ..step(StepAction::Key) };
         let typed = Step { text: Some("hunter2".into()), ..step(StepAction::Type) };

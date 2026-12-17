@@ -228,7 +228,10 @@ impl Backend for Scripted {
         } else {
             s.calm.then(|| "Increment".to_owned())
         };
-        crate::backend::Keyboard { role: Some(role.into()), subrole: None, default_button }
+        let title = self.state.focus.as_deref().and_then(|focus| {
+            self.fixture_tree().into_iter().find(|e| e.token == focus).map(|e| e.node.title).filter(|t| !t.is_empty())
+        });
+        crate::backend::Keyboard { role: Some(role.into()), subrole: None, title, default_button }
     }
 
     fn tree(&mut self, _session: &str, pid: i32, _window: u32) -> Result<Vec<Element>, String> {
@@ -301,6 +304,25 @@ impl Backend for Scripted {
                 };
                 if let Some(token) = default {
                     self.click(token)?;
+                }
+            }
+            // Tab moves the focus through the controls in order; Space
+            // presses the focused button or box.
+            StepAction::Key if matches!(step.keys.as_deref(), Some("tab")) => {
+                let order: Vec<String> = self
+                    .fixture_tree()
+                    .into_iter()
+                    .filter(|e| matches!(e.node.role.as_str(), "AXButton" | "AXTextField" | "AXCheckBox" | "AXPopUpButton" | "AXSecureTextField"))
+                    .map(|e| e.token)
+                    .collect();
+                let at = self.state.focus.as_ref().and_then(|f| order.iter().position(|t| t == f));
+                self.state.focus = order.get(at.map_or(0, |i| (i + 1) % order.len())).cloned();
+            }
+            StepAction::Key if matches!(step.keys.as_deref(), Some("space")) => {
+                let focus = self.state.focus.clone();
+                let pressable = focus.as_deref().is_some_and(|f| self.fixture_tree().iter().any(|e| e.token == f && matches!(e.node.role.as_str(), "AXButton" | "AXCheckBox")));
+                if let (true, Some(token)) = (pressable, focus) {
+                    self.click(&token)?;
                 }
             }
             StepAction::Key | StepAction::Scroll | StepAction::Wait => {}

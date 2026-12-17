@@ -120,7 +120,21 @@ const QUIET_CMD_KEYS: &[&str] = &["c", "a", "f", "g", "z", "left", "right", "up"
 fn press_of_return(nodes: &[Node], keyboard: &Keyboard, title: &str) -> Option<Press> {
     match &keyboard.default_button {
         Some(button) => classified(button),
+        None if keyboard.presses() => press_of_focus(keyboard, "Return"),
         None => first_that_asks(nodes).or_else(|| Some((title.to_owned(), "Return"))),
+    }
+}
+
+/// What `key` (Space, or Return with no default button) presses when the
+/// focus is a control: classified as a click on it would be, by its title.
+/// A focused control whose name cannot be read asks.
+fn press_of_focus(keyboard: &Keyboard, key: &'static str) -> Option<Press> {
+    if !keyboard.presses() {
+        return None;
+    }
+    match keyboard.title.as_deref().filter(|title| !title.trim().is_empty()) {
+        Some(title) => classified(title),
+        None => Some((format!("{key} on a focused {} whose name cannot be read", keyboard.role.as_deref().unwrap_or("control")), key)),
     }
 }
 
@@ -137,6 +151,7 @@ fn press_of_key(nodes: &[Node], keyboard: &Keyboard, chord: &str) -> Option<Pres
         "delete" | "backspace" | "forwarddelete" if !keyboard.takes_text() => Some(("the Delete key (no text field has focus)".to_owned(), "Delete")),
         _ if cmd && !quiet => Some((format!("the shortcut {chord}"), "Shortcut")),
         "return" | "enter" | "kpenter" => press_of_return(nodes, keyboard, "Return (what it presses cannot be seen)"),
+        "space" => press_of_focus(keyboard, "Space"),
         _ => None,
     }
 }
@@ -1287,6 +1302,33 @@ mod tests {
         assert_eq!(s.backend.state.count, 1, "Return pressed Increment");
     }
 
+    /// Space presses the focused button: `tab` until Delete all has focus,
+    /// then `space`, is asked about at the space, before it runs, as a
+    /// click on Delete all would be; Space on a harmless button runs.
+    #[test]
+    fn tab_then_space_on_a_button_that_asks_is_asked_about() {
+        let mut s = server(vec![]);
+        let fixture = ["sh.baaz.fixture"];
+        let tab = json!({"action": "key", "keys": "tab"});
+        let space = json!({"action": "key", "keys": "space"});
+        // Increment, Name, Enabled, Colour, Delete all.
+        let steps = json!({"app": "sh.baaz.fixture", "steps": [tab, tab, tab, tab, tab, space]});
+        let out = gated(&mut s, "desktop_act", steps, &fixture).unwrap();
+        assert_eq!(out["done"], 5, "{out}");
+        assert_eq!(out["stopped"]["step"], 5, "{out}");
+        assert!(out["stopped"]["reason"].as_str().unwrap().contains("\"Delete all\""), "{out}");
+        assert_eq!(s.backend.state.focus.as_deref(), Some("delete"));
+        assert!(!s.backend.state.alert_open, "Space did not press Delete all");
+        let alone = json!({"app": "sh.baaz.fixture", "steps": [space]});
+        let asked = gated(&mut s, "desktop_act", alone, &fixture).unwrap_err();
+        assert_eq!(Ask::of(&asked), Some(Ask::Press { app: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into(), title: "Delete all".into(), word: "Delete".into() }));
+        assert!(!s.backend.state.alert_open);
+        // Space on Increment presses it with no ask.
+        s.backend.state.focus = Some("increment".into());
+        gated(&mut s, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": [space]}), &fixture).unwrap();
+        assert_eq!(s.backend.state.count, 1);
+    }
+
     /// Keys and typed lines whose target cannot be seen ask; what they
     /// press is read from the keyboard as it is now.
     #[test]
@@ -1306,9 +1348,21 @@ mod tests {
         for chord in ["cmd+s", "cmd+shift+d", "cmd+return", "cmd+w", "cmd+opt+z", "cmd+delete"] {
             assert!(word(press_of_key(&[], &field, chord)).is_some(), "{chord}");
         }
-        for chord in ["cmd+c", "cmd+a", "cmd+shift+z", "cmd+left", "tab", "a", "shift+a", "esc"] {
+        for chord in ["cmd+c", "cmd+a", "cmd+shift+z", "cmd+left", "tab", "a", "shift+a", "esc", "space"] {
             assert_eq!(word(press_of_key(&[], &field, chord)), None, "{chord}");
         }
+        // Space, and Return with no default button, press the focused
+        // control: classified by its title, asked when it has none.
+        let send = Keyboard { role: Some("AXButton".into()), title: Some("Send".into()), ..Keyboard::default() };
+        let ok = Keyboard { role: Some("AXButton".into()), title: Some("OK".into()), ..Keyboard::default() };
+        let nameless = Keyboard { role: Some("AXButton".into()), ..Keyboard::default() };
+        assert!(word(press_of_key(&[], &send, "space")).is_some(), "Space on Send");
+        assert!(word(press_of_key(&[], &send, "return")).is_some(), "Return on a focused Send");
+        assert_eq!(word(press_of_key(&[], &ok, "space")), None);
+        assert_eq!(word(press_of_key(&[], &nameless, "space")), Some("Space"));
+        assert_eq!(word(press_of_key(&[], &nameless, "return")), Some("Return"));
+        let defaulted = Keyboard { default_button: Some("Cancel".into()), ..send.clone() };
+        assert_eq!(word(press_of_key(&[], &defaulted, "return")), None, "Return presses the default button, not the focus");
         let typed = |text: &str, action| Step { action, text: Some(text.into()), ..Step::default() };
         assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("hello", StepAction::Type), false, None, &[], None, &unknown)), None);
         assert_eq!(word(press_of_step("sh.baaz.fixture", &typed("hello\n", StepAction::Type), false, None, &[], None, &unknown)), Some("Return"));

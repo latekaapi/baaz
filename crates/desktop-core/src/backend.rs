@@ -53,6 +53,8 @@ pub struct Keyboard {
     /// The focused element's role and subrole.
     pub role: Option<String>,
     pub subrole: Option<String>,
+    /// The focused element's title (or description), when it has one.
+    pub title: Option<String>,
     /// The title of the focused window's default button (what Return
     /// presses), when it has one and it could be read.
     pub default_button: Option<String>,
@@ -62,6 +64,13 @@ impl Keyboard {
     /// The focus is a password field.
     pub fn secure(&self) -> bool {
         [&self.role, &self.subrole].iter().any(|r| r.as_deref().is_some_and(|r| r.eq_ignore_ascii_case("AXSecureTextField")))
+    }
+
+    /// The focus is a control Space (or Return, with no default button)
+    /// presses: a button, link, menu item, box or pop-up.
+    pub fn presses(&self) -> bool {
+        const PRESSED: &[&str] = &["AXButton", "AXLink", "AXMenuItem", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXDisclosureTriangle"];
+        self.role.as_deref().is_some_and(|r| PRESSED.iter().any(|p| r.eq_ignore_ascii_case(p)))
     }
 
     /// The focus is a field that takes text (where a plain Delete only
