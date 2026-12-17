@@ -159,8 +159,11 @@ fn busy_runtime_with_pairing_holds_when_on(cx: &mut gpui::TestAppContext) {
     assert!(!under_way(vc), "off by default");
     vc.update(|_, cx| bridge.update(cx, |b, cx| b.set_keep_awake(true, cx)));
     assert!(under_way(vc), "on, paired, busy");
+    vc.run_until_parked();
+    assert_eq!(crate::keep_awake::last_asked(), Some(true), "flipping the switch takes the hold");
     super::goals::finish_turn(&rt, vc, 1, "Done.");
     settle(vc);
     assert!(!under_way(vc), "nothing runs");
+    assert_eq!(crate::keep_awake::last_asked(), Some(false), "the turn's end lets it go");
     cleanup(&root, state);
 }
