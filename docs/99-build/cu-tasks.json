@@ -401,10 +401,10 @@
    "behaviour": "Below macOS 15 the Desktop section and the desktop_* tools are hidden (rule 13)",
    "test_first": "unit test with an injected OS version 14.x: no Settings › Desktop section, tools/list has no desktop_*; 15.0 shows both",
    "check": "none",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "IN-PROGRESS",
+   "commit": "1e8e66d5",
+   "evidence": "the_desktop_tools_are_offered_from_macos_15_only (mcp-bridge, injected 14/15/unknown), the_major_version_is_read_from_system_version",
+   "notes": " | Tools half done; planted check: supported_on always true fails the tools/list test (Some(14) lists desktop_*). The Settings › Desktop half lands with CU2.8.",
    "owner_gate": ""
   },
   {
