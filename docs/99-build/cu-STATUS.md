@@ -47,3 +47,8 @@
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
 - Known red by agreement: crates/baaz tool_words (every_tool_baaz_gives_an_agent_has_words) until CU1.7 (Phase B).
 - Verdict for Phase B: UNPROVEN until the spike runs; the lane stops here. (16 Dec: spike ran, verdict GO.)
+
+## Stage CU1 checkpoint (2026-12-17)
+- VERIFIED: CU1.7, CU1.8, CU1.10. BLOCKED-OWNER: CU1.9 (signed check build CU2.0, then grant CU-O2b; 1 Codex + 1 Claude Code turn).
+- Rationale-blind review of c73cfead..96cef536: no high findings; fixed 1659679e (90 s call limit ends a hung child, rest after two stops, panic answers stopped, ChildProcess spawn + driver.log, native-lane tests, ratchet covers both drivers); three kept with reasons in cu-findings.md.
+- gate cu post: every step PASS except cargo doc (a Phase A intra-doc link in mcp-bridge desktop.rs), fixed 11c1ed33 and re-run green; full gate re-runs at the next stage end.
