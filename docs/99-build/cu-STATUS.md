@@ -1,12 +1,11 @@
 # 99 cu lane — status (the lane keeps this current; contract §5.4)
 
 ## Resume here
-- Phase / stage / row: Phase A DONE incl. the spike; CU0 verdict GO (2026-12-16); no row IN-PROGRESS
-- Order (owner-approved 15 Dec): CU0.1, CU0.5, CU0.2, CU1.1, CU1.2, CU1.3, CU1.6, CU1.4, CU1.5, then the spike
-  rows CU0.3/0.4/0.7 once CU-O1 and CU-O2a are done (BLOCKED-OWNER until then); CU0.6 DEFERRED
-- Next actions: Phase B (CU1.7 on) when the owner starts it; CU-O1 Developer ID Application still owner-pending (release signing only)
+- Phase / stage / row: Phase B started 2026-12-17; rebased on main c058641f; gate cu pre PASS after the rebase; next row CU1.7
+- Next actions: 1) CU1.7: Desktop family routed in TerminalService::execute to DesktopTools (Server + Scripted moved into desktop-core so Baaz runs them in-process under captures/tests) 2) CU1.8 runtime desktop_backend() 3) CU1.9 live turns (needs CU-O2b)
+- Rule 9 question sent to the owner session 17 Dec; default until answered: no new Harness field, none retired
 - Half-done: none
-- Kit commit: 8d9d411a · HEAD: see git log · based on main: 173bfcd9
+- Kit commit: ca0422d8 (was 8d9d411a before the rebase; frozen files unchanged) · based on main: c058641f
 - Real turns used: Codex 0 · Claude Code 0 · Muse 0
 - Owner decisions (15 Dec, via the owner's session): tool_words test may stay red from CU1.4 to CU1.7; commits
   carry no Co-Authored-By, trailer `Row: <id>`
@@ -36,6 +35,7 @@
 - 2026-12-16 review of the live fixes (rationale-blind): 3 findings fixed 1ee00a0d (reading order of text rows, one-pass merge, text-only refusal before any step); spike re-sign blocked: codesign errSecInternalComponent twice
 - 2026-12-16 re-check on 1ee00a0d (re-signed, owner answered Keychain): reads PASS median 147 ms; input delivered (21/21 background, count 20, abc) but the frontmost check failed on the owner's own app switch (idle 0 s)
 - 2026-12-16 clean idle re-run of spike_background_input on 1ee00a0d: PASS (8 earlier attempts overlapped Astra batches, not counted)
+- 2026-12-17 Phase B: rebased on main c058641f (kit docs 00-contract/01-start taken from main; members line joins baaz-remote*, desktop-core); gate cu pre PASS
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
