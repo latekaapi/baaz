@@ -382,7 +382,9 @@ impl Harness {
 
     /// 15.5: the Mac stays awake while any goal runs or waits, or any
     /// delegated worker is in a turn. One whose work waits to be landed is
-    /// kept, and holds nothing: that can take the person days.
+    /// kept, and holds nothing: that can take the person days. And while a
+    /// session runs, when the person asked for that so a paired phone can
+    /// reach the Mac (Settings › Devices).
     pub(crate) fn update_keep_awake(&mut self, cx: &mut Context<Self>) {
         crate::keep_awake::hold(self.work_under_way(cx));
     }
@@ -390,6 +392,8 @@ impl Harness {
     pub(crate) fn work_under_way(&self, cx: &Context<Self>) -> bool {
         self.registry.runtimes(self.active.as_ref(), cx).iter().any(|rt| rt.read(cx).delegation.goal.as_ref().is_some_and(|g| g.state.active()))
             || self.registry.orchestra.workers.keys().any(|worker| self.worker_in_turn(worker, cx))
+            || crate::remote::bridge::RemoteBridge::global(cx)
+                .is_some_and(|bridge| bridge.read(cx).file().wants_awake(!self.registry.iter_running(self.active.as_ref(), cx).is_empty()))
     }
 
     /// 15.6: a goal the last run left running is carried on once, never

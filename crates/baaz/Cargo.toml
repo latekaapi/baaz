@@ -76,6 +76,14 @@ ignore.workspace = true
 # Signals, pids and sockets: quit signals, the single-instance check, the
 # stall watchdog and the terminal service.
 libc.workspace = true
+# The phone companion: its pure core (wire, sealing, pairing) and the
+# relay socket (blocking tungstenite on its own thread, TLS by rustls with
+# the ring provider and webpki roots; no async runtime).
+baaz-remote = { path = "../baaz-remote" }
+tungstenite = { version = "0.28.0", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "1"
+qrcode = { version = "0.15.0", default-features = false }
 
 # AppKit calls made in-process: notification permission (`attention.rs`),
 # the window's traffic lights (`native_lights.rs`), the single-instance
@@ -99,6 +107,8 @@ baaz-browser-core = { workspace = true, features = ["test-support"] }
 # The conformance suite drives every adapter on its stand-in; the app itself
 # reaches ACP only through the registry in `baaz-core`.
 provider-acp.workspace = true
+# Push tests decrypt what the Mac sent, as the phone's browser would.
+ring = "0.17.14"
 
 [package.metadata.cargo-machete]
 # `gpui_platform` has no direct `use` in this crate's source, so cargo-machete

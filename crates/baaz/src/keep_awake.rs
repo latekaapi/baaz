@@ -11,9 +11,25 @@ use std::sync::Mutex;
 
 static HOLD: Mutex<Option<Child>> = Mutex::new(None);
 
+// What [`hold`] was last asked on this thread, for tests: they never take
+// the assertion, but check that the window asks for it when it should. Per
+// thread, so tests running side by side never see each other's.
+#[cfg(test)]
+thread_local! {
+    static ASKED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// What [`hold`] was last asked on this thread (tests only).
+#[cfg(test)]
+pub(crate) fn last_asked() -> Option<bool> {
+    ASKED.with(std::cell::Cell::get)
+}
+
 /// Take the assertion (`on`) or release it; repeated calls change nothing.
 /// Never in a capture or a test: neither should hold the Mac awake.
 pub(crate) fn hold(on: bool) {
+    #[cfg(test)]
+    ASKED.with(|asked| asked.set(Some(on)));
     if on && (cfg!(test) || crate::runtime::captures()) {
         return;
     }

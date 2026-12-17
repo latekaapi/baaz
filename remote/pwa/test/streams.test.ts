@@ -1,0 +1,61 @@
+// Following the Mac's streams: deltas apply in order, a gap drops the
+// state and re-subscribes, snapshots arrive in parts.
+import { describe, expect, it } from "vitest";
+import type { MacMsg, SessHeader, WireTurn } from "../src/proto/wire";
+import { applyList, follow, reduceSess, type ListState } from "../src/streams";
+
+const header: SessHeader = { title: "T", provider: "codex", model: "", mode: "on_request", plan: false, cwd_name: "demo", branch: null, busy: false };
+const turn = (id: string, text = id): WireTurn => ({ id, role: "assistant", at: null, finished: true, failed: false, truncated: false, blocks: [{ kind: "text", text }] });
+const snapshot = (part: number, parts: number, turns: WireTurn[], sseq = 4, epoch = 9): MacMsg => ({
+  t: "sess_snapshot", sid: "s", stream_epoch: epoch, sseq, header, part, parts, turns, asks: [],
+});
+const delta = (sseq: number, turns: WireTurn[], epoch = 9): MacMsg => ({
+  t: "sess_delta", sid: "s", stream_epoch: epoch, sseq, ops: turns.map((t) => ({ op: "turn_upsert" as const, turn: t })),
+});
+
+describe("streams", () => {
+  it("follow says apply, stale or gap", () => {
+    expect(follow({ epoch: 1, seq: 3 }, 1, 4)).toBe("apply");
+    expect(follow({ epoch: 1, seq: 3 }, 1, 3)).toBe("stale");
+    expect(follow({ epoch: 1, seq: 3 }, 1, 5)).toBe("gap");
+    expect(follow({ epoch: 1, seq: 3 }, 2, 4)).toBe("gap");
+    expect(follow(null, 1, 1)).toBe("gap");
+  });
+
+  it("reducer_gap_resubscribes", () => {
+    let step = reduceSess(null, snapshot(0, 1, [turn("a")]));
+    expect(step).toMatchObject({ resubscribe: false, state: { sseq: 4, missing: 0 } });
+    step = reduceSess(step.state, delta(5, [turn("b")]));
+    expect(step.state?.turns.map((t) => t.id)).toEqual(["a", "b"]);
+    // A replayed delta changes nothing.
+    expect(reduceSess(step.state, delta(5, [turn("b", "again")])).state).toBe(step.state);
+    // A skipped seq is a gap: drop everything and ask for a snapshot.
+    expect(reduceSess(step.state, delta(7, [turn("c")]))).toEqual({ state: null, resubscribe: true });
+    // So is a new epoch (the Mac restarted).
+    expect(reduceSess(step.state, delta(6, [turn("c")], 10))).toEqual({ state: null, resubscribe: true });
+    // And a delta with nothing to apply it to.
+    expect(reduceSess(null, delta(6, [turn("c")]))).toEqual({ state: null, resubscribe: true });
+  });
+
+  it("gathers a snapshot's parts before taking deltas", () => {
+    let step = reduceSess(null, snapshot(0, 3, [turn("a")]));
+    expect(step.state?.missing).toBe(2);
+    // A delta before the last part is a gap.
+    expect(reduceSess(step.state, delta(5, [turn("x")])).resubscribe).toBe(true);
+    step = reduceSess(step.state, snapshot(1, 3, [turn("b")]));
+    step = reduceSess(step.state, snapshot(2, 3, [turn("c")]));
+    expect(step.state).toMatchObject({ missing: 0, turns: [{ id: "a" }, { id: "b" }, { id: "c" }] });
+    // A later part with no first part: wait for a whole snapshot.
+    expect(reduceSess(null, snapshot(1, 3, [turn("b")]))).toEqual({ state: null, resubscribe: true });
+  });
+
+  it("list deltas upsert and remove rows; a gap is reported", () => {
+    const list: ListState = { epoch: 1, seq: 2, rows: [], projects: [], providers: [] };
+    const row = { id: "r", title: "R", project_id: null, provider: "codex", state: "working" as const, need: null, last_ask: null, updated: 1, pinned: false, archived: false };
+    const added = applyList(list, 1, 3, [{ op: "row_upsert", row }]);
+    expect(added !== "gap" && added?.rows).toEqual([row]);
+    const removed = applyList(added as ListState, 1, 4, [{ op: "row_removed", id: "r" }]);
+    expect(removed !== "gap" && removed?.rows).toEqual([]);
+    expect(applyList(list, 1, 9, [])).toBe("gap");
+  });
+});

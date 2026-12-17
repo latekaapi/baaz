@@ -1,0 +1,12 @@
+{
+  "t": "diff_files",
+  "req": "c-2",
+  "files": [
+    {
+      "path": "src/a.rs",
+      "kind": "modified",
+      "plus": 3,
+      "minus": 1
+    }
+  ]
+}

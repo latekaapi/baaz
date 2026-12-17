@@ -1,0 +1,40 @@
+{
+  "link": {
+    "r": "wss://relay.test",
+    "m": "wyxim75c6m5p4ywv22ywilqweh",
+    "k": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+    "s": "pm1fn4pSciKrs4KpL9zyaw",
+    "t": "XL3DxyaB-IXEABo-K4TfIilcGX5mGU-Gq8K7OG-UQyQ",
+    "e": 1765800300000
+  },
+  "link_url": "https://app.test/pair#v1.eyJyIjoid3NzOi8vcmVsYXkudGVzdCIsIm0iOiJ3eXhpbTc1YzZtNXA0eXd2MjJ5d2lscXdlaCIsImsiOiI3VWtveGlqUndzYnE2UU00a0ZtVllTbFpKenBjWV9rMk5zRkdGS3lITjlFIiwicyI6InBtMWZuNHBTY2lLcnM0S3BMOXp5YXciLCJ0IjoiWEwzRHh5YUItSVhFQUJvLUs0VGZJaWxjR1g1bUdVLUdxOEs3T0ctVVF5USIsImUiOjE3NjU4MDAzMDAwMDB9",
+  "mac_pub": "7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E",
+  "mac_id": "wyxim75c6m5p4ywv22ywilqweh",
+  "slot": "pm1fn4pSciKrs4KpL9zyaw",
+  "commit": "HkIq0QjMPhaZnt0MQgsCIuF2MJZt_tw8h1uGnPpFSK8",
+  "em_pub": "cM61tjcEpEpgMjtttYTGOPnjLDA5GJm4zK8Qg7QBN1g",
+  "nm": "wetlnAH84rOPaHohnwAuRUiEVvf8gxcO605v4MvuY5w",
+  "sig": "Qlx2U7OcCHn-EvHNu-CECtbB4EHotlObHmajn9w9B_39amgb75kIyODjYqIhc6qqgR7XmmBbvpARIQSPkHwaDw",
+  "ep_pub": "lYqJg4N-iWR4ErGbmNK1xLoLy1xJp5Nzw2EGk9hWxCE",
+  "np": "DPTTxeAbxhkfpjUnwDHM6_AXtlZO-Tp1BQo9C3U-xp8",
+  "ss": "TaMwDtpdzbsOiWGf2Tl9nTtS09XZ5Bw9anUMqjsRoWI",
+  "sas": [
+    26,
+    174,
+    27,
+    62
+  ],
+  "emoji": [
+    "🍓",
+    "🔋",
+    "🍔",
+    "🎯"
+  ],
+  "derived": {
+    "th": "ZuVHmv2_Gggmh1FAn0fqDEeBYfX92H6Zb5rgA4vy2_Q",
+    "k_pair": "lr2CZLtb7FRmER3ppuEzUYR7NwswzZfL-bRR-NHFMAg",
+    "k_conf": "epnqAz6mmp65jIHIrapAmsSw81jYXxKGffRybwsn_K4",
+    "p4": "nUplbICyLZJJlVXMyg8SbhLAdrgl3_b3XyvxEPtIGaA",
+    "p5_confirm": "q1-VajHrhQwVAqjPa46Otvbhna5TuUy1aPwcdE6F81U"
+  }
+}

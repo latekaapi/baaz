@@ -35,11 +35,11 @@ impl Harness {
             let research = strip.open();
             (strip.query.clone(), strip.match_case, research)
         });
+        // The input's focus redraws the window (it notifies).
         self.focus_browse_find_input(&query, window, cx);
         if research {
             state.update(cx, |state, _| state.find(&query, true, match_case));
         }
-        cx.notify();
     }
 
     pub(crate) fn close_browse_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {

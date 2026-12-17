@@ -573,6 +573,24 @@ ENTRIES = {
     # the badge on, no sound). Offline, idempotent.
     "settings-notifications": {"shot": ["--no-connect", "--login", "signed-in",
                                         "--steps", "settings:notifications"]},
+    # Settings › Devices (the phone companion): no relay set, then a
+    # pairing code (a fixed link on a frozen clock), the four emoji, two
+    # paired phones (one muted, one seen yesterday) with the keep-awake
+    # switch, a Remove pressed once, and the keep-awake offer after the
+    # first pairing. Offline: a capture never reaches a relay. No baseline
+    # yet — generate on main after merge.
+    "settings-devices":     {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "settings:devices"]},
+    "settings-devices-qr":  {"shot": ["--no-connect", "--login", "signed-in",
+                                      "--steps", "devices:relay;devices:link;settings:devices"]},
+    "settings-devices-emoji": {"shot": ["--no-connect", "--login", "signed-in",
+                                        "--steps", "devices:relay;devices:emoji;settings:devices"]},
+    "settings-devices-list": {"shot": ["--no-connect", "--login", "signed-in",
+                                       "--steps", "devices:relay;devices:phones;devices:awake-off;settings:devices"]},
+    "settings-devices-remove-confirm": {"shot": ["--no-connect", "--login", "signed-in",
+                                                 "--steps", "devices:relay;devices:phones;devices:awake-off;settings:devices;devices:arm"]},
+    "settings-devices-keep-awake-offer": {"shot": ["--no-connect", "--login", "signed-in",
+                                                   "--steps", "devices:relay;devices:phones;settings:devices"]},
     # docs/90 9.6: the same page while macOS has Baaz's
     # notifications off (the alert never answered): the line and Open
     # System Settings stand above the switches. Offline, idempotent.
@@ -1737,6 +1755,7 @@ ENTRIES.update({
                                             "space-new:Research;tab-new:https://www.wikipedia.org/;"
                                             "tab-new:https://doc.rust-lang.org/book/", theme="light"),
     "settings-general-light":    _light("settings-general"),
+    "settings-devices-light":    _light("settings-devices-list"),
     "skills-page-light":         _light("skills-page"),
     "import-sheet-light":        _light("import-sheet"),
     "setup-sheet-install-light": _light("setup-sheet-install"),

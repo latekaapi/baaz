@@ -221,33 +221,42 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-    /// "Continue" on a question.
+    /// "Continue" on a question: the options picked on its card go to
+    /// [`SessionRuntime::answer_question`].
+    pub fn answer_question(&mut self, block_id: String, cx: &mut Context<Self>) {
+        let selected = self.selections.get(&block_id).cloned().unwrap_or_default();
+        self.runtime.update(cx, |rt, cx| rt.answer_question(&block_id, selected, cx));
+    }
+}
+
+impl SessionRuntime {
+    /// Answer a question card with the options picked (indexes into its
+    /// options), with or without a view (a phone answers through this too).
+    /// An escalation's answer goes to its worker; a provider's question is
+    /// gathered with its prompt's others.
     ///
     /// MSP settles the whole prompt at once and keys answers on option
     /// **labels**, so a request with several questions gathers its answers here
     /// and sends one `userInput/answer` when the last one is answered.
-    pub fn answer_question(&mut self, block_id: String, cx: &mut Context<Self>) {
-        if self.runtime.read(cx).asks.escalation_of(&block_id).is_some() {
-            let selected = self.selections.get(&block_id).cloned().unwrap_or_default();
+    pub(crate) fn answer_question(&mut self, block_id: &str, selected: Vec<usize>, cx: &mut Context<Self>) {
+        if self.asks.escalation_of(block_id).is_some() {
             if selected.is_empty() {
                 return;
             }
-            self.runtime.update(cx, |rt, cx| rt.answer_escalation(&block_id, aui_protocol::Answer { selected, other: None }, cx));
+            self.answer_escalation(block_id, aui_protocol::Answer { selected, other: None }, cx);
             return;
         }
-        self.answer_provider_question(block_id, cx);
+        self.answer_provider_question(block_id, selected, cx);
     }
 
-    /// "Continue" on a provider-lane question: one `AnswerQuestion` per
-    /// answered card, keyed on the options' labels.
-    /// The card settles only when the provider's delta answers it back —
-    /// never on this press.
-    fn answer_provider_question(&mut self, block_id: String, cx: &mut Context<Self>) {
-        if !self.runtime.update(cx, |rt, cx| rt.check_questions_gate(cx)) {
+    /// A provider-lane question: one `AnswerQuestion` per answered card,
+    /// keyed on the options' labels. The card settles only when the
+    /// provider's delta answers it back — never on this call.
+    fn answer_provider_question(&mut self, block_id: &str, selected: Vec<usize>, cx: &mut Context<Self>) {
+        if !self.check_questions_gate(cx) {
             return;
         }
-        let Some(pending) = self.runtime.read(cx).provider_question(&block_id) else { return };
-        let selected = self.selections.get(&block_id).cloned().unwrap_or_default();
+        let Some(pending) = self.provider_question(block_id) else { return };
         if selected.is_empty() {
             return;
         }
@@ -260,7 +269,7 @@ impl SessionView {
             note: None,
         };
         let (input_id, questions) = (pending.input_id.clone(), pending.questions);
-        self.runtime.update(cx, |rt, cx| rt.gather_answer(input_id, questions, answer, cx));
+        self.gather_answer(input_id, questions, answer, cx);
     }
 }
 

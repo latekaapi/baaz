@@ -202,6 +202,8 @@
 //! | `settings:<section>` | open the Settings page, optionally at that section (`settings` alone reopens the last-visited section, General on first open; `settings:providers/codex` opens a provider sub-page). Idempotent: open, never toggle |
 //! | `stall:<ms>[,busy]` | block the UI thread for `ms` (at most 10 s; `,busy` spins on CPU instead of sleeping): the stall watchdog's live check — it should write a `stall:` line, a `logs/stall-*.txt` sample past 2 s and `stall ended:` to `<state dir>/logs/baaz.log`; a bad number fails the step, free |
 //! | `settings-set:<key>=<value>` | the scripted twin of the Settings → Browser rows (`search-engine=<google\|duckduckgo\|bing\|kagi>`) and of Settings → Appearance (`summary-line=<on\|off>`, `theme=<system\|light\|dark>`, `density=<comfortable\|compact>`, `text-size=<default\|large>`); unknown keys or values fail the step, free |
+//! | `devices:<relay\|link\|emoji\|phones\|awake-off\|arm\|relay-at:<relay> <app>\|pair:<file>\|confirm>` | put Settings › Devices in a state a capture shows: a relay set, a pairing code (a fixed link), the four emoji, two paired phones, the keep-awake offer answered, or the first phone's Remove pressed once; live journeys: set a local relay (its enrollment secret from `BAAZ_RELAY_ENROLL`), open a real pairing slot and write its link to `<file>`, or answer the emoji as matching; fails when it changed nothing |
+//! | `follow:<file>` | run the steps a driver appends to `<file>`, one a line, as they come, until a line reads `end` (live journeys: the phone acts, then the Mac); a failed step ends the script as ever |
 //! | `agent-add` | open the Add agent sheet on Settings › Providers |
 //! | `field:<label>=<text>` | type `<text>` into the open sheet's field with that label (Add agent: Name, Command, Environment; Add server: Name, Command or URL, Environment or Headers), replacing what it held; `\n` is a new line. Fails with no sheet open, an unknown label, no `=`, or a field that does not then hold the text; diagnostics elide the field value |
 //! | `agent-save` | the agent sheet's primary button (Add agent or Save agent); waits up to 10 seconds for the save; fails with no sheet open, an agent action already running, or a save the sheet refuses (its refusal is the failure) |
@@ -564,6 +566,8 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "account", run: |this, _, _, cx| { this.open_menu(MenuKind::Account, cx); Ok(()) } },
     WindowVerb { verb: "settings", run: |this, rest, _, cx| this.step_settings(rest, cx) },
     WindowVerb { verb: "settings-set", run: |this, rest, _, cx| this.step_settings_set(rest, cx) },
+    WindowVerb { verb: "devices", run: |_, rest, _, cx| crate::remote::devices::step_devices(rest, cx) },
+    WindowVerb { verb: "follow", run: |_, _, _, _| Err("follow runs in the step runner".into()) },
     // docs/90 4.6: Settings › MCP's added servers and their sheet.
     WindowVerb { verb: "agent-add", run: |this, _, window, cx| this.step_agent_add(window, cx) },
     WindowVerb { verb: "agent-save", run: |this, _, _, cx| this.step_agent_save(cx) },
@@ -1451,8 +1455,33 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
     let capture = this.capture.clone();
     capture.set_steps_running(true);
     let task = cx.spawn(async move |this, cx| {
-        for step in steps {
+        let mut queue: std::collections::VecDeque<String> = steps.into();
+        while let Some(step) = queue.pop_front() {
             let label = diagnostic_step(&step);
+            // `follow:<file>`: the steps a driver appends to `<file>`, one a
+            // line, run as they come, until a line reads `end`.
+            if let Some(rest) = step.strip_prefix("follow:") {
+                let (path, taken) = rest.rsplit_once('#').map_or((rest, 0), |(path, n)| (path, n.parse().unwrap_or(0)));
+                loop {
+                    let lines = written_lines(&std::fs::read_to_string(path).unwrap_or_default());
+                    if lines.len() < taken {
+                        crate::baaz_log!("steps: `{path}` shrank; no longer followed");
+                        break;
+                    }
+                    if lines.len() > taken {
+                        let (next, ended) = followed(&lines[taken..]);
+                        if !ended {
+                            queue.push_front(format!("follow:{path}#{}", lines.len()));
+                        }
+                        for step in next.into_iter().rev() {
+                            queue.push_front(step);
+                        }
+                        break;
+                    }
+                    cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                }
+                continue;
+            }
             if let Some(ms) = step.strip_prefix("wait:") {
                 STEPS_RAN.fetch_add(1, Ordering::Relaxed);
                 let ms: u64 = ms.parse().unwrap_or(0);
@@ -1605,6 +1634,27 @@ pub(crate) fn run_steps(this: &mut Harness, cx: &mut Context<Harness>) {
     this.wire_tasks().push(task);
 }
 
+/// The steps among a followed file's new `lines`, up to an `end` line, and
+/// whether it came.
+/// The lines of a followed file that are whole: the last one counts only
+/// once its newline is written, so a step is never run half-read.
+fn written_lines(text: &str) -> Vec<String> {
+    text.rsplit_once('\n').map(|(whole, _)| whole.lines().map(str::to_owned).collect()).unwrap_or_default()
+}
+
+fn followed(lines: &[String]) -> (Vec<String>, bool) {
+    let mut steps = Vec::new();
+    for line in lines.iter().map(|line| line.trim()) {
+        if line == "end" {
+            return (steps, true);
+        }
+        if !line.is_empty() {
+            steps.push(line.to_owned());
+        }
+    }
+    (steps, false)
+}
+
 /// `notify-auth:<off|denied|allowed>` (docs/90 9.6): what macOS says about
 /// Baaz's notifications, for the Settings page's capture. `off` is the
 /// never-answered alert.
@@ -1660,6 +1710,16 @@ mod tests {
             .chain(SESSION_VERBS.iter().map(|v| v.verb.to_owned()))
             .collect();
         assert_eq!(documented("//! # `--steps <a;b;c>`"), known);
+    }
+
+    #[test]
+    fn a_followed_file_runs_its_lines_until_end() {
+        assert_eq!(super::written_lines("one\ntw"), ["one"], "a line still being written waits for its newline");
+        assert_eq!(super::written_lines("one\ntwo\n"), ["one", "two"]);
+        let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(super::followed(&lines("settings:devices\n\n wait:100 ")), (vec!["settings:devices".to_owned(), "wait:100".to_owned()], false));
+        assert_eq!(super::followed(&lines("devices:confirm\nend\nnever")), (vec!["devices:confirm".to_owned()], true));
+        assert!(all_window_steps(&["follow:/tmp/steps".into()]), "a followed script opens no boot session");
     }
 
     #[test]

@@ -2586,6 +2586,169 @@ fn claude_code_question_cards_answer_on_the_lane(cx: &mut gpui::TestAppContext) 
     });
 }
 
+/// A phone answers with no view open: the runtime takes the options
+/// picked and sends the same AnswerQuestion the card's Continue does.
+#[gpui::test]
+fn a_question_answers_through_the_runtime_alone(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: question_deltas() }).expect("open");
+    vc.run_until_parked();
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    drop(view);
+    vc.run_until_parked();
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.answer_question("q-1", Vec::new(), cx)));
+    vc.run_until_parked();
+    assert!(handle.question_commands().is_empty(), "nothing picked, nothing sent");
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.answer_question("q-1", vec![1], cx)));
+    vc.run_until_parked();
+    let sent = handle.question_commands();
+    let [provider::Command::AnswerQuestion { question, answers, .. }] = &sent[..] else { panic!("one answer, drew {sent:?}") };
+    assert_eq!(question, "q-1");
+    assert_eq!(answers[0].selected_label.as_deref(), Some("safe"));
+}
+
+/// A phone accepts a plan with no view open, through the gate and the
+/// session's own verb: the card settles, plan mode ends and the plan is
+/// asked for, as the card's Accept does.
+#[gpui::test]
+fn a_plan_is_accepted_through_the_runtime_alone(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Delta, PlanState, Turn, TurnMeta};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "muse", adapter);
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    let deltas = vec![
+        Delta::TurnStarted { turn: Turn::User { id: "u1".into(), text: "plan it".into(), attachments: Vec::new(), mentions: Vec::new(), timestamp: None } },
+        Delta::TurnStarted { turn: Turn::Assistant { id: "a1".into(), blocks: vec![Block::text("1. Read the README\n2. Add the section")], meta: TurnMeta::default(), timestamp: None } },
+    ];
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".into()), deltas }).expect("open");
+    vc.run_until_parked();
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        rt.set_plan(true, cx);
+        rt.plan_mode.plan_turns.insert("a1".to_owned());
+        rt.on_provider_event(provider::ProviderEvent::TurnSettled { session_id: "s-1".into(), turn_id: "a1".into(), outcome: provider::facts::TurnOutcome::Completed }, cx);
+    }));
+    vc.run_until_parked();
+    let plan_id = vc.update(|_, cx| {
+        let rt = runtime.read(cx);
+        rt.store.session().and_then(|s| s.turns.iter().find_map(|t| match t {
+            Turn::Assistant { id, blocks, .. } if matches!(blocks.first(), Some(Block::Plan { .. })) => Some(id.clone()),
+            _ => None,
+        }))
+    });
+    let plan_id = plan_id.expect("the finished plan turn proposes a plan card");
+    drop(view);
+    vc.run_until_parked();
+    let sent_before = handle.commands_of("submit-input").len();
+    // Through the phone's own path: the gate, then the session's verb.
+    let mut gate = baaz_remote::command::CommandGate::default();
+    let plan = |action| baaz_remote::wire::Op::Plan { sid: "s-1".into(), ask_id: plan_id.clone(), action };
+    assert_eq!(phone_does(vc, &runtime, &mut gate, plan(baaz_remote::wire::PlanAction::Unknown)), Err(baaz_remote::wire::ErrorCode::BadRequest), "an action this Mac does not know");
+    phone_does(vc, &runtime, &mut gate, plan(baaz_remote::wire::PlanAction::Accept)).expect("the phone accepts the plan");
+    vc.update(|_, cx| {
+        let rt = runtime.read(cx);
+        assert!(matches!(rt.plan_block(&plan_id), Some(Block::Plan { state: PlanState::Accepted, .. })), "{:?}", rt.plan_block(&plan_id));
+        assert!(!rt.plan_mode.plan, "plan mode ends");
+    });
+    let submits = handle.commands_of("submit-input");
+    assert_eq!(submits.len(), sent_before + 1, "the plan is asked for: {submits:?}");
+    assert!(matches!(submits.last(), Some(provider::Command::SubmitInput { parts, .. }) if parts.iter().any(|p| matches!(p, provider::SubmissionPart::Text(t) if t.contains(baaz_core::plan::ACCEPT_PROMPT)))), "{submits:?}");
+}
+
+/// The gate's view of one live session, for the phone command tests.
+struct OneSession(baaz_remote::command::SessionFacts);
+
+impl baaz_remote::command::MacView for OneSession {
+    fn session(&self, sid: &str) -> Option<baaz_remote::command::SessionFacts> {
+        (sid == "s-1").then(|| self.0.clone())
+    }
+    fn project_folder_exists(&self, _: &str) -> Option<bool> {
+        None
+    }
+    fn provider(&self, _: &str) -> Option<baaz_remote::wire::ProviderInfo> {
+        None
+    }
+}
+
+/// A phone's command, checked against the session's cards now, then run.
+fn phone_does(vc: &mut gpui::VisualTestContext, runtime: &Entity<SessionRuntime>, gate: &mut baaz_remote::command::CommandGate, op: baaz_remote::wire::Op) -> Result<(), baaz_remote::wire::ErrorCode> {
+    use baaz_remote::command::Verdict;
+    let cmd = baaz_remote::wire::Cmd { cmd_id: uuid::Uuid::new_v4().to_string(), issued_at: 1_000, op };
+    let facts = vc.update(|_, cx| crate::remote::live::facts(runtime.read(cx)));
+    match gate.check(&cmd, 1_000, &OneSession(facts)) {
+        Verdict::Run => {}
+        Verdict::Refuse(error) => return Err(error.code),
+        Verdict::Replay(_) => panic!("a fresh command is never a replay"),
+    }
+    let out = vc.update(|_, cx| crate::remote::live::run(runtime, &cmd.op, cx));
+    vc.run_until_parked();
+    out
+}
+
+/// A phone's decide is the card's own decision (no feedback); once the
+/// Mac has settled the card, the same answer is refused `ask_settled`.
+#[gpui::test]
+fn phone_decide_is_the_cards_decision_and_a_settled_card_refuses(cx: &mut gpui::TestAppContext) {
+    use baaz_remote::wire::{ErrorCode, Op};
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, _tx) = open_recording_view(vc, "s-1", "codex", adapter);
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    let approval = |id: &str| crate::providers::ExternalApproval {
+        id: id.to_owned(),
+        session_id: "s-1".to_owned(),
+        provider: crate::providers::ProviderId::Codex,
+        options: provider::ApprovalOption::of_choices(&provider_codex::fold::codex_choices(true)),
+        headline: "rm -rf /tmp/probe".to_owned(),
+        reason: String::new(),
+        stage_token: None,
+        decision_sent: None,
+    };
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.inject_external_approval(approval("ap-1"), cx)));
+    vc.run_until_parked();
+    let asks = vc.update(|_, cx| crate::remote::live::facts(runtime.read(cx)).asks);
+    assert_eq!(asks.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["ap-1"], "the card is the ask");
+    let mut gate = baaz_remote::command::CommandGate::default();
+    let decide = || Op::Decide { sid: "s-1".into(), ask_id: "ap-1".into(), choice: "accept".into() };
+    assert_eq!(phone_does(vc, &runtime, &mut gate, decide()), Ok(()));
+    let sent: Vec<_> = handle.commands_of("decide-approval").into_iter().filter(|c| matches!(c, provider::Command::DecideApproval { .. })).collect();
+    assert!(matches!(&sent[..], [provider::Command::DecideApproval { approval, choice, feedback: None, .. }] if approval == "ap-1" && choice == "accept"), "{sent:?}");
+    // Answered on the Mac first: the phone's late press is refused.
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.resolve_external_approval("ap-1", cx)));
+    vc.run_until_parked();
+    assert_eq!(phone_does(vc, &runtime, &mut gate, decide()), Err(ErrorCode::AskSettled));
+    assert_eq!(handle.commands_of("decide-approval").into_iter().filter(|c| matches!(c, provider::Command::DecideApproval { .. })).count(), 1, "nothing more leaves");
+}
+
+/// A phone's send starts a turn with its words, its stop interrupts it,
+/// and its answer is the card's Continue.
+#[gpui::test]
+fn phone_send_stop_and_answer_are_the_sessions_own_verbs(cx: &mut gpui::TestAppContext) {
+    use baaz_remote::wire::Op;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "claude-code", adapter);
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    let mut gate = baaz_remote::command::CommandGate::default();
+    assert_eq!(phone_does(vc, &runtime, &mut gate, Op::Send { sid: "s-1".into(), text: "from the phone".into() }), Ok(()));
+    let submits = handle.commands_of("submit-input");
+    assert!(matches!(submits.last(), Some(provider::Command::SubmitInput { parts, .. }) if parts.iter().any(|p| matches!(p, provider::SubmissionPart::Text(t) if t.contains("from the phone")))), "{submits:?}");
+    assert!(vc.update(|_, cx| runtime.read(cx).turn.busy()), "the turn runs");
+    assert_eq!(phone_does(vc, &runtime, &mut gate, Op::Stop { sid: "s-1".into() }), Ok(()));
+    assert_eq!(handle.commands_of("interrupt-turn").len(), 1, "stop interrupts the turn");
+    tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas: question_deltas() }).expect("open");
+    vc.run_until_parked();
+    assert_eq!(phone_does(vc, &runtime, &mut gate, Op::Answer { sid: "s-1".into(), ask_id: "q-1".into(), selected: vec![1] }), Ok(()));
+    let sent = handle.question_commands();
+    assert!(matches!(&sent[..], [provider::Command::AnswerQuestion { answers, .. }] if answers[0].selected_label.as_deref() == Some("safe")), "{sent:?}");
+}
+
 #[gpui::test]
 fn shell_escape_is_not_offered_where_no_clean_run_is_on_record(cx: &mut gpui::TestAppContext) {
     // no provider's table offers the out-of-turn shell

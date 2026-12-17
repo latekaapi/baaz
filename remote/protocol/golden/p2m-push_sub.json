@@ -1,0 +1,6 @@
+{
+  "t": "push_sub",
+  "endpoint": "https://fcm.googleapis.com/fcm/send/x",
+  "p256dh": "BPub",
+  "auth": "YXV0aA"
+}

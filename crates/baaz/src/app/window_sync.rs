@@ -30,6 +30,10 @@
 
 use super::*;
 
+// The phone companion's wiring, beside the window's other listeners.
+#[path = "remote_boot.rs"]
+mod remote_boot;
+
 /// The window's lifecycle state between events: its handle, the two queued
 /// passes, the composer's one-shot focus and the observations that drive
 /// them. One field on [`Harness`].
@@ -172,6 +176,10 @@ impl Harness {
     pub(super) fn listen_for_window_news(&mut self, cx: &mut Context<Self>) {
         self.tasks.push(listen(crate::provider_status::window_status_wake(), Delivery::Coalesce, Self::sync_provider_state, cx));
         self.tasks.push(listen(crate::watchdog::wake_channel(), Delivery::Each, Self::tier_probe_on_wake, cx));
+        // The phone companion's bridge, a global: tests boot it themselves.
+        if !cfg!(test) {
+            self.boot_remote(cx);
+        }
         self.tasks.push(listen(crate::attention::authorization_channel(), Delivery::Coalesce, |this, cx| {
             this.settings_page.update(cx, |page, cx| page.macos_answered(cx));
         }, cx));

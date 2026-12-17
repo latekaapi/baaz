@@ -1,0 +1,7 @@
+node_modules/
+.dev.vars
+.prod-secrets.json
+.wrangler/
+dist/
+test-results/
+playwright-report/

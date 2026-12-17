@@ -1,0 +1,256 @@
+🌰 chestnut
+🌱 seedling
+🌲 evergreen tree
+🌵 cactus
+🌷 tulip
+🌸 cherry blossom
+🌹 rose
+🌺 hibiscus
+🌻 sunflower
+🌽 ear of maize
+🌿 herb
+🍀 four leaf clover
+🍄 mushroom
+🍅 tomato
+🍆 aubergine
+🍇 grapes
+🍈 melon
+🍉 watermelon
+🍊 tangerine
+🍋 lemon
+🍌 banana
+🍍 pineapple
+🍎 red apple
+🍐 pear
+🍑 peach
+🍒 cherries
+🍓 strawberry
+🍔 hamburger
+🍕 slice of pizza
+🍖 meat on bone
+🍗 poultry leg
+🍞 bread
+🍟 french fries
+🍣 sushi
+🍩 doughnut
+🍪 cookie
+🍫 chocolate bar
+🍬 candy
+🍭 lollipop
+🍮 custard
+🍯 honey pot
+🍰 shortcake
+🍴 fork and knife
+🍵 teacup without handle
+🍷 wine glass
+🍹 tropical drink
+🍺 beer mug
+🍼 baby bottle
+🎀 ribbon
+🎁 wrapped present
+🎂 birthday cake
+🎉 party popper
+🎊 confetti ball
+🎓 graduation cap
+🎠 carousel horse
+🎡 ferris wheel
+🎣 fishing pole and fish
+🎤 microphone
+🎥 movie camera
+🎨 artist palette
+🎬 clapper board
+🎮 video game
+🎯 direct hit
+🎱 billiards
+🎳 bowling
+🎵 musical note
+🎷 saxophone
+🎸 guitar
+🎺 trumpet
+🎻 violin
+🎿 ski and ski boot
+🏮 izakaya lantern
+🏰 european castle
+🐀 rat
+🐁 mouse
+🐂 ox
+🐃 water buffalo
+🐄 cow
+🐅 tiger
+🐆 leopard
+🐉 dragon
+🐊 crocodile
+🐋 whale
+🐌 snail
+🐍 snake
+🐏 ram
+🐐 goat
+🐑 sheep
+🐒 monkey
+🐓 rooster
+🐔 chicken
+🐘 elephant
+🐙 octopus
+🐚 spiral shell
+🐛 bug
+🐜 ant
+🐝 honeybee
+🐞 lady beetle
+🐡 blowfish
+🐢 turtle
+🐣 hatching chick
+🐦 bird
+🐧 penguin
+🐨 koala
+🐩 poodle
+🐪 dromedary camel
+🐬 dolphin
+🐸 frog face
+🐺 wolf face
+🐾 paw prints
+💉 syringe
+💊 pill
+💋 kiss mark
+💌 love letter
+💍 ring
+💎 gem stone
+💐 bouquet
+💡 electric light bulb
+💣 bomb
+💰 money bag
+💳 credit card
+💻 personal computer
+💼 briefcase
+💽 minidisc
+📖 open book
+🚀 rocket
+🚂 steam locomotive
+🚏 bus stop
+🚒 fire engine
+🚜 tractor
+🚝 monorail
+🚢 ship
+🚤 speedboat
+🚬 smoking symbol
+🥐 croissant
+🥑 avocado
+🥒 cucumber
+🥓 bacon
+🥔 potato
+🥨 pretzel
+🥪 sandwich
+🥫 canned food
+🦀 crab
+🦁 lion face
+🦂 scorpion
+🦃 turkey
+🦄 unicorn face
+🦅 eagle
+🦆 duck
+🦇 bat
+🦈 shark
+🦉 owl
+🦊 fox face
+🦋 butterfly
+🦌 deer
+🦍 gorilla
+🦎 lizard
+🦏 rhinoceros
+🦐 shrimp
+🦑 squid
+🦒 giraffe face
+🦓 zebra face
+🦔 hedgehog
+🦕 sauropod
+🦖 t-rex
+🦗 cricket
+🌀 cyclone
+🌂 closed umbrella
+🌈 rainbow
+🌋 volcano
+🌌 milky way
+🌍 earth globe europe-africa
+🌙 crescent moon
+🌟 glowing star
+🔋 battery
+🔏 lock with ink pen
+🔑 key
+🔔 bell
+🔖 bookmark
+🔧 wrench
+🔨 hammer
+🔩 nut and bolt
+🔪 hocho
+🔬 microscope
+🔭 telescope
+🗻 mount fuji
+🗼 tokyo tower
+🗽 statue of liberty
+🗾 silhouette of japan
+🗿 moyai
+🛴 scooter
+🛶 canoe
+🛷 sled
+🛸 flying saucer
+🛹 skateboard
+🛺 auto rickshaw
+🏸 badminton racquet and shuttlecock
+🏹 bow and arrow
+🏺 amphora
+🦘 kangaroo
+🦙 llama
+🦚 peacock
+🦛 hippopotamus
+🦜 parrot
+🦝 raccoon
+🦞 lobster
+🦢 swan
+🦣 mammoth
+🦤 dodo
+🦥 sloth
+🦦 otter
+🦧 orangutan
+🦨 skunk
+🦩 flamingo
+🦪 oyster
+🦫 beaver
+🦬 bison
+🦭 seal
+🦮 guide dog
+🧀 cheese wedge
+🧁 cupcake
+🧂 salt shaker
+🧡 orange heart
+🧣 scarf
+🧤 gloves
+🧥 coat
+🧦 socks
+🧨 firecracker
+🧩 jigsaw puzzle piece
+🧪 test tube
+🧫 petri dish
+🧭 compass
+🧮 abacus
+🧰 toolbox
+🧱 brick
+🧲 magnet
+🧳 luggage
+🧵 spool of thread
+🧷 safety pin
+🧸 teddy bear
+🧹 broom
+🧺 basket
+🧻 roll of paper
+🧽 sponge
+🧾 receipt
+🥊 boxing glove
+🥋 martial arts uniform
+🥎 softball
+🥬 leafy green
+🥭 mango
+🥯 bagel
+🧃 beverage box
+🧄 garlic
+🧅 onion
+🧆 falafel
+🧇 waffle

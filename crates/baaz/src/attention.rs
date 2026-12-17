@@ -56,10 +56,10 @@ pub(crate) struct Look {
     pub urgent: bool,
 }
 
-/// The rows a person can see: not hidden, archived or a throwaway side
-/// session. Only these are counted or announced.
+/// The rows a person can see ([`SessionEntry::shown`], the rule a paired
+/// phone follows too). Only these are counted or announced.
 fn counted(row: &SessionEntry) -> bool {
-    !row.hidden && !row.archived && !row.side_marker
+    row.shown()
 }
 
 /// Compare every counted row's state with `before` and say what to post.
@@ -455,7 +455,7 @@ impl Harness {
 
 /// Whether Baaz is the frontmost app: a session "in front" is only being
 /// looked at while it is.
-fn app_is_active() -> bool {
+pub(crate) fn app_is_active() -> bool {
     if cfg!(all(test, feature = "probe")) || crate::runtime::captures() {
         return false;
     }

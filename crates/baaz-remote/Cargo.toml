@@ -1,0 +1,22 @@
+[package]
+name = "baaz-remote"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "The phone companion's pure core: the baaz-remote/1 wire, the projection of sessions onto it, streams, command checks, sealing, pairing and push encryption. No gpui, no I/O."
+publish = false
+
+[dependencies]
+aui-protocol.workspace = true
+provider.workspace = true
+session-store.workspace = true
+baaz-core.workspace = true
+serde.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+ring = "0.17.14"
+

@@ -1,0 +1,150 @@
+{
+  "t": "sess_delta",
+  "sid": "s-1",
+  "stream_epoch": 7,
+  "sseq": 2,
+  "ops": [
+    {
+      "op": "turn_upsert",
+      "turn": {
+        "id": "t-2",
+        "role": "assistant",
+        "at": 1765800000000,
+        "finished": false,
+        "failed": false,
+        "blocks": [
+          {
+            "kind": "text",
+            "text": "Running the tests."
+          },
+          {
+            "kind": "thinking",
+            "text": "The upload test races."
+          },
+          {
+            "kind": "tool",
+            "verb": "Run",
+            "title": "cargo test",
+            "status": "success",
+            "output_tail": "ok"
+          },
+          {
+            "kind": "tool_group",
+            "summary": "Read 2 files",
+            "tools": [
+              {
+                "verb": "Run",
+                "title": "cargo test",
+                "status": "success",
+                "output_tail": "ok"
+              }
+            ]
+          },
+          {
+            "kind": "approval",
+            "id": "a-1",
+            "headline": "Run a command",
+            "detail": "cargo test",
+            "state": "pending"
+          },
+          {
+            "kind": "question",
+            "id": "q-1",
+            "prompt": "Which?",
+            "choices": [
+              "A",
+              "B"
+            ],
+            "multi": false,
+            "answered": false
+          },
+          {
+            "kind": "plan",
+            "id": "pl-1",
+            "items": [
+              "Read",
+              "Fix"
+            ],
+            "state": "proposed"
+          },
+          {
+            "kind": "todo",
+            "items": [
+              {
+                "label": "Fix",
+                "state": "running"
+              }
+            ]
+          },
+          {
+            "kind": "error",
+            "title": "Failed",
+            "detail": "exit 1"
+          },
+          {
+            "kind": "marker",
+            "text": "Context compacted"
+          },
+          {
+            "kind": "file_changes",
+            "files": [
+              {
+                "path": "src/a.rs",
+                "kind": "modified",
+                "plus": 3,
+                "minus": 1
+              }
+            ]
+          },
+          {
+            "kind": "goal",
+            "objective": "Green tests",
+            "status": "active"
+          },
+          {
+            "kind": "generic",
+            "title": "Web search"
+          }
+        ]
+      }
+    },
+    {
+      "op": "turn_removed",
+      "id": "t-0"
+    },
+    {
+      "op": "header",
+      "title": "Fix the flaky upload test",
+      "provider": "codex",
+      "model": "gpt-5",
+      "mode": "on_request",
+      "plan": false,
+      "cwd_name": "app",
+      "branch": "main",
+      "busy": true
+    },
+    {
+      "op": "asks",
+      "asks": [
+        {
+          "id": "a-1",
+          "kind": "approval",
+          "headline": "Run a command",
+          "detail": "cargo test -p upload",
+          "options": [
+            {
+              "answer": "once",
+              "choice": "allow_once"
+            },
+            {
+              "answer": "deny",
+              "choice": "deny"
+            }
+          ],
+          "choices": [],
+          "multi": false
+        }
+      ]
+    }
+  ]
+}
