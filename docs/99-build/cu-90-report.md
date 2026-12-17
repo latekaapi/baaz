@@ -166,32 +166,28 @@ DEFERRED: **CU0.6** (gpui AX tree). The gallery walk answered it: a gpui app sho
 
 ## Last gate
 
-`docs/99-build/gate.sh cu post`, run on the branch rebased on main 3a2499f8 after the last code change (c3d31e5e,
-the release path check):
+`docs/99-build/gate.sh cu post`, run on the branch rebased on main 170dcfc4 after the last code change (the audit
+fixes, folded with their lint and doc fixes):
 
 ```text
-disk free: 33 GB   logs: ~/Projects/c91-wt/p99cu/gates/20261217-172734
-PASS  cargo build --workspace                                                     Finished `dev` profile [optimized] target(s) in 1m 26s
+disk free: 46 GB   logs: ~/Projects/c91-wt/p99cu/gates/20261217-224321
+PASS  cargo build --workspace                                                     Finished `dev` profile [optimized] target(s) in 1m 17s
 PASS  cargo test --workspace                                                  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
-PASS  cargo clippy --workspace --all-targets -- -D warnings                       Finished `dev` profile [optimized] target(s) in 1m 02s
-PASS  cargo clippy -p baaz --no-default-features -- -D warnings                   Finished `dev` profile [optimized] target(s) in 27.57s
+PASS  cargo clippy --workspace --all-targets -- -D warnings                       Finished `dev` profile [optimized] target(s) in 38.88s
+PASS  cargo clippy -p baaz --no-default-features -- -D warnings                   Finished `dev` profile [optimized] target(s) in 15.69s
 PASS  RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps                 Generated ~/Projects/c91-wt/p99cu/harness/target/doc/baaz/index.html and 14 other files
 PASS  python3 scripts/check-architecture.py                                   ratchets: 11 counts and 9 big files held
 PASS  python3 scripts/flat-gate.py --no-pixels                                  5 pixels           SKIPPED (--no-pixels)
-PASS  python3 scripts/uiprobe.py --check-docs                                 uiprobe --check-docs: fixtures/uiprobe-entries.txt: 307 entries, 307 listed, 0 missing, 0 unknown
+PASS  python3 scripts/uiprobe.py --check-docs                                 uiprobe --check-docs: fixtures/uiprobe-entries.txt: 309 entries, 309 listed, 0 missing, 0 unknown
 PASS  python3 scripts/perf-budgets.py --only store --slack 3                  perf-budgets (debug): 0 missed, 0 unmeasured
-PASS  cd crates/desktop-driver && cargo test && cargo test --test licence_ra  test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
-PASS  cargo build -p baaz                                                         Finished `dev` profile [optimized] target(s) in 1m 09s
+PASS  cd crates/desktop-driver && cargo test && cargo test --test licence_ra  test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+PASS  cargo build -p baaz                                                         Finished `dev` profile [optimized] target(s) in 1m 15s
 GATE PASS (cu post, 11 commands)
 ```
 
-The workspace tests: 4059 passed, 0 failed, 6 ignored (the `spike_live` tests that need a granted spike). Run by hand
-on the rebuilt, granted spike, `spike_reads_fixture`, `spike_focus_guard_puts_the_front_app_back` and
-`spike_run_replays_to_the_same_end_state` pass.
-Earlier runs failed in five ways, all fixed: main's newer ratchets (`lock_unwraps`, `px_literals`, `small_roles`,
-`big_files`), a test-only re-export without default features, two doc comments, and once a disk under 30 GB (the lane
-removed its own stale incremental caches). Provider-runtime's `a_timeout_kills_what_the_rc_started` flaked once on
-timing, then passed alone and in every later run.
+The workspace tests: 4088 passed, 0 failed, 6 ignored (the `spike_live` tests that need a granted spike). The first
+run of this gate failed on clippy (`sort_by_key`, a redundant guard) and on two broken doc links; each fix was folded
+into the commit that brought the line, and the gate above ran on the result.
 
 ## Tier V
 
