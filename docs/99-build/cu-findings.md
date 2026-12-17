@@ -183,3 +183,10 @@ Left open:
   folder "/Users/Shared/Applications/" into baaz-desktop. c3d31e5e skips exactly those bytes; every other "/Users/"
   still counts.
 
+- **Codex can script a whole run in one go.** In CU-O5's first run, Codex's code mode sent 60 `desktop_act` calls from
+  one script cell in about 30 s, too fast for a person to follow. The cards still applied: the app grant came first,
+  and no press needed the press card. Stop still ends the turn. When a person wants to watch, the prompt has to ask for
+  pauses. A per-app pace setting is a possible follow-up.
+- **Stop ends the run within a second (CU-O5, live).** The owner pressed Stop in the Desktop pane. The last press landed
+  20:48:14, Codex's turn was aborted 20:48:15, and nothing ran after. During the same run the owner kept Finder in front
+  for 93 s while 13 background presses landed. Nothing took the front.

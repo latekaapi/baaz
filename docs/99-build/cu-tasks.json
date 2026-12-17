@@ -429,10 +429,10 @@
    "behaviour": "Stop ends the turn mid-run and releases the app",
    "test_first": "harness test: Stop during a 10-step act => done<10; lock released; pending ask false",
    "check": "live: owner watches a fixture run and presses Stop (CU-O5)",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "fd705e79",
-   "evidence": "stop_ends_an_act_part_way_and_frees_the_app (also checks the row clears)",
-   "notes": "Written with the code; before it a stop could only land after the act (single-threaded serve). Waits on CU-O5 (owner presses Stop live). Rule 9: owner said \"No, methods only\"; no Harness field added. | Live CU-O5: owner watches a fixture run and presses Stop. Rule 9: methods only.",
+   "evidence": "stop_ends_an_act_part_way_and_frees_the_app; live CU-O5 2026-12-17: Stop from the Desktop pane ended the run within a second of the last press (21 of 150 landed, turn aborted, nothing after). ~/Projects/c91-wt/p99cu/evidence/CU-O5/{summary.txt,steps.jsonl,frontmost.txt,after-stop.png}",
+   "notes": "Written with the code; before it a stop could only land after the act (single-threaded serve). Waits on CU-O5 (owner presses Stop live). Rule 9: owner said \"No, methods only\"; no Harness field added. | Live CU-O5: owner watches a fixture run and presses Stop. Rule 9: methods only. | 2026-12-17: live check done with CU-O5",
    "owner_gate": "CU-O5"
   },
   {
@@ -457,10 +457,10 @@
    "behaviour": "Focus guard puts the owner's app back if the target self-activates",
    "test_first": "fixture --self-activate; ignored live test",
    "check": "frontmost restored in <=500 ms, not when the owner switched",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "9be4dc9b",
-   "evidence": "a_held_app_is_guarded_until_it_is_let_go; ignored live spike_focus_guard_puts_the_front_app_back",
-   "notes": "cua focus_arbiter.rs | red: 'held: guarded' (left [] right [FIXTURE_PID]). Rides cua's focus_steal leases, renewed every 3 s. The live check (restored <= 500 ms; an owner switch not undone, by hand) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live waits on CU-O2b (granted spike/check build). Rule 9: methods only. | 2026-12-17 live: spike_focus_guard_puts_the_front_app_back passed (fixture self-activates, front app back, <=500 ms) on the rebuilt granted spike; evidence/CU3.4/spike-live.txt. Left: the by-hand half (an owner switch is not undone), done with CU-O5.",
+   "evidence": "a_held_app_is_guarded_until_it_is_let_go; spike_focus_guard_puts_the_front_app_back (evidence/CU3.4/spike-live.txt); by hand in CU-O5 2026-12-17: the owner switched to Finder at 20:46:41 and it stayed in front 93 s while 13 background presses landed, nothing took the front, the fixture never came forward (frontmost.txt, 200 ms samples). ~/Projects/c91-wt/p99cu/evidence/CU-O5/{summary.txt,steps.jsonl,frontmost.txt,after-stop.png}",
+   "notes": "cua focus_arbiter.rs | red: 'held: guarded' (left [] right [FIXTURE_PID]). Rides cua's focus_steal leases, renewed every 3 s. The live check (restored <= 500 ms; an owner switch not undone, by hand) waits on CU-O2b. Rule 9: owner said \"No, methods only\"; no Harness field added. | Live waits on CU-O2b (granted spike/check build). Rule 9: methods only. | 2026-12-17 live: spike_focus_guard_puts_the_front_app_back passed (fixture self-activates, front app back, <=500 ms) on the rebuilt granted spike; evidence/CU3.4/spike-live.txt. Left: the by-hand half (an owner switch is not undone), done with CU-O5. | 2026-12-17: by-hand half done in CU-O5",
    "owner_gate": "CU-O2b"
   },
   {
@@ -625,10 +625,10 @@
    "behaviour": "Watch a fixture run and press Stop",
    "test_first": "n/a",
    "check": "owner presses Stop mid-run; agent records result",
-   "status": "BLOCKED-OWNER",
+   "status": "VERIFIED",
    "commit": "",
-   "evidence": "",
-   "notes": "",
+   "evidence": "live 2026-12-17, check build, one Codex turn pressing the fixture's Increment every 6 s: the owner pressed Stop in the Desktop pane at about 20:48 ('Pressed stop at 8:48pm'). The last press landed 20:48:14 (21 of 150), Codex's turn was aborted 20:48:15, no press after; the transcript shows Stopped and the fixture Count: 21. ~/Projects/c91-wt/p99cu/evidence/CU-O5/{summary.txt,steps.jsonl,frontmost.txt,after-stop.png}",
+   "notes": "2026-12-17: two earlier runs did not reach Stop (run 1: Codex sent 60 presses from one script in ~30 s; run 2: 100 presses ended before the owner reached the Mac), kept in run1-too-fast/ and run2-not-watched/. Real turns now: Codex 6, Claude Code 1.",
    "owner_gate": ""
   },
   {

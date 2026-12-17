@@ -6,8 +6,9 @@ Agents in Baaz can now read and drive other Mac apps: computer use for the owner
 tested against an in-memory fixture app, checked on screen with Tier V captures, and run live on the granted, signed
 check build. Live, one Codex turn and one Claude Code turn each launched the fixture, read it and clicked it. One more
 Codex turn walked the agentic-ui gallery end to end with pictures.
-41 of 46 rows are VERIFIED, CU0.6 is DEFERRED, and 4 are BLOCKED-OWNER: CU-O5 (press Stop live), CU3.2 and the by-hand
-half of CU3.4 (both done with CU-O5), and CU4.5 (the owner reviews the walk's report).
+44 of 46 rows are VERIFIED, CU0.6 is DEFERRED, and 1 is BLOCKED-OWNER: CU4.5, where the owner reviews the walk's report.
+The owner pressed Stop live (CU-O5): the run ended within a second. The owner's own app switch held during a live run
+(CU3.4).
 
 - **What is built:**
   - `crates/desktop-core`: tool parameters, app tiers and hard refusals, a request server over a `Backend` trait
@@ -42,23 +43,24 @@ half of CU3.4 (both done with CU-O5), and CU4.5 (the owner reviews the walk's re
   owner's Baaz. It has no state of its own. The lane's live runs used `BAAZ_STATE_DIR` (temp folders, or the lane's own
   state folder).
 - **Final gate:** see "Last gate" below. It ran on the branch rebased on main 3a2499f8, after the last code change.
-- **Real turns used:** Codex 3 (CU1.9, CU4.5, and one CU4.5 attempt cut short by a ";" in the prompt), Claude Code
-  1, Muse 0. That is within the budget (Codex 8, Claude Code 1).
+- **Real turns used:** Codex 6, Claude Code 1, Muse 0, within the budget (Codex 8, Claude Code 1):
+  - CU1.9: Codex 1, Claude Code 1.
+  - CU4.5: Codex 2, one of them cut short by a ";" in the prompt.
+  - CU-O5: Codex 3. Run 1 finished in 30 s because Codex scripted all 60 presses. Run 2 ended before the owner reached
+    the Mac. Run 3 was stopped by the owner.
 - **Not done:** nothing was pushed, tagged, merged, notarised or released. Baselines for the new entries are for main
   after the merge (contract rule 3).
 
 ## What the owner does next (the BLOCKED-OWNER rows)
 
-1. **CU-O5, press Stop live, with CU3.4's by-hand half.** Tell the cu lane you are at the Mac. It starts a long
-   fixture run in the check build and says when to press Stop in the Desktop pane. During the run, switch to another
-   app of your own once: the focus guard must not undo your switch. This closes CU-O5, CU3.2 and CU3.4.
-2. **CU4.5, review the walk.** The report and its seven pictures are in
+1. **CU4.5, review the walk.** The report and its seven pictures are in
    `~/Projects/c91-wt/p99cu/evidence/CU4.5/` (`tool-calls.txt`, `shot-*.jpg`). The agent walked the agentic-ui
    gallery, as you allowed. Say whether it is good enough.
-3. **Optional, `--distribute`:** a real notarised release (`scripts/release.sh --distribute`) runs only on your word.
+2. **Optional, `--distribute`:** a real notarised release (`scripts/release.sh --distribute`) runs only on your word.
 
-Done on the owner's side: CU-O1 (Developer ID), CU-O2b (grant), CU-O3 (screen alert), CU-O6 (the app: the agentic-ui
-gallery).
+Done on the owner's side: CU-O1 (Developer ID), CU-O2b (grant), CU-O3 (screen alert), CU-O5 (Stop live, 2026-12-17:
+pressed at about 20:48; the last press landed 20:48:14 and the turn was aborted 20:48:15), and CU-O6 (the app: the
+agentic-ui gallery).
 
 DEFERRED: **CU0.6** (gpui AX tree). The gallery walk answered it: a gpui app shows only its window controls to
 `desktop_read`, so agents use screenshots and pixel clicks, which work in the background.
@@ -97,9 +99,9 @@ DEFERRED: **CU0.6** (gpui AX tree). The gallery walk answered it: a gpui app sho
 | CU2.10 | MUST | VERIFIED | 138232d4 | the_instructions_say_app_text_is_data (mcp-bridge desktop_relay), what_an_app_shows_reaches_the_agent_fenced_as_data + app_text_is_fenced_with_a_marker_the_app_cannot_cl… |
 | CU2.11 | MUST | VERIFIED | 3d6dd17c 267b0811 | the_desktop_tools_are_offered_from_macos_15_only; desktop_section_is_registered_from_macos_15_only (894c002e) |
 | CU3.1 | MUST | VERIFIED | 7b98cc4e | Tier V right-desktop, -empty, -stopped captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu) |
-| CU3.2 | MUST | BLOCKED-OWNER | fd705e79 | stop_ends_an_act_part_way_and_frees_the_app (also checks the row clears) |
+| CU3.2 | MUST | VERIFIED | fd705e79 | stop_ends_an_act_part_way_and_frees_the_app; live CU-O5 2026-12-17: Stop from the Desktop pane ended the run within a second of the last press (21 of 150 landed, turn ab… |
 | CU3.3 | SHOULD | VERIFIED | 7b98cc4e | Tier V sidebar-desktop-using captured and opened (~/Projects/c91-wt/p99cu/evidence/tierv-cu) |
-| CU3.4 | SHOULD | BLOCKED-OWNER | 9be4dc9b | a_held_app_is_guarded_until_it_is_let_go; ignored live spike_focus_guard_puts_the_front_app_back |
+| CU3.4 | SHOULD | VERIFIED | 9be4dc9b | a_held_app_is_guarded_until_it_is_let_go; spike_focus_guard_puts_the_front_app_back (evidence/CU3.4/spike-live.txt); by hand in CU-O5 2026-12-17: the owner switched to F… |
 | CU4.1 | MUST | VERIFIED | acdded17 | live 2026-12-17 inside the CU1.9 turns: desktop_launch started BaazFixture in the background both times; a 200 ms frontmost sampler never saw sh.baaz.fixture in front (0… |
 | CU4.2 | MUST | VERIFIED | acdded17 | each_act_is_logged_with_paths_and_an_image_beside_the_run; steplog resolve tests |
 | CU4.3 | MUST | VERIFIED | 1ce5e10c | live 2026-12-17: spike_run_replays_to_the_same_end_state passed on the granted spike rebuilt from 7eb94cb4 (six steps, fixture relaunched, replay, equal state JSON); ~/P… |
@@ -111,7 +113,7 @@ DEFERRED: **CU0.6** (gpui AX tree). The gallery walk answered it: a gpui app sho
 | CU-O2a | MUST | VERIFIED | dd652162 | evidence/CU0.3/run-pass-1.txt and evidence/CU0.4/summary.txt (reads and background input that need both grants passed) |
 | CU-O2b | MUST | VERIFIED | — | owner, 2026-12-17: Settings › Desktop of the signed check build showed Accessibility Allowed and Screen Recording Allowed (no Relaunch needed: Baaz's process already had… |
 | CU-O3 | MUST | VERIFIED | — | owner pressed Take a test capture and Allow (2026-12-17); the row stayed 'Not taken yet' (fixed in 7eb94cb4). Live after the fix, check build 2801f640 with temp state an… |
-| CU-O5 | MUST | BLOCKED-OWNER | — | — |
+| CU-O5 | MUST | VERIFIED | — | live 2026-12-17, check build, one Codex turn pressing the fixture's Increment every 6 s: the owner pressed Stop in the Desktop pane at about 20:48 ('Pressed stop at 8:48… |
 | CU-O6 | MUST | VERIFIED | — | owner, relayed 2026-12-17: "You can use any simple app - use baaz itself if dogfooding is possible." Baaz refuses itself by design and the check build shares the owner's… |
 
 ## Last gate

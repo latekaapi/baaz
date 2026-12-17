@@ -100,6 +100,9 @@
 - 2026-12-17 CU1.9 VERIFIED 2d17d782 — commit is the live-turn record (the row is a live check of CU1.3–CU1.8's code)
 - 2026-12-17 CU-O2b VERIFIED  — owner granted the signed check build
 - 2026-12-17 CU0.6 DEFERRED  — gpui AX question answered by the gallery walk (only window controls)
+- 2026-12-17 CU-O5 VERIFIED  — owner pressed Stop live; the run ended within a second
+- 2026-12-17 CU3.2 VERIFIED fd705e79 — Stop checked live (CU-O5)
+- 2026-12-17 CU3.4 VERIFIED 9be4dc9b — owner's switch held during a live run
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.
