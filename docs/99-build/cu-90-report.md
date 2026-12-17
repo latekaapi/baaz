@@ -102,6 +102,47 @@ agent's child shell. Each probe asked macOS who answers for it, then ran
 - Evidence: ~/Projects/c91-wt/p99cu/evidence/audit-disclaim/ (probe outputs, the alert's picture). The alert stays
   on screen until someone answers it; the lane never answers macOS prompts.
 
+## Audit round 2 (2026-12-17)
+
+The recheck at 2a5d67c4 confirmed Stop, launch arguments, kept files and the disclaim core, and found ten new holes
+in the new mechanisms. Each is fixed in its own commit with tests (agentic-ui **v0.7.44**, b818dfba on its
+`plan/99-cu` branch, carries the two library parts; the tag is the owner's to push at the merge):
+
+1. **High: trampoline link race** (CU1.3, cb4a9c92). No link: the pty starts the bridge by its absolute path as the
+   shell's launcher (`PtyConfig::with_launcher`), keeping the shell's integration by its name. A test swaps a planted
+   link at the old path in a loop while a tab starts; the bridge runs and the planted program never does.
+2. **High: a second Baaz from an agent's shell** (CU1.3). The probe-free app drops every path, program and state
+   override at start (b21740d2; the list is `baaz_core::runtime::PATH_OVERRIDES` and cu-spec §5.1). The open shim
+   refuses any sh.baaz.* bundle by id, name, path or a renamed copy's Info.plist (ed8ecf50). Local and check builds
+   are signed with the hardened runtime (ca23f794): `codesign -dv` on the check build shows `flags=0x10000(runtime)`
+   on the app, mcp-bridge, baaz-desktop and the renderer helper. The check build keeps the probe, and so its
+   overrides; it is a developer's build.
+3. **High: Space pressed the focused button unasked** (CU2.5, a1bdffe7). Space, and Return with no default button,
+   classify the focused control by its title as a click would; a nameless one asks. Test: tab to Delete all, then
+   space, stops before the space.
+4. **Medium: swappable helpers** (CU1.3, 9f41c5c1). Before baaz-desktop or a tab's trampoline starts as Baaz, Baaz
+   verifies its own bundle once and the helper against the requirement its seal recorded (identity, or an ad hoc
+   build's code hash). A swapped binary does not start.
+5. **Medium: screen capture read as Camera** (CU2.4, 70a979d4). `PermissionKind::ScreenCapture` in the library; the
+   strip says "share your whole screen" (Tier V browse-permission-screen).
+6. **Medium: a typed ref skipped the focus check** (CU2.4, bd9f6d73). A type with its own ref must name a text field;
+   a type without one is checked against the focus read just before it.
+7. **Medium: Finder hid extensions** (CU1.1, 086ed46b). A double-click is decided by the item's AXURL or AXFilename
+   (an unreadable one asks). The Dock, Strongbox, MacPass, Keyboard Maestro, Hammerspoon, Script Debugger, Installer
+   and BetterTouchTool are refused.
+8. **Low: an fd-3 token never compared** (CU1.3, 42f808d0). Removed with its docs; the parent and responsibility
+   checks stay.
+9. **Low: one yes covered a repeat press** (CU2.5, 620b898f). The yes covers the step that announced it, once.
+10. **Low: pruned screenshots** (CU4.4, 8b8b5e48). The card says "Image removed after a day" (Tier V
+    transcript-desktop-shot-pruned).
+
+**Live proof, round 2 (signed check build with the hardened runtime, 0 real turns, no TCC call).** Evidence:
+~/Projects/c91-wt/p99cu/evidence/CU1.3/round2-live (tree.txt, out/). Opening the dock started the project's shell
+tab: Baaz's child is the bundle's own `mcp-bridge` (responsible: Baaz, before it disclaims), whose child `/bin/zsh`
+is responsible for itself; no `baaz-shell-<pid>` folder exists. The shell starting at all shows the helper seal check
+passing on the team-signed build. The stand-in agent's two probes were responsible for themselves. The probes made no
+osascript or screencapture call this time, so no consent prompt was raised; round 1 showed what those calls do.
+
 ## What the owner does next
 
 Nothing is blocked. The live proof left a macOS alert on screen ("“sh” wants access to control “System

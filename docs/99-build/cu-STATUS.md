@@ -113,6 +113,11 @@
 - 2026-12-17 CU1.1 VERIFIED 24b4e2d3 — audit fix 5: app tiers and Finder opens
 - 2026-12-17 CU4.1 VERIFIED b40d9436 — audit fix 6: launch args on the card and in the grant
 - 2026-12-17 CU4.2 VERIFIED bc89c68f — audit fix 7: private files, redacted typing, pruned images
+- 2026-12-17 CU1.3 VERIFIED 42f808d0 — audit round 2: trampoline, overrides, open shim, hardened runtime, helper seal, token removed
+- 2026-12-17 CU2.5 VERIFIED 620b898f — audit round 2: Space and focused Return ask; one yes per step
+- 2026-12-17 CU2.4 VERIFIED bd9f6d73 — audit round 2: screen-capture wording; typed refs need a text field
+- 2026-12-17 CU1.1 VERIFIED 086ed46b — audit round 2: Finder by real filename; Dock and more apps refused
+- 2026-12-17 CU4.4 VERIFIED 8b8b5e48 — audit round 2: pruned shot caption
 
 ## Phase A checkpoint (2026-12-15)
 - VERIFIED: CU0.1, CU0.2, CU0.5, CU1.1–CU1.6. BLOCKED-OWNER: CU0.3, CU0.4, CU0.7 (CU-O1 → CU-O2a). DEFERRED: CU0.6.

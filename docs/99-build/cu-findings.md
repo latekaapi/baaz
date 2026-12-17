@@ -198,3 +198,16 @@ Left open:
   - The stand-in agent in the live proof never answered `model/list`, so the run-command half of the proof did not
     run live; the helper and ratchet tests cover run commands.
   - A replay now stops at a typed step, because the log no longer keeps the text; the person types it again.
+
+- **Audit round 2 (2026-12-17, recheck at 2a5d67c4).** Ten holes fixed (cu-90-report.md "Audit round 2"). Left as
+  they are:
+  - Between the seal check and the exec a helper could still be swapped; the window is one spawn, and the helper's
+    folder is inside the app. The seal is read once per process and cached.
+  - The open shim catches plain spellings with no session, and reads a bundle's Info.plist only in a session (where
+    the bridge runs). An agent can still call `/usr/bin/open` directly; the override gate and the hardened runtime
+    are what keep that copy Baaz's.
+  - MUSE_BIN is gated with the BAAZ_* overrides, since it names a program Baaz starts; a person who set it by hand
+    gets the muse on their PATH in the probe-free app.
+  - Building with the local aui patch rewrites the lockfiles (patch.unused in the driver's); they are restored before
+    every commit and never committed with the patch on.
+
