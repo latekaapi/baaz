@@ -329,6 +329,9 @@ impl<B: Backend> Server<B> {
         let app = self.resolve(&p.app)?;
         let window = self.window_of(app.pid, p.window)?;
         let of = p.steps.len();
+        // Whether a step may bring the app to the front: the person said so
+        // for this app (the bare driver, run by hand, never does).
+        let front = allow.is_some_and(|allow| allow.front.iter().any(|b| b.eq_ignore_ascii_case(&app.bundle_id)));
 
         // Every step is checked before any runs: a refusal does nothing.
         let mut targets: Vec<Result<Option<usize>, String>> = Vec::with_capacity(of);
@@ -355,7 +358,7 @@ impl<B: Backend> Server<B> {
                 (None, true) => (aimed.as_ref().map(|(r, _)| r.as_str()), None),
                 (None, false) => (None, None),
             };
-            let ctx = StepContext { tier: app.tier, foreground_granted: false, target_role: role, target_title: title };
+            let ctx = StepContext { tier: app.tier, foreground_granted: front, target_role: role, target_title: title };
             if let Err(refusal) = check_step(&ctx, step) {
                 return Err(match refusal {
                     Refusal::Hard(m) | Refusal::Tier(m) => m,
@@ -403,11 +406,21 @@ impl<B: Backend> Server<B> {
         for (i, (step, target)) in p.steps.iter().zip(targets).enumerate() {
             let result = match target {
                 Err(reason) => Err(reason),
-                Ok(index) => self.run_step(session, app.pid, window, step, index),
+                Ok(index) => self.run_step(session, app.pid, window, step, index, front),
             };
             match result {
                 Ok(Delivery::Foreground) => delivery = Delivery::Foreground,
                 Ok(Delivery::Background) => {}
+                // Nothing done yet: the person is asked, and the same call
+                // comes back with the front allowed.
+                Err(reason) if reason == crate::backend::NEEDS_FRONT && i == 0 && allow.is_some() => {
+                    return Err(Ask::Front { app: app.name, bundle_id: app.bundle_id }.to_error());
+                }
+                Err(reason) if reason == crate::backend::NEEDS_FRONT => {
+                    let reason = format!("step {i} lands only with {} in front; call desktop_act again from this step and Baaz will ask the person", app.name);
+                    stopped = Some(Stopped { step: i, reason });
+                    break;
+                }
                 Err(reason) => {
                     stopped = Some(Stopped { step: i, reason });
                     break;
@@ -451,7 +464,7 @@ impl<B: Backend> Server<B> {
         self.view(session, pid, window).snapshots.resolve(reference)
     }
 
-    fn run_step(&mut self, session: &str, pid: i32, window: u32, step: &Step, index: Option<usize>) -> Result<Delivery, String> {
+    fn run_step(&mut self, session: &str, pid: i32, window: u32, step: &Step, index: Option<usize>, front: bool) -> Result<Delivery, String> {
         if step.action == StepAction::Wait {
             std::thread::sleep(Duration::from_millis(step.ms.unwrap_or(250).min(5000)));
             return Ok(Delivery::Background);
@@ -464,7 +477,7 @@ impl<B: Backend> Server<B> {
             (None, Some(x), Some(y), Some((sx, sy))) => Target::Point(x * sx, y * sy),
             _ => Target::None,
         };
-        self.backend.act(session, pid, window, step, target)
+        self.backend.act(session, pid, window, step, target, front)
     }
 
     fn screenshot(&mut self, session: &str, pid: i32, window: u32) -> Result<Value, String> {
@@ -565,7 +578,7 @@ mod tests {
     }
 
     fn gated(s: &mut Server<Scripted>, tool: &str, params: Value, apps: &[&str]) -> Result<Value, String> {
-        let allow = Allow { apps: apps.iter().map(|a| a.to_string()).collect(), press: false };
+        let allow = Allow { apps: apps.iter().map(|a| a.to_string()).collect(), press: false, front: vec![] };
         s.handle(&Request { id: 1, session: "s".into(), tool: tool.into(), params, allow: Some(allow) })
     }
 
@@ -604,7 +617,7 @@ mod tests {
         let both = json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": ref_of(&fresh, "Increment")}, {"action": "click", "ref": ref_of(&fresh, "Delete all")}]});
         let asked = gated(&mut s, "desktop_act", both.clone(), &["sh.baaz.fixture"]).unwrap_err();
         assert_eq!(Ask::of(&asked), Some(Ask::Press { app: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into(), title: "Delete all".into(), word: "Delete".into() }));
-        let allow = Allow { apps: vec!["sh.baaz.fixture".into()], press: true };
+        let allow = Allow { apps: vec!["sh.baaz.fixture".into()], press: true, front: vec![] };
         let done = s.handle(&Request { id: 2, session: "s".into(), tool: "desktop_act".into(), params: both, allow: Some(allow) }).unwrap();
         assert_eq!(done["done"], 2, "with the press allowed, both steps run: {done}");
         assert!(done["diff"].as_str().unwrap().contains("Count: 1"), "the first step ran only now: {done}");
@@ -652,6 +665,31 @@ mod tests {
         assert!(acted["diff"].as_str().unwrap().starts_with("<app-content "), "{acted}");
         let waited = call(&mut s, "desktop_wait", json!({"app": "sh.baaz.fixture", "text": "Count: 1", "timeout_ms": 100})).unwrap();
         assert!(waited["diff"].as_str().unwrap().is_empty() || waited["diff"].as_str().unwrap().starts_with("<app-content "), "{waited}");
+    }
+
+    #[test]
+    fn a_step_that_needs_the_front_asks_first_and_is_reported() {
+        let mut s = server(vec![]);
+        let read = gated(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"}), &["sh.baaz.fixture"]).unwrap();
+        let ref_of = |title: &str| {
+            let line = read["tree"].as_str().unwrap().lines().find(|l| l.contains(&format!("\"{title}\""))).unwrap().to_owned();
+            format!("{}:{}", read["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap())
+        };
+        let act = |steps: Value| json!({"app": "sh.baaz.fixture", "steps": steps});
+        let colour = json!({"action": "click", "ref": ref_of("Colour")});
+        let asked = gated(&mut s, "desktop_act", act(json!([colour.clone()])), &["sh.baaz.fixture"]).unwrap_err();
+        assert_eq!(Ask::of(&asked), Some(Ask::Front { app: "Baaz Fixture".into(), bundle_id: "sh.baaz.fixture".into() }));
+        // After a step that ran, it stops there and says how to go on.
+        let later = gated(&mut s, "desktop_act", act(json!([{"action": "click", "ref": ref_of("Increment")}, colour.clone()])), &["sh.baaz.fixture"]).unwrap();
+        assert_eq!((later["done"].clone(), later["stopped"]["step"].clone()), (json!(1), json!(1)), "{later}");
+        assert!(later["stopped"]["reason"].as_str().unwrap().contains("in front"), "{later}");
+        assert_eq!(later["delivery"], "background");
+        let fresh = gated(&mut s, "desktop_read", json!({"app": "sh.baaz.fixture"}), &["sh.baaz.fixture"]).unwrap();
+        let line = fresh["tree"].as_str().unwrap().lines().find(|l| l.contains("\"Colour\"")).unwrap().to_owned();
+        let colour = json!({"action": "click", "ref": format!("{}:{}", fresh["snapshot"].as_str().unwrap(), line.trim_start().trim_start_matches('[').split(']').next().unwrap())});
+        let allow = Allow { apps: vec!["sh.baaz.fixture".into()], press: false, front: vec!["sh.baaz.fixture".into()] };
+        let done = s.handle(&Request { id: 3, session: "s".into(), tool: "desktop_act".into(), params: act(json!([colour])), allow: Some(allow) }).unwrap();
+        assert_eq!((done["done"].clone(), done["delivery"].clone()), (json!(1), json!("foreground")), "reported as foreground: {done}");
     }
 
     #[test]

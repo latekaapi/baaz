@@ -46,6 +46,9 @@ pub struct Allow {
     /// signs in ([`crate::consequential`]); asked about every time.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub press: bool,
+    /// Bundle ids of the apps the person let the agent bring to the front.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub front: Vec<String>,
 }
 
 /// What an error that asks the person starts with; [`Ask::of`] reads it.
@@ -60,6 +63,8 @@ pub enum Ask {
     App { app: String, bundle_id: String, tier: crate::safety::Tier },
     /// A control titled `title` that `word`s (Delete, Send, Pay, …).
     Press { app: String, bundle_id: String, title: String, word: String },
+    /// A step that lands only with the app in front.
+    Front { app: String, bundle_id: String },
 }
 
 impl Ask {

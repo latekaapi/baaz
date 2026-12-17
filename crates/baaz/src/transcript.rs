@@ -58,6 +58,8 @@ pub(crate) const DESKTOP_APP: &str = "desktop_app";
 /// The tool of Baaz's own card for a control in another app that sends,
 /// pays, deletes, uploads or signs in.
 pub(crate) const DESKTOP_PRESS: &str = "desktop_press";
+/// The tool of Baaz's own card for bringing another app to the front.
+pub(crate) const DESKTOP_FRONT: &str = "desktop_front";
 
 /// The question an approval title asks, per tool: what the tool would do,
 /// not what the last tool did. A tool the table does not name asks by its
@@ -75,6 +77,7 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
         UNPROVEN_LAND => "Bring in work that did not pass its check".to_owned(),
         DESKTOP_APP => "Use this app".to_owned(),
         DESKTOP_PRESS => "Press this".to_owned(),
+        DESKTOP_FRONT => "Bring this app to the front".to_owned(),
         other => match kind {
             aui_protocol::ApprovalBodyKind::Command => "Run this command".to_owned(),
             aui_protocol::ApprovalBodyKind::FileWrite => "Write this file".to_owned(),
@@ -120,6 +123,7 @@ fn tool_does(tool: &str) -> String {
             UNPROVEN_LAND => "use a worker's change",
             DESKTOP_APP => "use another app on this Mac",
             DESKTOP_PRESS => "press something in another app",
+            DESKTOP_FRONT => "bring another app to the front",
             _ => "",
         };
         if !own.is_empty() {

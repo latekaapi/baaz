@@ -383,6 +383,9 @@ pub enum AskKind {
     /// A control in that app that sends, pays, deletes, uploads or signs
     /// in; asked every time.
     DesktopPress,
+    /// A step that lands only with that app in front: the agent may bring
+    /// it forward, over what the person is doing.
+    DesktopFront,
 }
 
 /// An agent's terminal command, held back until the harness replies.
@@ -1808,6 +1811,7 @@ impl TerminalService {
             let (kind, command, runs) = match &ask {
                 Ask::App { app, bundle_id, tier } => (AskKind::DesktopApp(*tier), app.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
                 Ask::Press { app, bundle_id, title, .. } => (AskKind::DesktopPress, title.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
+                Ask::Front { app, bundle_id } => (AskKind::DesktopFront, app.clone(), Runs::App { name: app.clone(), bundle_id: bundle_id.clone() }),
             };
             let session = work.session.clone();
             let reply = self.desktop_tools.hold(&ask, work, now + desktop_tools::ASK_LIMIT);
@@ -1830,7 +1834,7 @@ impl TerminalService {
     #[cfg(test)]
     pub(crate) fn desktop_call_for_test(&self, session: &str, tool: &str, params: Value, apps: &[&str]) -> Value {
         let (reply, answer) = mpsc::channel();
-        let allow = desktop_core::wire::Allow { apps: apps.iter().map(|app| app.to_string()).collect(), press: false };
+        let allow = desktop_core::wire::Allow { apps: apps.iter().map(|app| app.to_string()).collect(), ..Default::default() };
         self.desktop_tools.call(Work { session: self.aliases.resolve_session(session), tool: tool.to_owned(), params, id: json!(1), reply, allow });
         serde_json::from_str(&answer.recv_timeout(std::time::Duration::from_secs(20)).expect("an answer")).expect("JSON")
     }

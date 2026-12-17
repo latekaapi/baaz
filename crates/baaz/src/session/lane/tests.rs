@@ -982,6 +982,34 @@ fn a_press_that_deletes_asks_every_time(cx: &mut gpui::TestAppContext) {
     }));
 }
 
+/// Bringing an app to the front has its own card; This session covers
+/// that app only.
+#[gpui::test]
+fn bringing_an_app_forward_is_asked_once_per_app(cx: &mut gpui::TestAppContext) {
+    use crate::terminal::service::{AskKind, Runs};
+    use aui_protocol::Block;
+    use std::sync::mpsc;
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (view, _tx) = open_lane_view_as(vc, "s-1", "codex");
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        let ask = |rt: &mut SessionRuntime, name: &str, bundle_id: &str, cx: &mut gpui::Context<SessionRuntime>| {
+            let (tx, rx) = mpsc::channel();
+            rt.ask_terminal(AskKind::DesktopFront, name, Runs::App { name: name.into(), bundle_id: bundle_id.into() }, false, Box::new(move |answer| tx.send(answer).expect("one answer")), cx);
+            rx
+        };
+        let first = ask(rt, "Baaz Fixture", "sh.baaz.fixture", cx);
+        let Some(Block::Approval { id, tool, body_kind, choices, .. }) = rt.session().expect("session").turns.last().and_then(|turn| turn.blocks().first().cloned()) else { panic!("a card") };
+        assert_eq!(crate::transcript::approval_title(body_kind, &tool), "Bring this app to the front?");
+        assert_eq!(choices.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["once", "session", "deny"]);
+        rt.decide(id, "session".into(), None, cx);
+        assert!(matches!(first.try_recv(), Ok(Ok(()))));
+        assert!(matches!(ask(rt, "Baaz Fixture", "sh.baaz.fixture", cx).try_recv(), Ok(Ok(()))), "This session covers the app");
+        assert!(ask(rt, "TextEdit", "com.apple.TextEdit", cx).try_recv().is_err(), "another app still asks");
+    }));
+}
+
 /// docs/90 11.8, 12.1: in Auto a command through Baaz's
 /// terminal tools puts a card up on every provider — Once, This session,
 /// Deny — that answers the held call; Once frees nothing else; This

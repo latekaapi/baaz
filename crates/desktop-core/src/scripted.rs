@@ -184,7 +184,7 @@ impl Backend for Scripted {
         }
     }
 
-    fn act(&mut self, _session: &str, pid: i32, _window: u32, step: &Step, target: Target) -> Result<Delivery, String> {
+    fn act(&mut self, _session: &str, pid: i32, _window: u32, step: &Step, target: Target, front: bool) -> Result<Delivery, String> {
         if pid != FIXTURE_PID {
             return Ok(Delivery::Background);
         }
@@ -198,6 +198,15 @@ impl Backend for Scripted {
         };
         match step.action {
             StepAction::Click | StepAction::DoubleClick | StepAction::RightClick => {
+                // The pop-up opens its menu only with the app in front, as
+                // AppKit's pop-up buttons do for a background click.
+                if token.as_deref() == Some("colour") {
+                    if !front {
+                        return Err(crate::backend::NEEDS_FRONT.into());
+                    }
+                    self.click("colour")?;
+                    return Ok(Delivery::Foreground);
+                }
                 if let Some(token) = token {
                     self.click(&token)?;
                 }

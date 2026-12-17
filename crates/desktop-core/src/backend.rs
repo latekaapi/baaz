@@ -63,14 +63,20 @@ pub trait Backend {
     }
     /// The window's tree in document order; `node.index` is the position.
     fn tree(&mut self, session: &str, pid: i32, window: u32) -> Result<Vec<Element>, String>;
-    /// Runs one step that the server has already checked.
-    fn act(&mut self, session: &str, pid: i32, window: u32, step: &Step, target: Target) -> Result<Delivery, String>;
+    /// Runs one step that the server has already checked. With `front`
+    /// false a step that only lands with the app in front does nothing and
+    /// answers [`NEEDS_FRONT`]; with it, the step may bring the app forward.
+    fn act(&mut self, session: &str, pid: i32, window: u32, step: &Step, target: Target, front: bool) -> Result<Delivery, String>;
     fn screenshot(&mut self, session: &str, pid: i32, window: u32) -> Result<Shot, String>;
     /// Cancels the session's work in the driver.
     fn end_session(&mut self, _session: &str) {}
 }
 
 /// Encodes RGB pixels as a JPEG, scaled so the longest edge is at most 1280.
+/// What a step answers when it lands only with its app in front, which the
+/// person has not allowed.
+pub const NEEDS_FRONT: &str = "this step only lands with the app in front";
+
 pub fn jpeg(image: image::DynamicImage) -> Result<Shot, String> {
     const LONGEST: u32 = 1280;
     let (source_width, source_height) = (image.width(), image.height());

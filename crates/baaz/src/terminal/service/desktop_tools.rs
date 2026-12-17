@@ -176,6 +176,7 @@ impl DesktopTools {
             match ask {
                 Ask::App { bundle_id, .. } => work.allow.apps.push(bundle_id),
                 Ask::Press { .. } => work.allow.press = true,
+                Ask::Front { bundle_id, .. } => work.allow.front.push(bundle_id),
             }
             asked.again.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(work);
             let _ = asked.wake.unbounded_send(());

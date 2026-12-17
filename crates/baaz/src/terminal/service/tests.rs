@@ -441,6 +441,43 @@ fn forgetting_a_session_frees_its_apps_and_answers_its_waiting_calls(cx: &mut gp
     result(&call_as(cx, &fx, "desk-next", "desktop_read", json!({"app": "sh.baaz.fixture"})));
 }
 
+/// A step that lands only with the app in front puts up its own card and
+/// waits; a no answers stopped with nothing done, a yes runs it and the
+/// answer says the app came to the front.
+#[gpui::test]
+fn bringing_an_app_to_the_front_needs_its_own_card_and_is_reported(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk-front");
+    let asks: Arc<Mutex<Vec<TerminalAsk>>> = Default::default();
+    let held = asks.clone();
+    fx.service.set_ask_hook(move |_, ask| match ask.kind {
+        AskKind::DesktopApp(_) => (ask.reply)(Ok(())),
+        _ => held.lock().expect("asks").push(ask),
+    });
+    let colour = |cx: &mut gpui::TestAppContext| {
+        let tree = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture"})));
+        let line = tree["tree"].as_str().expect("a tree").lines().find(|line| line.contains("\"Colour\"")).expect("the pop-up").to_owned();
+        let reference = format!("{}:{}", tree["snapshot"].as_str().expect("a snapshot"), line.trim_start().trim_start_matches('[').split(']').next().expect("an index"));
+        json!({"app": "sh.baaz.fixture", "steps": [{"action": "click", "ref": reference}]})
+    };
+    for (answer, colour_after) in [(Err("the person said no".to_owned()), "Red"), (Ok(()), "Green")] {
+        let act = colour(cx);
+        let (mut reader, id) = bsend(&fx, "desk-front", "desktop_act", act);
+        drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());
+        let ask = asks.lock().expect("asks").pop().expect("an ask");
+        assert_eq!((ask.kind, ask.command.as_str()), (AskKind::DesktopFront, "Baaz Fixture"));
+        let said_no = answer.is_err();
+        (ask.reply)(answer);
+        let reply = breceive(cx, &fx, &mut reader, id);
+        if said_no {
+            assert_eq!(err_text(&reply), "the person said no");
+        } else {
+            assert_eq!(result(&reply)["delivery"], "foreground", "{reply}");
+        }
+        let tree = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture"})));
+        assert!(tree["tree"].as_str().expect("a tree").contains(&format!("\"Colour\" = \"{colour_after}\"")), "{tree}");
+    }
+}
+
 /// a pane tool reaches the harness's hook with the
 /// bridge's own session and root and answers from there; with
 /// no hook it says the tools are not available.
@@ -1891,7 +1928,7 @@ fn a_push_waits_for_an_answer_and_a_line_is_checked_whole(cx: &mut gpui::TestApp
     let held = asks.clone();
     fx.service.set_ask_hook(move |_, ask| match ask.kind {
         AskKind::Push(_) => held.lock().expect("asks").push(ask),
-        AskKind::Command | AskKind::DesktopApp(_) | AskKind::DesktopPress => (ask.reply)(Ok(())),
+        AskKind::Command | AskKind::DesktopApp(_) | AskKind::DesktopPress | AskKind::DesktopFront => (ask.reply)(Ok(())),
     });
     let wait_ask = |cx: &mut gpui::TestAppContext, command: &str| {
         drain_until(cx, &fx, || !asks.lock().expect("asks").is_empty());

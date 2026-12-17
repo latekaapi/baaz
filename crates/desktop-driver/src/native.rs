@@ -307,7 +307,7 @@ impl Backend for Native {
         Ok(elements_of(&r.structured))
     }
 
-    fn act(&mut self, session: &str, pid: i32, window: u32, step: &Step, target: Target) -> Result<Delivery, String> {
+    fn act(&mut self, session: &str, pid: i32, window: u32, step: &Step, target: Target, front: bool) -> Result<Delivery, String> {
         let at = |args: &mut Value| match target {
             Target::Element(e) => args["element_token"] = json!(e.token),
             Target::Point(x, y) => {
@@ -325,7 +325,17 @@ impl Backend for Native {
                     StepAction::RightClick => args["button"] = json!("right"),
                     _ => {}
                 }
-                self.call("click", args)?
+                let r = self.call("click", args.clone())?;
+                // cua says when a background click did not land and the app
+                // must come forward: only with the person's foreground yes.
+                if r.structured["escalation"]["recommended"] != "foreground" {
+                    r
+                } else if front {
+                    args["delivery_mode"] = json!("foreground");
+                    self.call("click", args)?
+                } else {
+                    return Err(desktop_core::backend::NEEDS_FRONT.into());
+                }
             }
             StepAction::SetValue => {
                 let Target::Element(e) = target else { return Err("set_value needs a ref".into()) };
