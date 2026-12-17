@@ -1115,10 +1115,10 @@
    "behaviour": "gate.sh mobile post green after the last change; Tier V devices-* re-run if Mac copy changed; report updated",
    "test_first": "gate",
    "check": "GATE PASS",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "8701f24b",
+   "evidence": "evidence/MC30/gate-post.txt (+ the two failing runs); evidence/journeys/",
+   "notes": "GATE PASS mobile post 11 commands. Runs 1-2 failed on ratchets this phase broke (SQLite named in the bridge; provider variant named; notify +1) and perf reading target/ (now a link to the lane cache): fixed 48ef8aba, 8701f24b. Tier V devices-* not re-run: no Devices screen copy changed (only toast words, unit-tested). rpc_connection process-group test failed once under the full --no-fail-fast load, 25/25 alone, untouched code",
    "owner_gate": ""
   }
  ]

@@ -98,3 +98,4 @@
 - 2026-12-17 MC27 VERIFIED 4519df36: e2e:mac 8 passed; sim e2e 44 passed
 - 2026-12-17 MC28 VERIFIED 25b45861: e2e:mac 8 passed
 - 2026-12-17 MC29 VERIFIED 4519df36: all fixes red-first where testable
+- 2026-12-17 MC30 VERIFIED 8701f24b: gate pass; e2e:mac 8 passed on final code
