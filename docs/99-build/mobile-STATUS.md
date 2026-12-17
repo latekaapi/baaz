@@ -5,11 +5,11 @@
   login). The owner's deploy steps exist (912cac53: `npm run relay:keys`, `npm run deploy`, TODO-OWNER-HOST route).
 - M3/M4 stage reviews done: 20 findings, 17 fixed or tested, 1 accepted limit (MB43 self-reported hash), 1 not a
   defect, and 1 partly (the decide toast through a live lane); see mobile-findings.md "Phase B stage reviews".
-- Next: `gate.sh mobile post`, then progress.py, then mobile-90-report.md.
-- Half-done: nothing. Code HEAD: 6c5fae56 · based on main: 400a7093
+- DONE: `gate.sh mobile post` GATE PASS (logs gates/20261217-062750), progress.py PHASE DONE (46 VERIFIED, 4 BLOCKED-OWNER), report docs/99-build/mobile-90-report.md.
+- Half-done: nothing. Code HEAD: 0ef70437 · based on main: 400a7093
 - Real turns used: Codex 9 (MB41 live journeys) · Claude Code 0 · Muse 0
 - Keychain test items from the live runs: all deleted. Local relay and preview: stopped.
-- Build: plain cargo into harness/target (watch disk: target/debug reached 92 GB; incremental removed once).
+- Build: the lane shim (~/Projects/c91-wt/bin first on PATH) into the lane cache; harness/target was removed after it reached 92 GB.
 
 ## Log
 - 2026-12-15 MB01 VERIFIED c67895ce: wire types + 22 goldens
@@ -67,3 +67,4 @@
 - 2026-12-17 MB35 - : 
 - 2026-12-17 MB36 - : 
 - 2026-12-17 MB40 - : 
+- 2026-12-17 final: GATE PASS (mobile post) at 0ef70437; Devices Tier V re-captured, identical; report written
