@@ -398,7 +398,9 @@ impl SimModel {
                 let n = self.counter;
                 let sid = format!("sim-new-{n}");
                 let mut session = Session::new(sid.clone(), aui_protocol::Provider::Claude, model.clone().unwrap_or_default(), "/demo");
-                session.mode = mode.as_deref().and_then(parse_mode).unwrap_or(PermissionMode::OnRequest);
+                // No pick: the project's phone default, as the Mac starts it.
+                let cap = if project_id == NOTES_ID { PermissionMode::PromptUnmatched } else { PermissionMode::OnRequest };
+                session.mode = mode.as_deref().and_then(parse_mode).unwrap_or(cap);
                 let mut sim = SimSession {
                     session,
                     title: prompt.chars().take(60).collect(),

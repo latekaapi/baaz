@@ -40,7 +40,8 @@ addEventListener("popstate", () => (route.value = location.pathname));
 export function navigate(path: string, replace = false): void {
   if (replace) history.replaceState(null, "", path);
   else history.pushState(null, "", path);
-  route.value = path;
+  // The route is the path; a screen reads its query from the address bar.
+  route.value = location.pathname;
 }
 
 /** The paired Macs; null until IndexedDB has answered. */
