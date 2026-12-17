@@ -163,8 +163,7 @@ fn remote_landed(cmd_id: &str, sid: Result<String, ()>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    /// Every op a phone acts with has its own words on the Mac's toast;
-    /// none falls through to the catch-all.
+    /// A mode a phone wakes a session in is never wider than the cap.
     #[test]
     fn a_woken_mode_is_never_wider_than_the_cap() {
         use aui_protocol::PermissionMode::*;
@@ -173,6 +172,8 @@ mod tests {
         assert_eq!(super::narrower(OnRequest, PromptUnmatched), PromptUnmatched, "a narrower project default wins");
     }
 
+    /// Every op a phone acts with has its own words on the Mac's toast;
+    /// none falls through to the catch-all.
     #[test]
     fn every_phone_action_has_its_words() {
         for op in ["decide", "answer", "plan", "send", "stop", "new_session"] {
