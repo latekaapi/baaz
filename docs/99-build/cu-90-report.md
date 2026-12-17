@@ -165,7 +165,7 @@ Images opened and judged, on the final code:
 
 **Full pass on the final build (2026-12-17, idle screen).** Every entry was captured on the gate's final build and
 compared with its baseline. Results:
-- **Matched:** 9 (right-changes-*) + 22 + 40 entries.
+- **Matched:** 60 of the 120 entries (9 + 19 + 32 across the three passes).
 - **New Desktop screens, no baseline yet (expected, rule 3):** 13 entries, all opened and judged.
 - **Shifted Settings list:** the three import-* entries and 44 settings-* entries differ only in the Settings list column
   (x < 256), because the list now has Devices (the mobile lane) and Desktop (this lane). A pixel diff of the rest of
