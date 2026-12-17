@@ -956,6 +956,9 @@ fn main() {
     // its environment: a copy an agent starts with `open --env` would hold
     // the person's grants.
     baaz_core::runtime::drop_path_overrides();
+    // The seal of the code that is running, read now rather than when a
+    // helper first starts: a bundle re-signed later is not vouched for.
+    provider_runtime::helper_seal::read_at_launch();
     crate::log::boot_init();
     crate::log::boot_mark("process-start");
     // `--perf-store <dir>`: the per-turn store budgets (docs/51 step M),

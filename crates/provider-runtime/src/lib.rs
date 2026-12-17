@@ -35,6 +35,7 @@ pub mod env_path;
 pub mod launch_env;
 pub mod deadlines;
 pub mod guard;
+pub mod helper_seal;
 pub mod ledger;
 mod lines;
 mod locks;
