@@ -553,7 +553,7 @@ fn a_phone_query_finds_turn_words_and_reads_syntax_as_words() {
         &[row("s-1", "Parser work", "the cormorant flew over the build"), row("s-2", "Other", "nothing here"), row("s-3", "Third", "plain words")],
     )
     .expect("seeded");
-    let ids = |query: &str| super::search_ids(&connection, query, 50);
+    let ids = |query: &str| crate::search::session_ids(&connection, query, 50);
     assert_eq!(ids("cormorant"), ["s-1"], "a word only in a turn body");
     for crafted in ["\"", "cormorant\" OR \"nothing", "NEAR(cormorant nothing)", "*", "-cormorant", "^cormorant", "cormorant)", "(", "s-2:*", "label:Other"] {
         let found = ids(crafted);

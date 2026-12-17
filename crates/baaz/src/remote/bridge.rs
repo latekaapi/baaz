@@ -1207,14 +1207,6 @@ fn kept_key(list: &SessionList, sid: &str, muse: &HashMap<String, String>) -> Op
 /// What this Mac serves beyond the first protocol, switched on as each lands.
 const FEATURES_SERVED: &[&str] = &["browse", "older", "controls", "manage"];
 
-/// The sessions a phone's query finds through the search index, best first,
-/// each once. The query is quoted word by word before FTS5 reads it
-/// ([`crate::search::query_sessions`]), so nothing in it is syntax.
-pub(crate) fn search_ids(connection: &rusqlite::Connection, query: &str, limit: usize) -> Vec<String> {
-    let mut seen = std::collections::HashSet::new();
-    crate::search::query_sessions(connection, query, limit).into_iter().map(|hit| hit.session_id).filter(|id| seen.insert(id.clone())).collect()
-}
-
 impl MacView for LiveModel<'_> {
     fn session(&self, sid: &str) -> Option<SessionFacts> {
         match self.runtime(sid) {
@@ -1261,7 +1253,7 @@ impl Model for LiveModel<'_> {
     }
 
     fn search(&self, query: &str, limit: usize) -> Vec<String> {
-        crate::search::with_reader(|connection| search_ids(connection, query, limit)).unwrap_or_default()
+        crate::search::with_reader(|connection| crate::search::session_ids(connection, query, limit)).unwrap_or_default()
     }
 
     fn features(&self) -> Vec<String> {

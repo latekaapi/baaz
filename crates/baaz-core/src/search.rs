@@ -382,6 +382,14 @@ pub fn record_files(connection: &Connection, records: &[FileRecord]) -> Result<(
     }
     Ok(())
 }
+/// The sessions a query finds, best first, each once: what a phone's
+/// search is answered with. The query is quoted word by word
+/// ([`query_sessions`]), so nothing in it is syntax.
+pub fn session_ids(connection: &Connection, query: &str, limit: usize) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    query_sessions(connection, query, limit).into_iter().map(|hit| hit.session_id).filter(|id| seen.insert(id.clone())).collect()
+}
+
 /// Sessions matching `query`, best first (bm25), at most `limit`.
 pub fn query_sessions(connection: &Connection, query: &str, limit: usize) -> Vec<SessionHit> {
     let Some(matched) = fts_query(query) else { return Vec::new() };
