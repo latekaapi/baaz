@@ -74,3 +74,5 @@
 - 2026-12-17 MC02 VERIFIED 836bd8b3: hello features
 - 2026-12-17 MC03 VERIFIED 836bd8b3: project counts + ListOp::Projects
 - 2026-12-17 MC06 VERIFIED 836bd8b3: row fields
+- 2026-12-17 MC04 VERIFIED fef161e8: browse paging
+- 2026-12-17 MC05 VERIFIED fef161e8: fts browse query

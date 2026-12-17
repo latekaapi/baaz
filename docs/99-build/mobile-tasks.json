@@ -751,10 +751,10 @@
    "behaviour": "Browse/BrowsePage: scope by project and archived, cursor paging by (updated,id), limit ≤50, one frame",
    "test_first": "endpoint tests: stable cursor across inserts, archived scope, limit clamp, fit to frame",
    "check": "cargo test -p baaz-remote",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "fef161e8",
+   "evidence": "tests/browse.rs 5 tests; plant evidence/MC04/plant-no-clamp-cap-fit.txt (3 fail)",
+   "notes": "query answered in one page (no cursor); req echoed ≤64 chars",
    "owner_gate": ""
   },
   {
@@ -765,10 +765,10 @@
    "behaviour": "Browse query through FTS5 (≤200 chars), intersected with scope",
    "test_first": "bridge test on a seeded transcript.db: a word only in a turn body finds its session",
    "check": "cargo test -p baaz --bin baaz",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "fef161e8",
+   "evidence": "bridge_tests a_phone_query_finds_turn_words_and_reads_syntax_as_words; plant evidence/MC05/plant-raw-query.txt",
+   "notes": "FTS query runs synchronously on the main thread (≤200 hits): noted for MC29",
    "owner_gate": ""
   },
   {
