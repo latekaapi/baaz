@@ -86,7 +86,10 @@ provider child ──stdio MCP──▶ mcp-bridge (desktop relay, new desktop.r
   and instance lock under the account's home from the password database (`provider_runtime::account::home`), not
   `HOME`, so `--env HOME=…` still meets the running Baaz's lock; the session's `open` shim refuses any `sh.baaz.*` bundle (by id, name, path, or a renamed
   copy's Info.plist); and local and check builds are signed with the hardened runtime like the release
-  (`scripts/sign-local.sh`), so `--env DYLD_*` loads nothing. The check build keeps the probe and so its overrides;
+  (`scripts/sign-local.sh`), so `--env DYLD_*` loads nothing. With a signing identity library validation stays on
+  in every process, so only code of the same team (the bundled CEF) loads into Baaz; ad hoc code has no team for
+  CEF to match and loads it only with library validation off, so an ad hoc build ships without the desktop driver:
+  computer use needs an identity. The check build keeps the probe and so its overrides;
   it is a developer's build, never the person's.
 - **Only the helpers Baaz was signed with run as Baaz.** At launch Baaz reads the seal of the code that is running
   (`provider_runtime::helper_seal`): the kernel's code-directory hash for Baaz (`SecCodeCopySelf`), the code directory

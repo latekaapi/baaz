@@ -18,10 +18,13 @@
 # release is), so a launch with `--env DYLD_INSERT_LIBRARIES=…` or any other
 # DYLD_* variable cannot load code into a build that holds the person's
 # grants. Each process gets only its own entitlements: the renderer and GPU
-# helpers JIT, the app may use the camera and microphone for a page. An ad
-# hoc build also turns off library validation, since ad hoc code has no team
-# for the bundled CEF to match; that exception is local only. The script
-# ends by checking that every Mach-O inside carries the runtime flag.
+# helpers JIT, the app may use the camera and microphone for a page. With an
+# identity, library validation stays on in every process: the bundled CEF is
+# signed with the same team, so only it loads. An ad hoc build must turn
+# library validation off (ad hoc code has no team for CEF to match; macOS
+# refuses it with "different Team IDs"), so it ships without the desktop
+# driver: computer use needs an identity. The script ends by checking that
+# every Mach-O inside carries the runtime flag.
 set -euo pipefail
 app="${1:?usage: sign-local.sh <path to .app>}"
 contents="$app/Contents"
@@ -49,9 +52,17 @@ if [ -n "${BAAZ_SIGN_IDENTITY:-}" ]; then
     requirement=(-r="designated => identifier \"$bundle_id\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\" and certificate 1[field.1.2.840.113635.100.6.2.1] exists")
 else
     identity=-
+    # Ad hoc code has no team for the bundled CEF to match, so library
+    # validation stays off here and a swapped framework would load into the
+    # app; an app like that must not hold the person's computer-use grants,
+    # so it does not carry the desktop driver.
     for plist in "$media" "$jit" "$plain"; do
         plutil -insert 'com\.apple\.security\.cs\.disable-library-validation' -bool true "$plist"
     done
+    if [ -e "$contents/MacOS/baaz-desktop" ]; then
+        rm -f "$contents/MacOS/baaz-desktop"
+        echo "sign-local: ad hoc build, so no desktop driver (set BAAZ_SIGN_IDENTITY to sign with your identity and keep it)" >&2
+    fi
 fi
 sign() {
     codesign --force --options runtime --sign "$identity" "$@"

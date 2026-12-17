@@ -1,7 +1,8 @@
 //! `scripts/sign-local.sh` signs every process of a local build with the
 //! hardened runtime, so a launch with `DYLD_*` in its environment loads no
 //! code into an app that holds the person's grants. Ad hoc here (no signing
-//! identity), on a small app made of copies of system binaries.
+//! identity), on a small app made of copies of system binaries; an ad hoc
+//! build drops the desktop driver, since it must turn library validation off.
 
 use std::path::Path;
 use std::process::Command;
@@ -29,6 +30,7 @@ fn a_local_build_is_signed_with_the_hardened_runtime() {
     std::fs::write(helper.parent().unwrap().join("Info.plist"), plist("sh.baaz.signtest.helper", "Fake Helper (Renderer)")).unwrap();
     copy_binary("/usr/bin/true", &macos.join("Fake"));
     copy_binary("/usr/bin/true", &macos.join("mcp-bridge"));
+    copy_binary("/usr/bin/true", &macos.join("baaz-desktop"));
     copy_binary("/usr/bin/true", &helper.join("Fake Helper (Renderer)"));
     let out = Command::new("bash")
         .arg(root.join("scripts/sign-local.sh"))
@@ -44,5 +46,11 @@ fn a_local_build_is_signed_with_the_hardened_runtime() {
     }
     let grants = Command::new("codesign").args(["-d", "--entitlements", "-", "--xml"]).arg(helper.parent().unwrap().parent().unwrap()).output().expect("codesign");
     assert!(String::from_utf8_lossy(&grants.stdout).contains("com.apple.security.cs.allow-jit"), "the renderer keeps its JIT");
+    // Ad hoc code has no team for the bundled browser to match, so an ad
+    // hoc build loads it only with library validation off; such a build
+    // must not carry the desktop driver, which runs on the person's grants.
+    assert!(String::from_utf8_lossy(&grants.stdout).contains("com.apple.security.cs.disable-library-validation"), "the ad hoc exception");
+    assert!(!macos.join("baaz-desktop").exists(), "an ad hoc build carries no desktop driver");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("BAAZ_SIGN_IDENTITY"), "and says how to keep it");
     std::fs::remove_dir_all(&dir).ok();
 }

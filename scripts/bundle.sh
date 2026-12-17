@@ -329,7 +329,9 @@ fi
 
 # Sign for this Mac: with BAAZ_SIGN_IDENTITY (an Apple Development
 # identity) the app, baaz-desktop and the helpers keep their privacy grants
-# across rebuilds; without it, ad hoc so Gatekeeper lets `open` launch it.
+# across rebuilds; without it, ad hoc so Gatekeeper lets `open` launch it,
+# and without baaz-desktop (an ad hoc build runs with library validation off,
+# so it gets no computer use).
 "$ROOT/scripts/sign-local.sh" "$STAGE"
 
 # Swap — unless a Baaz runs from OUT: then park the build at NEXT and leave
