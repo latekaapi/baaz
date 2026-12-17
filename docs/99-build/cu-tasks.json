@@ -261,10 +261,10 @@
    "behaviour": "First act on an app asks on Baaz's card; Deny answers stopped with nothing done",
    "test_first": "session test (OwnAsks): AskKind::DesktopApp card; deny => fixture state unchanged (Scripted)",
    "check": "Tier V desktop-grant-card*",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "own_ask.rs",
+   "status": "IN-PROGRESS",
+   "commit": "565e96d2",
+   "evidence": "an_app_the_person_has_not_allowed_asks_and_nothing_is_done (desktop-core), an_app_asks_before_its_first_use_and_a_no_does_nothing (service), an_app_is_asked_about_once_per_session_and_for_that_app_only (session)",
+   "notes": "own_ask.rs | red: an_app_the_person_has_not_allowed_asks_and_nothing_is_done: unwrap_err on Ok (desktop_windows answered with no grant). Code done; waits on the Tier V desktop-grant-card* captures (probe verb, later in CU2).",
    "owner_gate": ""
   },
   {
@@ -275,10 +275,10 @@
    "behaviour": "'This session' covers later acts on that app only",
    "test_first": "session test: 2nd act no card; other app still asks; relaunch clears",
    "check": "none",
-   "status": "TODO",
-   "commit": "",
-   "evidence": "",
-   "notes": "",
+   "status": "VERIFIED",
+   "commit": "565e96d2",
+   "evidence": "an_app_is_asked_about_once_per_session_and_for_that_app_only (session lane tests): This session covers the app, another app still asks, Once covers one call, a new runtime asks again",
+   "notes": " | Landed with CU2.1 (same ask path). Planted check: Allowed::DesktopApp(String::new()) (one grant for every app) fails \"another app still asks\". check: none.",
    "owner_gate": ""
   },
   {
