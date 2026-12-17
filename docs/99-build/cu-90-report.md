@@ -143,6 +143,33 @@ is responsible for itself; no `baaz-shell-<pid>` folder exists. The shell starti
 passing on the team-signed build. The stand-in agent's two probes were responsible for themselves. The probes made no
 osascript or screencapture call this time, so no consent prompt was raised; round 1 showed what those calls do.
 
+**Round 2 gate** (`docs/99-build/gate.sh cu post`, after the last code change; workspace tests 4097 passed, 0
+failed, 6 ignored). Its first run failed on three things, each fixed in its own commit: the new replay fixture had
+no goldens, clippy flagged a needless borrow in the trampoline tests, and the pruned-shot note pushed transcript.rs
+past its size ratchet (moved to `crate::pruned_shot`).
+
+```text
+disk free: 39 GB   logs: ~/Projects/c91-wt/p99cu/gates/20261218-002424
+PASS  cargo build --workspace                                                     Finished `dev` profile [optimized] target(s) in 55.55s
+PASS  cargo test --workspace                                                  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+PASS  cargo clippy --workspace --all-targets -- -D warnings                       Finished `dev` profile [optimized] target(s) in 15.12s
+PASS  cargo clippy -p baaz --no-default-features -- -D warnings                   Finished `dev` profile [optimized] target(s) in 0.51s
+PASS  RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps                 Generated ~/Projects/c91-wt/p99cu/harness/target/doc/baaz/index.html and 14 other files
+PASS  python3 scripts/check-architecture.py                                   ratchets: 11 counts and 9 big files held
+PASS  python3 scripts/flat-gate.py --no-pixels                                  5 pixels           SKIPPED (--no-pixels)
+PASS  python3 scripts/uiprobe.py --check-docs                                 uiprobe --check-docs: fixtures/uiprobe-entries.txt: 311 entries, 311 listed, 0 missing, 0 unknown
+PASS  python3 scripts/perf-budgets.py --only store --slack 3                  perf-budgets (debug): 0 missed, 0 unmeasured
+PASS  cd crates/desktop-driver && cargo test && cargo test --test licence_ra  test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+PASS  cargo build -p baaz                                                         Finished `dev` profile [optimized] target(s) in 39.50s
+GATE PASS (cu post, 11 commands)
+```
+
+**Round 2 Tier V** (opened): browse-permission (camera and microphone, 0 changed regions against its baseline),
+browse-permission-screen (new: "example.com wants to share your whole screen"), transcript-desktop-shot (unchanged)
+and transcript-desktop-shot-pruned (new: the card reads "Image removed after a day"). The pruned stand-in still
+draws the click ring over the empty space; that is a cosmetic follow-up. The desktop entries draw from the scripted
+backend and do not show the fixture's AX tree, so the "Log in" button changes none of them.
+
 ## What the owner does next
 
 Nothing is blocked. The live proof left a macOS alert on screen ("“sh” wants access to control “System
