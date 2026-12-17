@@ -97,19 +97,29 @@ pub(crate) fn desktop_body(activity: Option<&Activity>, width: f32, cx: &mut Con
             .aria_label(SharedString::from(format!("{app}'s window after the last step")))
             .child(img(path.clone()).size_full());
         if let Some([x, y]) = activity.point {
-            // The agent's pointer, drawn as the browser draws it on a page:
-            // a ring in the accent at the last step's target.
-            let ring = 14.0;
+            // The agent's pointer, drawn as the browser draws it on a page
+            // (aui's agent cursor: a halo and a dot ringed in the
+            // background, seen on light and dark windows alike), kept whole
+            // inside the image.
+            let (ring, dot) = (scale::SP_6, scale::SP_4);
+            let mut halo = p.accent_ring;
+            halo.a *= 0.22;
+            let left = (inner * x as f32 - ring / 2.0).clamp(0.0, (inner - ring).max(0.0));
+            let top = (tall * y as f32 - ring / 2.0).clamp(0.0, (tall - ring).max(0.0));
             frame = frame.child(
                 div()
                     .absolute()
-                    .left(px(inner * x as f32 - ring / 2.0))
-                    .top(px(tall * y as f32 - ring / 2.0))
+                    .left(px(left))
+                    .top(px(top))
                     .size(px(ring))
                     .rounded_full()
-                    .border_2()
-                    .border_color(p.accent)
-                    .bg(p.accent.opacity(0.18)),
+                    .bg(halo)
+                    .border_1()
+                    .border_color(p.accent_ring)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(div().size(px(dot)).rounded_full().bg(p.accent_ring).border_2().border_color(p.bg)),
             );
         }
         frame

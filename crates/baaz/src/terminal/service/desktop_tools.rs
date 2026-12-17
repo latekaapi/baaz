@@ -274,7 +274,9 @@ impl Activities {
         }
         for step in logged["steps"].as_array().into_iter().flatten() {
             activity.lines.push(ActivityLine {
-                at_ms: step["at_ms"].as_u64().unwrap_or_default(),
+                // The driver's wall time, except under a capture's frozen
+                // clock, whose times are the same every run.
+                at_ms: if baaz_core::runtime::clock().is_frozen() { baaz_core::clock::now_ms() } else { step["at_ms"].as_u64().unwrap_or_default() },
                 line: step["line"].as_str().unwrap_or_default().to_owned(),
                 foreground: step["delivery"] == "foreground",
             });
