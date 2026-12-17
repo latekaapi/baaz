@@ -35,6 +35,7 @@ use super::push;
 use super::store::{FrameRefused, RemoteStore};
 use super::transport::{Event, LogSink, RelayConfig, Transport};
 use crate::session::runtime::{RuntimeEvent, SessionRuntime};
+use baaz_core::providers::ProviderId;
 use crate::session_list::SessionList;
 use crate::sidebar::SessionState;
 
@@ -153,9 +154,9 @@ pub(crate) struct RemoteBridge {
     pairing: Option<Pairing>,
     list: Option<(Entity<SessionList>, Subscription)>,
     runtimes: HashMap<String, (Entity<SessionRuntime>, Subscription)>,
-    /// Sessions no runtime holds that a phone opened: their kept turns,
-    /// read once from the transcript store and served read-only.
-    stored: HashMap<String, Session>,
+    /// Sessions no runtime holds that a phone opened: the kept turns it
+    /// was served, read by range from the transcript store, read-only.
+    stored: Kept,
     projects: Vec<(Project, std::path::PathBuf)>,
     providers: Vec<ProviderInfo>,
     dirty: BTreeSet<String>,
@@ -203,7 +204,7 @@ impl RemoteBridge {
             pairing: None,
             list: None,
             runtimes: HashMap::new(),
-            stored: HashMap::new(),
+            stored: Kept::default(),
             projects: Vec::new(),
             providers: Vec::new(),
             dirty: BTreeSet::new(),
@@ -433,25 +434,47 @@ impl RemoteBridge {
         }
     }
 
-    /// Read the projects again from the list: some writes to it (the first
-    /// run's folder, Add project) do not redraw it, so the bridge cannot
-    /// wait to be told. A change goes to the phones at the next flush.
-    /// A session no runtime holds, read from the transcript store once so a
-    /// phone can read it (spec §1.1). Nothing kept: the phone hears the
-    /// session is gone.
-    fn load_stored(&mut self, sid: &str, cx: &mut Context<Self>) {
-        if self.runtimes.contains_key(sid) || self.stored.contains_key(sid) {
+    /// A session no runtime holds, read from the transcript store so a
+    /// phone can read it (spec §1.1): its newest page for a phone that asks
+    /// for a tail, all of it for one that does not. Nothing kept: the phone
+    /// hears the session is gone.
+    fn load_stored(&mut self, sid: &str, tail: Option<u32>, cx: &mut Context<Self>) {
+        if self.runtimes.contains_key(sid) || self.stored.sessions.contains_key(sid) {
             return;
         }
         let Some((list, _)) = &self.list else { return };
-        let list = list.read(cx);
-        let (Some(entry), Some(record)) = (list.sessions.iter().find(|e| e.id == sid), list.provider_sessions.get(sid)) else { return };
-        let (provider, session_id) = (record.provider.clone(), record.session_id.clone());
-        let mut session = Session::new(sid, baaz_core::handoff::wire_provider(entry.provider), "", record.workspace.as_deref().unwrap_or_default());
-        let read = baaz_core::transcripts::with_store(&baaz_core::store::support_dir(), |conn| baaz_core::transcripts::read(conn, &provider, &session_id));
-        let Ok(Ok(Some(turns))) = read else { return };
+        let Some((provider, session_id, workspace, kind)) = kept_key(list.read(cx), sid, &self.stored.muse) else { return };
+        let limit = tail.map_or(usize::MAX, |_| PAGE_TURNS as usize);
+        let read = baaz_core::transcripts::with_store(&baaz_core::store::support_dir(), |conn| baaz_core::transcripts::read_range(conn, &provider, &session_id, None, limit));
+        let Ok(Ok(Some((first, turns, _)))) = read else { return };
+        let mut session = Session::new(sid, baaz_core::handoff::wire_provider(kind), "", &workspace);
         session.turns = turns;
-        self.stored.insert(sid.to_owned(), session);
+        self.stored.sessions.insert(sid.to_owned(), KeptSession { session, first: first as u32, provider, session_id });
+    }
+
+    /// Before an older page of a kept session: read the turns it needs
+    /// that are not held yet, and only those.
+    fn extend_stored(&mut self, older: &Older) {
+        let Some(kept) = self.stored.sessions.get_mut(&older.sid) else { return };
+        let want = older.before.min(kept.first + kept.session.turns.len() as u32).saturating_sub(older.limit.clamp(1, PAGE_TURNS));
+        if want >= kept.first {
+            return;
+        }
+        let (provider, session_id, before) = (kept.provider.clone(), kept.session_id.clone(), kept.first as usize);
+        let read = baaz_core::transcripts::with_store(&baaz_core::store::support_dir(), |conn| {
+            baaz_core::transcripts::read_range(conn, &provider, &session_id, Some(before), before - want as usize)
+        });
+        let Ok(Ok(Some((first, mut turns, _)))) = read else { return };
+        turns.append(&mut kept.session.turns);
+        kept.session.turns = turns;
+        kept.first = first as u32;
+    }
+
+    /// Which Muse sessions read fresh from the transcript store: one query,
+    /// on each list change.
+    fn reread_kept_muse(&mut self) {
+        let read = baaz_core::transcripts::with_store(&baaz_core::store::support_dir(), |conn| baaz_core::transcripts::kept_sources(conn, "muse"));
+        self.stored.muse = read.ok().and_then(Result::ok).unwrap_or_default();
     }
 
     fn reread_catalog(&mut self, cx: &mut Context<Self>) {
@@ -633,8 +656,10 @@ impl RemoteBridge {
             }
             _ => {}
         }
-        if let PhoneMsg::Subscribe(sub) = &msg {
-            self.load_stored(&sub.sid, cx);
+        match &msg {
+            PhoneMsg::Subscribe(sub) => self.load_stored(&sub.sid, sub.tail, cx),
+            PhoneMsg::Older(older) => self.extend_stored(older),
+            _ => {}
         }
         // Reading the diff is not an action: only what acts is said.
         let action = match &msg {
@@ -881,7 +906,7 @@ impl RemoteBridge {
                 }
             });
             // Live now: its kept copy would only go stale.
-            self.stored.remove(&sid);
+            self.stored.sessions.remove(&sid);
             self.runtimes.insert(sid.clone(), (runtime, subscription));
             self.dirty.insert(sid);
         }
@@ -930,6 +955,9 @@ impl RemoteBridge {
         self.reread_catalog(cx);
         let dirty: Vec<String> = std::mem::take(&mut self.dirty).into_iter().collect();
         let list_dirty = std::mem::take(&mut self.list_dirty);
+        if list_dirty {
+            self.reread_kept_muse();
+        }
         let mut out = Vec::new();
         {
             let model = LiveModel::new(cx, self.list.as_ref().map(|(l, _)| l), &self.runtimes, &self.stored, &self.projects, &self.providers);
@@ -1018,7 +1046,7 @@ struct LiveModel<'a> {
     mac_name: String,
     list: Option<&'a Entity<SessionList>>,
     runtimes: &'a HashMap<String, (Entity<SessionRuntime>, Subscription)>,
-    stored: &'a HashMap<String, Session>,
+    stored: &'a Kept,
     projects: &'a [(Project, std::path::PathBuf)],
     providers: &'a [ProviderInfo],
     /// Commands the window finishes: [`RemoteBridge::landed`] answers them.
@@ -1030,7 +1058,7 @@ impl<'a> LiveModel<'a> {
         cx: &'a mut App,
         list: Option<&'a Entity<SessionList>>,
         runtimes: &'a HashMap<String, (Entity<SessionRuntime>, Subscription)>,
-        stored: &'a HashMap<String, Session>,
+        stored: &'a Kept,
         projects: &'a [(Project, std::path::PathBuf)],
         providers: &'a [ProviderInfo],
     ) -> Self {
@@ -1061,11 +1089,48 @@ impl LiveModel<'_> {
                 Some(match self.runtime(&entry.id) {
                     Some(runtime) => with_asks(row, &live::facts(runtime).asks),
                     // Not open: readable only from what transcript.db keeps.
-                    None => Row { readable: list.provider_sessions.get(&entry.id).is_some(), ..row },
+                    None => Row { readable: kept_key(list, &entry.id, &self.stored.muse).is_some(), ..row },
                 })
             })
             .collect()
     }
+}
+
+/// The kept sessions a phone was served, and which Muse sessions are kept
+/// fresh.
+#[derive(Default)]
+pub(crate) struct Kept {
+    sessions: HashMap<String, KeptSession>,
+    /// Muse session id → the fingerprint its kept copy was written at.
+    muse: HashMap<String, String>,
+}
+
+/// One kept session as far as a phone has read it.
+struct KeptSession {
+    /// Its turns from `first` to its end.
+    session: Session,
+    first: u32,
+    provider: String,
+    session_id: String,
+}
+
+/// Where the transcript store keeps a session no runtime holds: a
+/// provider-lane session through its record; a Muse session under its own
+/// id, only while the kept copy is as fresh as Muse's index says (a stale
+/// one would show a conversation that has moved on). `None`: the Mac cannot
+/// read it without running Muse, and the phone says to open it on the Mac.
+fn kept_key(list: &SessionList, sid: &str, muse: &HashMap<String, String>) -> Option<(String, String, String, ProviderId)> {
+    let entry = list.sessions.iter().find(|e| e.id == sid)?;
+    if let Some(record) = list.provider_sessions.get(sid) {
+        return Some((record.provider.clone(), record.session_id.clone(), record.workspace.clone().unwrap_or_default(), entry.provider));
+    }
+    if entry.provider != ProviderId::Muse {
+        return None;
+    }
+    let stamp = list.index.get(sid).and_then(|index| index.updated_at_us)?;
+    let fresh = muse.get(sid).is_some_and(|source| *source == baaz_core::transcripts::source_now("muse", sid, Some(stamp)));
+    let workspace = list.index.get(sid).and_then(|index| index.workspace_root.clone()).unwrap_or_default();
+    fresh.then(|| ("muse".to_owned(), sid.to_owned(), workspace, entry.provider))
 }
 
 /// What this Mac serves beyond the first protocol, switched on as each lands.
@@ -1128,7 +1193,7 @@ impl Model for LiveModel<'_> {
     fn header(&self, sid: &str) -> Option<SessHeader> {
         let Some(runtime) = self.runtime(sid) else {
             // Kept, not open: read-only, never busy.
-            let session = self.stored.get(sid)?;
+            let session = &self.stored.sessions.get(sid)?.session;
             let entry = self.entry(sid)?;
             return Some(SessHeader {
                 title: entry.label.clone(),
@@ -1154,12 +1219,19 @@ impl Model for LiveModel<'_> {
     fn transcript(&self, sid: &str) -> Option<&Session> {
         match self.runtime(sid) {
             Some(runtime) => runtime.session(),
-            None => self.stored.get(sid),
+            None => self.stored.sessions.get(sid).map(|kept| &kept.session),
         }
     }
 
     fn live(&self, sid: &str) -> bool {
         self.runtimes.contains_key(sid)
+    }
+
+    fn first_turn(&self, sid: &str) -> u32 {
+        if self.runtimes.contains_key(sid) {
+            return 0;
+        }
+        self.stored.sessions.get(sid).map_or(0, |kept| kept.first)
     }
 
     fn apply(&mut self, cmd: &Cmd, _now: u64) -> Applied {

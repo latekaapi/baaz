@@ -389,3 +389,80 @@ fn upserts_carry_their_index_and_an_old_change_is_marked_old() {
         .collect();
     assert_eq!(indexes, [("u3".to_owned(), Some(3))], "below the phone's first (45)");
 }
+
+/// A kept session the Mac read from its newest turns only.
+struct Kept(OneSession, u32);
+
+impl MacView for Kept {
+    fn session(&self, sid: &str) -> Option<SessionFacts> {
+        self.0.session(sid)
+    }
+    fn project_folder_exists(&self, id: &str) -> Option<bool> {
+        self.0.project_folder_exists(id)
+    }
+    fn provider(&self, id: &str) -> Option<ProviderInfo> {
+        self.0.provider(id)
+    }
+}
+
+impl Model for Kept {
+    fn mac_name(&self) -> String {
+        self.0.mac_name()
+    }
+    fn rows(&self) -> Vec<Row> {
+        self.0.rows()
+    }
+    fn projects(&self) -> Vec<Project> {
+        Vec::new()
+    }
+    fn providers(&self) -> Vec<ProviderInfo> {
+        Vec::new()
+    }
+    fn header(&self, sid: &str) -> Option<SessHeader> {
+        self.0.header(sid)
+    }
+    fn transcript(&self, sid: &str) -> Option<&Session> {
+        self.0.transcript(sid)
+    }
+    fn first_turn(&self, _: &str) -> u32 {
+        self.1
+    }
+    fn apply(&mut self, _: &Cmd, _: u64) -> Applied {
+        Applied::Later
+    }
+}
+
+/// A kept session held from turn 370 of 400: its snapshot and pages say
+/// session-wide places, and when it wakes with all 400 turns the 370 the
+/// Mac never held are not sent as news; a new turn is, at 400.
+#[test]
+fn a_kept_session_read_from_its_tail_speaks_in_whole_session_places() {
+    let mut whole = n_turns(400, 1);
+    let tail = whole.0.turns.split_off(370);
+    let mut held = n_turns(0, 1);
+    held.0.turns = tail;
+    let mut model = Kept(held, 370);
+    let mut endpoint = Endpoint::new(7);
+    endpoint.handle(&mut model, 1, hello(None), 1);
+    let (ids, first) = snapshot_turns(&endpoint.handle(&mut model, 1, PhoneMsg::Subscribe(Subscribe { sid: "s".into(), have: None, tail: Some(30) }), 1));
+    assert_eq!((ids.len(), first), (30, 370));
+    let out = endpoint.handle(&mut model, 1, PhoneMsg::Older(Older { req: "o".into(), sid: "s".into(), before: 380, limit: 30 }), 1);
+    assert!(matches!(&out[..], [(_, MacMsg::SessOlder(p))] if p.first == 370 && p.turns.len() == 10), "only what is held: {out:?}");
+
+    // It wakes: the runtime holds all 400.
+    whole.0.turns.append(&mut model.0 .0.turns);
+    let mut model = Kept(whole, 0);
+    let out = endpoint.changed_with(&model, "s", true);
+    assert!(upserts_to(&out, 1).is_empty(), "nothing old is news: {:?}", upserts_to(&out, 1));
+    assert!(!out.iter().any(|(_, m)| matches!(m, MacMsg::SessDelta(d) if d.ops.iter().any(|op| matches!(op, SessOp::TurnRemoved { .. })))), "nothing leaves");
+    model.0 .0.turns.push(aui_protocol::Turn::User { id: "u400".into(), text: "new".into(), attachments: vec![], mentions: vec![], timestamp: Some(400) });
+    let out = endpoint.changed(&model, "s");
+    let indexed: Vec<Option<u32>> = out
+        .iter()
+        .flat_map(|(_, m)| match m {
+            MacMsg::SessDelta(d) => d.ops.iter().filter_map(|op| if let SessOp::TurnUpsert { index, .. } = op { Some(*index) } else { None }).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(indexed, [Some(400)]);
+}

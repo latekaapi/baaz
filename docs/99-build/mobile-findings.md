@@ -180,3 +180,20 @@ code before any fix; every fix was red first (or proven by a plant). Evidence is
   their first push once more if CDP's test plumbing dropped it, as the existing step already did. Before this, one
   run in three failed that way.
 
+
+## Full client, M5 (wire and Mac)
+
+- **Muse sessions on the phone (MC08 decision).** Baaz keeps a Muse session's turns in `transcript.db` once a turn
+  settles there, fingerprinted `muse:<updated_at_us>`. The phone reads that copy, by range, while its fingerprint
+  matches Muse's index, and no Muse turn or Muse process runs. A Muse session Baaz never kept, or one that moved on
+  in another client since, has `readable: false`; the phone says "Open it on the Mac to read it here". Reading a stale
+  copy would show a conversation that has since moved on, so it is not served.
+- **Kept sessions are read by range.** The bridge reads a kept session's newest 30 turns on subscribe (a phone that
+  sends no tail still gets all of them, as before) and each older page's turns only when asked. It holds only what it
+  served. When such a session wakes, the turns before the first one read are not sent as news.
+- **The phone's numbers are not trusted.** Browse limits clamp to 50, Older and tail to 30, queries to 200 characters,
+  echoed request ids to 64; `before` past the end means the end. The FTS5 query is quoted word by word, so FTS5
+  syntax in it is read as words.
+- **A query runs on the UI thread.** A Browse query is one FTS5 lookup for at most 200 hits, run in the bridge
+  synchronously. It is bounded, but it is the one phone message that does work proportional to the index. Left
+  for the MC29 review to weigh.

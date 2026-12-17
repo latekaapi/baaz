@@ -256,6 +256,38 @@ pub fn read(conn: &Connection, provider: &str, session_id: &str) -> rusqlite::Re
     Ok(Some(turns))
 }
 
+/// Kept turns of `(provider, session_id)` by position: at most `limit`,
+/// ending just before `before` (the end when `None`), with the position of
+/// the first one returned and how many the session holds. `None` when not
+/// kept or a turn does not read. Never reads more than it returns.
+pub fn read_range(conn: &Connection, provider: &str, session_id: &str, before: Option<usize>, limit: usize) -> rusqlite::Result<Option<(usize, Vec<aui_protocol::Turn>, usize)>> {
+    let Some(kept) = stored(conn, provider, session_id)? else { return Ok(None) };
+    let end = before.map_or(kept.turns, |before| before.min(kept.turns));
+    let start = end.saturating_sub(limit);
+    let mut statement = conn.prepare_cached("SELECT body FROM turn WHERE provider = ?1 AND session_id = ?2 AND seq >= ?3 AND seq < ?4 ORDER BY seq")?;
+    let rows = statement.query_map(params![provider, session_id, start as i64, end as i64], |row| row.get::<_, String>(0))?;
+    let mut turns = Vec::new();
+    for body in rows {
+        match serde_json::from_str::<aui_protocol::Turn>(&body?) {
+            Ok(turn) => turns.push(turn),
+            Err(_) => return Ok(None),
+        }
+    }
+    // A hole in the rows (never written) is not a range.
+    if turns.len() != end - start {
+        return Ok(None);
+    }
+    Ok(Some((start, turns, kept.turns)))
+}
+
+/// Every kept session of `provider` with its fingerprint: one query, for
+/// telling which sessions read fresh without a turn.
+pub fn kept_sources(conn: &Connection, provider: &str) -> rusqlite::Result<std::collections::HashMap<String, String>> {
+    let mut statement = conn.prepare_cached("SELECT session_id, source FROM session WHERE provider = ?1")?;
+    let rows = statement.query_map(params![provider], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    rows.collect()
+}
+
 /// The kept turns of `(provider, session_id)` when they are as fresh as the
 /// provider's own record ([`source_now`] equals the kept fingerprint):
 /// what a reopen shows instead of asking the provider for its history.
@@ -731,6 +763,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp");
         dir
+    }
+
+    /// A range read returns only the turns asked for, by position, and
+    /// says where they start and how many the session holds.
+    #[test]
+    fn a_range_read_returns_only_its_turns() {
+        let dir = temp("range");
+        let mut conn = open_at(&dir.join("transcript.db")).unwrap();
+        let turns: Vec<Turn> = (0..400).map(turn).collect();
+        write_from(&mut conn, "codex", "long", "a", &turns, 0).unwrap();
+        let (first, got, total) = read_range(&conn, "codex", "long", None, 30).unwrap().expect("kept");
+        assert_eq!((first, got.len(), total), (370, 30, 400));
+        assert_eq!(got[0], turns[370]);
+        let (first, got, _) = read_range(&conn, "codex", "long", Some(20), 30).unwrap().expect("kept");
+        assert_eq!((first, got.len()), (0, 20));
+        assert_eq!(got.last(), turns.get(19));
+        let (first, got, _) = read_range(&conn, "codex", "long", Some(10_000), 2).unwrap().expect("kept");
+        assert_eq!((first, got.len()), (398, 2), "past the end means the end");
+        assert_eq!(read_range(&conn, "codex", "long", Some(0), 30).unwrap().map(|(f, t, _)| (f, t.len())), Some((0, 0)));
+        assert!(read_range(&conn, "codex", "nope", None, 30).unwrap().is_none());
+        write_from(&mut conn, "muse", "m-1", "muse:7", &turns[..2], 0).unwrap();
+        assert_eq!(kept_sources(&conn, "muse").unwrap().get("m-1").map(String::as_str), Some("muse:7"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

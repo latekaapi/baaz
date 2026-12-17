@@ -564,3 +564,104 @@ fn a_phone_query_finds_turn_words_and_reads_syntax_as_words() {
     }
     assert!(ids("cormorant\" OR \"nothing").is_empty(), "OR is a word, so all three must match");
 }
+
+/// A 400-turn kept session is read by range: a phone asking for its tail
+/// gets the newest 30 and the bridge holds 30; each older page reads only
+/// its own turns from the store, never the whole transcript.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_long_kept_session_is_read_a_page_at_a_time(cx: &mut TestAppContext) {
+    use aui_protocol::Turn;
+    let state = crate::test_support::hermetic_state("remote-range");
+    let (bridge, _dir) = bridge(cx);
+    let mut phone = TestPhone::pair(cx, &bridge);
+    phone.says(cx, &bridge, &hello());
+    let entry = crate::sidebar::tests::entry("s-long");
+    let provider = entry.provider.as_str();
+    let turns: Vec<Turn> = (0..400).map(|n| Turn::User { id: format!("u{n}"), text: format!("turn {n}"), attachments: vec![], mentions: vec![], timestamp: Some(n) }).collect();
+    baaz_core::transcripts::record_settled(&state.2, provider, "native-long", None, 0, &turns);
+    let record = baaz_core::provider_sessions::ProviderSessionRecord {
+        provider: provider.to_owned(),
+        session_id: "native-long".into(),
+        workspace: Some("/tmp/long-project".into()),
+        created_ms: 1,
+        updated_ms: 2,
+        turns: 200,
+        origin: None,
+    };
+    let list = cx.new(|_| crate::session_list::SessionList::new());
+    list.update(cx, |l, _| {
+        l.sessions = vec![entry];
+        l.provider_sessions.insert("s-long".into(), record);
+    });
+    bridge.update(cx, |b, cx| b.observe_list(list.clone(), cx));
+    let held = |cx: &mut TestAppContext| bridge.read_with(cx, |b, _| b.stored.sessions.get("s-long").map(|k| (k.first, k.session.turns.len())));
+
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "s-long".into(), have: None, tail: Some(30) }));
+    let snapshot = heard.iter().find_map(|m| if let MacMsg::SessSnapshot(s) = m { Some(s) } else { None }).expect("a snapshot");
+    assert_eq!((snapshot.first, snapshot.turns.len()), (370, 30));
+    assert_eq!(snapshot.turns[0].id, "u370");
+    assert_eq!(held(cx), Some((370, 30)), "only the tail was read");
+
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Older(Older { req: "o1".into(), sid: "s-long".into(), before: 370, limit: 30 }));
+    let page = heard.iter().find_map(|m| if let MacMsg::SessOlder(p) = m { Some(p) } else { None }).expect("an older page");
+    assert_eq!((page.first, page.turns.len()), (340, 30));
+    assert_eq!(page.turns.last().map(|t| t.id.as_str()), Some("u369"));
+    assert_eq!(held(cx), Some((340, 60)), "one more page read");
+    crate::test_support::restore_state(state);
+}
+
+/// A Muse session Baaz kept is read from that copy while it is as fresh as
+/// Muse's index (no Muse turn runs); once Muse has moved on, the row says it
+/// cannot be read here and a subscribe is refused.
+#[cfg(feature = "probe")]
+#[gpui::test]
+fn a_kept_muse_session_reads_only_while_fresh(cx: &mut TestAppContext) {
+    use super::LiveModel;
+    use aui_protocol::Turn;
+    use baaz_remote::endpoint::Model as _;
+    let state = crate::test_support::hermetic_state("remote-muse");
+    let (bridge, _dir) = bridge(cx);
+    let mut phone = TestPhone::pair(cx, &bridge);
+    phone.says(cx, &bridge, &hello());
+    let mut entry = crate::sidebar::tests::entry("m-kept");
+    entry.provider = baaz_core::providers::ProviderId::Muse;
+    let turns = vec![Turn::User { id: "u0".into(), text: "Kept words".into(), attachments: vec![], mentions: vec![], timestamp: Some(1) }];
+    baaz_core::transcripts::record_settled(&state.2, "muse", "m-kept", Some(77), 0, &turns);
+    let stamp = |at: i64| {
+        let mut index = std::collections::HashMap::new();
+        index.insert("m-kept".to_owned(), baaz_core::index::IndexEntry { updated_at_us: Some(at), ..Default::default() });
+        std::sync::Arc::new(index)
+    };
+    let list = cx.new(|_| crate::session_list::SessionList::new());
+    list.update(cx, |l, _| {
+        l.sessions = vec![entry];
+        l.index = stamp(77);
+    });
+    bridge.update(cx, |b, cx| {
+        b.observe_list(list.clone(), cx);
+        b.flush_now(cx);
+    });
+    let readable = |cx: &mut TestAppContext| {
+        bridge.update(cx, |b, cx| {
+            let model = LiveModel::new(cx, b.list.as_ref().map(|(l, _)| l), &b.runtimes, &b.stored, &b.projects, &b.providers);
+            model.browse_rows().into_iter().find(|r| r.id == "m-kept").map(|r| r.readable)
+        })
+    };
+    assert_eq!(readable(cx), Some(true), "kept and fresh");
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "m-kept".into(), have: None, tail: Some(30) }));
+    let snapshot = heard.iter().find_map(|m| if let MacMsg::SessSnapshot(s) = m { Some(s) } else { None }).expect("read from the kept copy");
+    assert_eq!(snapshot.turns.len(), 1);
+
+    // Muse moved on (a turn in another client): the copy is stale.
+    bridge.update(cx, |b, _| b.stored.sessions.clear());
+    list.update(cx, |l, cx| {
+        l.index = stamp(78);
+        cx.notify();
+    });
+    bridge.update(cx, |b, cx| b.flush_now(cx));
+    assert_eq!(readable(cx), Some(false), "stale: open it on the Mac");
+    let heard = phone.says(cx, &bridge, &PhoneMsg::Subscribe(Subscribe { sid: "m-kept".into(), have: None, tail: Some(30) }));
+    assert!(heard.iter().any(|m| matches!(m, MacMsg::Error(e) if e.code == ErrorCode::UnknownSession)), "{heard:?}");
+    crate::test_support::restore_state(state);
+}

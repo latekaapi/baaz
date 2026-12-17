@@ -30,6 +30,10 @@ pub struct TurnTracker {
     hashes: HashMap<String, u64>,
     /// Turns that held a pending card at the last look: watched until settled.
     watched: HashSet<String>,
+    /// Session-wide index of the first turn seeded: the Mac never held the
+    /// ones before it (a kept session read from its newest turns), so one
+    /// it meets later is not news.
+    floor: usize,
 }
 
 fn holds_pending_card(turn: &Turn) -> bool {
@@ -46,8 +50,15 @@ impl TurnTracker {
     /// Start from `session` as a snapshot sends it: every turn projected and
     /// remembered. Returns the snapshot's turns.
     pub fn seed(&mut self, session: &Session) -> Vec<WireTurn> {
+        self.seed_from(session, 0)
+    }
+
+    /// As [`TurnTracker::seed`], for a session whose `turns[0]` sits at
+    /// `offset` in the whole session.
+    pub fn seed_from(&mut self, session: &Session, offset: usize) -> Vec<WireTurn> {
         self.hashes.clear();
         self.watched.clear();
+        self.floor = offset;
         session.turns.iter().map(|turn| self.look(turn).1).collect()
     }
 
@@ -67,20 +78,34 @@ impl TurnTracker {
 
     /// The changes since the last look, as session ops.
     pub fn tick(&mut self, session: &Session, full: bool) -> Vec<SessOp> {
-        let mut ops = self.gone(session);
+        self.tick_from(session, 0, full)
+    }
+
+    /// As [`TurnTracker::tick`], for a session whose `turns[0]` sits at
+    /// `offset`; indexes sent are session-wide.
+    pub fn tick_from(&mut self, session: &Session, offset: usize, full: bool) -> Vec<SessOp> {
+        let mut ops = self.gone(session, offset);
         let tail_from = session.turns.len().saturating_sub(QUICK_TAIL);
         for (index, turn) in session.turns.iter().enumerate() {
             let id = turn.id();
+            if self.never_held(offset + index, id) {
+                continue;
+            }
             let due = full || index >= tail_from || !self.hashes.contains_key(id) || self.watched.contains(id);
             if !due {
                 continue;
             }
             let (changed, wire) = self.look(turn);
             if changed {
-                ops.push(SessOp::TurnUpsert { turn: wire, index: Some(index as u32) });
+                ops.push(SessOp::TurnUpsert { turn: wire, index: Some((offset + index) as u32) });
             }
         }
         ops
+    }
+
+    /// A turn before the floor that was never seeded: not the phone's news.
+    fn never_held(&self, at: usize, id: &str) -> bool {
+        at < self.floor && !self.hashes.contains_key(id)
     }
 
     /// Turns that left, and turns that must be sent again to keep their
@@ -89,11 +114,15 @@ impl TurnTracker {
     /// one left; a turn may also be drawn ahead of turns the phone has. The
     /// phone appends a turn it has not seen, so every turn from the first
     /// new one on leaves too, and the upserts after put them back in order.
-    fn gone(&mut self, session: &Session) -> Vec<SessOp> {
+    fn gone(&mut self, session: &Session, offset: usize) -> Vec<SessOp> {
+        // Turns before the floor were never held: they neither leave nor
+        // count as new.
+        let held_from = self.floor.saturating_sub(offset).min(session.turns.len());
+        let turns = &session.turns[held_from..];
         let known = |turn: &Turn| self.hashes.contains_key(turn.id());
         let tracked = session.turns.iter().filter(|turn| known(turn)).count();
-        let first_new = session.turns.iter().position(|turn| !known(turn));
-        let inserted = first_new.is_some_and(|at| session.turns[at..].iter().any(known));
+        let first_new = turns.iter().position(|turn| !known(turn));
+        let inserted = first_new.is_some_and(|at| turns[at..].iter().any(known));
         let removed = self.hashes.len() > tracked;
         if !removed && !inserted {
             return Vec::new();
@@ -102,7 +131,7 @@ impl TurnTracker {
         let mut gone: Vec<String> = self.hashes.keys().filter(|id| !present.contains(id.as_str())).cloned().collect();
         gone.sort();
         if let Some(at) = first_new {
-            gone.extend(session.turns[at..].iter().filter(|turn| known(turn)).map(|turn| turn.id().to_owned()));
+            gone.extend(turns[at..].iter().filter(|turn| known(turn)).map(|turn| turn.id().to_owned()));
         }
         gone.into_iter()
             .map(|id| {
