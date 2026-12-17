@@ -4,13 +4,13 @@
 //! backends; a backend only reads and acts.
 
 use crate::backend::{Backend, Element, Target};
-use desktop_core::safety::{check_app, check_step, AppFacts, Refusal, StepContext, Tier};
-use desktop_core::tools::{
+use crate::safety::{check_app, check_step, AppFacts, Refusal, StepContext, Tier};
+use crate::tools::{
     ActParams, ActResult, AppRef, AppRow, Call, Delivery, Observe, ReadParams, ReadResult, ReleaseResult, Since,
     Step, StepAction, Stopped, WaitParams, WaitResult, DIFF_CHARS, READ_PAGE_CHARS,
 };
-use desktop_core::tree::{self, Node, Snapshots};
-use desktop_core::wire::{Request, Response, END_SESSION};
+use crate::tree::{self, Node, Snapshots};
+use crate::wire::{Request, Response, END_SESSION};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
 use std::io::{BufRead, Write};

@@ -3,8 +3,8 @@
 //! window, no other process. Tests and captures use it.
 
 use crate::backend::{jpeg, Backend, Element, RawApp, Shot, Target};
-use desktop_core::tools::{Delivery, LaunchParams, LaunchResult, Step, StepAction, WindowRow};
-use desktop_core::tree::Node;
+use crate::tools::{Delivery, LaunchParams, LaunchResult, Step, StepAction, WindowRow};
+use crate::tree::Node;
 
 pub const FIXTURE_PID: i32 = 4242;
 const FIXTURE_WINDOW: u32 = 1;

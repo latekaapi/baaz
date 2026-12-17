@@ -55,6 +55,8 @@ use mcp_bridge::terminal::UNAVAILABLE;
 use serde_json::{Value, json};
 
 use super::{TabOwner, TerminalHost, title_from_command};
+mod desktop_tools;
+use desktop_tools::{DesktopDriver, DesktopTools};
 mod page_tools;
 use page_tools::PageTools;
 pub(crate) use page_tools::{AgentActivity, TabsCall, answer_tabs, browser_url_allowed, WAKE_TAB};
@@ -210,6 +212,9 @@ pub struct TerminalService {
     shared: Arc<Shared>,
     aliases: Rc<SessionAliases>,
     pub(crate) page_tools: PageTools,
+    /// The `desktop_*` tools: other apps' windows, read and driven from a
+    /// worker thread.
+    desktop_tools: DesktopTools,
     /// docs/90 11.8: what agents typed on each tab's line since its last
     /// Enter, by tab id ([`Self::lines_after`]). Dropped with the Enter; a
     /// closed tab's entry is never read again (ids are not reused).
@@ -503,6 +508,7 @@ impl TerminalService {
         });
         let aliases = Rc::new(SessionAliases::default());
         let page_tools = PageTools::new(aliases.clone());
+        let desktop_tools = DesktopTools::new(desktop_driver(), support_dir.join("desktop-runs"));
         let shutdown = Arc::new(AtomicBool::new(false));
         // A computed path past the kernel's `sun_path` limit can never
         // bind: reroute at the short private fallback rather than serving
@@ -511,6 +517,7 @@ impl TerminalService {
         let mut service = Self {
             aliases,
             page_tools,
+            desktop_tools,
             typed: Default::default(),
             shared,
             socket_path: primary.clone(),
@@ -788,6 +795,11 @@ impl TerminalService {
             self.page_tools.browser_tool(&session, &job.tool, &job.params, &job.id, job.reply, cx);
             return;
         }
+        // Other apps' windows: answered from the desktop tools' own thread.
+        if family == Some(ToolFamily::Desktop) {
+            self.desktop_tools.call(&session, &job.tool, &job.params, &job.id, job.reply);
+            return;
+        }
         // past sessions and memory notes, answered on a worker
         // thread (baaz.db and the transcript store stay off this one).
         if family == Some(ToolFamily::Memory) {
@@ -867,6 +879,17 @@ impl Drop for TerminalService {
     fn drop(&mut self) {
         self.shut_down();
     }
+}
+
+/// Which driver answers this run's desktop calls: the scripted fixture app
+/// under tests and captures, else the `baaz-desktop` child beside Baaz's own
+/// executable.
+fn desktop_driver() -> DesktopDriver {
+    if cfg!(test) || baaz_core::runtime::captures() {
+        return DesktopDriver::Scripted;
+    }
+    let beside = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("baaz-desktop")));
+    DesktopDriver::Native(beside.unwrap_or_else(|| PathBuf::from("baaz-desktop")))
 }
 
 fn send(reply: &mpsc::Sender<String>, id: &Value, ok: bool, payload: Value) {

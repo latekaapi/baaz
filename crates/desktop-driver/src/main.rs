@@ -17,11 +17,9 @@
 //! Screen Recording. It only asks macOS, never prompts. Run from a shell,
 //! the answer belongs to whichever app launched the shell.
 
-mod backend;
 mod native;
-mod scripted;
-mod server;
 
+use desktop_core::{scripted, server};
 use std::io::{stdin, stdout, BufReader};
 use std::path::PathBuf;
 

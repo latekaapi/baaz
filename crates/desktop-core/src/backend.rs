@@ -3,8 +3,8 @@
 //! `Scripted` (an in-memory fixture app; needs nothing, for tests and
 //! captures). The server above them does every check and all the shaping.
 
-use desktop_core::tools::{Delivery, LaunchParams, LaunchResult, Step, WindowRow};
-use desktop_core::tree::Node;
+use crate::tools::{Delivery, LaunchParams, LaunchResult, Step, WindowRow};
+use crate::tree::Node;
 
 /// A running (or installed) app as the backend sees it.
 #[derive(Clone, Debug)]

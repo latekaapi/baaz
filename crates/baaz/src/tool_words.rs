@@ -160,6 +160,28 @@ fn words(tool: &str, params: Params, result: &str) -> Option<(&'static str, &'st
                 _ => ("Clicking", "Clicked", if on.is_empty() { "the page".to_owned() } else { on }),
             }
         }
+        names::DESKTOP_APPS => ("Listing apps", "Listed apps", none()),
+        names::DESKTOP_LAUNCH => {
+            let path = param(params, "path").trim_end_matches('/');
+            let name = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".app");
+            ("Opening", "Opened", if name.is_empty() { "an app".to_owned() } else { name.to_owned() })
+        }
+        names::DESKTOP_RELEASE if param(params, "app").is_empty() => ("Letting go of its apps", "Let go of its apps", none()),
+        desktop if names::DESKTOP_TOOL_NAMES.contains(&desktop) => {
+            let app = match param(params, "app") {
+                "" => "an app".to_owned(),
+                app => app.to_owned(),
+            };
+            let (present, past) = match desktop {
+                names::DESKTOP_WINDOWS => ("Listing the windows of", "Listed the windows of"),
+                names::DESKTOP_READ => ("Reading", "Read"),
+                names::DESKTOP_SCREENSHOT => ("Taking a screenshot of", "Took a screenshot of"),
+                names::DESKTOP_WAIT => ("Waiting for", "Waited for"),
+                names::DESKTOP_RELEASE => ("Letting go of", "Let go of"),
+                _ => ("Using", "Used"),
+            };
+            (present, past, app)
+        }
         names::PANE_SHOW => {
             let target = match param(params, "path") {
                 "" => view_name(param(params, "view")),
@@ -322,6 +344,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn desktop_rows_name_the_app() {
+        assert_eq!(said("desktop_act", &[("app", "sh.baaz.fixture")], ""), "Used sh.baaz.fixture");
+        assert_eq!(said("desktop_read", &[("app", "4242")], ""), "Read 4242");
+        assert_eq!(said("desktop_launch", &[("path", "/tmp/build/Demo.app/")], ""), "Opened Demo");
+        assert_eq!(said("desktop_release", &[], ""), "Let go of its apps");
+        assert_eq!(said("desktop_apps", &[], ""), "Listed apps");
     }
 
     #[test]

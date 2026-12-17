@@ -6,7 +6,7 @@
 //! cua's own cursor overlay stays off: Baaz's Desktop pane draws the agent's
 //! cursor. Baaz owns every permission prompt, so cua only reads status.
 
-use crate::backend::{jpeg, Backend, Element, RawApp, Shot, Target};
+use desktop_core::backend::{jpeg, Backend, Element, RawApp, Shot, Target};
 use cua_driver_sdk::{CuaDriver, DriverHostOptions};
 use desktop_core::tools::{Delivery, LaunchParams, LaunchResult, Step, StepAction, WindowRow};
 use desktop_core::tree::Node;

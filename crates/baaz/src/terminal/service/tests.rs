@@ -225,6 +225,31 @@ fn a_read_only_terminal_run_is_refused_and_types_nothing(cx: &mut gpui::TestAppC
     assert!(cx.update(|cx| fx.host.read(cx).tabs_for(&fx.root).is_empty()), "no tab opened, nothing typed");
 }
 
+/// Desktop calls reach the desktop tools (the scripted fixture app under
+/// tests, never the native driver) and nothing else answers them; a
+/// read-only session's act is refused at the socket before it gets there.
+#[gpui::test]
+fn desktop_calls_reach_the_desktop_tools_and_nothing_else(cx: &mut gpui::TestAppContext) {
+    let fx = fixture(cx, "desk");
+    let apps = result(&call(cx, &fx, "desktop_apps", json!({})));
+    assert!(apps.as_array().expect("a list").iter().any(|app| app["bundle_id"] == "sh.baaz.fixture"), "{apps}");
+    let read = result(&call(cx, &fx, "desktop_read", json!({"app": "sh.baaz.fixture"})));
+    let tree = read["tree"].as_str().expect("a tree");
+    assert!(tree.contains("\"Increment\""), "{read}");
+    let line = tree.lines().find(|line| line.contains("\"Increment\"")).expect("the button");
+    let index = line.trim_start().trim_start_matches('[').split(']').next().expect("an index");
+    let step = json!([{"action": "click", "ref": format!("{}:{index}", read["snapshot"].as_str().expect("a snapshot"))}]);
+    let refused = call_judged(cx, &fx, "desk", "desktop_act", json!({"app": "sh.baaz.fixture", "steps": step}), Some(aui_protocol::PermissionMode::DenyUnmatched));
+    assert!(err_text(&refused).starts_with(REFUSED_MODE), "refused by the mode: {refused}");
+    let acted = result(&call(cx, &fx, "desktop_act", json!({"app": "sh.baaz.fixture", "steps": step})));
+    assert_eq!(acted["done"], 1, "{acted}");
+    assert!(acted["diff"].as_str().unwrap_or_default().contains("Count: 1"), "{acted}");
+    for tool in names::DESKTOP_TOOL_NAMES {
+        let elsewhere = TOOL_NAMES.contains(&tool) || BROWSER_TOOL_NAMES.contains(&tool) || names::PANE_TOOL_NAMES.contains(&tool);
+        assert!(!elsewhere, "{tool} routes once");
+    }
+}
+
 /// a pane tool reaches the harness's hook with the
 /// bridge's own session and root and answers from there; with
 /// no hook it says the tools are not available.
