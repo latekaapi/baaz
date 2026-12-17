@@ -225,7 +225,7 @@ fn judge(cmd: &Cmd, now: u64, mac: &dyn MacView) -> Result<(), Refused> {
         Op::Rename { name, .. } => {
             if name.chars().count() > NAME_CAP {
                 Err((ErrorCode::BadRequest, "That name is too long"))
-            } else if name.chars().any(char::is_control) {
+            } else if name.chars().any(unseen) {
                 Err((ErrorCode::BadRequest, "A name is one line of text"))
             } else {
                 Ok(())
@@ -233,6 +233,16 @@ fn judge(cmd: &Cmd, now: u64, mac: &dyn MacView) -> Result<(), Refused> {
         }
         _ => Ok(()),
     }
+}
+
+/// A character a name may not hold: a control, a line or paragraph
+/// separator, or one that draws nothing or reorders the text around it
+/// (bidi embeddings, overrides and isolates, zero-width marks, the BOM,
+/// the soft hyphen) — any of which could make a row on the Mac read as
+/// another, or across two lines.
+fn unseen(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}')
 }
 
 /// The controls of a live session, or the refusal for one only kept.

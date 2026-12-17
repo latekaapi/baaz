@@ -139,4 +139,9 @@ fn a_name_is_one_short_line() {
     assert!(rename("two\nlines".into()).is_err());
     assert!(rename("bell\u{7}".into()).is_err());
     assert!(rename(String::new()).is_ok(), "empty clears the name");
+    // Nothing that reorders, hides or breaks the line on the Mac's sidebar.
+    for sneaky in ["\u{202E}gnp.exe", "a\u{200B}b", "one\u{2028}two", "one\u{2029}two", "\u{2066}isolate", "\u{FEFF}bom", "soft\u{AD}hyphen"] {
+        assert!(rename(sneaky.into()).is_err(), "{sneaky:?} is refused");
+    }
+    assert!(rename("Café ☕ 日本語 — fine".into()).is_ok(), "ordinary words in any script pass");
 }

@@ -64,6 +64,17 @@ describe("offline cache", () => {
     expect((await cacheKeys()).filter((k) => k.includes(":b"))).toEqual([]);
   });
 
+  it("a write still on its way when the pairing goes leaves nothing behind", async () => {
+    const d = await pairing("d");
+    await markOpened("d", "s");
+    // Each kind on its own: nothing queued ahead of the wipe to hide the race.
+    for (const write of [() => keepList(d, { rows: [] } as unknown as ListState), () => keepSession(d, "s", state(1)), () => keepBrowse(d, { project_id: "x" }, { rows: [] })]) {
+      await markOpened("d", "s");
+      await Promise.all([write(), forgetPair("d")]);
+      expect((await cacheKeys()).filter((k) => k.includes(":d"))).toEqual([]);
+    }
+  });
+
   it("keeps a Mac's last five project pages", async () => {
     const c = await pairing("c");
     for (let i = 0; i < BROWSE_KEPT + 2; i++) await keepBrowse(c, { project_id: `p${i}` }, { n: i });

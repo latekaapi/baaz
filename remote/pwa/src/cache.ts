@@ -55,7 +55,8 @@ async function take<T>(p: Pairing, slot: string): Promise<T | undefined> {
 
 export const cachedList = (p: Pairing) => take<ListState>(p, listKey(p.pair_id));
 export const cachedSession = (p: Pairing, sid: string) => take<SessState>(p, sessKey(p.pair_id, sid));
-export const keepList = (p: Pairing, list: ListState) => put(p, listKey(p.pair_id), list);
+/** Through the one queue, as every write is: a wipe never races it. */
+export const keepList = (p: Pairing, list: ListState) => queued(() => put(p, listKey(p.pair_id), list));
 
 /** One saved project page: what was asked (as JSON) and the page. */
 interface SavedPage<T> { ask: string; page: T }
