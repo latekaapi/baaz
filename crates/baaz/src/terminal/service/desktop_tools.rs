@@ -423,7 +423,7 @@ impl DesktopTools {
             DesktopDriver::Native(path) => {
                 let path = path.clone();
                 Box::new(move || {
-                    let out = provider_runtime::run::output_as_baaz(Command::new(&path).arg("test-capture").env(CAPTURE_ALERT_ENV, "1"))
+                    let out = provider_runtime::run::output_as_baaz(driver_command(&path).arg("test-capture").env(CAPTURE_ALERT_ENV, "1"))
                         .map_err(|e| format!("could not start the desktop driver: {e}"))?;
                     if out.status.success() {
                         Ok(())
@@ -505,7 +505,7 @@ impl DesktopTools {
             DesktopDriver::Native(path) => {
                 let path = path.clone();
                 Box::new(move || {
-                    let out = provider_runtime::run::output_as_baaz(Command::new(&path).arg("permissions")).map_err(|e| format!("could not start the desktop driver: {e}"))?;
+                    let out = provider_runtime::run::output_as_baaz(driver_command(&path).arg("permissions")).map_err(|e| format!("could not start the desktop driver: {e}"))?;
                     let setup: Setup = serde_json::from_slice(&out.stdout).map_err(|_| "the desktop driver gave no answer".to_owned())?;
                     Ok(Checked { setup, own_screen_recording: own_screen_recording(), test_captured: test_captured(&note, &app) })
                 })
@@ -901,8 +901,22 @@ fn spawn_driver(command: &Command) -> std::io::Result<provider_runtime::Spawned>
     ChildProcess::spawn(command)
 }
 
-fn start_driver(path: &Path, runs: &Path) -> Result<Driver, String> {
+/// The driver's command, with every `CUA_*` variable Baaz inherited
+/// removed: the driver's library reads its switches from that prefix
+/// (`CUA_DRIVER_DISABLE_KEY_FOCUS_GUARD`, `CUA_ENV_ALLOW_HOST_APP_EFFECTS`,
+/// ...), so only the ones Baaz sets itself for a call reach it.
+fn driver_command(path: &Path) -> Command {
     let mut command = Command::new(path);
+    for (name, _) in std::env::vars_os() {
+        if name.to_str().is_some_and(|name| name.starts_with("CUA_")) {
+            command.env_remove(name);
+        }
+    }
+    command
+}
+
+fn start_driver(path: &Path, runs: &Path) -> Result<Driver, String> {
+    let mut command = driver_command(path);
     command.arg("serve").arg("--runs").arg(runs);
     // The one child that answers to macOS as Baaz: it acts on the person's
     // grants for Baaz, behind Baaz's own cards. It starts only as the driver
@@ -1057,6 +1071,29 @@ mod tests {
         let (words, phrases) = baaz_browser_core::automation::policy::button_words();
         assert_eq!(words.as_slice(), desktop_core::consequential::WORDS);
         assert_eq!(phrases, desktop_core::consequential::SIGN_IN_PHRASES);
+    }
+
+    /// No `CUA_*` switch Baaz inherited reaches the driver; the one Baaz
+    /// sets for a test capture does.
+    #[test]
+    fn the_driver_gets_no_inherited_cua_switch() {
+        let _guard = baaz_core::store::test_env_lock();
+        let names = ["CUA_DRIVER_DISABLE_KEY_FOCUS_GUARD", "CUA_ENV_ALLOW_HOST_APP_EFFECTS", "CUA_ANYTHING_ELSE"];
+        let saved: Vec<_> = names.iter().map(|name| (*name, std::env::var_os(name))).collect();
+        for name in names {
+            std::env::set_var(name, "1");
+        }
+        let plain = provider_runtime::session_spawn::command_env(&driver_command(Path::new("/usr/bin/true")));
+        let capture = provider_runtime::session_spawn::command_env(driver_command(Path::new("/usr/bin/true")).env(CAPTURE_ALERT_ENV, "1"));
+        for (name, value) in saved {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+        let cua = |env: &[(std::ffi::OsString, std::ffi::OsString)]| env.iter().filter_map(|(name, _)| name.to_str().filter(|name| name.starts_with("CUA_")).map(str::to_owned)).collect::<Vec<_>>();
+        assert!(cua(&plain).is_empty(), "{:?}", cua(&plain));
+        assert_eq!(cua(&capture), vec![CAPTURE_ALERT_ENV.to_owned()]);
     }
 
     #[test]
