@@ -212,6 +212,26 @@ validation on. An ad hoc copy of the same build with library validation on did n
 past the sidebar's loading state in three tries. The suspended, checked driver start is covered by the unit tests
 on real signed binaries.
 
+**Round 3 gate** (`docs/99-build/gate.sh cu post` at cfc08786, after the last code change; workspace tests 4139
+passed, 0 failed, 6 ignored). Its first run failed the architecture ratchet on one `unsafe` call with no SAFETY
+comment (fixed in cfc08786).
+
+```text
+disk free: 33 GB   logs: ~/Projects/c91-wt/p99cu/gates/20261218-014953
+PASS  cargo build --workspace                                                     Finished `dev` profile [optimized] target(s) in 1m 03s
+PASS  cargo test --workspace                                                  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+PASS  cargo clippy --workspace --all-targets -- -D warnings                       Finished `dev` profile [optimized] target(s) in 23.35s
+PASS  cargo clippy -p baaz --no-default-features -- -D warnings                   Finished `dev` profile [optimized] target(s) in 12.16s
+PASS  RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps                 Generated ~/Projects/c91-wt/p99cu/harness/target/doc/baaz/index.html and 14 other files
+PASS  python3 scripts/check-architecture.py                                   ratchets: 11 counts and 9 big files held
+PASS  python3 scripts/flat-gate.py --no-pixels                                  5 pixels           SKIPPED (--no-pixels)
+PASS  python3 scripts/uiprobe.py --check-docs                                 uiprobe --check-docs: fixtures/uiprobe-entries.txt: 311 entries, 311 listed, 0 missing, 0 unknown
+PASS  python3 scripts/perf-budgets.py --only store --slack 3                  perf-budgets (debug): 0 missed, 0 unmeasured
+PASS  cd crates/desktop-driver && cargo test && cargo test --test licence_ra  test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+PASS  cargo build -p baaz                                                         Finished `dev` profile [optimized] target(s) in 57.40s
+GATE PASS (cu post, 11 commands)
+```
+
 **Owner note.** The everyday bundle is built by `bundle.sh` through `sign-local.sh`: built ad hoc, it now ships
 without baaz-desktop. Set `BAAZ_SIGN_IDENTITY` for the build that should have computer use.
 
