@@ -970,12 +970,6 @@ fn main() {
     // A developer's build may run computer use from the app it builds in
     // place; the person's never does (`helper_seal::desktop_ready`).
     provider_runtime::helper_seal::allow_changeable_app(cfg!(feature = "probe") && std::env::var("BAAZ_ALLOW_CHANGEABLE_APP").as_deref() == Ok("1"));
-    // The app's browser helpers are hashed once, off the main thread.
-    let _ = std::thread::Builder::new().name("baaz-desktop-ready".into()).spawn(|| {
-        if let Err(off) = provider_runtime::helper_seal::desktop_ready() {
-            crate::baaz_log!("desktop tools off: {off}");
-        }
-    });
     crate::log::boot_init();
     crate::log::boot_mark("process-start");
     // `--perf-store <dir>`: the per-turn store budgets (docs/51 step M),
@@ -1132,6 +1126,15 @@ fn main() {
         // carries Chromium can make one.
         crate::browser::clone_sweep::sweep_in_background();
     }
+    // The app's browser helpers are hashed once, off the main thread, and
+    // only after Chromium is mapped: mapping it swaps the process's malloc
+    // zone, and a thread that is allocating while that happens dies in
+    // Chromium's allocator (a crash on 18 Dec 2026, 8 s after launch).
+    let _ = std::thread::Builder::new().name("baaz-desktop-ready".into()).spawn(|| {
+        if let Err(off) = provider_runtime::helper_seal::desktop_ready() {
+            crate::baaz_log!("desktop tools off: {off}");
+        }
+    });
     crate::store::sweep_dead_capture_states();
     if !args.print_tier {
         if let Err(error) = crate::runtime::load_acp_agents() {
