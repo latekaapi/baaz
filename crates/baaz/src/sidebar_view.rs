@@ -1255,18 +1255,18 @@ impl SidebarPane {
         // the screen draws none at zero. It shows only while the
         // Skills page works ([`crate::skills_page::skills_offered`], rule
         // 13). Automations is gone until the feature exists (plan stage P).
-        let mut nav = vec![NavItem { id: NAV_PROJECTS.into(), label: "Add project".into(), icon: IconName::Folder, count: None, active: false }];
+        let mut nav = vec![NavItem { id: NAV_PROJECTS.into(), label: "Add project".into(), icon: IconName::Folder, count: None, active: false, disabled: false }];
         if facts.skills_offered {
-            nav.push(NavItem { id: NAV_SKILLS.into(), label: "Skills".into(), icon: IconName::Slash, count: Some(facts.skills_on as u32), active: false });
+            nav.push(NavItem { id: NAV_SKILLS.into(), label: "Skills".into(), icon: IconName::Slash, count: Some(facts.skills_on as u32), active: false, disabled: false });
         }
-        // "Needs you" (task 3.4): first among the nav rows while anything
-        // waits on the person, and while its filter is on (so it can be
-        // turned off when the last one is answered).
+        // "Needs you" (task 3.4) is always first among the nav rows, so the
+        // rows below never jump as sessions start and stop waiting (owner,
+        // 18 Dec 2026). With nothing waiting and its filter off it is
+        // disabled: muted, no count, no click. While its filter is on it
+        // stays live, so it can be turned off when the last one is answered.
         let waiting = crate::attention::waiting(list.visible(&facts.list, cx).iter()).len();
         let filter = crate::attention::Notifier::filter_on(cx);
-        if waiting > 0 || filter {
-            nav.insert(0, NavItem { id: NAV_NEEDS_YOU.into(), label: "Needs you".into(), icon: IconName::Bell, count: Some(waiting as u32), active: filter });
-        }
+        nav.insert(0, NavItem { id: NAV_NEEDS_YOU.into(), label: "Needs you".into(), icon: IconName::Bell, count: Some(waiting as u32), active: filter, disabled: waiting == 0 && !filter });
         let group_by = match SessionList::effective_group_by(cx) {
             crate::layout::GroupBy::Project => GroupKey::Project,
             crate::layout::GroupBy::Date => GroupKey::Date,
