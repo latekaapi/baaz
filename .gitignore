@@ -26,6 +26,7 @@ __pycache__/
 # Internal AI-process material: not part of the public v0.1 release. Kept on
 # disk for whoever maintains this checkout, just not tracked.
 /CLAUDE.md
+/AGENTS.md
 /docs/briefs/
 /docs/diagnosis/
 /docs/audit/

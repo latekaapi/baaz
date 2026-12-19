@@ -12,7 +12,8 @@ run costs nothing and reaches no model.
     uiprobe.py --check-docs [--plant NAME]
 
 `--check-docs` exits 1 when the declared entries differ from
-`fixtures/uiprobe-entries.txt` or from the `--entry` lists in a local CLAUDE.md.
+`fixtures/uiprobe-entries.txt` or from the `--entry` lists in a local AGENTS.md
+(or CLAUDE.md, if that is where the lists are).
 `--plant NAME` adds a fake entry to exercise the failure.
 """
 import argparse, json, os, shutil, subprocess, sys, tempfile, time
@@ -1925,10 +1926,14 @@ def check_docs(plant=None):
     inventory = "fixtures/uiprobe-entries.txt"
     with open(os.path.join(REPO, inventory), encoding="utf-8") as source:
         lists = {inventory: set(source.read().split())}
-    local_docs = os.path.join(REPO, "CLAUDE.md")
-    if os.path.isfile(local_docs):
-        with open(local_docs, encoding="utf-8") as source:
-            lists["CLAUDE.md"] = set(re.findall(r"--entry ([\w-]+)", source.read()))
+    # The agent notes are local (AGENTS.md, which CLAUDE.md imports): check whichever holds the lists.
+    for doc in ("AGENTS.md", "CLAUDE.md"):
+        local_docs = os.path.join(REPO, doc)
+        if os.path.isfile(local_docs):
+            with open(local_docs, encoding="utf-8") as source:
+                listed = set(re.findall(r"--entry ([\w-]+)", source.read()))
+            if listed:
+                lists[doc] = listed
     failed = False
     for path, listed in lists.items():
         missing, unknown = sorted(names - listed), sorted(listed - names)
