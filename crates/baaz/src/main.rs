@@ -928,8 +928,9 @@ fn open_shell_window(args: &Args, keymap_warnings: Vec<String>, cx: &mut App) ->
     (handle, capture)
 }
 
-fn prepare_state(dir: &std::path::Path) -> Option<PathBuf> {
-    baaz_core::state::prepare(dir).unwrap_or_else(|e| {
+/// Set an older build's state aside: the archive and why it was set aside.
+fn prepare_state(dir: &std::path::Path) -> Option<(PathBuf, String)> {
+    baaz_core::state::prepare_why(dir).unwrap_or_else(|e| {
         eprintln!("Cannot prepare state at {}: {e}", dir.display());
         std::process::exit(1);
     })
@@ -981,8 +982,8 @@ fn main() {
             Some("--perf-store") => {
                 let dir =
                     argv.next().map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("baaz-perf-store"));
-                if let Some(archive) = prepare_state(&dir) {
-                    eprintln!("kept previous state in {}", archive.display());
+                if let Some((archive, why)) = prepare_state(&dir) {
+                    eprintln!("kept previous state in {} ({why})", archive.display());
                 }
                 perf_budget::run(&dir);
                 return;
@@ -1037,8 +1038,8 @@ fn main() {
     // Finder launch has no stderr anyone reads (the 2026-10-31 hang left
     // nothing behind).
     crate::log::init_file_log(&crate::store::support_dir());
-    if let Some(archive) = archive {
-        crate::baaz_log!("kept previous state in {}", archive.display());
+    if let Some((archive, why)) = archive {
+        crate::baaz_log!("kept previous state in {} ({why})", archive.display());
     }
     crate::log::init_forward();
     // A panic leaves a report in `<state>/crashes/`; nothing

@@ -107,6 +107,13 @@ impl Ledger {
         })
     }
 
+    /// The children this process recorded and has not forgotten: what a
+    /// relaunch waits on, so the next launch's [`sweep`] does not have to
+    /// end them mid-write.
+    pub fn own_children(&self) -> Vec<Entry> {
+        read(&self.path).into_iter().filter(|entry| entry.owner == self.owner).collect()
+    }
+
     /// Forget a child that has been reaped.
     pub fn forget(&self, child: Identity) -> std::io::Result<()> {
         locked(&self.path, |entries| {

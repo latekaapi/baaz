@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 /// The person's "Bring it back", waiting for the next launch.
 const REQUEST: &str = "restore-request";
 /// Which set-aside generations were brought back or told of, by name.
-const LEDGER: &str = "kept-generations.json";
+pub(crate) const LEDGER: &str = "kept-generations.json";
 
 /// Provider files and per-session folders the merge copies when absent.
 /// Each provider home keeps its own transcripts here; the rest are keyed by

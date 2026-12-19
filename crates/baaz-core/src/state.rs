@@ -35,36 +35,40 @@ pub(crate) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
 /// Consult SQLite's committed WAL view without letting recovery write to the
 /// original shared-memory file. The snapshot owns all three SQLite files.
 /// A damaged header has no known version and stays with the crash repair.
-fn database_is_old(path: &Path, supported: impl Fn(i32) -> bool) -> io::Result<bool> {
+/// Why a database is too old (or too strange) for this build to open in
+/// place, or `None` when it is fine.
+fn database_is_old(path: &Path, supported: impl Fn(i32) -> bool) -> io::Result<Option<String>> {
     let wal = sidecar(path, "-wal");
     let shm = sidecar(path, "-shm");
     let journal = sidecar(path, "-journal");
     for file in [path, &wal, &shm, &journal] {
         if kind(file)?.is_some_and(|t| !t.is_file()) {
-            return Ok(true);
+            return Ok(Some(format!("{} is not a plain file", file.display())));
         }
     }
     if kind(path)?.is_none() {
-        return Ok(kind(&wal)?.is_some() || kind(&shm)?.is_some() || kind(&journal)?.is_some());
+        let orphaned = kind(&wal)?.is_some() || kind(&shm)?.is_some() || kind(&journal)?.is_some();
+        return Ok(orphaned.then(|| "its sidecars outlived the database".to_owned()));
     }
     let mut file = open_file(path)?;
     if file.metadata()?.len() == 0 {
-        return Ok(true);
+        return Ok(Some("it is empty".into()));
     }
     let mut header = [0; 64];
     match file.read_exact(&mut header) {
         Ok(()) if header.starts_with(b"SQLite format 3\0") => {}
-        Ok(()) => return Ok(false),
-        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(false),
+        Ok(()) => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e),
     }
+    let unsupported = |version: i32| (!supported(version)).then(|| format!("it is at version {version}"));
     if (kind(&wal)?.is_none() || fs::metadata(&wal)?.len() == 0) && kind(&journal)?.is_none() {
-        return Ok(!supported(i32::from_be_bytes(header[60..64].try_into().unwrap())));
+        return Ok(unsupported(i32::from_be_bytes(header[60..64].try_into().unwrap())));
     }
     let version = inspect_database(path, |conn| conn.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0)))?;
     match version {
-        Ok(version) => Ok(!supported(version)),
-        Err(error) if is_corruption(&error) => Ok(false),
+        Ok(version) => Ok(unsupported(version)),
+        Err(error) if is_corruption(&error) => Ok(None),
         Err(error) => Err(io::Error::other(error)),
     }
 }
@@ -121,51 +125,58 @@ fn retired_projects(path: &Path) -> io::Result<bool> {
             .any(|row| row.get("defaults").is_some_and(old_picks)))
 }
 
-fn retired_preferences(dir: &Path) -> io::Result<bool> {
+/// Which kept preference marks the state as an older build's, if one does.
+fn retired_preferences(dir: &Path) -> io::Result<Option<String>> {
     for suffix in ["", ".bak"] {
         if retired_projects(&dir.join(format!("projects.json{suffix}")))? {
-            return Ok(true);
+            return Ok(Some(format!("projects.json{suffix} holds an older format")));
         }
         if let Some(layout) = stored_json(&dir.join(format!("layout.json{suffix}")))? {
             let old_kind = ["/rightKind", "/rightLower", "/sessionsPane/kind", "/sessionsPane/lower"].iter()
-                .any(|path| matches!(layout.pointer(path).and_then(|v| v.as_str()), Some("diff" | "git" | "page")));
-            if old_kind || layout.pointer("/agents/yourTabs").and_then(|v| v.as_str()) == Some("askFirst") {
-                return Ok(true);
+                .find(|path| matches!(layout.pointer(path).and_then(|v| v.as_str()), Some("diff" | "git" | "page")));
+            if let Some(path) = old_kind {
+                return Ok(Some(format!("layout.json{suffix} names a retired pane at {path}")));
+            }
+            if layout.pointer("/agents/yourTabs").and_then(|v| v.as_str()) == Some("askFirst") {
+                return Ok(Some(format!("layout.json{suffix} holds the retired agents.yourTabs")));
             }
         }
         let browser = dir.join("Browser");
         if kind(&browser)?.is_some_and(|t| t.is_dir()) {
             if let Some(tabs) = stored_json(&browser.join(format!("tabs.json{suffix}")))? {
                 if tabs.get("migrated").is_some() || (tabs.get("tabs").is_some() && tabs.get("spaces").is_none()) {
-                    return Ok(true);
+                    return Ok(Some(format!("Browser/tabs.json{suffix} holds an older format")));
                 }
             }
         }
     }
-    Ok(false)
+    Ok(None)
 }
 
-fn retired(dir: &Path) -> io::Result<bool> {
+/// Why this state is an older build's and must be set aside, or `None`
+/// when this build reads it in place. The reason is logged with the
+/// archive (an unexplained reset on 20 Dec 2026 left no trace of its rule).
+pub(crate) fn retired_why(dir: &Path) -> io::Result<Option<String>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let original = name.strip_suffix(".bak").unwrap_or(&name);
         if OLD_FILES.contains(&original) {
-            return Ok(true);
+            return Ok(Some(format!("it holds the retired file {name}")));
         }
         if name == "worktrees" && entry.path() != crate::worktrees::worktrees_root(dir) {
-            return Ok(true);
+            return Ok(Some("it holds worktrees in the old place".into()));
         }
         if name == "sent" {
             if !entry.file_type()?.is_dir() {
-                return Ok(true);
+                return Ok(Some("sent is not a folder".into()));
             }
             for item in fs::read_dir(entry.path())? {
                 let item = item?;
                 let name = item.file_name();
                 if !item.file_type()?.is_dir() && (name.as_encoded_bytes().ends_with(b".json") || name.as_encoded_bytes().ends_with(b".json.bak")) {
-                    return Ok(true);
+                    return Ok(Some(format!("sent holds the retired file {}", name.to_string_lossy())));
                 }
             }
         }
@@ -173,18 +184,26 @@ fn retired(dir: &Path) -> io::Result<bool> {
     // These entries used to link a whole writable provider directory or file.
     // Current homes contain owned entries here and may link individual skills.
     for (home, config) in [("claude-home", "settings.json"), ("codex-home", "config.toml")] {
-        let home = dir.join(home);
-        if kind(&home)?.is_some_and(|t| t.is_dir()) {
+        let path = dir.join(home);
+        if kind(&path)?.is_some_and(|t| t.is_dir()) {
             for name in ["plugins", "skills", config] {
-                if kind(&home.join(name))?.is_some_and(|t| t.is_symlink()) {
-                    return Ok(true);
+                if kind(&path.join(name))?.is_some_and(|t| t.is_symlink()) {
+                    return Ok(Some(format!("{home}/{name} is a link")));
                 }
             }
         }
     }
-    Ok(database_is_old(&dir.join(crate::db::FILE_NAME), crate::db::schema::supports)?
-        || database_is_old(&crate::transcripts::db_path(dir), |version| version == crate::transcripts::VERSION)?
-        || retired_preferences(dir)?)
+    if let Some(why) = database_is_old(&dir.join(crate::db::FILE_NAME), crate::db::schema::supports)? {
+        return Ok(Some(format!("{}: {why}", crate::db::FILE_NAME)));
+    }
+    if let Some(why) = database_is_old(&crate::transcripts::db_path(dir), |version| version == crate::transcripts::VERSION)? {
+        return Ok(Some(format!("transcript.db: {why}")));
+    }
+    retired_preferences(dir)
+}
+
+fn retired(dir: &Path) -> io::Result<bool> {
+    Ok(retired_why(dir)?.is_some())
 }
 
 /// Whether the read-only import preview may consult this generation.
@@ -246,6 +265,16 @@ fn start_archive(dir: &Path) -> io::Result<(PathBuf, PathBuf)> {
 /// Preserve a retired generation, including unknown files and database sidecars.
 /// An interrupted rename resumes in the same archive on the next launch.
 pub fn prepare(dir: &Path) -> io::Result<Option<PathBuf>> {
+    Ok(prepare_why(dir)?.map(|(archive, _)| archive))
+}
+
+/// [`prepare`], also saying why the state was set aside (for the log).
+///
+/// The restore ledger (`kept-generations.json`) stays where it is, with a
+/// copy in the archive: it describes the sibling archives, which stay too,
+/// and a fresh state without it offers generations the person already
+/// brought back (20 Dec 2026: three dialogs in a row, two adding nothing).
+pub fn prepare_why(dir: &Path) -> io::Result<Option<(PathBuf, String)>> {
     if kind(dir)?.is_some_and(|t| !t.is_dir()) {
         return Err(io::Error::other("the state path must be a directory"));
     }
@@ -253,9 +282,13 @@ pub fn prepare(dir: &Path) -> io::Result<Option<PathBuf>> {
     let root = open_file(dir)?;
     lock_file(&root, libc::LOCK_EX)?;
     let pending = pending_archive(dir)?;
-    if pending.is_none() && !retired(dir)? {
-        return Ok(None);
-    }
+    let why = match &pending {
+        Some(_) => "an interrupted set-aside resumed".to_owned(),
+        None => match retired_why(dir)? {
+            Some(why) => why,
+            None => return Ok(None),
+        },
+    };
     // A previous build may still own this state directory.
     let lock_path = dir.join("lock");
     let _old_instance = if kind(&lock_path)?.is_some_and(|t| t.is_file()) {
@@ -272,7 +305,13 @@ pub fn prepare(dir: &Path) -> io::Result<Option<PathBuf>> {
         if entry.path() == journal || (entry.file_type()?.is_dir() && archive_name(&name)) {
             continue;
         }
-        let dest = archive.join(name);
+        let dest = archive.join(&name);
+        if name == crate::restore::LEDGER && entry.file_type()?.is_file() {
+            if kind(&dest)?.is_none() {
+                fs::copy(entry.path(), dest)?;
+            }
+            continue;
+        }
         if kind(&dest)?.is_some() {
             return Err(io::Error::other("an entry already exists in the pending state archive"));
         }
@@ -281,7 +320,7 @@ pub fn prepare(dir: &Path) -> io::Result<Option<PathBuf>> {
     open_file(&archive)?.sync_all()?;
     root.sync_all()?;
     fs::remove_file(journal)?;
-    Ok(Some(archive))
+    Ok(Some((archive, why)))
 }
 
 #[cfg(test)]
@@ -498,6 +537,20 @@ mod tests {
         fs::rename(scratch.0.join("sessions.json"), archive.join("sessions.json")).unwrap();
         assert_eq!(prepare(&scratch.0).unwrap().as_ref(), Some(&archive));
         assert_eq!(tree(&archive), before);
+    }
+
+    #[test]
+    fn a_set_aside_says_why_and_keeps_the_restore_ledger_in_place() {
+        let scratch = Fixture::new();
+        fs::write(scratch.0.join("sessions.json"), b"old").unwrap();
+        let ledger = br#"{"restored":["pre-91-2026-12-09"],"told":["pre-91-2026-12-09"]}"#;
+        fs::write(scratch.0.join(crate::restore::LEDGER), ledger).unwrap();
+        let (archive, why) = prepare_why(&scratch.0).unwrap().unwrap();
+        assert!(why.contains("sessions.json"), "the reason names the rule: {why}");
+        assert_eq!(fs::read(scratch.0.join(crate::restore::LEDGER)).unwrap(), ledger, "the fresh state keeps the ledger");
+        assert_eq!(fs::read(archive.join(crate::restore::LEDGER)).unwrap(), ledger, "and the archive keeps a copy");
+        assert!(!scratch.0.join("sessions.json").exists());
+        assert_eq!(prepare_why(&scratch.0).unwrap(), None, "a kept ledger alone is not an older state");
     }
 
     #[test]

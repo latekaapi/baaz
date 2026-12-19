@@ -1314,7 +1314,8 @@ impl Harness {
         });
     }
 
-    /// The kept-state dialog: what was set aside, where, and Bring it back.
+    /// The kept-state dialog: what was set aside, where, and a primary that
+    /// says the restart (a silent relaunch read as a crash, 20 Dec 2026).
     pub(crate) fn show_kept_notice(&mut self, kept: &baaz_core::restore::Kept, cx: &mut Context<Self>) {
         self.set_dialog(
             cx,
@@ -1322,7 +1323,7 @@ impl Harness {
                 title: "Your earlier Baaz data is kept".into(),
                 detail: kept_detail(kept),
                 kind: DialogKind::Info,
-                primary: "Bring it back",
+                primary: "Restart and bring back",
                 action: DialogAction::RestoreKept,
                 archive_target: Some(kept.archive.to_string_lossy().into_owned()),
             },
