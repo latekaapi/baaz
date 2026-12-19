@@ -488,9 +488,10 @@ impl SessionRuntime {
         if self.delegation.workers == rows && self.delegation.delegated == delegated {
             return;
         }
-        // A new worker unfolds the block again.
+        // A new worker unfolds the block, and the summary, again.
         if rows.len() > self.delegation.workers.len() {
             self.delegation.workers_open = None;
+            self.delegation.summary_folded = false;
         }
         self.delegation.workers = rows;
         self.delegation.delegated = delegated;
@@ -550,7 +551,18 @@ impl SessionView {
         });
         // At the end the summary shows by itself, until the person folds the
         // block or moves on ([`SessionRuntime::fold_settled_workers`]).
-        let summary = (settled && rt.delegation.workers_open != Some(false) && !rt.delegation.delegated.is_empty()).then(|| aui::transcript::criteria_card("workers-summary", rt.delegation.delegated.clone()));
+        // Its header folds it to the one line that keeps the count of
+        // criteria met, and opens it again (owner, 20 Dec 2026).
+        let summary_runtime = self.runtime.clone();
+        let summary_open = !rt.delegation.summary_folded;
+        let summary = (settled && rt.delegation.workers_open != Some(false) && !rt.delegation.delegated.is_empty()).then(|| {
+            aui::transcript::criteria_card("workers-summary", rt.delegation.delegated.clone()).open(summary_open).on_toggle(move |_, cx| {
+                summary_runtime.update(cx, |rt, cx| {
+                    rt.delegation.summary_folded = summary_open;
+                    cx.emit(RuntimeEvent::Changed);
+                })
+            })
+        });
         // On the transcript's measure, like the composer under it.
         Some(
             gpui::div()

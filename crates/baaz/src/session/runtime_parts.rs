@@ -166,6 +166,9 @@ pub(crate) struct Delegation {
     /// The person folded or unfolded the block (`None`: it folds itself
     /// once every worker has settled).
     pub(crate) workers_open: Option<bool>,
+    /// The person folded the delegated work's summary to its header line
+    /// (owner, 20 Dec 2026). A new worker opens it again.
+    pub(crate) summary_folded: bool,
     /// the session's goal, when it has one (the pill), and a
     /// possible one offered as a chip under the composer. docs/90 3.7: the
     /// goal comes back with the session (open, reopen, a cached view

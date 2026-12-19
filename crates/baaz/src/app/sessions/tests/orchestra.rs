@@ -1529,6 +1529,43 @@ fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::Test
     cleanup(&root, state);
 }
 
+/// Owner 20 Dec 2026: the delegated work's summary folds to its header line
+/// on a click there, keeps its count of criteria met, and opens again.
+#[gpui::test]
+fn the_delegated_summary_folds_and_opens_from_its_header(cx: &mut gpui::TestAppContext) {
+    use aui::transcript::{CriteriaTask, CriterionLine, CriterionState, WorkerRow, WorkerState};
+    let state = hermetic_state("orchestra-fold-summary");
+    let root = folder(&state.2, true);
+    let (baaz, vc, _lead) = session_with(cx, &root, scripted_factory());
+    vc.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    // The fold's motion runs on the wall clock: reduced motion lands it at once.
+    vc.update(|_, cx| cx.set_reduce_motion(true));
+    let line = |n: usize| CriterionLine { text: format!("Criterion {n}").into(), state: CriterionState::Met, by: "the check".into() };
+    let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone());
+    vc.update(|_, cx| {
+        runtime.update(cx, |rt, cx| {
+            let row = WorkerRow { id: "w".into(), title: "Audit Tally".into(), provider: "Codex".into(), state: WorkerState::Passed, elapsed: "4m".into(), tasks: Vec::new() };
+            rt.set_workers(vec![row], vec![CriteriaTask { title: "Audit Tally".into(), provider: "Codex".into(), lines: (0..4).map(line).collect() }], cx);
+        })
+    });
+    vc.run_until_parked();
+    let open = vc.debug_bounds("workers-foot").expect("the block draws");
+    assert!(vc.debug_bounds("criteria-line").is_some(), "open, the criteria show");
+    let header = vc.debug_bounds("criteria-headline").expect("the headline draws").center();
+    vc.simulate_click(header, gpui::Modifiers::none());
+    vc.run_until_parked();
+    assert!(vc.update(|_, cx| runtime.read(cx).delegation.summary_folded), "the click folds it");
+    assert!(vc.debug_bounds("criteria-line").is_none(), "folded, the criteria are gone");
+    assert!(vc.debug_bounds("criteria-headline").is_some(), "the headline stays on its line");
+    let folded = vc.debug_bounds("workers-foot").expect("the block draws");
+    assert!(folded.size.height < open.size.height, "{folded:?} {open:?}");
+    let header = vc.debug_bounds("criteria-headline").expect("the headline draws").center();
+    vc.simulate_click(header, gpui::Modifiers::none());
+    vc.run_until_parked();
+    assert!(!vc.update(|_, cx| runtime.read(cx).delegation.summary_folded), "a second click opens it");
+    cleanup(&root, state);
+}
+
 /// Work whose check could not pass here waits on the person, and
 /// comes in on their yes to Baaz's card — also in Full access — never on the
 /// agent's word.

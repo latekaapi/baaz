@@ -310,3 +310,4 @@ workers-needs-you
 workers-pane
 workers-sidebar
 workers-summary
+workers-summary-folded

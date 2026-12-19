@@ -1562,6 +1562,8 @@ ENTRIES.update({
     # lead's Workers row.
     "workers-needs-you":       _populated("workers-fixture:needs-you", replay=True, sidebar=False),
     "workers-summary":         _populated("workers-fixture:settled", replay=True, sidebar=False),
+    # Owner 20 Dec 2026: the summary's header folds it to its one line.
+    "workers-summary-folded":  _populated("workers-fixture:settled-folded", replay=True, sidebar=False),
     "workers-pane":            _populated("right-width:440;workers-fixture:running;workers-pane", replay=True),
     # Task 6.4's confirms, from fixture data: a capture takes no
     # checkpoints and runs in the owner's repository, so neither button can

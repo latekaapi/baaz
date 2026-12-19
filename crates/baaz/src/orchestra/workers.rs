@@ -281,12 +281,15 @@ impl Harness {
     pub(crate) fn step_workers_fixture(&mut self, rest: &str, cx: &mut Context<Self>) -> crate::steps::StepResult {
         // `needs-you` (docs/90 1.6): the running fixture with the reviewer
         // waiting on an approval, as its runtime would report it.
+        // `settled-folded`: the settled fixture with its summary folded to
+        // the header line, as its header's click leaves it.
         let unchecked = rest.trim() == "unchecked";
+        let folded = rest.trim() == "settled-folded";
         let (settled, asking) = match rest.trim() {
             "" | "running" => (false, false),
-            "settled" | "unchecked" => (true, false),
+            "settled" | "settled-folded" | "unchecked" => (true, false),
             "needs-you" | "cost" => (false, rest.trim() == "needs-you"),
-            other => return Err(format!("workers-fixture: `{other}` is not running, settled, unchecked, needs-you or cost")),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you or cost")),
         };
         // `cost` (docs/95 8.2): the running fixture with what its workers
         // spent, as the ledger would add it up — nothing is read or written.
@@ -385,6 +388,7 @@ impl Harness {
             rt.set_workers(rows, summary, cx);
             rt.set_workers_cost(spent.as_ref().and_then(cost_words), cx);
             rt.delegation.workers_open = Some(true);
+            rt.delegation.summary_folded = folded;
         });
         Ok(())
     }
