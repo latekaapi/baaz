@@ -59,7 +59,7 @@ impl Harness {
                 // Once Baaz stops restarting the child, the row reads
                 // `Failed` until a turn succeeds again.
                 let message = message.clone();
-                self.record_turn_outcome(&session_id, true, Some(&message), cx);
+                self.record_turn_outcome(&session_id, true, Some(&message), false, cx);
             }
             // The grown lost banner's typed action: the D5 flow of that
             // name for this session's provider.
@@ -74,9 +74,9 @@ impl Harness {
             }
             // A lane's turn ended: its row's "Failed" follows the outcome,
             // for every provider (docs/71 §6).
-            SessionEvent::ProviderTurnOutcome { session_id, failed, error } => {
-                let (session_id, failed, error) = (session_id.clone(), *failed, error.clone());
-                self.record_turn_outcome(&session_id, failed, error.as_deref(), cx);
+            SessionEvent::ProviderTurnOutcome { session_id, failed, error, stopped } => {
+                let (session_id, failed, error, stopped) = (session_id.clone(), *failed, error.clone(), *stopped);
+                self.record_turn_outcome(&session_id, failed, error.as_deref(), stopped, cx);
                 // A model the account cannot use leaves
                 // the menu of every session on this provider.
                 let refused = failed.then(|| error.as_deref().and_then(crate::session::refused_model_in)).flatten();

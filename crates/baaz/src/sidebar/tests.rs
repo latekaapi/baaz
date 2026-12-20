@@ -190,7 +190,7 @@ fn the_open_session_marks_its_project_current() {
         pending: None,
     };
     let Grouping::Project(groups) =
-        grouping_by_project(&empty, &projects, &HashMap::new(), &view, &crate::layout::Layout::default(), Local::now())
+        grouping_by_project(&empty, &projects, &HashMap::new(), &view, &activity_layout(), Local::now())
     else {
         panic!("project grouping must yield project groups");
     };
@@ -553,6 +553,12 @@ fn wire_session() -> ListedRow {
 }
 
 /// A plain idle row, for tests here and in `attention`.
+/// The layout these grouping tests read: their fixtures vary `updated`
+/// alone, so they order by activity, not the newest-created default.
+fn activity_layout() -> crate::layout::Layout {
+    crate::layout::Layout { sort_by: crate::layout::SortBy::Recent, ..crate::layout::Layout::default() }
+}
+
 pub fn entry(id: &str) -> SessionEntry {
     SessionEntry {
         id: id.to_owned(),
@@ -693,7 +699,7 @@ fn by_project_view(
     expanded: &HashSet<String>,
     active: Option<&str>,
 ) -> Grouping {
-    by_project_layout(entries, projects, closed, expanded, active, &crate::layout::Layout::default())
+    by_project_layout(entries, projects, closed, expanded, active, &activity_layout())
 }
 
 fn by_project_layout(
@@ -1030,7 +1036,7 @@ fn the_click_target_survives_the_cut() {
     let entries = nine_sessions("p-baaz");
     let empty = HashSet::new();
     let view = GroupView { closed: &empty, expanded: &empty, active: None, active_project: None, pending: Some("s8") };
-    let layout = crate::layout::Layout::default();
+    let layout = activity_layout();
     let Grouping::Project(groups) =
         grouping_by_project(&entries, &projects, &HashMap::new(), &view, &layout, Local::now())
     else {
@@ -1055,7 +1061,7 @@ fn workers_never_count_toward_a_projects_five() {
     assert_eq!(workers.len(), 3);
     let empty = HashSet::new();
     let view = GroupView { closed: &empty, expanded: &empty, active: None, active_project: None, pending: None };
-    let layout = crate::layout::Layout::default();
+    let layout = activity_layout();
     let now = Local::now();
     let grouping = grouping_by_project(&grouped, &projects, &HashMap::new(), &view, &layout, now);
     let Grouping::Project(groups) = nest_workers(grouping, &leads, workers.iter().map(|e| e.summary(now)).collect()) else { panic!() };
@@ -1112,7 +1118,7 @@ fn five_hundred_project_rows_cost_less_from_the_cache() {
         .collect();
     let empty = HashSet::new();
     let view = GroupView { closed: &empty, expanded: &empty, active: None, active_project: None, pending: None };
-    let layout = crate::layout::Layout::default();
+    let layout = activity_layout();
     let cold = std::time::Instant::now();
     for _ in 0..FRAMES {
         std::hint::black_box(grouping_by_project(&entries, &projects, &HashMap::new(), &view, &layout, now));

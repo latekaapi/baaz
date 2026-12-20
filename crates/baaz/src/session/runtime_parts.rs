@@ -53,6 +53,12 @@ pub(crate) struct TurnFlow {
     /// while the model is still composing its next tool call never reads
     /// as finished. Cleared when the turn moves on or ends.
     pub(super) reply_done: Option<String>,
+    /// The running turn the person pressed Stop on: its end is theirs, not
+    /// news, so its row earns no "Finished" dot. Set by
+    /// [`SessionRuntime::person_interrupt`], taken by
+    /// [`SessionRuntime::took_person_stop`] when that turn's outcome is
+    /// reported; keyed by turn so it never speaks for a later one.
+    pub(super) person_stopped: Option<String>,
     /// Sends made during the reminder tail that the provider queued, by
     /// request id → their optimistic bubble: the bubble stands for the
     /// queued words (no queue-strip row) until the turn starts and its

@@ -130,13 +130,21 @@ impl TextSizePref {
 
 /// How sessions are ordered inside their group (the view menu's Sort by).
 /// Pinned rows stay first whatever the order.
+///
+/// The default is the newest session first, which holds still: by activity
+/// every finished turn moved a row (owner, 20 Dec 2026). A file from before
+/// then stored the old default as `"recent"`, which nobody picked, so it
+/// reads as [`SortBy::Created`]; a person who picks activity now is stored
+/// as `"activity"`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SortBy {
     /// The latest activity first.
-    #[default]
+    #[serde(rename = "activity")]
     Recent,
     /// The newest session first.
+    #[default]
+    #[serde(alias = "recent")]
     Created,
     /// Alphabetical by title.
     Name,
@@ -1003,7 +1011,7 @@ impl Default for Layout {
             closed_groups: Vec::new(),
             expanded_groups: Vec::new(),
             search_all_projects: true,
-            sort_by: SortBy::Recent,
+            sort_by: SortBy::Created,
             group_bar: false,
             theme: ThemePref::Dark,
             density: DensityPref::Comfortable,

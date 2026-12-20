@@ -7992,3 +7992,23 @@ fn undo_takes_back_a_typed_run_whole(cx: &mut gpui::TestAppContext) {
     let undone = vc.update(|_, cx| view.read(cx).composer.read(cx).value().to_string());
     assert_eq!(undone, "my draft");
 }
+
+/// The person's Stop marks the running turn, so its end earns no
+/// "Finished" dot; the mark speaks for that turn alone and is taken once.
+#[gpui::test]
+fn the_persons_stop_marks_only_the_turn_it_stopped(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (view, _tx) = open_lane_view_as(vc, "s-1", "claude-code");
+    vc.update(|_, cx| {
+        view.read(cx).runtime().clone().update(cx, |rt, cx| {
+            rt.turn.running = Some(super::super::Running { turn_id: "t-1".to_owned(), started: crate::clock::now_instant() });
+            rt.person_interrupt(cx);
+            assert_eq!(rt.turn.person_stopped.as_deref(), Some("t-1"), "Stop marks the running turn");
+            assert!(!rt.took_person_stop("t-2"), "another turn's end is not the stopped one");
+            rt.turn.person_stopped = Some("t-1".to_owned());
+            assert!(rt.took_person_stop("t-1"), "the stopped turn's end is the person's");
+            assert!(!rt.took_person_stop("t-1"), "taken once");
+        });
+    });
+}

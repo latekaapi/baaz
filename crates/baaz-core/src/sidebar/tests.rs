@@ -972,6 +972,22 @@ fn provider_record() -> crate::provider_sessions::ProviderSessionRecord {
     }
 }
 
+/// A Claude Code or Codex row sorts by Created on its record's open time,
+/// not its last turn, so a finished turn never moves it (owner, 20 Dec
+/// 2026); a record with no open time falls back to its activity.
+#[test]
+fn a_provider_row_is_created_when_its_record_opened() {
+    let projects = Projects::default();
+    let mut record = provider_record();
+    record.updated_ms = record.created_ms + 3_600_000;
+    let row = SessionEntry::provider_row(&record, None, &projects).expect("a registered provider");
+    assert_eq!(row.created.timestamp_millis(), record.created_ms, "created is the record's open time");
+    assert_eq!(row.updated.timestamp_millis(), record.updated_ms);
+    record.created_ms = 0;
+    let row = SessionEntry::provider_row(&record, None, &projects).expect("a registered provider");
+    assert_eq!(row.created, row.updated, "no open time: activity stands in");
+}
+
 /// The W5 title arm: the provider row's label is its row's own title —
 /// name, generated title, ack title, first prompt, derived title — in
 /// that order, all read from the one row.

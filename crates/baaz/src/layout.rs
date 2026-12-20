@@ -540,12 +540,15 @@ mod tests {
     }
 
     #[test]
-    fn sort_by_defaults_to_recent_and_round_trips() {
-        assert_eq!(SortBy::default(), SortBy::Recent);
-        assert_eq!(Layout::default().sort_by, SortBy::Recent);
+    fn sort_by_defaults_to_created_and_round_trips() {
+        assert_eq!(SortBy::default(), SortBy::Created);
+        assert_eq!(Layout::default().sort_by, SortBy::Created);
         let old: Layout = serde_json::from_str("{\"sidebar_width\":300.0}").unwrap();
-        assert_eq!(old.sort_by, SortBy::Recent);
-        for sort in [SortBy::Created, SortBy::Name] {
+        assert_eq!(old.sort_by, SortBy::Created);
+        // The old default, stored before 20 Dec 2026, reads as the new one.
+        let stored: Layout = serde_json::from_str("{\"sortBy\":\"recent\"}").unwrap();
+        assert_eq!(stored.sort_by, SortBy::Created, "a stored \"recent\" holds still now");
+        for sort in [SortBy::Recent, SortBy::Created, SortBy::Name] {
             let layout = Layout { sort_by: sort, ..Layout::default() };
             let text = serde_json::to_string(&layout).unwrap();
             assert!(text.contains("\"sortBy\""), "{text}");

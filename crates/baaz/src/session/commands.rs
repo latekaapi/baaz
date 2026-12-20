@@ -768,8 +768,10 @@ impl SessionRuntime {
     /// (a stall step, `task_stop`) call `interrupt` and say nothing.
     pub fn person_interrupt(&mut self, cx: &mut Context<Self>) {
         let was_busy = self.turn.busy();
+        let running = self.turn.running.as_ref().map(|running| running.turn_id.clone());
         self.interrupt(cx);
         if was_busy {
+            self.turn.person_stopped = running;
             cx.emit(SessionEvent::PersonStopped { session_id: self.session_id.clone() });
         }
     }

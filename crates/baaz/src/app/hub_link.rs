@@ -312,12 +312,13 @@ impl Harness {
                 // later success (or a retry's start) stands it down. Only
                 // this stream carries the outcome, so it records for every
                 // Muse session, viewed or not.
+                let stopped = matches!(outcome, provider::facts::TurnOutcome::Interrupted);
                 let (failed, error) = match outcome {
                     provider::facts::TurnOutcome::Failed { message, .. } => (true, message),
                     _ => (false, None),
                 };
                 self.sync_row_live(&session_id, false, cx);
-                self.record_turn_outcome(&session_id, failed, error.as_deref(), cx);
+                self.record_turn_outcome(&session_id, failed, error.as_deref(), stopped, cx);
                 // A finished turn is when the index has something new to say
                 // about the session; the read is fingerprinted and cheap.
                 self.load_index(cx);

@@ -493,6 +493,11 @@ impl SessionRuntime {
     /// The three move together. A ticker that outlives its turn is exactly
     /// what paints a finished turn as still counting, and there is no way
     /// out of that from the window.
+    /// Whether the person's Stop ended `turn_id`, taking the mark.
+    pub(super) fn took_person_stop(&mut self, turn_id: &str) -> bool {
+        self.turn.person_stopped.take().is_some_and(|stopped| stopped == turn_id)
+    }
+
     pub(crate) fn clear_running(&mut self) {
         self.turn.running = None;
         self.turn.reply_done = None;

@@ -843,14 +843,13 @@ impl SessionRuntime {
                 // The row's "Failed" (or its standing down), for every
                 // provider (docs/71 §6): Claude Code and Codex settle only
                 // failures here, after the turn's own finish.
-                let (failed, error) = match outcome {
-                    provider::facts::TurnOutcome::Failed { message, .. } => (true, message),
-                    _ => (false, None),
+                let (failed, error, stopped) = match outcome {
+                    provider::facts::TurnOutcome::Failed { message, .. } => (true, message, false),
+                    other => (false, None, matches!(other, provider::facts::TurnOutcome::Interrupted) || self.took_person_stop(&turn_id)),
                 };
                 cx.emit(super::SessionEvent::ProviderTurnOutcome {
                     session_id: self.session_id.clone(),
-                    failed,
-                    error,
+                    failed, error, stopped,
                 });
                 cx.emit(RuntimeEvent::Changed);
             }
@@ -1422,8 +1421,8 @@ impl SessionRuntime {
                         if !self.provider_kind().has(provider::ProviderTrait::TurnLifecycleEvents) {
                             cx.emit(super::SessionEvent::ProviderTurnOutcome {
                                 session_id: self.session_id.clone(),
-                                failed: false,
-                                error: None,
+                                failed: false, error: None,
+                                stopped: self.took_person_stop(turn_id),
                             });
                         }
                     }

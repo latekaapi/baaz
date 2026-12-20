@@ -737,14 +737,18 @@ impl Harness {
     /// turn's message is what `Failed` stands on (taken from
     /// `turn/completed`'s `error`, the only place a mid-turn failure
     /// reaches the client — never as a JSON-RPC error), and any other
-    /// terminal stands a recorded error down. Side sessions never touch
-    /// rows. Skipped when nothing would change, so the store is not
-    /// rewritten on every completion.
+    /// terminal stands a recorded error down. Only a turn that finished
+    /// cleanly while the person was not reading it is unread (the row's
+    /// "Finished" dot): a failure says `Failed` instead, and a turn the
+    /// person stopped is no news. Side sessions never touch rows. Skipped
+    /// when nothing would change, so the store is not rewritten on every
+    /// completion.
     pub(crate) fn record_turn_outcome(
         &mut self,
         session_id: &str,
         failed: bool,
         error: Option<&str>,
+        stopped: bool,
         cx: &mut Context<Self>,
     ) {
         if self.is_side_session(session_id, cx) {
@@ -763,9 +767,9 @@ impl Harness {
                 before
             })
         });
-        // The turn's end is unread unless the person is reading this
-        // session at its end right now.
-        let unread = !self.reading_at_end(session_id, cx);
+        // A clean finish is unread unless the person is reading this
+        // session at its end right now; a failure or a stop never is.
+        let unread = !failed && !stopped && !self.reading_at_end(session_id, cx);
         let current = self.session_list.read(cx).overrides.get(session_id);
         let current_error = current.and_then(|m| m.last_error.clone());
         let current_unread = current.is_some_and(|m| m.unread);

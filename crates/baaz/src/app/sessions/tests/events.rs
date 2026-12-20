@@ -84,6 +84,7 @@ fn a_lane_turn_outcome_moves_the_rows_failed_state(cx: &mut gpui::TestAppContext
         session_id: session_id.clone(),
         failed,
         error: error.map(str::to_owned),
+        stopped: false,
     };
     let failed = outcome(true, Some("stream disconnected"));
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_session_event(view.read(cx).runtime().clone(), &failed, cx)));
@@ -128,12 +129,20 @@ fn unread_is_set_by_an_unseen_finish_and_cleared_by_reading(cx: &mut gpui::TestA
         cx.update(|_, cx| baaz.read(cx).session_list.read(cx).overrides.get(id).is_some_and(|meta| meta.unread))
     };
     // The open session, at its end: the finish is read as it lands.
-    let done = crate::session::SessionEvent::ProviderTurnOutcome { session_id: session_id.clone(), failed: false, error: None };
+    let done = crate::session::SessionEvent::ProviderTurnOutcome { session_id: session_id.clone(), failed: false, error: None, stopped: false };
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.on_session_event(view.read(cx).runtime().clone(), &done, cx)));
     assert!(!unread(&session_id, vc), "a finish read as it lands is not unread");
     // Another session's finish: nobody read it.
-    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.record_turn_outcome("s-elsewhere", false, None, cx)));
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.record_turn_outcome("s-elsewhere", false, None, false, cx)));
     assert!(unread("s-elsewhere", vc), "an unseen finish is unread");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.mark_read("s-elsewhere", cx)));
+    // A turn the person stopped, or one that failed, is no "Finished" news.
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.record_turn_outcome("s-elsewhere", false, None, true, cx)));
+    assert!(!unread("s-elsewhere", vc), "a stopped turn is not unread");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.record_turn_outcome("s-elsewhere", true, Some("boom"), false, cx)));
+    assert!(!unread("s-elsewhere", vc), "a failed turn reads Failed, not unread");
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.record_turn_outcome("s-elsewhere", false, None, false, cx)));
+    assert!(unread("s-elsewhere", vc), "the next clean, unseen finish is unread again");
     vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.mark_read("s-elsewhere", cx)));
     assert!(!unread("s-elsewhere", vc), "reading it clears it");
     // The open session, flagged unread, arriving at its end clears.
@@ -226,7 +235,7 @@ fn a_background_session_needing_you_posts_and_badges(cx: &mut gpui::TestAppConte
     // A row that changes in place (every live turn's way) is seen too.
     vc.update(|_, cx| {
         baaz.update(cx, |harness, cx| {
-            harness.record_turn_outcome("s-parked", false, None, cx);
+            harness.record_turn_outcome("s-parked", false, None, false, cx);
             let before = harness.session_list.update(cx, |list, _| {
                 let row = list.sessions.iter_mut().find(|e| e.id == "s-parked").expect("the row");
                 let before = row.clone();

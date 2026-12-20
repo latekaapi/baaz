@@ -673,6 +673,13 @@ impl SessionEntry {
         let updated = DateTime::from_timestamp_millis(record.updated_ms)
             .map(|t| t.with_timezone(&Local))
             .unwrap_or_else(crate::clock::now_local);
+        // The record's own open time, so Sort by Created holds still while
+        // its turns move `updated`; a record with none falls back to it.
+        let created = Some(record.created_ms)
+            .filter(|ms| *ms > 0)
+            .and_then(DateTime::from_timestamp_millis)
+            .map(|t| t.with_timezone(&Local))
+            .unwrap_or(updated);
         let workspace = record.workspace.as_deref().map(crate::projects::canonical_cached);
         let stored_project = meta.and_then(|m| m.project.as_deref());
         let resolved = projects.resolve_available(record.workspace.as_deref(), stored_project);
@@ -682,7 +689,7 @@ impl SessionEntry {
             id: record.session_id.clone(),
             label: one_line(text),
             updated,
-            created: updated,
+            created,
             running: false,
             // A destination's record counts its hidden pack
             // acknowledgement; the row matches the transcript (§8.4). A

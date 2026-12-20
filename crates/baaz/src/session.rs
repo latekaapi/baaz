@@ -577,6 +577,9 @@ pub enum SessionEvent {
         failed: bool,
         /// The provider's message for a failure.
         error: Option<String>,
+        /// The person stopped it (or the provider says it was
+        /// interrupted): its end earns no "Finished" dot.
+        stopped: bool,
     },
     /// A window-level slash command typed in the composer or picked from its
     /// `/` menu. The session cannot act on the window, so it hands the command
