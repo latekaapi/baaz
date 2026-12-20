@@ -698,7 +698,9 @@ pub struct SessionNameChangedParams {
 #[serde(rename_all = "camelCase")]
 pub struct SessionReasoningEffortChangedParams {
     /// The new session default: the closed tier vocabulary of tdd SS3.2, spelled identically.
-    pub reasoning_effort: ReasoningEffort,
+    /// **Required-nullable** since muse 1.5.1: `null` when the default was cleared, so the host's
+    /// configured default applies again.
+    pub reasoning_effort: Option<ReasoningEffort>,
     /// The owning session.
     pub session_id: String,
     /// What drove the change.
@@ -752,8 +754,9 @@ pub struct SessionSetReasoningEffortParams {
     /// The SS3.1.1 idempotency handle (UUIDv7).
     pub command_id: String,
     /// The new session default: the closed tier vocabulary `turn/start` carries, spelled
-    /// identically. Invalid tiers are invalid params.
-    pub reasoning_effort: ReasoningEffort,
+    /// identically. Invalid tiers are invalid params. **Required-nullable** since muse 1.5.1: an
+    /// explicit `null` unsets the session default, so the host's configured default applies again.
+    pub reasoning_effort: Option<ReasoningEffort>,
     /// The target session.
     pub session_id: String,
 }
@@ -951,6 +954,7 @@ open_enum! {
     /// surface now.
     SessionViewHealth {
         Unavailable = "unavailable",
+        Healthy = "healthy",
     }
 }
 

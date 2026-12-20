@@ -298,6 +298,25 @@ the schema and a capture disagree, the capture wins and it is written down.
     `session/list`, `usage/read` and 50 full `session/read`s re-serialize
     byte-exact.
 
+18. **muse 1.5.1's schema is additive over 1.4.9.** `SCHEMA_FINGERPRINT` moved to
+    `sha256:33703b43…`. The export no longer writes the fingerprint into
+    `manifest.json` (it gained `compatibilityEpoch: 2` in the schema instead), so
+    the fixture manifest carries the value the 1.5.1 binary reported in its
+    `initialize` reply. No definition, method, notification or enum value was
+    removed or renamed, and no member became required. The only type change on a
+    shape Baaz has typed is that `reasoningEffort` in `session/setReasoningEffort`
+    and `session/reasoningEffortChanged` is now required-nullable (`null` clears
+    the session default). Every new enum value lands on an open enum; the ones
+    Baaz types gained them (`ErrorKind`, `HistoryNoneReason`, `ItemKind`,
+    `SandboxUnavailableReason`, `SessionViewHealth`, `TurnErrorKind`; the last
+    gives the failure card a title for `contextOverflow` and
+    `reasoningReplayRefused`). The new item kinds render through the generic
+    block under their wire name, as before. The 74 new definitions and the six
+    new methods and six notifications (model completion, leave and external
+    waits, the subagent roster, the monitor inbox, model-attempt starts) are
+    listed untyped in `client_schema_roundtrip.rs` (`NOT_TYPED_1_5_1`); new
+    optional members on typed shapes decode by being ignored.
+
 ---
 
 ## 5. What the fold does with the shape mismatch

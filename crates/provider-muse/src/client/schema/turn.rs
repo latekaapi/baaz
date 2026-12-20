@@ -205,6 +205,8 @@ open_enum! {
         LaunchError = "launchError",
         AuthRequired = "authRequired",
         McpLinkError = "mcpLinkError",
+        ReasoningReplayRefused = "reasoningReplayRefused",
+        ContextOverflow = "contextOverflow",
     }
 }
 

@@ -11,6 +11,11 @@
 //! listed in `NOT_TYPED_1_4_9` of `tests/schema_roundtrip.rs` — have no types here yet; their
 //! notifications reach the fold untyped and fall through its unhandled-method arm.
 //!
+//! **muse 1.5.1** (fixtures re-exported, fingerprint `sha256:33703b43…`) is additive over 1.4.9 and
+//! was mirrored on the same terms: the new values of the open enums Baaz types, and
+//! `reasoningEffort` made nullable on the two reasoning-effort shapes. Its new methods and
+//! notifications are listed in `NOT_TYPED_1_5_1`, and new members on typed shapes are ignored.
+//!
 //! # Where a type lives
 //!
 //! One file per wire surface, and every one of them is re-exported here, so

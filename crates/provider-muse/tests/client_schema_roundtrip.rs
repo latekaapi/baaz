@@ -97,6 +97,26 @@ const NOT_TYPED_1_4_9: &[&str] = &[
     "plugin/marketplaceChanged",
 ];
 
+/// The muse 1.5.1 surfaces that have no types yet, on the same terms as
+/// [`NOT_TYPED_1_4_9`]: model completion outside a session, leaving and
+/// external waits, the subagent roster, the monitor inbox, and model-attempt
+/// starts. Baaz neither calls nor renders any of them; their notifications
+/// reach the fold untyped and fall through its unhandled-method arm.
+const NOT_TYPED_1_5_1: &[&str] = &[
+    "model/complete",
+    "model/cancel",
+    "session/leave",
+    "session/declareExternalWait",
+    "session/clearExternalWait",
+    "subagent/list",
+    "model/completed",
+    "monitor/inboxItemAdmitted",
+    "monitor/inboxItemDrained",
+    "monitor/inboxItemVoided",
+    "session/leaveCompleted",
+    "turn/modelAttemptStarted",
+];
+
 fn fixture_files() -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = fs::read_dir(FIXTURE_DIR)
         .expect("fixture directory")
@@ -573,10 +593,10 @@ fn view_subscribe_and_item_read_output_and_model_route_unserved_round_trip() {
 
 #[test]
 fn index_constants_match_the_published_schema() {
-    assert_eq!(MSP_METHODS.len(), 69);
-    assert_eq!(MSP_NOTIFICATIONS.len(), 41);
+    assert_eq!(MSP_METHODS.len(), 75);
+    assert_eq!(MSP_NOTIFICATIONS.len(), 47);
     assert_eq!(MSP_SERVER_REQUESTS, &["approval/request", "userInput/request"]);
-    assert_eq!(MSP_ERROR_DATA_KINDS.len(), 44);
+    assert_eq!(MSP_ERROR_DATA_KINDS.len(), 46);
     assert!(SCHEMA_FINGERPRINT.starts_with("sha256:"));
     let manifest: Value = serde_json::from_str(include_str!("../../../fixtures/msp/msp/manifest.json")).unwrap();
     assert_eq!(manifest["fingerprint"], SCHEMA_FINGERPRINT);
@@ -610,14 +630,14 @@ fn index_constants_match_the_published_schema() {
 /// which is exactly what the captures cannot prove for a method they do not
 /// happen to contain.
 ///
-/// [`UNTYPED_METHODS`], [`RESULTS_NOT_MODELLED`] and [`NOT_TYPED_1_4_9`] are the
-/// three deliberate exception lists, and the three server→client frames are
+/// [`UNTYPED_METHODS`], [`RESULTS_NOT_MODELLED`], [`NOT_TYPED_1_4_9`] and
+/// [`NOT_TYPED_1_5_1`] are the deliberate exception lists, and the three server→client frames are
 /// named here because the published index did not carry them before muse 1.4.9
 /// (see [`provider_muse::client::schema`]).
 #[test]
 fn every_published_method_has_a_dispatch_arm() {
     for method in MSP_METHODS {
-        if NOT_TYPED_1_4_9.contains(method) {
+        if NOT_TYPED_1_4_9.contains(method) || NOT_TYPED_1_5_1.contains(method) {
             continue;
         }
         if !UNTYPED_METHODS.contains(method) {
@@ -631,7 +651,7 @@ fn every_published_method_has_a_dispatch_arm() {
         }
     }
     for method in MSP_NOTIFICATIONS {
-        if UNTYPED_METHODS.contains(method) || NOT_TYPED_1_4_9.contains(method) {
+        if UNTYPED_METHODS.contains(method) || NOT_TYPED_1_4_9.contains(method) || NOT_TYPED_1_5_1.contains(method) {
             continue;
         }
         assert!(
@@ -716,6 +736,20 @@ fn new_1_2_1_shapes_round_trip() {
     roundtrip::<SessionSetReasoningEffortParams>(
         "setReasoningEffort params",
         Some(&serde_json::json!({"commandId": "c1", "reasoningEffort": "high", "sessionId": "s1"})),
+    );
+    roundtrip::<SessionSetReasoningEffortParams>(
+        "setReasoningEffort clears the default (muse 1.5.1)",
+        Some(&serde_json::json!({"commandId": "c1", "reasoningEffort": null, "sessionId": "s1"})),
+    );
+    roundtrip::<SessionReasoningEffortChangedParams>(
+        "reasoningEffortChanged to cleared (muse 1.5.1)",
+        Some(&serde_json::json!({
+            "reasoningEffort": null, "sessionId": "s1", "source": "user",
+            "sourceRange": {"stream": {"kind": "session", "id": "s1"},
+                            "first": {"id": "e1", "sequence": 1},
+                            "last": {"id": "e1", "sequence": 1}},
+            "viewCursor": "v:s1:1",
+        })),
     );
     roundtrip::<SessionReasoningEffortChangedParams>(
         "reasoningEffortChanged",

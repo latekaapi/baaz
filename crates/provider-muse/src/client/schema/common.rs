@@ -402,6 +402,8 @@ open_enum! {
         MarketplaceAlreadyExists = "marketplaceAlreadyExists",
         PluginMutationsDisabled = "pluginMutationsDisabled",
         UploadNotFound = "uploadNotFound",
+        ApprovalBrokerUnavailable = "approvalBrokerUnavailable",
+        ApprovalResolving = "approvalResolving",
     }
 }
 
@@ -548,6 +550,7 @@ open_enum! {
         HistoryBudget = "historyBudget",
         ProjectionUnavailable = "projectionUnavailable",
         ProjectionReadLimit = "projectionReadLimit",
+        ProjectionRebuildFailed = "projectionRebuildFailed",
     }
 }
 
@@ -612,6 +615,7 @@ open_enum! {
     SandboxUnavailableReason {
         UserNamespacesDenied = "userNamespacesDenied",
         BubblewrapUnavailable = "bubblewrapUnavailable",
+        SetupRequired = "setupRequired",
     }
 }
 
@@ -1310,15 +1314,18 @@ pub struct WorkflowControlResult {
     pub status: CommandStatus,
 }
 
-/// The `sha256:` stable-surface fingerprint of the muse 1.4.9 schema bundle these types were
+/// The `sha256:` stable-surface fingerprint of the muse 1.5.1 schema bundle these types were
 /// generated from (`fixtures/msp/msp/manifest.json`). muse 1.3.0 through 1.4.8 published
-/// `sha256:ab69549a…`; 1.4.9's surface is additive over it, so these types decode both.
+/// `sha256:ab69549a…` and 1.4.9 `sha256:5d3b43e5…`; each surface is additive over the one before,
+/// so these types decode all three. 1.5.1's `muse schema generate-json-schema` no longer writes
+/// the fingerprint into its manifest, so the value here (and in the fixture manifest) is the one
+/// the 1.5.1 binary reported in its `initialize` reply.
 ///
 /// Compare it against `InitializeResult.schema.fingerprint`. **A mismatch is a WARNING, never an
 /// error**: the server is free to ship a different stable surface, and additive evolution keeps
 /// these types working (research §1.2). Log it, do not refuse the connection.
 pub const SCHEMA_FINGERPRINT: &str =
-    "sha256:5d3b43e5ccdb7dc4f5a32c380f5f2cde0f10e3059b93610afb2e73f73b1d914c";
+    "sha256:33703b4303bfe0605a52bb2b29607a34709f1cc25acc4e429b320079c97759d2";
 
 /// Every wire **method** in the SS1.9 published index (`MspMethod`).
 ///
@@ -1394,6 +1401,12 @@ pub const MSP_METHODS: &[&str] = &[
     "computerUseSetup/read",
     "computerUseSetup/start",
     "computerUseSetup/check",
+    "model/complete",
+    "model/cancel",
+    "session/leave",
+    "session/declareExternalWait",
+    "session/clearExternalWait",
+    "subagent/list",
 ];
 
 /// Every wire **notification** in the SS1.9 published index (`MspNotification`).
@@ -1442,6 +1455,12 @@ pub const MSP_NOTIFICATIONS: &[&str] = &[
     "computerUseSetup/changed",
     "plugin/changed",
     "plugin/marketplaceChanged",
+    "model/completed",
+    "monitor/inboxItemAdmitted",
+    "monitor/inboxItemDrained",
+    "monitor/inboxItemVoided",
+    "session/leaveCompleted",
+    "turn/modelAttemptStarted",
 ];
 
 /// Every server-initiated wire request in the schema's `requests` index
@@ -1521,4 +1540,6 @@ pub const MSP_ERROR_DATA_KINDS: &[&str] = &[
     "userInputNotFound",
     "userInputAlreadySettled",
     "userInputAnswerInvalid",
+    "approvalBrokerUnavailable",
+    "approvalResolving",
 ];

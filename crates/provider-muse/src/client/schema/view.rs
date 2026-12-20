@@ -446,6 +446,16 @@ open_enum! {
         SideChat = "sideChat",
         WebSearch = "webSearch",
         MonitorFeed = "monitorFeed",
+        BackgroundTerminalCompletion = "backgroundTerminalCompletion",
+        BodyCompletion = "bodyCompletion",
+        DamagedRange = "damagedRange",
+        EarlierHistory = "earlierHistory",
+        OverdueNotice = "overdueNotice",
+        PeerMessage = "peerMessage",
+        ScheduledFire = "scheduledFire",
+        SubagentInput = "subagentInput",
+        SubagentResult = "subagentResult",
+        SystemNotice = "systemNotice",
     }
 }
 
