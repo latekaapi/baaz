@@ -91,16 +91,28 @@ fn rows(state: &Path) -> Vec<Worktree> {
     crate::db::call(crate::db::path_in(state), |db| crate::db::worktrees::list(&db.conn).expect("list")).expect("db opens")
 }
 
+/// 21 Dec 2026: a new worktree is cut from the branch the project folder is
+/// on, as it stands locally: not the remote's default branch, and nothing is
+/// fetched (the owner's `tenx` folder got `main`'s code and `tenx`'s
+/// packages, and setup failed).
 #[test]
-fn a_worktree_is_cut_from_the_fetched_remote_default_and_locked() {
-    let scratch = Scratch::new("fetched");
+fn a_worktree_is_cut_from_the_folders_branch_and_locked() {
+    let scratch = Scratch::new("current-branch");
     let (root, moved) = project_with_origin(&scratch);
+    run(&root, &["checkout", "-q", "-b", "tenx"]);
+    std::fs::write(root.join("t.txt"), "tenx\n").expect("t.txt");
+    run(&root, &["add", "-A"]);
+    run(&root, &["commit", "-q", "-m", "on tenx"]);
+    let head = run(&root, &["rev-parse", "HEAD"]);
     let cached = run(&root, &["rev-parse", "origin/main"]);
-    assert_ne!(cached, moved, "the clone's cached ref is behind before the create");
     let state = scratch.state();
-    let worktree = create(&spec(&state, &root, None)).expect("created");
-    assert_eq!(worktree.base, moved, "cut from origin/main as fetched, not the cached ref");
-    assert_eq!(run(&worktree.path, &["rev-parse", "HEAD"]), moved);
+    let (worktree, base) = create_from(&spec(&state, &root, None)).expect("created");
+    assert_eq!(base, Base { commit: head.clone(), label: "tenx".into() });
+    assert_eq!(base_line(&base), format!("From tenx · {}", &head[..7]));
+    assert_eq!(worktree.base, head);
+    assert_eq!(run(&worktree.path, &["rev-parse", "HEAD"]), head);
+    assert_eq!(run(&root, &["rev-parse", "origin/main"]), cached, "nothing was fetched");
+    assert_ne!(worktree.base, moved, "not the remote's default branch");
     assert!(worktree.path.starts_with(state.join("worktrees").join("p-1")), "{}", worktree.path.display());
     assert!(worktree.name.starts_with("s-") && worktree.name.len() == 8, "{}", worktree.name);
     assert_eq!(worktree.branch, format!("baaz/{}", worktree.name));
@@ -111,18 +123,23 @@ fn a_worktree_is_cut_from_the_fetched_remote_default_and_locked() {
     assert_eq!(rows(&state), vec![worktree.clone()], "the row holds what was made");
 }
 
+/// With no remote the rule is the same: the folder's branch, committed work
+/// only. A folder on no branch is cut from its `HEAD`, and says so.
 #[test]
-fn with_no_remote_it_is_cut_from_head() {
+fn with_no_remote_it_is_cut_from_the_branch_and_a_detached_head_from_head() {
     let scratch = Scratch::new("head");
     let root = project(&scratch);
     std::fs::write(root.join("a.txt"), "local\n").expect("edit");
     run(&root, &["commit", "-q", "-am", "local"]);
     let head = run(&root, &["rev-parse", "HEAD"]);
     let base = resolve_base(&root).expect("base");
-    assert_eq!(base, Base { commit: head.clone(), label: "HEAD".into() });
+    assert_eq!(base, Base { commit: head.clone(), label: "main".into() });
     let worktree = create(&spec(&scratch.state(), &root, None)).expect("created");
     assert_eq!(worktree.base, head);
     assert_eq!(std::fs::read_to_string(worktree.path.join("a.txt")).expect("checked out"), "local\n");
+
+    run(&root, &["checkout", "-q", "--detach"]);
+    assert_eq!(resolve_base(&root).expect("base"), Base { commit: head, label: "HEAD".into() });
 }
 
 #[test]
@@ -752,29 +769,6 @@ fn an_ended_tasks_worktree_goes_unless_it_holds_commits() {
     assert_eq!(listed_worktrees(&root), (1, false), "only main afterwards");
 }
 
-/// docs/90 5.8: when the local default branch is ahead of the
-/// fetched remote one, a new worktree is cut from the local branch, and it
-/// says so; when the remote is ahead, from the remote.
-#[test]
-fn a_local_default_branch_ahead_of_origin_is_the_base() {
-    let scratch = Scratch::new("local-ahead");
-    let (root, _moved) = project_with_origin(&scratch);
-    run(&root, &["pull", "-q", "--ff-only", "origin", "main"]);
-    std::fs::write(root.join("c.txt"), "local only\n").expect("c.txt");
-    run(&root, &["add", "-A"]);
-    run(&root, &["commit", "-q", "-m", "not pushed"]);
-    let local = run(&root, &["rev-parse", "HEAD"]);
-    let (worktree, base) = create_from(&spec(&scratch.state(), &root, None)).expect("created");
-    assert_eq!((base.commit.as_str(), base.label.as_str()), (local.as_str(), "main"));
-    assert_eq!(worktree.base, local);
-    assert_eq!(base_line(&base), format!("From main · {}", &local[..7]));
-
-    let scratch = Scratch::new("remote-ahead");
-    let (root, moved) = project_with_origin(&scratch);
-    let base = resolve_base(&root).expect("base");
-    assert_eq!(base, Base { commit: moved, label: "origin/main".into() });
-}
-
 /// docs/90 5.8: a worktree removed after its branch merged
 /// (or was deleted) reads Landed, and its row goes; one removed with its
 /// branch unmerged, or any other folder gone, reads Missing; a folder that
@@ -815,6 +809,32 @@ fn a_removed_folder_reads_landed_or_missing() {
     std::fs::create_dir_all(&plain).expect("plain");
     std::fs::remove_dir_all(&plain).expect("gone");
     assert_eq!(folder_state(&state, &plain), FolderState::Missing);
+}
+
+/// 21 Dec 2026: a dependency folder is lent only when its lockfile is the
+/// same in the lead and the worktree. The owner's worktree held other code
+/// than the lead folder, got the lead's `node_modules`, and setup failed on
+/// a package only the worktree's code needs.
+#[test]
+fn a_dependency_folder_whose_lockfile_differs_is_left_out() {
+    let scratch = Scratch::new("lend-lockfile");
+    let state = scratch.state();
+    let root = project(&scratch);
+    std::fs::write(root.join(".gitignore"), "node_modules/\nvendor/\n").expect("ignore");
+    std::fs::write(root.join("package-lock.json"), "{\"react\": true}\n").expect("lock");
+    std::fs::write(root.join("composer.lock"), "{}\n").expect("composer");
+    run(&root, &["add", "-A"]);
+    run(&root, &["commit", "-q", "-m", "locks"]);
+    let worktree = create(&spec(&state, &root, None)).expect("created");
+    // The lead moves on: its packages are reinstalled for the new lockfile.
+    std::fs::write(root.join("package-lock.json"), "{\"react\": false}\n").expect("lock moves");
+    for folder in ["node_modules/left-pad", "vendor/laravel"] {
+        std::fs::create_dir_all(root.join(folder)).expect(folder);
+    }
+    let lent = lend_dependencies(&root, &worktree.path);
+    assert_eq!(lent.skipped, vec![("node_modules".to_owned(), "package-lock.json".to_owned())]);
+    assert_eq!(lent.cloned, vec!["vendor".to_owned()], "the folder whose lockfile agrees is still lent");
+    assert!(!worktree.path.join("node_modules").exists(), "the worktree installs its own");
 }
 
 /// docs/90 5.10, 5.11: a task's worktree gets the lead's
@@ -926,4 +946,37 @@ fn unlocking_a_folder_git_does_not_list_is_refused() {
     let result = git_ok(&root, &["worktree", "unlock", &ghost.to_string_lossy()]);
     let error = result.expect_err("git refuses to unlock what it does not list");
     assert!(cleanup_failed("git worktree unlock", &ghost, &error).contains("not-a-worktree"));
+}
+
+/// 21 Dec 2026: the toast for a failed setup leads with the line that says
+/// what went wrong, read from the log vite wrote for the owner's worktree
+/// (colour codes, a heading ending in a colon, a stack and a closing brace
+/// around it).
+#[test]
+fn a_failed_setup_is_summed_up_by_its_error_line() {
+    let scratch = Scratch::new("setup-line");
+    let log = scratch.path().join("s-1.setup.log");
+    std::fs::write(
+        &log,
+        "\u{1b}[33m[UNRESOLVED_IMPORT] \u{1b}[0mCould not resolve '@vitejs/plugin-react' in vite.config.ts\n\
+         failed to load config from /w/vite.config.ts\n\
+         error during build:\n\
+         Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@vitejs/plugin-react' imported from /w/node_modules/.vite-temp/x.mjs\n\
+         \x20   at Object.getPackageJSONURL (node:internal/modules/package_json_reader:331:9)\n\
+         \x20 code: 'ERR_MODULE_NOT_FOUND'\n\
+         }\n",
+    )
+    .expect("log");
+    assert_eq!(
+        setup_error_line(&log).as_deref(),
+        Some("Cannot find package '@vitejs/plugin-react' imported from /w/node_modules/.vite-temp/x.mjs")
+    );
+    std::fs::write(&log, "worktree ready\nsomething odd happened\n").expect("log");
+    assert_eq!(setup_error_line(&log).as_deref(), Some("something odd happened"), "no error line: the last line");
+    std::fs::write(&log, format!("error: {}\n", "x".repeat(200))).expect("log");
+    let long = setup_error_line(&log).expect("line");
+    assert!(long.ends_with('…') && long.chars().count() == SETUP_LINE_MAX + 1, "{long}");
+    std::fs::write(&log, "").expect("empty");
+    assert_eq!(setup_error_line(&log), None);
+    assert_eq!(setup_error_line(&scratch.path().join("absent.log")), None);
 }

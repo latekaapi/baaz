@@ -1066,3 +1066,33 @@ fn a_worktree_sessions_agent_jobs_show_in_its_dock_and_end_with_its_worktree(cx:
     provider::runtime::end_groups(&[person_group, other_group], std::time::Duration::from_millis(300));
     cleanup(&root, state);
 }
+
+/// 21 Dec 2026: a new worktree whose dependency folder was left out (its
+/// lockfile differs from the project folder's) says which and why, leading
+/// with the folder, since the toast shows one line.
+#[test]
+fn a_left_out_dependency_folder_is_named_with_its_lockfile() {
+    use baaz_core::worktrees::Lent;
+    use crate::app::sessions::worktree::left_out_line;
+    assert_eq!(left_out_line(&Lent::default()), None);
+    let one = Lent { skipped: vec![("node_modules".into(), "package-lock.json".into())], ..Lent::default() };
+    assert_eq!(
+        left_out_line(&one).as_deref(),
+        Some("node_modules left out: package-lock.json differs from the project folder's. Install it in the worktree.")
+    );
+    let two = Lent { skipped: vec![("node_modules".into(), "package-lock.json".into()), ("vendor".into(), "composer.lock".into())], ..Lent::default() };
+    assert!(left_out_line(&two).expect("line").starts_with("node_modules (and 1 more) left out"));
+}
+
+/// A failed setup's toast carries Show log: its action id names the log,
+/// and only that action reads as a file.
+#[test]
+fn a_show_log_action_names_its_file_and_nothing_else_does() {
+    assert_eq!(
+        crate::overlays::toast_file_target("file:/w/s-1.setup.log"),
+        Some(std::path::Path::new("/w/s-1.setup.log"))
+    );
+    assert_eq!(crate::overlays::toast_file_target("file:"), None);
+    assert_eq!(crate::overlays::toast_file_target("open:s-2"), None);
+    assert_eq!(crate::overlays::toast_file_target("undo"), None);
+}

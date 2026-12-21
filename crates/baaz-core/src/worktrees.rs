@@ -3,8 +3,7 @@
 //! A session that opts in runs in its own `git worktree`, made under
 //! `<worktrees root>/<project>/<name>` ([`worktrees_root`]) on a new branch `<prefix><name>`
 //! (prefix from Settings, [`DEFAULT_BRANCH_PREFIX`] by default), cut from
-//! the project's fetched default branch, or the local one when it is ahead
-//! ([`resolve_base`]). Its row in
+//! the branch the project folder is on ([`resolve_base`]). Its row in
 //! `baaz.db` ([`crate::db::worktrees`]) holds the folder, the branch, the
 //! commit it was cut from and its block of ten ports; the session row's
 //! `worktree_id` ties the two once the session has an id.
@@ -59,8 +58,6 @@ pub const PORT_BASE: u16 = 41000;
 pub const PORT_BLOCK: u16 = 10;
 /// How many blocks there are (41000–60999).
 pub const PORT_BLOCKS: u16 = 2000;
-/// How long the base's fetch may take before the cached ref is used.
-pub const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a setup script may run before its group is killed.
 pub const SETUP_TIMEOUT: Duration = Duration::from_secs(600);
 /// The file that names the ignored files a worktree gets copies of.
@@ -231,55 +228,29 @@ fn first_line(text: &str, fallback: &str) -> String {
 pub struct Base {
     /// The commit.
     pub commit: String,
-    /// What it was read from: `origin/<default>` or `HEAD`.
+    /// What it was read from: the project folder's branch, `HEAD` when it is
+    /// on none, or `checkpoint`.
     pub label: String,
 }
 
-/// The remote's default branch, when the project tracks one: `origin/HEAD`,
-/// else an `origin/main` or `origin/master` that exists.
-fn remote_default(root: &Path) -> Option<String> {
-    if let Ok(head) = git_ok(root, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) {
-        if let Some(branch) = head.strip_prefix("origin/").filter(|branch| !branch.is_empty()) {
-            return Some(branch.to_owned());
-        }
-    }
-    ["main", "master"]
-        .into_iter()
-        .find(|branch| git_ok(root, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{branch}")]).is_ok())
-        .map(str::to_owned)
-}
-
-/// The commit a new worktree is cut from: the remote's default branch,
-/// fetched first (that branch only, within [`FETCH_TIMEOUT`]; a fetch that
-/// fails or times out leaves the cached ref, and says so in the log) — or,
-/// when the local branch of that name is ahead of it (the person's latest
-/// work not pushed yet, docs/90 5.8), the local branch — else the
-/// project's `HEAD` when it tracks no remote.
+/// The commit a new worktree is cut from: the branch the project folder
+/// is on, as it stands locally, or its `HEAD` when it is on no branch.
+///
+/// Not the remote's default branch, as it was until 21 Dec 2026: the owner
+/// worked on `tenx` in a folder whose remote default was `main`, so a new
+/// worktree held `main`'s code while [`lend_dependencies`] gave it `tenx`'s
+/// installed packages, and the project's setup failed on a package `main`
+/// still needs. A worktree is a second desk for the work in front of the
+/// person. Uncommitted work is not carried (a writer's worktree carries it:
+/// [`lead_state`]), and nothing is fetched.
 pub fn resolve_base(root: &Path) -> Result<Base, String> {
-    if let Some(branch) = remote_default(root) {
-        match git(root, &["fetch", "--no-tags", "--quiet", "origin", &branch], FETCH_TIMEOUT) {
-            Some(done) if done.ok => {}
-            Some(done) => crate::baaz_log!(
-                "worktree: fetching origin/{branch} failed ({}); cutting from the cached ref",
-                first_line(&done.text, "no reason given")
-            ),
-            None => crate::baaz_log!(
-                "worktree: fetching origin/{branch} took over {}s; cutting from the cached ref",
-                FETCH_TIMEOUT.as_secs()
-            ),
-        }
-        let label = format!("origin/{branch}");
-        let commit = git_ok(root, &["rev-parse", "--verify", &format!("refs/remotes/{label}^{{commit}}")])?;
-        if let Ok(local) = git_ok(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}^{{commit}}")]) {
-            if local != commit && git_ok(root, &["merge-base", "--is-ancestor", &commit, &local]).is_ok() {
-                return Ok(Base { commit: local, label: branch });
-            }
-        }
-        return Ok(Base { commit, label });
-    }
     let commit = git_ok(root, &["rev-parse", "--verify", "HEAD^{commit}"])
         .map_err(|_| "The project has no commit to start a worktree from.".to_owned())?;
-    Ok(Base { commit, label: "HEAD".to_owned() })
+    let label = git_ok(root, &["symbolic-ref", "--short", "-q", "HEAD"])
+        .ok()
+        .filter(|branch| !branch.is_empty())
+        .unwrap_or_else(|| "HEAD".to_owned());
+    Ok(Base { commit, label })
 }
 
 // ------------------------------------------------------ the lead's state
@@ -655,6 +626,10 @@ pub struct Lent {
     /// Linked, because cloning failed (another filesystem): a write through
     /// one lands in the lead's folder.
     pub linked: Vec<String>,
+    /// Left out, each with the lockfile that differs between the lead and
+    /// the worktree (`package-lock.json`, `composer.lock`, …): the lead's packages were
+    /// installed for other code, so the worktree installs its own.
+    pub skipped: Vec<(String, String)>,
 }
 
 impl Lent {
@@ -678,8 +653,10 @@ impl Lent {
 /// it; it goes with the worktree's folder. Only when cloning fails (not
 /// APFS, another volume) is it a real folder of links to the lead's
 /// entries instead, said in the log. One the worktree already has (the
-/// worker installed its own) is left alone. Blocks (a large folder clones
-/// in seconds): callers run it off the UI thread.
+/// worker installed its own) is left alone, and so is one whose lockfile
+/// differs between the two folders ([`Lent::skipped`]): its packages were
+/// installed for other code. Blocks (a large folder clones in seconds):
+/// callers run it off the UI thread.
 pub fn lend_dependencies(lead: &Path, worktree: &Path) -> Lent {
     let Some(listed) = git(lead, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], GIT_TIMEOUT).filter(|done| done.ok) else {
         return Lent::default();
@@ -693,6 +670,12 @@ pub fn lend_dependencies(lead: &Path, worktree: &Path) -> Lent {
         let (source, target) = (lead.join(rel), worktree.join(rel));
         let parent_there = target.parent().is_some_and(Path::is_dir);
         if !source.is_dir() || target.symlink_metadata().is_ok() || !parent_there {
+            continue;
+        }
+        if let Some(lockfile) = lockfile_differs(name, source.parent(), target.parent()) {
+            let shown = Path::new(rel).parent().map_or_else(|| lockfile.to_owned(), |dir| dir.join(lockfile).to_string_lossy().into_owned());
+            crate::baaz_log!("worktree: left the lead's {rel} out of {}: {shown} differs, so its packages are for other code", worktree.display());
+            lent.skipped.push((rel.to_owned(), shown));
             continue;
         }
         match clone_folder(&source, &target) {
@@ -722,6 +705,29 @@ pub fn lend_dependencies(lead: &Path, worktree: &Path) -> Lent {
 /// A copy-on-write clone of the folder `source` at `target` (which must
 /// not exist): `clonefile(2)`, which clones a whole tree on APFS. Fails on
 /// another filesystem, across volumes, and off macOS.
+/// The lockfiles that say what a dependency folder was installed for, by
+/// the folder's name ([`DEPENDENCY_FOLDERS`]).
+fn lockfiles(folder: &str) -> &'static [&'static str] {
+    match folder {
+        "node_modules" => &["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"],
+        "vendor" => &["composer.lock", "Gemfile.lock", "go.sum"],
+        ".venv" | "venv" => &["uv.lock", "poetry.lock", "Pipfile.lock", "pdm.lock", "requirements.txt"],
+        "__pypackages__" => &["pdm.lock"],
+        "bower_components" => &["bower.json"],
+        _ => &[],
+    }
+}
+
+/// The first lockfile beside a dependency folder that is not the same in
+/// the lead's folder and the worktree's (one missing on one side counts),
+/// or `None` when they all agree. Lending a folder installed for other
+/// code is how the owner's worktree of `main` got `tenx`'s packages (21 Dec
+/// 2026). A project with no lockfile at all is lent as before.
+fn lockfile_differs(folder: &str, lead_dir: Option<&Path>, worktree_dir: Option<&Path>) -> Option<&'static str> {
+    let (lead_dir, worktree_dir) = (lead_dir?, worktree_dir?);
+    lockfiles(folder).iter().copied().find(|name| std::fs::read(lead_dir.join(name)).ok() != std::fs::read(worktree_dir.join(name)).ok())
+}
+
 fn clone_folder(source: &Path, target: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
@@ -932,6 +938,59 @@ pub fn run_setup_once(
         _ => {}
     }
     outcome
+}
+
+/// The line of a failed setup's log that says what went wrong, for the
+/// toast that reports it (21 Dec 2026: "failed (exit 1)" told the owner
+/// nothing, and the toast cut it short). The last line that reads as an
+/// error, with terminal colour codes removed, passing over stack frames and
+/// bare headings such as `error during build:`; its `Error [CODE]:` or
+/// `error:` lead dropped; at most [`SETUP_LINE_MAX`] characters. Else the
+/// last line with words. `None` when the log is empty or unreadable.
+pub fn setup_error_line(log: &Path) -> Option<String> {
+    let bytes = std::fs::read(log).ok()?;
+    let tail = &bytes[bytes.len().saturating_sub(64 * 1024)..];
+    let text = strip_colour(&String::from_utf8_lossy(tail));
+    let lines: Vec<&str> =
+        text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with("at ") && line.chars().any(char::is_alphanumeric)).collect();
+    let reads_as_error = |line: &&&str| {
+        let lower = line.to_lowercase();
+        !line.ends_with(':') && ["error", "failed", "not found", "cannot", "no such"].iter().any(|word| lower.contains(word))
+    };
+    let line = lines.iter().rev().find(reads_as_error).or_else(|| lines.last())?;
+    let line = match line.split_once(": ") {
+        Some((lead, rest)) if lead.len() <= 40 && lead.to_lowercase().starts_with("error") && !rest.trim().is_empty() => rest.trim(),
+        _ => line,
+    };
+    Some(if line.chars().count() > SETUP_LINE_MAX {
+        format!("{}…", line.chars().take(SETUP_LINE_MAX).collect::<String>().trim_end())
+    } else {
+        line.to_owned()
+    })
+}
+
+/// How long [`setup_error_line`]'s answer may be, in characters.
+pub const SETUP_LINE_MAX: usize = 120;
+
+/// `text` without its ANSI escape sequences (`ESC [ … letter`).
+fn strip_colour(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        if chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+        }
+    }
+    out
 }
 
 /// `sh -c <script>` in the worktree, in a new session (its own process

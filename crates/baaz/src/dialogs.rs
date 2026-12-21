@@ -1469,11 +1469,12 @@ impl Harness {
     }
 
     /// The newest toast as the stack's chip, with `+n` while more wait. The
-    /// same [`ToastData`](aui::feedback::ToastData) as ever: toasts wait for
-    /// a press, never a clock. Two actions exist: Open, which takes the
-    /// person to the session a screenshot, notes or a hand-off went to, and Undo — one hidden row, one "Clear empty" batch,
-    /// one archived session, one import, or one undone turn or reverted
-    /// file — whichever the newest toast was for.
+    /// same [`ToastData`](aui::feedback::ToastData) as ever. Three actions
+    /// exist: Open, which takes the person to the session a screenshot,
+    /// notes or a hand-off went to; Show log, which opens a failed setup's
+    /// log with the system's app for it; and Undo — one hidden row, one
+    /// "Clear empty" batch, one archived session, one import, or one undone
+    /// turn or reverted file — whichever the newest toast was for.
     fn render_toast_pill(&self, hosted: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toasts = self.overlays.read(cx).toasts.clone();
         let newest = toasts.last()?.clone();
@@ -1496,10 +1497,12 @@ impl Harness {
         if let Some(first) = newest.actions.first() {
             let action = newest_id;
             let open = crate::overlays::toast_open_target(&first.id).map(str::to_owned);
+            let file = crate::overlays::toast_file_target(&first.id).map(std::path::Path::to_path_buf);
             let act = self.main_listener(hosted, cx, move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                match open.clone() {
-                    Some(session) => this.open_parcel_target(session, window, cx),
-                    None => this.undo_newest(cx),
+                match (open.clone(), file.clone()) {
+                    (Some(session), _) => this.open_parcel_target(session, window, cx),
+                    (None, Some(file)) => cx.open_with_system(&file),
+                    (None, None) => this.undo_newest(cx),
                 }
                 this.overlays.update(cx, |overlays, cx| overlays.dismiss_toast(&action, cx));
             });

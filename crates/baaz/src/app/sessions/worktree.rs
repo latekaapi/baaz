@@ -146,12 +146,13 @@ impl Harness {
             // of the main folder's installed dependencies, as a task
             // worktree gets (5.11), so its tests and dev server run there
             // without an install. Never build output.
-            if let Ok((worktree, _)) = &made {
-                worktrees::lend_dependencies(std::path::Path::new(&work_root), &worktree.path);
-            }
-            made
+            let lent = match &made {
+                Ok((worktree, _)) => worktrees::lend_dependencies(std::path::Path::new(&work_root), &worktree.path),
+                Err(_) => worktrees::Lent::default(),
+            };
+            (made, lent)
         };
-        self.wire_call_in(cx, work, move |this, made, window, cx| {
+        self.wire_call_in(cx, work, move |this, (made, lent), window, cx| {
             let current = match (switch, epoch) {
                 (Some(switch), _) => this.open_state.replaces_under(switch),
                 (None, Some(epoch)) => this.open_state.is_current_open(epoch),
@@ -166,6 +167,9 @@ impl Harness {
                     let folder = worktree.path.to_string_lossy().into_owned();
                     // Say which commit it starts from.
                     this.overlays.update(cx, |overlays, cx| overlays.toast("New worktree", worktrees::base_line(&base), cx));
+                    if let Some(body) = left_out_line(&lent) {
+                        this.overlays.update(cx, |overlays, cx| overlays.warn_toast("Packages not copied", body, cx));
+                    }
                     this.run_worktree_setup(worktree, cx);
                     this.open_new_with_agent(wanted, project, folder, switch, agent, window, cx);
                 }
@@ -198,12 +202,20 @@ impl Harness {
         let work = move || {
             let agreed = Declared::Setup.agreed(&worktree.project_root);
             let outcome = worktrees::run_setup_once(&state_dir, &worktree, agreed.as_deref(), &setup_base_env(), worktrees::SETUP_TIMEOUT);
-            (worktree.path, outcome)
+            let log = worktree.setup_log();
+            let line = matches!(outcome, worktrees::SetupOutcome::Failed(_)).then(|| worktrees::setup_error_line(&log)).flatten();
+            (worktree.path, log, line, outcome)
         };
-        self.wire_call_in(cx, work, |this, (folder, outcome), _, cx| match outcome {
+        self.wire_call_in(cx, work, |this, (folder, log, line, outcome), _, cx| match outcome {
+            // The line that says what went wrong leads (the toast shows one
+            // line); the whole output is a press away. The worktree is kept.
             worktrees::SetupOutcome::Failed(why) => {
-                let body = format!("The project's setup script failed ({why}). The worktree is kept.");
-                this.overlays.update(cx, |overlays, cx| overlays.toast("Setup failed", body, cx));
+                let body = line.unwrap_or_else(|| format!("The project's setup script failed ({why})."));
+                if log.is_file() {
+                    this.overlays.update(cx, |overlays, cx| overlays.warn_toast_with_file("Setup failed", body, "Show log", &log, cx));
+                } else {
+                    this.overlays.update(cx, |overlays, cx| overlays.warn_toast("Setup failed", body, cx));
+                }
             }
             worktrees::SetupOutcome::NotAgreed(command) => this.ask_worktree_setup(&folder, &command, cx),
             _ => {}
@@ -984,3 +996,17 @@ impl Harness {
         }
     }
 }
+
+/// What a new worktree's warning says when [`worktrees::lend_dependencies`]
+/// left a folder out because its lockfile differs from the project
+/// folder's: which, and that the worktree installs its own. `None` when
+/// nothing was left out.
+pub(crate) fn left_out_line(lent: &worktrees::Lent) -> Option<String> {
+    let (folder, lockfile) = lent.skipped.first()?;
+    let more = match lent.skipped.len() - 1 {
+        0 => String::new(),
+        n => format!(" (and {n} more)"),
+    };
+    Some(format!("{folder}{more} left out: {lockfile} differs from the project folder's. Install it in the worktree."))
+}
+

@@ -265,6 +265,16 @@ pub(crate) fn toast_open_target(action: &str) -> Option<&str> {
     action.strip_prefix(OPEN_ACTION).filter(|session| !session.is_empty())
 }
 
+/// The prefix of a Show log toast action's id; the file's path follows.
+const FILE_ACTION: &str = "file:";
+
+/// The file a Show log toast action opens with the system's app for it,
+/// from its id ([`Overlays::warn_toast_with_file`]); `None` for any other
+/// action.
+pub(crate) fn toast_file_target(action: &str) -> Option<&std::path::Path> {
+    action.strip_prefix(FILE_ACTION).filter(|path| !path.is_empty()).map(std::path::Path::new)
+}
+
 /// How long a toast stays when nobody dismisses it: the Undo window, so an
 /// Undo toast and a plain one leave on the same beat.
 pub(crate) const TOAST_LIFE: std::time::Duration = std::time::Duration::from_secs(8);
@@ -544,6 +554,25 @@ impl Overlays {
                     .kind(ToastKind::Neutral)
                     .action(ToastAction::new(label.to_lowercase(), label).primary())
             },
+            cx,
+        )
+    }
+
+    /// A warning whose detail is in a file (a failed setup's log), with an
+    /// action labelled `label` that opens it with the system's app for it
+    /// ([`toast_file_target`]). Returns the toast's id.
+    pub fn warn_toast_with_file(
+        &mut self,
+        title: impl Into<String>,
+        body: impl Into<String>,
+        label: &str,
+        file: &std::path::Path,
+        cx: &mut gpui::Context<Self>,
+    ) -> String {
+        let action = format!("{FILE_ACTION}{}", file.display());
+        let label = label.to_owned();
+        self.push_toast(
+            |id| ToastData::new(id, title.into(), body.into()).kind(ToastKind::Warn).action(ToastAction::new(action, label).primary()),
             cx,
         )
     }
