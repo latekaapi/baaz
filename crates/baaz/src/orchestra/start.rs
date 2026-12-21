@@ -440,6 +440,7 @@ impl Harness {
             fixups: 0,
             stall: None,
             prodded: None,
+            setup_problem: None,
             effort: effort.clone(),
             created_at: now(),
             updated_at: now(),
@@ -591,10 +592,28 @@ impl Harness {
                 }
                 call.answer(Ok(answer));
             }
-            let _ = this.update(cx, move |this, cx| {
-                if let Some(worktree) = worktree {
-                    this.run_worktree_setup_for(worktree, cx);
+            // Plan 100 §8: the worktree's setup runs to its end first, so the
+            // worker never starts on a half-set-up folder; why it did not run
+            // stays on the task for its verdict.
+            let mut task = task;
+            if let Some(worktree) = worktree {
+                let lead = task.lead_session.clone();
+                let Ok(setup) = this.update(cx, |this, cx| this.setup_before_worker(lead, worktree, cx)) else { return };
+                if let Some(problem) = setup.await {
+                    crate::baaz_log!("orchestra: {}: setup did not run ({problem}); the worker starts without it", task.id);
+                    let held = task.clone();
+                    match cx.background_spawn(async move { update_queued(&held, move |current| { current.setup_problem = Some(problem); None }) }).await {
+                        Some(current) => task = current,
+                        None => {
+                            crate::baaz_log!("orchestra: {} is no longer queued after its setup; its worker does not open", task.id);
+                            let lead = task.lead_session.clone();
+                            let _ = this.update(cx, |this, cx| this.refresh_workers(&lead, cx));
+                            return;
+                        }
+                    }
                 }
+            }
+            let _ = this.update(cx, move |this, cx| {
                 this.run_on_main(cx, move |this, window, cx| {
                     this.open_worker(provider_id, model, mode, project, workspace, move |this, opened, cx| this.worker_opened(task, opened, cx), window, cx);
                 });

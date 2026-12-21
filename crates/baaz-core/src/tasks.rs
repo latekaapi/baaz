@@ -265,6 +265,13 @@ pub struct Task {
     /// task ([`idle_step`]); a fix-up, an answer or a retry clears it.
     #[serde(default)]
     pub prodded: Option<i64>,
+    /// Why the project's `setup` did not run in a writer's worktree before
+    /// its worker opened: it failed, or the person did not agree to it.
+    /// `None` when it ran or the project declares none. The verdict reads
+    /// it: a check that fails where setup did not run is the environment's,
+    /// never the worker's to fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_problem: Option<String>,
     /// docs/90 5.7: the reasoning effort the lead asked for
     /// (`"xhigh"`), applied to the worker before its first send. `None` is
     /// the provider's default.
@@ -749,6 +756,7 @@ pub(crate) fn sample(id: &str, status: Status) -> Task {
         fixups: 0,
         stall: None,
         prodded: None,
+        setup_problem: None,
         effort: None,
         created_at: 1,
         updated_at: 1,

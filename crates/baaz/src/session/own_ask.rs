@@ -358,6 +358,17 @@ impl SessionRuntime {
         self.ask_person(Question::check(command, &reason, "Run this project's check?", Some(Allowed::ProjectCheck(command.to_owned())), "the check was not run"), reply, cx);
     }
 
+    /// Plan 100 §8: the `setup` `.baaz/project.toml` declares, new or
+    /// changed since the person agreed to one, before a worker opens in a
+    /// worktree that needs it; asked on the lead's card, whatever its mode.
+    pub(crate) fn ask_declared_setup(&mut self, command: &str, reply: AskReply, cx: &mut Context<Self>) {
+        let reason = format!(
+            "{} runs this in every new worktree. The worker starts once it has run. Baaz asks once, and again if it changes.",
+            baaz_core::worktrees::PROJECT_FILE
+        );
+        self.ask_person(Question::check(command, &reason, "Run this project's setup?", None, "the setup was not run, and the worker starts without it"), reply, cx);
+    }
+
     /// Work that came back without passing its check, to be landed all
     /// the same; asked every time.
     pub(crate) fn ask_unproven(&mut self, title: &str, why: String, reply: AskReply, cx: &mut Context<Self>) {

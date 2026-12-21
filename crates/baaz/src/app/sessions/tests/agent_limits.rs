@@ -438,6 +438,63 @@ fn a_declared_check_is_agreed_to_once_and_again_when_it_changes(cx: &mut gpui::T
     cleanup(&root, state);
 }
 
+/// Plan 100 §8: a writer's worktree's setup runs to its end before its
+/// worker opens. One the person has not agreed to is asked on the lead's
+/// card (never a dialog another dialog can skip); agreed once, the next
+/// worktree runs it unasked. A no starts the worker without it, and the
+/// task says why, for its verdict.
+#[gpui::test]
+fn a_worker_opens_only_after_its_worktrees_setup(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("setup-before-worker");
+    let root = folder(&state.2, true);
+    let declare = |setup: &str| {
+        std::fs::create_dir_all(root.join(".baaz")).expect("a folder");
+        std::fs::write(root.join(".baaz/project.toml"), format!("setup = \"{setup}\"\n")).expect("toml");
+        super::checkpoints::git(&root, &["add", "-A"]);
+        super::checkpoints::git(&root, &["commit", "-qm", "setup"]);
+    };
+    declare("sleep 0.3; touch set-up");
+    let (factory, _sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let worker = |vc: &mut gpui::VisualTestContext, task: &str| {
+        vc.update(|_, cx| baaz.read(cx).registry.orchestra.workers.iter().find(|(_, t)| t.as_str() == task).map(|(w, _)| w.clone()))
+    };
+    let delegate = |vc: &mut gpui::VisualTestContext| {
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Build it", "provider": "codex"})));
+        out["result"]["task"].as_str().expect("a task").to_owned()
+    };
+    // Waits for the worker, and says whether its setup had run by then.
+    let opened = |vc: &mut gpui::VisualTestContext, task: &str| -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while worker(vc, task).is_none() {
+            assert!(std::time::Instant::now() < deadline, "the worker of {task} never opened");
+            vc.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let folder = super::orchestra::status_of(task).worktree.expect("a worktree");
+        std::path::Path::new(&folder).join("set-up").exists()
+    };
+    let first = delegate(vc);
+    super::orchestra::settle(vc);
+    assert_eq!(cards(&baaz, vc, &lead).len(), 1, "asked on the lead's card");
+    assert!(worker(vc, &first).is_none(), "the worker waits for the answer");
+    answer(&baaz, vc, &lead, "once");
+    assert!(opened(vc, &first), "setup had run when the worker opened");
+    assert_eq!(super::orchestra::status_of(&first).setup_problem, None);
+    let second = delegate(vc);
+    assert!(opened(vc, &second), "agreed once for the project: it ran, unasked, before the worker");
+    assert!(cards(&baaz, vc, &lead).is_empty());
+    declare("touch other");
+    let third = delegate(vc);
+    super::orchestra::settle(vc);
+    assert_eq!(cards(&baaz, vc, &lead).len(), 1, "changed: asked again");
+    answer(&baaz, vc, &lead, "deny");
+    assert!(!opened(vc, &third), "a no starts the worker without its setup");
+    let problem = super::orchestra::status_of(&third).setup_problem.unwrap_or_default();
+    assert!(problem.contains("did not agree") && problem.contains("touch other"), "{problem}");
+    cleanup(&root, state);
+}
+
 /// A session an agent opened opens another in a turn the
 /// person's own message started there, and in no other: not a wake, another
 /// session's message, a goal's turn, or one the provider started itself,

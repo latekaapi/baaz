@@ -646,6 +646,7 @@ mod needs_you_tests {
             fixups: 0,
             stall: None,
             prodded: None,
+            setup_problem: None,
             effort: None,
             created_at: 0,
             updated_at: 0,

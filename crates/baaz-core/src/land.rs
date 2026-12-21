@@ -321,7 +321,8 @@ pub fn land_skipping(state_dir: &Path, root: &Path, items: &[Item], skip: &[Stri
         };
         let (passed, tail) = match check {
             Check::Command(command) => {
-                let outcome = crate::checks::one_at_a_time(root, || crate::checks::run(root, command, deadline));
+                let env = crate::worktrees::env_for_folder(state_dir, root);
+                let outcome = crate::checks::one_at_a_time(root, || crate::checks::run(root, command, deadline, &env));
                 (outcome.passed, outcome.tail)
             }
             Check::Parse => match crate::checks::parse_files(root, &paths) {

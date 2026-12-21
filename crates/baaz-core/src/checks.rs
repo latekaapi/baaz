@@ -130,12 +130,16 @@ pub struct Outcome {
 pub const TAIL_LINES: usize = 60;
 
 /// Run `command` through the shell in `folder` until it ends or `deadline`
-/// passes (then it is killed, and fails). Blocks; off the UI thread. Never
-/// run under test against a real project: tests point it at temp folders.
-pub fn run(folder: &Path, command: &str, deadline: Duration) -> Outcome {
+/// passes (then it is killed, and fails), with `env` on top of the login
+/// `PATH`: a worktree's [`crate::worktrees::env_for_folder`], so the check
+/// sees the `BAAZ_PORT` and paths its worker's own session sees. Blocks; off
+/// the UI thread. Never run under test against a real project: tests point
+/// it at temp folders.
+pub fn run(folder: &Path, command: &str, deadline: Duration, env: &[(String, String)]) -> Outcome {
     let started = Instant::now();
     let mut shell = provider::env_path::tool("/bin/sh");
     shell.arg("-c").arg(format!("{command} 2>&1")).current_dir(folder);
+    shell.envs(env.iter().map(|(key, value)| (key, value)));
     use provider::runtime::run::{self, Io, Stream};
     let child = run::spawn(&shell, Io::new(Stream::Null, Stream::Piped, Stream::Null));
     let mut child = match child {
@@ -167,20 +171,31 @@ pub fn run(folder: &Path, command: &str, deadline: Duration) -> Outcome {
     let lines: Vec<&str> = text.lines().collect();
     let mut tail = lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n");
     if code.is_none() {
-        tail.push_str(&format!("\n(stopped after {} s)", deadline.as_secs()));
+        tail.push_str(&format!("\n{STOPPED} {} s)", deadline.as_secs()));
     }
     Outcome { passed: code == Some(0), code, tail, seconds: started.elapsed().as_secs() }
 }
 
+/// How [`run`]'s tail ends when the run was killed at its deadline.
+const STOPPED: &str = "(stopped after";
+
 /// docs/90 5.10: why a failed run is the environment's, not the
 /// work's — the command or a tool it calls is not there (the shell's exit
-/// 127 or its "command not found"), it never started, or a dependency
+/// 127 or its "command not found"), it never started, a dependency
 /// folder is missing (Node's "Cannot find module", Python's "No module
-/// named"). `None` when the failure is the work's own (a test failed).
-/// What Baaz owns: it is never handed to a worker to fix.
+/// named"), or it was killed at its deadline (a suite longer than Baaz
+/// allows says nothing about the change). `None` when the failure is the
+/// work's own (a test failed). What Baaz owns: it is never handed to a
+/// worker to fix.
 pub fn environment_cause(outcome: &Outcome) -> Option<String> {
     if outcome.passed {
         return None;
+    }
+    if outcome.code.is_none() {
+        if let Some(line) = outcome.tail.lines().last().filter(|line| line.starts_with(STOPPED)) {
+            let seconds = line.trim_start_matches(STOPPED).trim_end_matches(')').trim();
+            return Some(format!("it was still running when Baaz stopped it after {seconds}"));
+        }
     }
     const SIGNS: [&str; 6] = ["command not found", "not found in PATH", "Cannot find module", "ERR_MODULE_NOT_FOUND", "No module named", "could not start `"];
     let line = outcome.tail.lines().rev().find(|line| SIGNS.iter().any(|sign| line.contains(sign)));
@@ -301,13 +316,13 @@ mod tests {
     #[test]
     fn the_runner_keeps_the_tail_and_the_verdict() {
         let dir = fixture(&[]);
-        let ok = run(&dir, "echo one; echo two", Duration::from_secs(10));
+        let ok = run(&dir, "echo one; echo two", Duration::from_secs(10), &[]);
         assert!(ok.passed && ok.tail.ends_with("two"), "{ok:?}");
-        let failed = run(&dir, "for i in $(seq 1 100); do echo line $i; done; exit 3", Duration::from_secs(10));
+        let failed = run(&dir, "for i in $(seq 1 100); do echo line $i; done; exit 3", Duration::from_secs(10), &[]);
         assert_eq!((failed.passed, failed.code), (false, Some(3)));
         assert_eq!(failed.tail.lines().count(), TAIL_LINES);
         assert!(failed.tail.ends_with("line 100"));
-        let slow = run(&dir, "sleep 5", Duration::from_millis(300));
+        let slow = run(&dir, "sleep 5", Duration::from_millis(300), &[]);
         assert!(!slow.passed && slow.code.is_none() && slow.tail.contains("stopped after"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -317,15 +332,40 @@ mod tests {
     #[test]
     fn a_missing_tool_is_the_environments_and_a_failing_test_is_not() {
         let dir = fixture(&[]);
-        let missing = run(&dir, "no-such-tool-baaz-test --run", Duration::from_secs(10));
+        let missing = run(&dir, "no-such-tool-baaz-test --run", Duration::from_secs(10), &[]);
         assert_eq!(missing.code, Some(127));
         assert!(environment_cause(&missing).is_some_and(|why| why.contains("not found")), "{missing:?}");
         let module = Outcome { passed: false, code: Some(1), tail: "Error: Cannot find module 'vitest'\n    at x".into(), seconds: 0 };
         assert_eq!(environment_cause(&module).as_deref(), Some("Error: Cannot find module 'vitest'"));
-        let failed = run(&dir, "echo 'FAIL src/a.test.ts > adds'; exit 1", Duration::from_secs(10));
+        let failed = run(&dir, "echo 'FAIL src/a.test.ts > adds'; exit 1", Duration::from_secs(10), &[]);
         assert_eq!(environment_cause(&failed), None, "a failing test is the work's");
-        let passed = run(&dir, "true", Duration::from_secs(10));
+        let passed = run(&dir, "true", Duration::from_secs(10), &[]);
         assert_eq!(environment_cause(&passed), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A check sees the variables it is given (a worktree's `BAAZ_PORT`),
+    /// as its worker's own session does.
+    #[test]
+    fn a_check_sees_the_environment_it_is_given() {
+        let dir = fixture(&[]);
+        let env = [("BAAZ_PORT".to_owned(), "4321".to_owned())];
+        assert!(run(&dir, "test \"$BAAZ_PORT\" = 4321", Duration::from_secs(10), &env).passed);
+        assert!(!run(&dir, "test \"$BAAZ_PORT\" = 4321", Duration::from_secs(10), &[]).passed);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A run killed at its deadline is the environment's: a suite longer
+    /// than Baaz allows says nothing about the change, so no worker is sent
+    /// back to fix it. A test that fails and says "stopped" is still the
+    /// work's.
+    #[test]
+    fn a_check_killed_at_its_deadline_is_the_environments() {
+        let dir = fixture(&[]);
+        let slow = run(&dir, "echo started; sleep 5", Duration::from_millis(300), &[]);
+        assert_eq!(environment_cause(&slow).as_deref(), Some("it was still running when Baaz stopped it after 0 s"), "{slow:?}");
+        let failed = Outcome { passed: false, code: Some(1), tail: "(stopped after 3 retries)".into(), seconds: 0 };
+        assert_eq!(environment_cause(&failed), None, "an exit code is the work's own answer");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -347,7 +387,7 @@ mod tests {
             .into_iter()
             .map(|folder| {
                 let step = step.clone();
-                std::thread::spawn(move || one_at_a_time(&folder, || run(&folder, &step, Duration::from_secs(10))))
+                std::thread::spawn(move || one_at_a_time(&folder, || run(&folder, &step, Duration::from_secs(10), &[])))
             })
             .collect();
         for run in runs {

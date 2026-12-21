@@ -346,6 +346,7 @@ impl Harness {
                 fixups: 0,
                 stall: None,
                 prodded: None,
+                setup_problem: None,
                 effort: None,
                 created_at: at,
                 updated_at: at,

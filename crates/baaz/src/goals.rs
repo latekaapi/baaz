@@ -191,7 +191,12 @@ impl Harness {
 
     fn run_agreed_goal_check(&mut self, runtime: Entity<SessionRuntime>, goal: Goal, command: String, workspace: String, cx: &mut Context<Self>) {
         let run = command.clone();
-        let work = move || baaz_core::checks::run(std::path::Path::new(&workspace), &run, CHECK_DEADLINE);
+        let work = move || {
+            // In a worktree, its variables: the check sees what the session sees.
+            let folder = std::path::Path::new(&workspace);
+            let env = baaz_core::worktrees::env_for_folder(&crate::store::support_dir(), folder);
+            baaz_core::checks::run(folder, &run, CHECK_DEADLINE, &env)
+        };
         self.wire_call(cx, work, move |_, outcome, cx| {
             // The person may have paused or stopped it while the check ran.
             if runtime.read(cx).delegation.goal.as_ref().is_none_or(|g| g.state != GoalState::Running) {

@@ -189,7 +189,9 @@ impl Harness {
         });
     }
 
-    /// [`Self::run_worktree_setup`] for a worker's worktree.
+    /// [`Self::run_worktree_setup`] for a worktree made outside a new
+    /// session (a branch's). A worker's waits for its setup instead
+    /// ([`Self::setup_before_worker`]).
     pub(crate) fn run_worktree_setup_for(&mut self, worktree: worktrees::Worktree, cx: &mut Context<Self>) {
         self.run_worktree_setup(worktree, cx);
     }
@@ -207,19 +209,75 @@ impl Harness {
             (worktree.path, log, line, outcome)
         };
         self.wire_call_in(cx, work, |this, (folder, log, line, outcome), _, cx| match outcome {
-            // The line that says what went wrong leads (the toast shows one
-            // line); the whole output is a press away. The worktree is kept.
             worktrees::SetupOutcome::Failed(why) => {
-                let body = line.unwrap_or_else(|| format!("The project's setup script failed ({why})."));
-                if log.is_file() {
-                    this.overlays.update(cx, |overlays, cx| overlays.warn_toast_with_file("Setup failed", body, "Show log", &log, cx));
-                } else {
-                    this.overlays.update(cx, |overlays, cx| overlays.warn_toast("Setup failed", body, cx));
-                }
+                this.say_setup_failed(&log, line, &why, cx);
             }
             worktrees::SetupOutcome::NotAgreed(command) => this.ask_worktree_setup(&folder, &command, cx),
             _ => {}
         });
+    }
+
+    /// A worktree's setup failed: the line that says what went wrong leads
+    /// (the toast shows one line); the whole output is a press away. The
+    /// worktree is kept.
+    fn say_setup_failed(&mut self, log: &std::path::Path, line: Option<String>, why: &str, cx: &mut Context<Self>) -> String {
+        let body = line.unwrap_or_else(|| format!("The project's setup script failed ({why})."));
+        if log.is_file() {
+            self.overlays.update(cx, |overlays, cx| overlays.warn_toast_with_file("Setup failed", body.clone(), "Show log", log, cx));
+        } else {
+            self.overlays.update(cx, |overlays, cx| overlays.warn_toast("Setup failed", body.clone(), cx));
+        }
+        body
+    }
+
+    /// A writer's worktree's setup, run to its end before the worker opens
+    /// (Plan 100 §8): a worker that starts on a half-set-up folder, or one
+    /// whose setup never ran, fails its check for reasons that are not its
+    /// own. A setup the person has not agreed to is asked on the lead's
+    /// card (`lead`), which waits for them, never in a dialog that another
+    /// dialog can skip. Resolves to why setup did not run (failed, or not
+    /// agreed to), `None` when it ran, ran before, or the project declares
+    /// none.
+    pub(crate) fn setup_before_worker(&mut self, lead: String, worktree: worktrees::Worktree, cx: &mut Context<Self>) -> gpui::Task<Option<String>> {
+        let state_dir = crate::store::support_dir();
+        let run = move |worktree: worktrees::Worktree| {
+            let agreed = Declared::Setup.agreed(&worktree.project_root);
+            let outcome = worktrees::run_setup_once(&state_dir, &worktree, agreed.as_deref(), &setup_base_env(), worktrees::SETUP_TIMEOUT);
+            let log = worktree.setup_log();
+            let line = matches!(outcome, worktrees::SetupOutcome::Failed(_)).then(|| worktrees::setup_error_line(&log)).flatten();
+            (outcome, log, line)
+        };
+        cx.spawn(async move |this, cx| {
+            let first = worktree.clone();
+            let run_bg = run.clone();
+            let (mut outcome, mut log, mut line) = cx.background_spawn(async move { run_bg(first) }).await;
+            if let worktrees::SetupOutcome::NotAgreed(command) = &outcome {
+                let command = command.clone();
+                if provider::shell_guard::refuses_owner_config(&command) {
+                    return Some(provider::shell_guard::OWNER_CONFIG_REFUSAL.to_owned());
+                }
+                let (tx, rx) = futures::channel::oneshot::channel::<Result<(), String>>();
+                let line_shown = command.clone();
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) {
+                        runtime.update(cx, |rt, cx| rt.ask_declared_setup(&line_shown, Box::new(move |answer| drop(tx.send(answer))), cx));
+                    }
+                });
+                if !matches!(rx.await, Ok(Ok(()))) {
+                    return Some(format!("the person did not agree to `{}` from {}", command.trim(), worktrees::PROJECT_FILE));
+                }
+                let (project, agreed) = (worktree.project_root.clone(), command.clone());
+                if let Err(why) = cx.background_spawn(async move { Declared::Setup.agree(&project, &agreed) }).await {
+                    return Some(format!("Baaz could not record the yes to the project's setup ({why})"));
+                }
+                (outcome, log, line) = cx.background_spawn(async move { run(worktree) }).await;
+            }
+            match outcome {
+                worktrees::SetupOutcome::Failed(why) => this.update(cx, |this, cx| this.say_setup_failed(&log, line, &why, cx)).ok().or(Some(why)),
+                worktrees::SetupOutcome::NotAgreed(command) => Some(format!("`{}` in {} changed while the person was asked", command.trim(), worktrees::PROJECT_FILE)),
+                worktrees::SetupOutcome::Ran | worktrees::SetupOutcome::AlreadyRan | worktrees::SetupOutcome::NotDeclared => None,
+            }
+        })
     }
 
     /// Show the `setup` a new worktree would run. A dialog already up is

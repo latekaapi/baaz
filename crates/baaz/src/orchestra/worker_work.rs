@@ -246,6 +246,12 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
             },
         }
     };
+    // A check that fails where the project's setup did not run says
+    // nothing about the worker's change: Baaz's, like one that could not run.
+    let environment = match (&task.setup_problem, environment) {
+        (Some(problem), None) if commits > 0 && !passed => Some(format!("the project's setup did not run in this worktree ({problem})")),
+        (_, environment) => environment,
+    };
     // A check that could not run (a missing tool or dependency folder) is
     // Baaz's, never the worker's to fix.
     if commits > 0 && !passed && environment.is_none() {
@@ -296,16 +302,18 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
 /// cause comes back as the third value, for the verdict and never for the
 /// worker. Blocking.
 pub(crate) fn run_task_check(dir: &std::path::Path, command: &str, lead: Option<&std::path::Path>) -> (bool, String, Option<String>) {
+    // The worktree's variables, as its worker's own session has them.
+    let env = baaz_core::worktrees::env_for_folder(&crate::store::support_dir(), dir);
     baaz_core::checks::one_at_a_time(dir, || {
         let lend = || lead.map(|lead| baaz_core::worktrees::lend_dependencies(lead, dir)).unwrap_or_default();
         lend();
-        let outcome = baaz_core::checks::run(dir, command, CHECK_DEADLINE);
+        let outcome = baaz_core::checks::run(dir, command, CHECK_DEADLINE, &env);
         let Some(cause) = baaz_core::checks::environment_cause(&outcome) else { return (outcome.passed, outcome.tail, None) };
         crate::baaz_log!("orchestra: the check in {} could not run ({cause}); Baaz's, not the worker's", dir.display());
         if lend().is_empty() {
             return (false, outcome.tail, Some(cause));
         }
-        let again = baaz_core::checks::run(dir, command, CHECK_DEADLINE);
+        let again = baaz_core::checks::run(dir, command, CHECK_DEADLINE, &env);
         let cause = baaz_core::checks::environment_cause(&again);
         (again.passed, again.tail, cause)
     })
@@ -727,6 +735,7 @@ mod writer_base_tests {
             fixups: 0,
             stall: None,
             prodded: None,
+            setup_problem: None,
             effort: None,
             created_at: 0,
             updated_at: 0,
@@ -802,6 +811,7 @@ mod judge_scope_tests {
             fixups: 1,
             stall: None,
             prodded: None,
+            setup_problem: None,
             effort: None,
             created_at: 0,
             updated_at: 0,
@@ -811,6 +821,44 @@ mod judge_scope_tests {
 
     fn failures(task: &Task) -> Vec<String> {
         serde_json::from_value(task.verdict.as_ref().unwrap()["failures"].clone()).unwrap()
+    }
+
+    /// Plan 100 §8: a check that fails in a worktree whose setup did not
+    /// run is the environment's: no fix-up turn for the worker, the person
+    /// (or the lead) hears why. One that passes there still passes, and a
+    /// failure where setup ran is still the worker's.
+    #[test]
+    fn a_failure_where_setup_did_not_run_is_never_the_workers() {
+        let (dir, root) = lead("setup");
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        let wt = worker(&dir, &root, &head);
+        std::fs::write(wt.join("src/app.js"), "two\n").unwrap();
+        commit(&wt, "work");
+        let failing = |problem: Option<&str>| {
+            let mut task = task(&wt, &head);
+            task.check = Some("echo 'Vite manifest not found'; exit 1".into());
+            task.fixups = 0;
+            task.setup_problem = problem.map(str::to_owned);
+            task
+        };
+        let (judged, fixup) = judge_found(failing(None), Some(&root));
+        assert!(fixup.is_some() && judged.status == Status::Running, "setup ran: the failure goes back to the worker: {:?}", judged.verdict);
+        let (judged, fixup) = judge_found(failing(Some("exit 1")), Some(&root));
+        assert_eq!((fixup, judged.status), (None, Status::NeedsYou), "{:?}", judged.verdict);
+        let verdict = judged.verdict.unwrap();
+        assert!(verdict["environment"].as_str().is_some_and(|why| why.contains("setup did not run in this worktree (exit 1)")), "{verdict}");
+        assert!(failures(&judged_with(verdict)).is_empty(), "nothing is the worker's");
+        let mut passing = failing(Some("exit 1"));
+        passing.check = Some("true".into());
+        let (judged, _) = judge_found(passing, Some(&root));
+        assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn judged_with(verdict: Value) -> Task {
+        let mut task = task(Path::new("/nowhere"), "HEAD");
+        task.verdict = Some(verdict);
+        task
     }
 
     /// docs/90 5.2: the done-check judges only what the worker

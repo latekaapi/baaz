@@ -865,7 +865,7 @@ fn a_worktree_gets_its_own_clone_of_the_leads_dependencies_and_leaves_no_ref_for
     let worktree = create(&spec(&state, &root, None)).expect("created");
     let check = "PATH=node_modules/.bin:$PATH faketest";
 
-    let before = crate::checks::run(&worktree.path, check, Duration::from_secs(10));
+    let before = crate::checks::run(&worktree.path, check, Duration::from_secs(10), &[]);
     assert_eq!(before.code, Some(127), "no dependencies in a fresh worktree: {before:?}");
     assert!(crate::checks::environment_cause(&before).is_some(), "a missing tool is the environment's");
 
@@ -878,7 +878,7 @@ fn a_worktree_gets_its_own_clone_of_the_leads_dependencies_and_leaves_no_ref_for
         let kind = worktree.path.join(inner).symlink_metadata().expect(inner).file_type();
         assert!(!kind.is_symlink(), "{inner} is the worktree's own, not a link");
     }
-    let after = crate::checks::run(&worktree.path, check, Duration::from_secs(10));
+    let after = crate::checks::run(&worktree.path, check, Duration::from_secs(10), &[]);
     assert!(after.passed && after.tail.contains("tests pass"), "the check finds the lead's tool: {after:?}");
 
     // The worker writes into its own: vite's temp folder, a changed module.
