@@ -252,10 +252,9 @@ impl Harness {
             let run_bg = run.clone();
             let (mut outcome, mut log, mut line) = cx.background_spawn(async move { run_bg(first) }).await;
             if let worktrees::SetupOutcome::NotAgreed(command) = &outcome {
+                // Shown to the person as it is, like the setup dialog: the
+                // refusal list is for what an agent types (docs/90 4.10).
                 let command = command.clone();
-                if provider::shell_guard::refuses_owner_config(&command) {
-                    return Some(provider::shell_guard::OWNER_CONFIG_REFUSAL.to_owned());
-                }
                 let (tx, rx) = futures::channel::oneshot::channel::<Result<(), String>>();
                 let line_shown = command.clone();
                 let _ = this.update(cx, |this, cx| {
