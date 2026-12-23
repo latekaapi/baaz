@@ -720,5 +720,17 @@ Found while Baaz ran Acme M3.5 Phase A (a Codex writer under a Claude Code lead)
      the person's yes, as an unproven land is) and "Give it more" (raising the budget, which the lead's `amend`
      should also allow). A task that the person takes counts as passed for its `after` chain.
 
-The six above are the follow-up fix list. Each is evidenced by the run's screenshots of 23 Dec. Stage them
-after Stage A, or before it if the run is still going: items 3, 4, 5 and 6 interrupt every phase.
+7. **Files git ignores but every worker needs are silently left out.** Acme's approved reference screens
+   (`design-studies/guide-watercolour/*.jpg`) are ignored by git, and DESIGN.md tells every view change to compare
+   against them. `lead_state` lists them as skipped, so B and C workers get DESIGN.md but not the images. The
+   `delegate` result listed all 49 one by one among 13,224 skipped paths, which nobody reads. The fix:
+   - summarise the skipped files by reason;
+   - name skipped files that the brief or the project's docs mention, as a warning;
+   - let `.baaz` (§4 `copy`/`link`) mark ignored paths that every worktree needs.
+8. **A `delegate` waiting on the person says only `queued`.** The first task waits for the person to agree
+   to the project's setup, on a card. `delegate` and `task_status` say `queued`, which the tool's description calls
+   "not a stall", so a lead without a kickoff doc would wait forever. The fix: a state that names the
+   person's step (`waiting_for_you: agree to the project's setup`) in both the result and the status.
+
+The issues above are the follow-up fix list. Each is evidenced by the run's screenshots of 23 Dec. Stage them
+after Stage A, or before it if the run is still going: items 3, 4, 5 and 6 (and 8 at the start of every run) interrupt every phase.
