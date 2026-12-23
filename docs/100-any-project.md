@@ -683,3 +683,14 @@ Found while Baaz ran Acme M3.5 Phase A (a Codex writer under a Claude Code lead)
    - Charge from the provider's running token counts during the turn.
    - Warn the lead at 80%.
    - Set the default and the cap from measured phase sizes, not guesses.
+4. **A reviewer cannot see the work it reviews.** A reviewer runs Read-only, so it has no shell and can read
+   nothing outside its folder. Baaz places it in the writer's worktree only when it is chained `after` the
+   writer (`place_for`, `baaz-core/src/tasks.rs:399-408`). Otherwise it lands in the project folder, which
+   holds the code from before the writer's change. Even inside the writer's worktree it cannot run
+   `git diff` or `git show` against the base. The M3.5 Phase A reviewer started in the lead folder and asked
+   the person to create worktrees and diff files by hand.
+   - The fix: a reviewer always opens on the reviewed branch, wherever it was asked from.
+   - Baaz puts the base-to-tip diff, the commit list and the changed files' base versions in front of it as
+     inputs, so it never needs a shell.
+   - A `delegate` for a reviewer that names a writer's branch or task, but not `after`, should be placed
+     the same way.
