@@ -694,6 +694,11 @@ Found while Baaz ran Acme M3.5 Phase A (a Codex writer under a Claude Code lead)
      inputs, so it never needs a shell.
    - A `delegate` for a reviewer that names a writer's branch or task, but not `after`, should be placed
      the same way.
+   - A reviewer also cannot run anything: the npm scripts a row adds, or a planted-failure proof. Today
+     the only evidence for "it runs" is the worker's own report, unless the lead runs it and pastes the
+     output into the brief. Baaz should run the task's check, and any commands the brief names as proofs,
+     in the reviewed worktree, and give the reviewer their output. Allowing a short list of commands that
+     change nothing (`git show`, `git diff`, `git log`) would also do.
 5. **Continue ignores typed text on a worker's question.** On the Phase A worker's question card, the owner typed
    an answer and clicked Continue, and nothing happened. Pressing Enter sent it. The cause:
    - `SessionView::answer_question` (`session/questions.rs:226-229`) passes only the ticked options.
