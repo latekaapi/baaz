@@ -694,3 +694,14 @@ Found while Baaz ran Acme M3.5 Phase A (a Codex writer under a Claude Code lead)
      inputs, so it never needs a shell.
    - A `delegate` for a reviewer that names a writer's branch or task, but not `after`, should be placed
      the same way.
+5. **Continue ignores typed text on a worker's question.** On the Phase A worker's question card, the owner typed
+   an answer and clicked Continue, and nothing happened. Pressing Enter sent it. The cause:
+   - `SessionView::answer_question` (`session/questions.rs:226-229`) passes only the ticked options.
+   - For a worker's question, `answer_question` (`:241-247`) returns early when none are ticked, and always
+     sends `other: None`, so typed text never reaches the worker that way.
+   - The fix: Continue sends the typed text as `other` when the field has text, whether or not an option is ticked.
+   - Test it on the button's path, not only the Enter path. A provider's question may have the same gap:
+     check `answer_provider_question`.
+
+The five above are the follow-up fix list. Each is evidenced by the run's screenshots of 23 Dec. Stage them
+after Stage A, or before it if the run is still going: items 3, 4 and 5 interrupt every phase.
