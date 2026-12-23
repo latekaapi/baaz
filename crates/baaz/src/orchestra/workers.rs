@@ -88,6 +88,8 @@ impl Harness {
     /// push a lead's Workers block (and, once its tasks
     /// settle, their per-criterion summary) from its task rows.
     pub(crate) fn refresh_workers(&mut self, lead: &str, cx: &mut Context<Self>) {
+        // A worker's worktree went on this path: say any teardown that did not run cleanly.
+        self.say_teardown_notes(cx);
         let lead = lead.to_owned();
         cx.spawn(async move |this, cx| {
             let key = lead.clone();

@@ -186,7 +186,8 @@ fn project_config(folder: &Path, project_root: &Path) -> ProjectConfig {
 #[derive(Clone, Copy)]
 pub(crate) enum Declared {
     Run,
-    /// A new worktree's `setup`.
+    /// A new worktree's `setup`, with its `teardown` when one is declared
+    /// ([`worktrees::setup_agreement`]).
     Setup,
     /// The `check` (or `test`) Baaz runs on finished work (docs/90 12.9).
     Check,
@@ -196,7 +197,7 @@ impl Declared {
     fn file(self) -> PathBuf {
         crate::store::support_dir().join(match self {
             Self::Run => "run-commands.json",
-            Self::Setup => "setup-commands.json",
+            Self::Setup => worktrees::SETUP_AGREED_FILE,
             Self::Check => "check-commands.json",
         })
     }

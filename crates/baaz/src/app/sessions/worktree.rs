@@ -217,6 +217,15 @@ impl Harness {
         });
     }
 
+    /// Teardowns that did not run cleanly since the last look, said in a
+    /// toast each (plan 100 §5.3). Removals run off the UI thread, by many
+    /// paths, so they leave notes ([`worktrees::take_teardown_notes`]).
+    pub(crate) fn say_teardown_notes(&mut self, cx: &mut Context<Self>) {
+        for note in worktrees::take_teardown_notes() {
+            self.overlays.update(cx, |overlays, cx| overlays.warn_toast("Teardown", note, cx));
+        }
+    }
+
     /// A worktree's setup failed: the line that says what went wrong leads
     /// (the toast shows one line); the whole output is a press away. The
     /// worktree is kept.
@@ -441,6 +450,7 @@ impl Harness {
                 let body = format!("Its worktree is kept as it was ({error}).");
                 this.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't archive the worktree", body, cx));
             }
+            this.say_teardown_notes(cx);
             this.invalidate_list(cx);
         });
     }
@@ -463,6 +473,7 @@ impl Harness {
         let work = move || worktrees::one_at_a_time(|| {
             let mut notes = Vec::new();
             let mut moved = Vec::new();
+            let mut back = Vec::new();
             for member in members {
                 let folder = std::path::PathBuf::from(&member.folder);
                 let Some((worktree, _)) = worktrees::for_session(&state_dir, &member.provider, &member.id, Some(&folder)) else {
@@ -473,6 +484,7 @@ impl Harness {
                 }
                 match worktrees::restore(&state_dir, &worktree) {
                     Ok(restored) => {
+                        back.push(restored.worktree.clone());
                         if restored.worktree.path != folder {
                             notes.push(format!("Its old folder was taken; it is back at {}.", restored.worktree.path.display()));
                             moved.push((member.id.clone(), restored.worktree.path.to_string_lossy().into_owned()));
@@ -482,9 +494,15 @@ impl Harness {
                     Err(error) => notes.push(format!("Its worktree did not come back ({error}).")),
                 }
             }
-            (notes, moved)
+            (notes, moved, back)
         });
-        self.wire_call_in(cx, work, move |this, (notes, moved), _, cx| {
+        self.wire_call_in(cx, work, move |this, (notes, moved, back), _, cx| {
+            // A teardown that ran when it was archived undid its setup
+            // (plan 100 §5.3): set up again. One whose setup still stands
+            // is not run twice (`run_setup_once`).
+            for worktree in back {
+                this.run_worktree_setup(worktree, cx);
+            }
             // A worktree back at a fresh folder: the session's record names
             // it, so its next reopen (and its terminal) starts there.
             if !moved.is_empty() {
@@ -546,6 +564,7 @@ impl Harness {
         };
         self.wire_call_in(cx, work, move |this, moved, window, cx| match moved {
             Ok(root) => {
+                this.say_teardown_notes(cx);
                 this.reopen_in_folder(&session_id, root, window, cx);
                 this.overlays.update(cx, |overlays, cx| {
                     overlays.toast("Moved to the project folder", "The worktree's changes are in the project folder, uncommitted.", cx)

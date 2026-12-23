@@ -1033,3 +1033,121 @@ fn a_worktree_finds_the_check_its_project_folder_keeps_out_of_git() {
     assert_eq!(crate::checks::declared(&worktree.path).as_deref(), Some("make fast-test"));
     assert_eq!(crate::checks::detect(&worktree.path), crate::checks::Check::Command("make fast-test".to_owned()));
 }
+
+/// A project whose setup touches `made` and whose teardown appends the
+/// worktree's id to `torn` (or fails, with `fail`), both agreed to.
+fn teardown_project(scratch: &Scratch, fail: bool) -> (PathBuf, PathBuf) {
+    let root = project(scratch);
+    let torn = scratch.path().join("torn.txt");
+    std::fs::create_dir_all(root.join(".baaz")).expect(".baaz");
+    std::fs::write(root.join(".git/info/exclude"), "/.baaz/\n").expect("exclude");
+    let teardown = if fail { "exit 3".to_owned() } else { format!("echo \"$BAAZ_WORKTREE_ID\" >> {}", torn.display()) };
+    std::fs::write(root.join(".baaz/project.toml"), format!("setup = \"true\"\nteardown = '{teardown}'\n")).expect("project.toml");
+    let config = crate::project::read(&root, &root);
+    let agreement = setup_agreement(&config).expect("agreement");
+    assert!(agreement.contains(&teardown), "the person agrees to the teardown with the setup: {agreement}");
+    let state = scratch.state();
+    std::fs::create_dir_all(&state).expect("state");
+    let map = std::collections::BTreeMap::from([(root.to_string_lossy().into_owned(), agreement)]);
+    std::fs::write(state.join(SETUP_AGREED_FILE), serde_json::to_vec(&map).unwrap()).expect("agreed");
+    (root, torn)
+}
+
+fn set_up(state: &Path, worktree: &Worktree) {
+    let config = crate::project::read(&worktree.path, &worktree.project_root);
+    let agreement = setup_agreement(&config);
+    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    assert_eq!(run_setup_once(state, worktree, agreement.as_deref(), &env, SETUP_TIMEOUT), SetupOutcome::Ran);
+}
+
+#[test]
+fn teardown_runs_on_each_removal_path() {
+    let scratch = Scratch::new("teardown");
+    let (root, torn) = teardown_project(&scratch, false);
+    let state = scratch.state();
+    let discarded = create(&spec(&state, &root, None)).expect("one");
+    set_up(&state, &discarded);
+    assert_eq!(discard_unused(&state, &discarded), Ok(true));
+    let archived = create(&spec(&state, &root, None)).expect("two");
+    set_up(&state, &archived);
+    archive(&state, &archived, "key-archive").expect("archived");
+    let moved = create(&spec(&state, &root, None)).expect("three");
+    set_up(&state, &moved);
+    std::fs::write(moved.path.join("b.txt"), "new\n").expect("a change");
+    move_back(&state, &moved, "key-move").expect("moved back");
+    let never = create(&spec(&state, &root, None)).expect("four");
+    assert_eq!(run_teardown(&state, &never), TeardownOutcome::NotSetUp, "nothing to undo when setup never ran");
+    let lines: Vec<String> = std::fs::read_to_string(&torn).expect("teardown wrote").lines().map(str::to_owned).collect();
+    assert_eq!(lines, vec![discarded.worktree_id(), archived.worktree_id(), moved.worktree_id()]);
+}
+
+#[test]
+fn teardown_failure_still_removes_and_an_unagreed_one_never_runs() {
+    let scratch = Scratch::new("teardown-fail");
+    let (root, _) = teardown_project(&scratch, true);
+    let state = scratch.state();
+    let worktree = create(&spec(&state, &root, None)).expect("created");
+    set_up(&state, &worktree);
+    let name = worktree.path.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(discard_unused(&state, &worktree), Ok(true), "a failing teardown does not keep the worktree");
+    assert!(!worktree.path.exists());
+    assert!(take_teardown_notes().iter().any(|note| note.contains(&name) && note.contains("failed")));
+
+    // A teardown changed since the yes: not run, and said.
+    let other = create(&spec(&state, &root, None)).expect("other");
+    set_up(&state, &other);
+    std::fs::write(root.join(".baaz/project.toml"), "setup = \"true\"\nteardown = 'touch should-not-exist'\n").expect("changed");
+    assert_eq!(run_teardown(&state, &other), TeardownOutcome::NotAgreed);
+    assert!(!other.path.join("should-not-exist").exists());
+    let other_name = other.path.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(take_teardown_notes().iter().any(|note| note.contains(&other_name) && note.contains("changed")));
+}
+
+#[test]
+fn restore_after_teardown_runs_setup_again() {
+    let scratch = Scratch::new("teardown-restore");
+    let (root, torn) = teardown_project(&scratch, false);
+    let state = scratch.state();
+    let worktree = create(&spec(&state, &root, None)).expect("created");
+    set_up(&state, &worktree);
+    let archived = archive(&state, &worktree, "key").expect("archived");
+    assert!(torn.exists(), "the archive tore it down");
+    let restored = restore(&state, &archived).expect("restored").worktree;
+    set_up(&state, &restored);
+}
+
+/// Plan 100 §6: a declared `base_branch` wins over the folder's branch, its
+/// upstream fetched and taken when the local branch is behind it, the local
+/// branch when it is ahead.
+#[test]
+fn base_branch_wins_and_is_fetched_when_tracked() {
+    let scratch = Scratch::new("base-branch");
+    let (root, moved) = project_with_origin(&scratch);
+    run(&root, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(root.join("f.txt"), "feature\n").expect("f.txt");
+    run(&root, &["add", "-A"]);
+    run(&root, &["commit", "-q", "-m", "feature"]);
+    std::fs::create_dir_all(root.join(".baaz")).expect(".baaz");
+    std::fs::write(root.join(".git/info/exclude"), "/.baaz/\n").expect("exclude");
+    std::fs::write(root.join(".baaz/local.toml"), "base_branch = \"main\"\n").expect("local.toml");
+    assert_eq!(resolve_base(&root).expect("base"), Base { commit: moved.clone(), label: "origin/main".into() }, "behind: the fetched upstream");
+    run(&root, &["checkout", "-q", "main"]);
+    run(&root, &["merge", "-q", "--ff-only", "origin/main"]);
+    std::fs::write(root.join("a.txt"), "unpushed\n").expect("edit");
+    run(&root, &["commit", "-q", "-am", "unpushed"]);
+    let ahead = run(&root, &["rev-parse", "HEAD"]);
+    run(&root, &["checkout", "-q", "feature"]);
+    assert_eq!(resolve_base(&root).expect("base"), Base { commit: ahead, label: "main".into() }, "ahead: the local branch");
+}
+
+#[test]
+fn base_branch_missing_falls_back_to_the_folders_branch() {
+    let scratch = Scratch::new("base-missing");
+    let root = project(&scratch);
+    std::fs::create_dir_all(root.join(".baaz")).expect(".baaz");
+    std::fs::write(root.join(".baaz/local.toml"), "base_branch = \"trunk\"\n").expect("local.toml");
+    let head = run(&root, &["rev-parse", "HEAD"]);
+    assert_eq!(resolve_base(&root).expect("base"), Base { commit: head.clone(), label: "main".into() });
+    run(&root, &["branch", "trunk"]);
+    assert_eq!(resolve_base(&root).expect("base"), Base { commit: head, label: "trunk".into() }, "untracked: the local branch");
+}

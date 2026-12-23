@@ -3,7 +3,8 @@
 //! A session that opts in runs in its own `git worktree`, made under
 //! `<worktrees root>/<project>/<name>` ([`worktrees_root`]) on a new branch `<prefix><name>`
 //! (prefix from Settings, [`DEFAULT_BRANCH_PREFIX`] by default), cut from
-//! the branch the project folder is on ([`resolve_base`]). Its row in
+//! the branch the project folder is on, or the `base_branch` it declares
+//! ([`resolve_base`]). Its row in
 //! `baaz.db` ([`crate::db::worktrees`]) holds the folder, the branch, the
 //! commit it was cut from and its block of ten ports; the session row's
 //! `worktree_id` ties the two once the session has an id.
@@ -260,6 +261,31 @@ pub struct Base {
     pub label: String,
 }
 
+/// How long a declared base branch's fetch may take before the cached ref
+/// is used.
+pub const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// [`resolve_base`] for a declared `base_branch`: `None` when no local
+/// branch has that name.
+fn declared_base(root: &Path, branch: &str) -> Option<Base> {
+    let local = git_ok(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}^{{commit}}")]).ok()?;
+    let upstream = git_ok(root, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", &format!("{branch}@{{upstream}}")]).ok();
+    let Some((remote, remote_branch)) = upstream.as_deref().and_then(|name| name.split_once('/')) else {
+        return Some(Base { commit: local, label: branch.to_owned() });
+    };
+    match git(root, &["fetch", "--no-tags", "--quiet", remote, remote_branch], FETCH_TIMEOUT) {
+        Some(done) if done.ok => {}
+        Some(done) => crate::baaz_log!("worktree: fetching {remote}/{remote_branch} failed ({}); using the cached ref", first_line(&done.text, "no reason given")),
+        None => crate::baaz_log!("worktree: fetching {remote}/{remote_branch} took over {}s; using the cached ref", FETCH_TIMEOUT.as_secs()),
+    }
+    let label = format!("{remote}/{remote_branch}");
+    let fetched = git_ok(root, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/{label}^{{commit}}")]).ok();
+    match fetched {
+        Some(fetched) if fetched != local && git_ok(root, &["merge-base", "--is-ancestor", &local, &fetched]).is_ok() => Some(Base { commit: fetched, label }),
+        _ => Some(Base { commit: local, label: branch.to_owned() }),
+    }
+}
+
 /// The commit a new worktree is cut from: the branch the project folder
 /// is on, as it stands locally, or its `HEAD` when it is on no branch.
 ///
@@ -270,7 +296,20 @@ pub struct Base {
 /// still needs. A worktree is a second desk for the work in front of the
 /// person. Uncommitted work is not carried (a writer's worktree carries it:
 /// [`lead_state`]), and nothing is fetched.
+///
+/// A `base_branch` the project declares (plan 100 §6, either file) wins when
+/// that branch exists here: its upstream is fetched first (that branch only,
+/// within [`FETCH_TIMEOUT`]; a fetch that fails or times out uses the cached
+/// ref, and says so in the log), and the newer of the two is taken — the
+/// upstream when the local branch is behind it, else the local branch (the
+/// person's latest work, not pushed yet: docs/90 5.8).
 pub fn resolve_base(root: &Path) -> Result<Base, String> {
+    if let Some(branch) = crate::project::read(root, root).base_branch {
+        match declared_base(root, &branch) {
+            Some(base) => return Ok(base),
+            None => crate::baaz_log!("worktree: base_branch `{branch}` is not a branch here; cutting from the folder's branch"),
+        }
+    }
     let commit = git_ok(root, &["rev-parse", "--verify", "HEAD^{commit}"])
         .map_err(|_| "The project has no commit to start a worktree from.".to_owned())?;
     let label = git_ok(root, &["symbolic-ref", "--short", "-q", "HEAD"])
@@ -802,8 +841,9 @@ pub enum SetupOutcome {
     NotDeclared,
     /// It ran before, for this worktree: never twice.
     AlreadyRan,
-    /// It is not the command the person agreed to for this project: what it
-    /// says now. Nothing ran and the worktree's stamp is unset.
+    /// It is not what the person agreed to for this project: what it says
+    /// now ([`setup_agreement`], with its teardown when one is declared).
+    /// Nothing ran and the worktree's stamp is unset.
     NotAgreed(String),
     /// It ran and exited 0.
     Ran,
@@ -827,7 +867,7 @@ pub fn run_setup_once(
     timeout: Duration,
 ) -> SetupOutcome {
     let config = crate::project::read(&worktree.path, &worktree.project_root);
-    let Some(setup) = config.setup else { return SetupOutcome::NotDeclared };
+    let Some(setup) = config.setup.clone() else { return SetupOutcome::NotDeclared };
     let db_path = crate::db::path_in(state_dir);
     let id = worktree.id.clone();
     let ran = crate::db::call(db_path.clone(), move |db| crate::db::worktrees::setup_ran(&db.conn, &id));
@@ -837,13 +877,14 @@ pub fn run_setup_once(
         Some(Err(error)) => return SetupOutcome::Failed(format!("the worktree's row did not read ({error})")),
         None => return SetupOutcome::Failed("Baaz's database is not available".to_owned()),
     }
-    if agreed != Some(setup.as_str()) {
-        return SetupOutcome::NotAgreed(setup);
+    let agreement = setup_agreement(&config).unwrap_or_else(|| setup.clone());
+    if agreed != Some(agreement.as_str()) {
+        return SetupOutcome::NotAgreed(agreement);
     }
     let id = worktree.id.clone();
     logged_db("recording that setup ran", &worktree.path, crate::db::call(db_path, move |db| crate::db::worktrees::mark_setup(&db.conn, &id)));
     let log = worktree.setup_log();
-    let outcome = run_script(&setup, worktree, base_env, &log, timeout);
+    let outcome = run_script(&setup, worktree, &worktree.path, base_env, &log, timeout);
     match &outcome {
         SetupOutcome::Ran => crate::baaz_log!("worktree: setup ran in {}", worktree.path.display()),
         SetupOutcome::Failed(why) => {
@@ -852,6 +893,112 @@ pub fn run_setup_once(
         _ => {}
     }
     outcome
+}
+
+/// Where the person's yes to each project's setup is kept, in the state
+/// folder: project folder → [`setup_agreement`]. The app writes it.
+pub const SETUP_AGREED_FILE: &str = "setup-commands.json";
+
+/// What a setup's agreement adds when the project declares a teardown too:
+/// the person agrees to both at once, and to both again when either changes.
+const TEARDOWN_MARK: &str = "\n# and when the worktree goes:\n";
+
+/// How long a teardown may take before its group is killed. A teardown never
+/// holds a removal up for longer.
+pub const TEARDOWN_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// What the person agrees to before a worktree's setup runs: the `setup`,
+/// and the `teardown` under it when there is one (plan 100 §5.3). `None`
+/// when no setup is declared.
+pub fn setup_agreement(config: &ProjectConfig) -> Option<String> {
+    let setup = config.setup.clone()?;
+    Some(match &config.teardown {
+        Some(teardown) => format!("{setup}{TEARDOWN_MARK}{teardown}"),
+        None => setup,
+    })
+}
+
+/// The teardown the person agreed to in `project_root`, read from
+/// [`SETUP_AGREED_FILE`].
+fn agreed_teardown(state_dir: &Path, project_root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(state_dir.join(SETUP_AGREED_FILE)).ok()?;
+    let map: std::collections::BTreeMap<String, String> = serde_json::from_str(&text).ok()?;
+    map.get(&*project_root.to_string_lossy())?.split_once(TEARDOWN_MARK).map(|(_, teardown)| teardown.to_owned())
+}
+
+/// How a worktree's teardown went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TeardownOutcome {
+    /// The project declares no `teardown`.
+    NotDeclared,
+    /// Its setup never ran here, so there is nothing to undo.
+    NotSetUp,
+    /// It is not the teardown the person agreed to: nothing ran.
+    NotAgreed,
+    /// It ran and exited 0; the row's setup stamp is cleared, so a restore
+    /// sets the worktree up again.
+    Ran,
+    /// It ran and failed, or timed out: why. The removal goes on.
+    Failed(String),
+}
+
+/// What became of teardowns that did not run cleanly, for the app to tell
+/// the person ([`take_teardown_notes`]): removals run off the UI thread,
+/// through many paths, and none of them may fail for it.
+fn teardown_notes() -> &'static std::sync::Mutex<Vec<String>> {
+    static NOTES: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> = std::sync::OnceLock::new();
+    NOTES.get_or_init(Default::default)
+}
+
+/// The teardown notes since the last call, oldest first.
+pub fn take_teardown_notes() -> Vec<String> {
+    std::mem::take(&mut *teardown_notes().lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
+/// Run the project's `teardown` for `worktree`, which is about to go
+/// (plan 100 §5.3): in its folder, or in the project folder with the
+/// worktree's variables when the folder is gone already. Only when its setup
+/// ran, and only the teardown the person agreed to with that setup. Never
+/// blocks the removal for more than [`TEARDOWN_TIMEOUT`], and a failure is
+/// only noted. Called by [`discard_unused`], [`archive`] and [`move_back`],
+/// which every other removal goes through. Blocks.
+pub fn run_teardown(state_dir: &Path, worktree: &Worktree) -> TeardownOutcome {
+    let dir = if worktree.path.is_dir() { worktree.path.clone() } else { worktree.project_root.clone() };
+    let config = crate::project::read(&dir, &worktree.project_root);
+    let Some(teardown) = config.teardown else { return TeardownOutcome::NotDeclared };
+    let db_path = crate::db::path_in(state_dir);
+    let id = worktree.id.clone();
+    if !matches!(crate::db::call(db_path.clone(), move |db| crate::db::worktrees::setup_stamped(&db.conn, &id)), Some(Ok(true))) {
+        return TeardownOutcome::NotSetUp;
+    }
+    let name = worktree.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    if agreed_teardown(state_dir, &worktree.project_root).as_deref() != Some(teardown.as_str()) {
+        crate::baaz_log!("worktree: teardown not run for {} (not the one agreed to)", worktree.path.display());
+        note_teardown(format!("The project's teardown was not run for {name}: it is new or changed since you agreed to it."));
+        return TeardownOutcome::NotAgreed;
+    }
+    let mut base: Vec<(OsString, OsString)> = std::env::vars_os().filter(|(key, _)| key != "PATH").collect();
+    base.push(("PATH".into(), provider::env_path::login_path().to_owned()));
+    let log = worktree.setup_log();
+    let outcome = match run_script(&teardown, worktree, &dir, &base, &log, TEARDOWN_TIMEOUT) {
+        SetupOutcome::Ran => {
+            let id = worktree.id.clone();
+            logged_db("clearing the setup stamp", &worktree.path, crate::db::call(db_path, move |db| crate::db::worktrees::clear_setup(&db.conn, &id)));
+            crate::baaz_log!("worktree: teardown ran for {}", worktree.path.display());
+            TeardownOutcome::Ran
+        }
+        SetupOutcome::Failed(why) => {
+            crate::baaz_log!("worktree: teardown failed for {} ({why}); see {}", worktree.path.display(), log.display());
+            note_teardown(format!("The project's teardown failed for {name} ({why}); what its setup made may still be there."));
+            TeardownOutcome::Failed(why)
+        }
+        other => TeardownOutcome::Failed(format!("{other:?}")),
+    };
+    outcome
+}
+
+fn note_teardown(note: String) {
+    teardown_notes().lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(note);
 }
 
 /// The line of a failed setup's log that says what went wrong, for the
@@ -909,7 +1056,7 @@ fn strip_colour(text: &str) -> String {
 
 /// `sh -c <script>` in the worktree, in a new session (its own process
 /// group), output appended to `log`.
-fn run_script(script: &str, worktree: &Worktree, base_env: &[(OsString, OsString)], log: &Path, timeout: Duration) -> SetupOutcome {
+fn run_script(script: &str, worktree: &Worktree, dir: &Path, base_env: &[(OsString, OsString)], log: &Path, timeout: Duration) -> SetupOutcome {
     use provider::session_spawn::{spawn_in_new_session, FileAction};
     let mut ours = worktree.full_env();
     let login = base_env.iter().find(|(key, _)| key == "PATH").map(|(_, value)| value.to_string_lossy().into_owned()).unwrap_or_default();
@@ -931,7 +1078,7 @@ fn run_script(script: &str, worktree: &Worktree, base_env: &[(OsString, OsString
                 flags: libc::O_WRONLY | libc::O_CREAT | libc::O_APPEND,
             },
             FileAction::Dup2 { from: 1, to: 2 },
-            FileAction::Chdir(worktree.path.as_os_str().to_owned()),
+            FileAction::Chdir(dir.as_os_str().to_owned()),
         ],
     );
     let pid = match spawned {
@@ -1155,6 +1302,7 @@ pub fn discard_unused(state_dir: &Path, worktree: &Worktree) -> Result<bool, Str
             crate::baaz_log!("worktree: {} has changes; kept", worktree.path.display());
             return Ok(false);
         }
+        run_teardown(state_dir, worktree);
         unlock(worktree);
         let path = worktree.path.to_string_lossy();
         if let Err(error) = git_ok(&worktree.project_root, &["worktree", "remove", &path]) {
@@ -1162,6 +1310,7 @@ pub fn discard_unused(state_dir: &Path, worktree: &Worktree) -> Result<bool, Str
             return Err(error);
         }
     } else {
+        run_teardown(state_dir, worktree);
         logged("git worktree prune", &worktree.path, git_ok(&worktree.project_root, &["worktree", "prune"]));
     }
     let tip = git_ok(&worktree.project_root, &["rev-parse", "--verify", &format!("refs/heads/{}^{{commit}}", worktree.branch)]);
@@ -1296,6 +1445,7 @@ pub fn archive(state_dir: &Path, worktree: &Worktree, key: &str) -> Result<Workt
     let snapshot = snapshot_of(worktree, key)?;
     record_archived(state_dir, worktree, &snapshot)?;
     forget(&worktree.path);
+    run_teardown(state_dir, worktree);
     remove_folder(worktree)?;
     crate::baaz_log!("worktree: archived {} (branch {} kept)", worktree.path.display(), worktree.branch);
     Ok(Worktree { snapshot: Some(snapshot), ..worktree.clone() })
@@ -1316,9 +1466,11 @@ pub struct Restored {
 /// old folder (a fresh name beside it when something is there now; a
 /// branch deleted meanwhile is made again at the snapshot's head), put the
 /// preserved work back — tracked changes unstaged, everything new
-/// untracked — copy the `.worktreeinclude` files again and lock it. The
-/// setup script is not run again: it ran once for this worktree, and what
-/// it made outside git (ignored files) went with the folder. Blocks.
+/// untracked — copy the `.worktreeinclude` files again and lock it. It
+/// never runs setup itself. The app runs [`run_setup_once`] after it,
+/// which does nothing while the row's stamp stands, and sets the worktree
+/// up again when an archive's teardown cleared the stamp ([`run_teardown`]).
+/// Blocks.
 pub fn restore(state_dir: &Path, worktree: &Worktree) -> Result<Restored, String> {
     let Some(snapshot) = worktree.snapshot.clone() else {
         return Err(format!("{} is not archived.", worktree.path.display()));
@@ -1363,7 +1515,7 @@ pub fn restore(state_dir: &Path, worktree: &Worktree) -> Result<Restored, String
         None => crate::baaz_log!("worktree: the database was away for the restore of {}", live.path.display()),
     }
     remember_env(&live);
-    crate::baaz_log!("worktree: restored {} on {} (setup not run again)", live.path.display(), live.branch);
+    crate::baaz_log!("worktree: restored {} on {}", live.path.display(), live.branch);
     Ok(Restored { worktree: live, note })
 }
 
@@ -1451,6 +1603,7 @@ pub fn move_back(state_dir: &Path, worktree: &Worktree, key: &str) -> Result<(),
         .map_err(|error| format!("The changes did not apply to the project folder ({error})."))?;
     record_archived(state_dir, worktree, &snapshot)?;
     forget(&worktree.path);
+    run_teardown(state_dir, worktree);
     remove_folder(worktree)?;
     let id = worktree.id.clone();
     logged_db("removing the row", &worktree.path, crate::db::call(crate::db::path_in(state_dir), move |db| crate::db::worktrees::delete(&db.conn, &id)));

@@ -163,13 +163,15 @@ fn a_session_with_the_worktree_default_on_runs_and_writes_only_in_its_worktree(c
         "the session's folder is a worktree under the state dir: {}",
         folder.display()
     );
-    let port = baaz_core::worktrees::by_path(&state.2, &folder).expect("its row").port;
+    let row = baaz_core::worktrees::by_path(&state.2, &folder).expect("its row");
+    let port = row.port;
+    let (worktree_id, slot) = (row.worktree_id(), (port - baaz_core::worktrees::PORT_BASE) / baaz_core::worktrees::PORT_BLOCK);
     assert_eq!(
         *seen.lock().expect("seen"),
         vec![
             folder.to_string_lossy().into_owned(),
             format!(
-                "BAAZ_WORKTREE_PATH={} BAAZ_PROJECT_ROOT={} BAAZ_PORT={port} BAAZ_PORT_COUNT=10",
+                "BAAZ_WORKTREE_PATH={} BAAZ_PROJECT_ROOT={} BAAZ_PORT={port} BAAZ_PORT_COUNT=10 BAAZ_WORKTREE_ID={worktree_id} BAAZ_SLOT={slot}",
                 folder.display(),
                 root.display()
             ),

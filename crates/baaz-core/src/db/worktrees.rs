@@ -64,6 +64,24 @@ pub fn mark_setup(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// Clear the row's setup stamp: its teardown undid what setup made, so a
+/// restored worktree is set up again.
+pub fn clear_setup(conn: &Connection, id: &str) -> rusqlite::Result<()> {
+    super::check_writer("clear worktree setup");
+    super::exec(conn, "UPDATE worktree SET setup_at = NULL WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+/// Whether the row exists and its setup stamp is set: what a teardown
+/// needs before it undoes anything (unlike [`setup_ran`], a missing row is
+/// `false`).
+pub fn setup_stamped(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    super::check_writer("read worktree setup");
+    let stamp: Option<Option<i64>> =
+        conn.query_row("SELECT setup_at FROM worktree WHERE id = ?1", params![id], |row| row.get(0)).optional()?;
+    Ok(stamp.flatten().is_some())
+}
+
 /// Whether the row's setup script already ran (or the row is gone).
 pub fn setup_ran(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     super::check_writer("read worktree setup");
