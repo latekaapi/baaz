@@ -646,3 +646,40 @@ follows the tag flow in `AGENTS.md`.
    carry the reason plan 85 §1.0 asks for. Keep them, or decide automatically?
 3. **`local.toml` excluded through `.git/info/exclude`.** Is a file Baaz writes into the project acceptable
    when the person has not committed `project.toml`? The example already does this by hand.
+
+---
+
+## 13. Follow-ups from the M3.5 run (23 Dec 2026)
+
+Found while Baaz ran Acme M3.5 Phase A (a Codex writer under a Claude Code lead). Not yet staged.
+
+1. **A worker's question for its lead goes to the person, and the answer never reaches the lead.** The Phase A
+   worker asked the lead to amend its scope. Baaz showed the question on the lead's card as "a worker is
+   waiting for your answer". The person's answer went back to the worker, so the lead had to be told
+   separately in its own composer. A question the worker addresses to the lead should go to the lead as a
+   message. One that needs the person should reach the lead with the person's answer attached, because the
+   lead is the one that acts on it (amend, land, stop).
+2. **Approving a file outside a worker's scope does not widen the scope.** The person approved
+   `tests/Browser/journeys.spec.ts` and `config/database.php` (Acme Q30 and Q31). The worker changed them,
+   and the judge (`worker_work.rs:227-235`) refused the work for "files outside the task's scope".
+   That cost a re-report round. The task's card also showed every criterion as "Not met by the check",
+   although the check had passed (49 Node and 7 Pest tests) and only the scope rule failed. Fix both:
+   - When the person's answer approves named files, offer to add them to the scope (`amend.scope`).
+   - Show a scope-only refusal as just that, and leave the criteria as the check left them.
+3. **Token budgets count cache reads, and are charged only when a turn ends.** The Phase A worker was
+   stopped at "8.9M against a 2M default".
+   - Both providers' `tokens_in` include cached input (Codex `input_tokens`, `provider-codex/src/fold.rs:2450`;
+     Claude Code adds `cache_read` and `cache_write`, `provider-claude-code/src/fold.rs:1295-1297`), and
+     `charge_turn` (`baaz-core/src/db/tasks.rs:23`) sums them. An agentic turn re-reads its whole context
+     on every tool call, so most of the count is cheap cache reads.
+   - The default (`tasks.rs:188`, 2M tokens and 60 minutes) and the most a lead may give
+     (`goals.rs:459-463`, 5M and 180 minutes on a subscription) are below what one real phase uses, so a lead
+     cannot set a budget high enough.
+   - A turn is charged only when it finishes, and `stall_tick` (`orchestra/stalls.rs:40`) compares after the
+     fact. A single long turn ran to 4.5 times its budget and was then stopped mid re-report.
+
+   The fix:
+   - Budget on uncached input plus output, or weight cache reads by their price.
+   - Charge from the provider's running token counts during the turn.
+   - Warn the lead at 80%.
+   - Set the default and the cap from measured phase sizes, not guesses.
