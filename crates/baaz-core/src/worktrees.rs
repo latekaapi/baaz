@@ -19,14 +19,17 @@
 //!   project root, keeping their paths ([`copy_included`]). No file, nothing
 //!   copied.
 //! * **`.baaz/project.toml`** declares `setup`, `run` and `preview_url`
-//!   ([`ProjectConfig`]). `run` and `preview_url` are the session's Run
+//!   ([`ProjectConfig`], read with `.baaz/local.toml` by [`crate::project`]). `run` and `preview_url` are the session's Run
 //!   (in the app). `setup` runs once per worktree, in it, through
 //!   `sh -c`, in its own session and process group (the `posix_spawn`
 //!   helper, never `pre_exec`), with a timeout and its output in a log file
 //!   beside the worktree ([`run_setup_once`]). A failing setup keeps the
 //!   worktree.
 //! * **Env**: [`Worktree::env`] — `BAAZ_WORKTREE_PATH`, `BAAZ_PROJECT_ROOT`,
-//!   `BAAZ_PORT` (the first of the block) and `BAAZ_PORT_COUNT`. A session
+//!   `BAAZ_PORT` (the first of the block), `BAAZ_PORT_COUNT`,
+//!   `BAAZ_WORKTREE_ID` and `BAAZ_SLOT`; [`Worktree::full_env`] adds the
+//!   project's `[env]`, expanded with them. The project folder itself gets
+//!   no `BAAZ_WORKTREE_ID` and no `[env]`. A session
 //!   that runs in no worktree gets a block for the life of its Run's
 //!   terminal tab instead ([`run_port_block`], [`plain_env`]), taken from
 //!   the top of the range down, so it never meets a worktree's row.
@@ -63,7 +66,7 @@ pub const SETUP_TIMEOUT: Duration = Duration::from_secs(600);
 /// The file that names the ignored files a worktree gets copies of.
 pub const INCLUDE_FILE: &str = ".worktreeinclude";
 /// The project's own declarations, relative to its root.
-pub const PROJECT_FILE: &str = ".baaz/project.toml";
+pub use crate::project::PROJECT_FILE;
 /// The folder under the state dir that holds every worktree.
 const WORKTREES_DIR: &str = "worktrees";
 /// How long a git command that is not a fetch or a setup may take.
@@ -112,13 +115,37 @@ pub struct Snapshot {
 impl Worktree {
     /// What the worktree's setup script (and anything else started for its
     /// session) is given on top of the inherited environment.
+    /// `BAAZ_WORKTREE_ID` and `BAAZ_SLOT` (plan 100 §5.1) name what is the
+    /// worktree's own outside its folder: a database, a key prefix.
     pub fn env(&self) -> Vec<(String, String)> {
         vec![
             ("BAAZ_WORKTREE_PATH".to_owned(), self.path.to_string_lossy().into_owned()),
             ("BAAZ_PROJECT_ROOT".to_owned(), self.project_root.to_string_lossy().into_owned()),
             ("BAAZ_PORT".to_owned(), self.port.to_string()),
             ("BAAZ_PORT_COUNT".to_owned(), PORT_BLOCK.to_string()),
+            ("BAAZ_WORKTREE_ID".to_owned(), self.worktree_id()),
+            ("BAAZ_SLOT".to_owned(), (self.port.saturating_sub(PORT_BASE) / PORT_BLOCK).to_string()),
         ]
+    }
+
+    /// `w` and the first ten hex digits of the row's id: lower case,
+    /// `[a-z0-9]`, eleven characters, so a valid part of a database name, a
+    /// key prefix or a host label. Never reused, unlike the port block.
+    pub fn worktree_id(&self) -> String {
+        let hex: String = self.id.chars().filter(char::is_ascii_hexdigit).map(|c| c.to_ascii_lowercase()).take(10).collect();
+        format!("w{hex}")
+    }
+
+    /// [`Self::env`] and the project's `[env]` expanded with it
+    /// ([`crate::project::expand_env`]): what everything started in the
+    /// worktree gets — its session, terminals, setup and checks. Reads the
+    /// project's files; blocks.
+    pub fn full_env(&self) -> Vec<(String, String)> {
+        let ours = self.env();
+        let declared = crate::project::read(&self.path, &self.project_root).env;
+        let mut env = crate::project::expand_env(&declared, &ours);
+        env.extend(ours);
+        env
     }
 
     /// Where its setup script's output goes: beside the folder, never in it.
@@ -764,120 +791,7 @@ fn link_folder(source: &Path, target: &Path, rel: &str) -> bool {
 
 // ----------------------------------------------------------- project.toml
 
-/// What a project declares in `.baaz/project.toml`. Stage 6 runs `setup`;
-/// the session's Run starts `run` and opens `preview_url`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectConfig {
-    /// Runs once in each new worktree.
-    pub setup: Option<String>,
-    /// Starts the project: the session's Run types it into a terminal tab
-    /// of the session's own, with the session's port block in its env.
-    pub run: Option<String>,
-    /// Where the running project answers: `${BAAZ_PORT}` or `$BAAZ_PORT`
-    /// in it is the session's first port.
-    pub preview_url: Option<String>,
-}
-
-/// The project's declarations: the worktree's own `.baaz/project.toml`
-/// (the committed one), else the project root's. Missing, unreadable or
-/// unparsable reads as nothing declared.
-pub fn read_project_config(folder: &Path, project_root: &Path) -> ProjectConfig {
-    [folder, project_root]
-        .iter()
-        .find_map(|dir| std::fs::read_to_string(dir.join(PROJECT_FILE)).ok())
-        .map(|text| parse_project_toml(&text))
-        .unwrap_or_default()
-}
-
-/// The three top-level string keys of a `project.toml`. A small reader of
-/// the TOML that file needs — `key = "basic"`, `key = 'literal'` and
-/// `key = """multi-line"""` strings and `#` comments — not a TOML parser:
-/// tables end the top level, and anything else is skipped.
-pub fn parse_project_toml(text: &str) -> ProjectConfig {
-    let mut config = ProjectConfig::default();
-    let mut lines = text.lines();
-    while let Some(line) = lines.next() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            break;
-        }
-        let Some((key, value)) = line.split_once('=') else { continue };
-        let key = key.trim();
-        let value = value.trim();
-        let parsed = if let Some(rest) = value.strip_prefix("\"\"\"") {
-            // A multi-line basic string: to the closing `"""`, the newline
-            // right after the opener trimmed, as TOML does.
-            let mut body = String::new();
-            let mut rest = rest.to_owned();
-            loop {
-                if let Some(end) = rest.find("\"\"\"") {
-                    body.push_str(&rest[..end]);
-                    break Some(unescape(&body));
-                }
-                body.push_str(&rest);
-                body.push('\n');
-                match lines.next() {
-                    Some(next) => rest = next.to_owned(),
-                    None => break None,
-                }
-            }
-            .map(|body| body.strip_prefix('\n').map(str::to_owned).unwrap_or(body))
-        } else if let Some(rest) = value.strip_prefix('"') {
-            closing(rest, '"').map(unescape)
-        } else if let Some(rest) = value.strip_prefix('\'') {
-            rest.find('\'').map(|end| rest[..end].to_owned())
-        } else {
-            None
-        };
-        let Some(parsed) = parsed else { continue };
-        match key {
-            "setup" => config.setup = Some(parsed),
-            "run" => config.run = Some(parsed),
-            "preview_url" => config.preview_url = Some(parsed),
-            _ => {}
-        }
-    }
-    config.setup = config.setup.filter(|text| !text.trim().is_empty());
-    config.run = config.run.filter(|text| !text.trim().is_empty());
-    config.preview_url = config.preview_url.filter(|text| !text.trim().is_empty());
-    config
-}
-
-/// A basic string's body up to its unescaped closing quote.
-fn closing(rest: &str, quote: char) -> Option<&str> {
-    let mut escaped = false;
-    for (at, c) in rest.char_indices() {
-        match c {
-            '\\' if !escaped => escaped = true,
-            c if c == quote && !escaped => return Some(&rest[..at]),
-            _ => escaped = false,
-        }
-    }
-    None
-}
-
-fn unescape(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut chars = body.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('"') => out.push('"'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
-}
+pub use crate::project::ProjectConfig;
 
 // ----------------------------------------------------------------- setup
 
@@ -912,7 +826,7 @@ pub fn run_setup_once(
     base_env: &[(OsString, OsString)],
     timeout: Duration,
 ) -> SetupOutcome {
-    let config = read_project_config(&worktree.path, &worktree.project_root);
+    let config = crate::project::read(&worktree.path, &worktree.project_root);
     let Some(setup) = config.setup else { return SetupOutcome::NotDeclared };
     let db_path = crate::db::path_in(state_dir);
     let id = worktree.id.clone();
@@ -997,7 +911,11 @@ fn strip_colour(text: &str) -> String {
 /// group), output appended to `log`.
 fn run_script(script: &str, worktree: &Worktree, base_env: &[(OsString, OsString)], log: &Path, timeout: Duration) -> SetupOutcome {
     use provider::session_spawn::{spawn_in_new_session, FileAction};
-    let ours = worktree.env();
+    let mut ours = worktree.full_env();
+    let login = base_env.iter().find(|(key, _)| key == "PATH").map(|(_, value)| value.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Some(path) = crate::project::path_with(&crate::project::read(&worktree.path, &worktree.project_root).path, &login) {
+        ours.push(("PATH".to_owned(), path));
+    }
     let mut env: Vec<(OsString, OsString)> =
         base_env.iter().filter(|(key, _)| !ours.iter().any(|(name, _)| key == name.as_str())).cloned().collect();
     env.extend(ours.into_iter().map(|(key, value)| (OsString::from(key), OsString::from(value))));
@@ -1098,7 +1016,7 @@ pub fn by_path(state_dir: &Path, folder: &Path) -> Option<Worktree> {
 }
 
 /// The variables a session running in `folder` is started with: the
-/// worktree's [`Worktree::env`] when `folder` is one of Baaz's live
+/// worktree's [`Worktree::full_env`] when `folder` is one of Baaz's live
 /// worktrees with a row, else none. Reads the database only for a folder under
 /// [`worktrees_root`]; what it finds is remembered for
 /// [`cached_env_for_folder`].
@@ -1106,7 +1024,7 @@ pub fn env_for_folder(state_dir: &Path, folder: &Path) -> Vec<(String, String)> 
     if !is_worktree_folder(state_dir, folder) {
         return Vec::new();
     }
-    by_path(state_dir, folder).filter(|worktree| worktree.snapshot.is_none()).map(|worktree| worktree.env()).unwrap_or_default()
+    by_path(state_dir, folder).filter(|worktree| worktree.snapshot.is_none()).map(|worktree| worktree.full_env()).unwrap_or_default()
 }
 
 /// What this run knows of each live worktree, by folder: filled by
@@ -1155,9 +1073,10 @@ fn forget(folder: &Path) {
 }
 
 /// [`env_for_folder`] from what this run already knows, without the
-/// database: empty for a folder no lookup or create has named yet.
+/// database (the project's two small files are read): empty for a folder
+/// no lookup or create has named yet.
 pub fn cached_env_for_folder(folder: &Path) -> Vec<(String, String)> {
-    cached(|map| map.get(folder).map(Worktree::env)).unwrap_or_default()
+    cached(|map| map.get(folder).cloned()).map(|worktree| worktree.full_env()).unwrap_or_default()
 }
 
 /// The live worktree in `folder`, from what this run already knows (no

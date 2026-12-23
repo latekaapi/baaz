@@ -60,6 +60,7 @@ pub mod memory_lint;
 pub mod origin;
 pub mod pane_tools;
 pub mod plan;
+pub mod project;
 pub mod projects;
 pub mod provider_sessions;
 pub mod provider_status;

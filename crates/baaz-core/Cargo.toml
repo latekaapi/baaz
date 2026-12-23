@@ -46,6 +46,8 @@ libc.workspace = true
 # log file (`log.rs`, `init_forward`).
 log = "0.4"
 url = "2.5"
+# `.baaz/project.toml` and `.baaz/local.toml` (`project.rs`).
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 # Attachments: spreadsheets, PDFs and archives read as text (`attachments.rs`).
 calamine.workspace = true
 pdf-extract.workspace = true

@@ -2,15 +2,16 @@
 //! shared by orchestration's verdict (14.5) and goals (Stage 15).
 //!
 //! [`detect`] reads the folder for its test command, in this order: the
-//! project's own `.baaz/project.toml` `check`, a `package.json` `test`
+//! project's own `.baaz/project.toml` `check` ([`declared`]; a worktree's
+//! comes from its project folder when it has none of its own), a `package.json` `test`
 //! script (with the package manager its lock file names), `Cargo.toml`,
 //! Python (`pyproject.toml` / `pytest.ini` / `setup.cfg` with pytest, or a
 //! `tests/` folder of `test_*.py`), `go.mod`, a `Makefile` `test:` target.
 //! Nothing found means [`Check::Parse`]: a commit exists and the changed
 //! files parse.
 //!
-//! [`run`] runs a command in a folder with a deadline and keeps the tail of
-//! its output: what a failing check sends back. Checks of one project run
+//! [`run`] runs a command in a folder with a deadline, the project's `path`
+//! folders in front of `PATH`, and keeps the tail of its output: what a failing check sends back. Checks of one project run
 //! one at a time ([`one_at_a_time`]), and a failure that is the
 //! environment's — a missing tool or dependency folder — is told apart
 //! from the work's ([`environment_cause`], docs/90 5.10).
@@ -39,9 +40,11 @@ impl Check {
 /// The check the folder's `.baaz/project.toml` declares. Anyone who can
 /// write there decides it, so Baaz shows it to the person before it runs
 /// (docs/90 12.9).
+/// In a worktree it is the worktree's own file, else the project folder's
+/// (a file kept out of git is in no worktree), with `.baaz/local.toml` on
+/// top ([`crate::project::read_for`]).
 pub fn declared(folder: &Path) -> Option<String> {
-    let config = std::fs::read_to_string(folder.join(".baaz/project.toml")).ok()?;
-    toml_string(&config, "check").or_else(|| toml_string(&config, "test"))
+    crate::project::read_for(folder).check
 }
 
 /// Find the folder's check (see the module doc).
@@ -106,15 +109,6 @@ pub fn missing_tool(check: &Check, folder: &Path) -> Option<String> {
     matches!(found, Ok(status) if !status.success()).then(|| tool.to_owned())
 }
 
-/// A `key = "value"` line in a small TOML file (the project file keeps
-/// strings only).
-fn toml_string(text: &str, key: &str) -> Option<String> {
-    text.lines().find_map(|line| {
-        let (k, v) = line.split_once('=')?;
-        (k.trim() == key).then(|| v.trim().trim_matches('"').to_owned()).filter(|v| !v.is_empty())
-    })
-}
-
 /// How a run ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outcome {
@@ -140,6 +134,12 @@ pub fn run(folder: &Path, command: &str, deadline: Duration, env: &[(String, Str
     let mut shell = provider::env_path::tool("/bin/sh");
     shell.arg("-c").arg(format!("{command} 2>&1")).current_dir(folder);
     shell.envs(env.iter().map(|(key, value)| (key, value)));
+    // Plan 100 §2.6: the project's `path` folders go in front.
+    let login = shell.get_envs().find(|(key, _)| *key == "PATH").and_then(|(_, value)| value).map(|value| value.to_string_lossy().into_owned());
+    let login = login.unwrap_or_else(|| std::env::var("PATH").unwrap_or_default());
+    if let Some(path) = crate::project::path_with(&crate::project::read_for(folder).path, &login) {
+        shell.env("PATH", path);
+    }
     use provider::runtime::run::{self, Io, Stream};
     let child = run::spawn(&shell, Io::new(Stream::Null, Stream::Piped, Stream::Null));
     let mut child = match child {
@@ -359,6 +359,18 @@ mod tests {
     /// than Baaz allows says nothing about the change, so no worker is sent
     /// back to fix it. A test that fails and says "stopped" is still the
     /// work's.
+    #[test]
+    fn a_check_runs_with_the_projects_path_folders_in_front() {
+        let dir = fixture(&[("bin/.keep", "")]);
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(dir.join(".baaz")).unwrap();
+        std::fs::write(dir.join(".baaz/local.toml"), format!("path = [\"{}\"]\n", bin.display())).unwrap();
+        let outcome = run(&dir, "echo \"$PATH\"", Duration::from_secs(10), &[]);
+        assert!(outcome.passed, "{outcome:?}");
+        assert!(outcome.tail.trim().starts_with(&format!("{}:", bin.display())), "{}", outcome.tail);
+        assert!(outcome.tail.contains("/usr/bin"), "the login PATH follows: {}", outcome.tail);
+    }
+
     #[test]
     fn a_check_killed_at_its_deadline_is_the_environments() {
         let dir = fixture(&[]);

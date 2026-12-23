@@ -210,7 +210,7 @@ fn setup_runs_once_in_the_worktree_with_its_env() {
     let state = scratch.state();
     let worktree = create(&spec(&state, &root, None)).expect("created");
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let declared = read_project_config(&worktree.path, &root).setup.expect("declared");
+    let declared = crate::project::read(&worktree.path, &root).setup.expect("declared");
     // Only the command the person agreed to runs, and asking is not
     // running: the stamp stays unset.
     for agreed in [None, Some("echo something else")] {
@@ -337,18 +337,6 @@ fn an_unused_worktree_is_removed_only_when_clean() {
     assert!(dirty.path.join("work.txt").exists(), "the work stays");
     assert!(lock_reason(&dirty).is_some(), "still locked");
     assert_eq!(rows(&state), vec![dirty]);
-}
-
-#[test]
-fn project_toml_reads_its_three_strings() {
-    let config = parse_project_toml(
-        "# comment\nsetup = \"npm ci && cp \\\"a\\\" b\"\nrun = 'npm run dev'\npreview_url = \"\"\"\nhttp://localhost:3000\"\"\"\nother = 1\n[table]\nsetup = \"no\"\n",
-    );
-    assert_eq!(config.setup.as_deref(), Some("npm ci && cp \"a\" b"));
-    assert_eq!(config.run.as_deref(), Some("npm run dev"));
-    assert_eq!(config.preview_url.as_deref(), Some("http://localhost:3000"));
-    assert_eq!(parse_project_toml("setup = \"\"\n"), ProjectConfig::default(), "an empty setup is none");
-    assert_eq!(parse_project_toml("setup = \"unterminated\n"), ProjectConfig::default());
 }
 
 #[test]
@@ -979,4 +967,69 @@ fn a_failed_setup_is_summed_up_by_its_error_line() {
     std::fs::write(&log, "").expect("empty");
     assert_eq!(setup_error_line(&log), None);
     assert_eq!(setup_error_line(&scratch.path().join("absent.log")), None);
+}
+
+#[test]
+fn worktree_id_is_stable_unique_and_name_safe_and_slot_follows_the_port() {
+    let scratch = Scratch::new("ids");
+    let root = project(&scratch);
+    let state = scratch.state();
+    let one = create(&spec(&state, &root, None)).expect("one");
+    let two = create(&spec(&state, &root, None)).expect("two");
+    for worktree in [&one, &two] {
+        let id = worktree.worktree_id();
+        assert_eq!(id.len(), 11, "{id}");
+        assert!(id.starts_with('w') && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()), "{id}");
+        assert_eq!(worktree.worktree_id(), id, "the same row gives the same id");
+        let env = worktree.env();
+        assert!(env.contains(&("BAAZ_WORKTREE_ID".to_owned(), id.clone())));
+        let slot = ((worktree.port - PORT_BASE) / PORT_BLOCK).to_string();
+        assert!(env.contains(&("BAAZ_SLOT".to_owned(), slot)), "{env:?}");
+    }
+    assert_ne!(one.worktree_id(), two.worktree_id());
+    assert!(!plain_env(&root, PORT_BASE).iter().any(|(key, _)| key == "BAAZ_WORKTREE_ID"), "the project folder has none");
+}
+
+#[test]
+fn env_table_and_path_reach_setup_and_the_sessions_variables() {
+    let scratch = Scratch::new("envtable");
+    let root = project(&scratch);
+    let out = scratch.path().join("setup-env.txt");
+    let bin = scratch.path().join("toolchain-bin");
+    std::fs::create_dir_all(&bin).expect("bin");
+    std::fs::create_dir_all(root.join(".baaz")).expect(".baaz");
+    // Kept out of git, as a person keeps it: the worktree has no copy.
+    std::fs::write(root.join(".git/info/exclude"), "/.baaz/\n").expect("exclude");
+    std::fs::write(
+        root.join(".baaz/project.toml"),
+        format!("setup = 'echo \"$DB_DATABASE|$PATH\" > {}'\n[env]\nDB_DATABASE = \"app_test_${{BAAZ_WORKTREE_ID}}\"\n", out.display()),
+    )
+    .expect("project.toml");
+    std::fs::write(root.join(".baaz/local.toml"), format!("path = [\"{}\"]\n", bin.display())).expect("local.toml");
+    let state = scratch.state();
+    let worktree = create(&spec(&state, &root, None)).expect("created");
+    assert!(!worktree.path.join(".baaz/project.toml").exists(), "the file is in no worktree");
+    let declared = crate::project::read(&worktree.path, &root).setup.expect("declared from the project folder");
+    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    assert_eq!(run_setup_once(&state, &worktree, Some(&declared), &env, SETUP_TIMEOUT), SetupOutcome::Ran);
+    let line = std::fs::read_to_string(&out).expect("setup wrote");
+    let (database, path) = line.trim().split_once('|').expect("two parts");
+    assert_eq!(database, format!("app_test_{}", worktree.worktree_id()));
+    assert!(path.starts_with(&format!("{}:", bin.display())), "the declared folder is in front: {path}");
+    let session = env_for_folder(&state, &worktree.path);
+    assert!(session.contains(&("DB_DATABASE".to_owned(), format!("app_test_{}", worktree.worktree_id()))), "{session:?}");
+    assert!(cached_env_for_folder(&worktree.path).iter().any(|(key, _)| key == "DB_DATABASE"));
+    assert!(env_for_folder(&state, &root).is_empty(), "the project folder gets no [env]");
+}
+
+#[test]
+fn a_worktree_finds_the_check_its_project_folder_keeps_out_of_git() {
+    let scratch = Scratch::new("declared");
+    let root = project(&scratch);
+    std::fs::create_dir_all(root.join(".baaz")).expect(".baaz");
+    std::fs::write(root.join(".git/info/exclude"), "/.baaz/\n").expect("exclude");
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"make fast-test\"\n").expect("project.toml");
+    let worktree = create(&spec(&scratch.state(), &root, None)).expect("created");
+    assert_eq!(crate::checks::declared(&worktree.path).as_deref(), Some("make fast-test"));
+    assert_eq!(crate::checks::detect(&worktree.path), crate::checks::Check::Command("make fast-test".to_owned()));
 }

@@ -176,7 +176,7 @@ fn project_config(folder: &Path, project_root: &Path) -> ProjectConfig {
             return config.clone();
         }
     }
-    let config = worktrees::read_project_config(folder, project_root);
+    let config = baaz_core::project::read(folder, project_root);
     cache.insert(folder.to_path_buf(), (Instant::now(), config.clone()));
     config
 }
