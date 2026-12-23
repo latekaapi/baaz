@@ -708,5 +708,17 @@ Found while Baaz ran Acme M3.5 Phase A (a Codex writer under a Claude Code lead)
    - Test it on the button's path, not only the Enter path. A provider's question may have the same gap:
      check `answer_provider_question`.
 
-The five above are the follow-up fix list. Each is evidenced by the run's screenshots of 23 Dec. Stage them
-after Stage A, or before it if the run is still going: items 3, 4 and 5 interrupt every phase.
+6. **A worker stopped at its budget can never pass, land or release what is chained after it.**
+   - The budget stop replaces the task's verdict with `{"needs_you": "spent … tokens"}` (`orchestra/stalls.rs:40-44`),
+     which drops the judged verdict (its commits and its check result).
+   - `task_land_unproven` only offers tasks whose verdict has commits (`orchestra/landing.rs:80-84`), and
+     `task_land` takes only `Passed` (`worker_work.rs:406`). The only way to `Passed` is the judge after a
+     `report`, and a resumed worker is stopped again at once because it is still over budget.
+   - So the Phase A writer is out of reach: its check exited 0 and the lead had checked its diff, yet
+     nothing chained `after` it (the review, then B) can ever start. The card offers the person nothing to clear it.
+   - The fix: a budget stop keeps the judged verdict, and the card offers "Take the work as it is" (counted as
+     the person's yes, as an unproven land is) and "Give it more" (raising the budget, which the lead's `amend`
+     should also allow). A task that the person takes counts as passed for its `after` chain.
+
+The six above are the follow-up fix list. Each is evidenced by the run's screenshots of 23 Dec. Stage them
+after Stage A, or before it if the run is still going: items 3, 4, 5 and 6 interrupt every phase.
