@@ -309,6 +309,7 @@ impl Harness {
                 self.registry.orchestra.workers.remove(id);
                 self.registry.orchestra.agent_opened.remove(id);
                 self.registry.orchestra.ending.remove(id);
+                self.registry.orchestra.mergeable.remove(id);
             }
         }
         self.registry.orchestra.watches.forget_watchers(sessions);
@@ -432,38 +433,17 @@ impl Harness {
             tasks.push(Task {
                 id: format!("task-{}", uuid::Uuid::new_v4().simple()),
                 lead_session: call.session.clone(),
-                lead_provider: String::new(),
                 worker_session: Some(session.clone()),
                 provider: rt.provider_kind().as_str().to_owned(),
-                model: None,
-                parent: None,
-                depth: 1,
-                role: Role::Writer,
                 worktree: Self::in_worktree(&workspace).then_some(workspace),
                 status: Status::Running,
                 title,
-                prompt: String::new(),
-                inputs: Vec::new(),
-                criteria: Vec::new(),
                 check: text(&call.params, "check"),
-                scope: Vec::new(),
-                verdict: None,
-                report: None,
-                budget: Budget::default(),
-                used_tokens: 0,
-                generation: 0,
-                after: Vec::new(),
                 watched: true,
-                past_workers: Vec::new(),
-                base: None,
-                fixups: 0,
-                stall: None,
-                prodded: None,
-                setup_problem: None,
-                effort: None,
                 created_at: now(),
                 updated_at: now(),
                 started_at: Some(now()),
+                ..Task::blank()
             });
         }
         // docs/90 12.9: Baaz runs the check itself.

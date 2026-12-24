@@ -275,6 +275,41 @@ fn left_as_is(kept: &[String]) -> String {
     if kept.is_empty() { String::new() } else { format!("; {} changed meanwhile and was left as it is", kept.join(", ")) }
 }
 
+/// Whether a branch's work is in the lead's branch already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Merged {
+    /// Its tip is an ancestor of `HEAD` (a merge), or every path it changed
+    /// reads in `HEAD` as at its tip (a squash, a copy by hand).
+    Yes,
+    /// It changed nothing since it began.
+    Nothing,
+    /// These paths differ from `HEAD`.
+    Differs(Vec<String>),
+}
+
+/// Whether what `base..tip` changed is in `root`'s `HEAD` (blocking).
+/// `base` `None`: where the two part. `Err`: git could not say.
+pub fn merged(root: &Path, base: Option<&str>, tip: &str) -> Result<Merged, String> {
+    let list = |args: &[&str]| git_ops::run_git_large(root, args, WRITE_TIMEOUT).map(|text| nul_list(&text));
+    let base = match base.filter(|b| !b.is_empty()) {
+        Some(base) => base.to_owned(),
+        None => land_git(root, &["merge-base", "HEAD", tip])?,
+    };
+    let changed = list(&["diff", "--name-only", "--no-renames", "-z", &base, tip])?;
+    if changed.is_empty() {
+        return Ok(Merged::Nothing);
+    }
+    match land_git(root, &["merge-base", "--is-ancestor", tip, "HEAD"]) {
+        Ok(_) => return Ok(Merged::Yes),
+        Err(why) if git_ops::unanswered(&why) => return Err(why),
+        Err(_) => {}
+    }
+    // Mode and content both: a path the branch deleted must be gone.
+    let apart: std::collections::HashSet<String> = list(&["diff", "--name-only", "--no-renames", "-z", tip, "HEAD"])?.into_iter().collect();
+    let differs: Vec<String> = changed.into_iter().filter(|path| apart.contains(path)).collect();
+    Ok(if differs.is_empty() { Merged::Yes } else { Merged::Differs(differs) })
+}
+
 /// Why work the person took does not land once it is not what they took.
 const MOVED_ON: &str = "it changed after the person said yes to it; land it again so they can look at it as it is now";
 
@@ -836,6 +871,32 @@ mod tests {
         assert!(land_git(&dir, &["rev-parse", "--verify", &worktree.branch]).is_ok(), "and its branch");
         crate::db::close(crate::db::path_in(&state));
         let _ = std::fs::remove_dir_all(&worktree.path);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Plan 101 F8: a squash and a real merge both read as merged; work
+    /// that is not all there names the paths; a branch that did nothing is
+    /// no merge; a deletion counts only when the path is gone.
+    #[test]
+    fn work_merged_by_hand_is_told_from_work_that_is_not() {
+        let dir = repo();
+        let start = land_git(&dir, &["rev-parse", "HEAD"]).unwrap();
+        branch(&dir, "squashed", "b.txt", "b\n");
+        branch(&dir, "real", "c.txt", "c\n");
+        branch(&dir, "apart", "d.txt", "d\n");
+        land_git(&dir, &["checkout", "-q", "-b", "drops", "main"]).unwrap();
+        land_git(&dir, &["rm", "-q", "a.txt"]).unwrap();
+        land_git(&dir, &["commit", "-qm", "drops a"]).unwrap();
+        land_git(&dir, &["checkout", "-q", "main"]).unwrap();
+        land_git(&dir, &["merge", "-q", "--squash", "squashed"]).unwrap();
+        land_git(&dir, &["commit", "-qm", "by hand"]).unwrap();
+        land_git(&dir, &["merge", "-q", "--no-ff", "--no-edit", "real"]).unwrap();
+        let is = |name: &str| merged(&dir, Some(&start), name).unwrap();
+        assert_eq!((is("squashed"), is("real")), (Merged::Yes, Merged::Yes));
+        assert_eq!(is("apart"), Merged::Differs(vec!["d.txt".into()]));
+        assert_eq!(is("drops"), Merged::Differs(vec!["a.txt".into()]));
+        assert_eq!(merged(&dir, None, "main").unwrap(), Merged::Nothing);
+        assert!(merged(&dir, Some(&start), "no-such-branch").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

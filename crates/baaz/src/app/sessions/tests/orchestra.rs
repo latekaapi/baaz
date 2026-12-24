@@ -915,6 +915,162 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
     cleanup(&root, state);
 }
 
+/// Run `task`'s worker past a budget of one token.
+fn overspend(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, task: &str, said: &str) {
+    let worker = worker_of(baaz, vc, task);
+    let runtime = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap());
+    super::goals::finish_turn(&runtime, vc, 1, said);
+    settle(vc);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(crate::orchestra::now(), cx)));
+    settle(vc);
+}
+
+/// Plan 101 F8: a budget stop judges the commits it finds, puts no card up
+/// for a check nobody agreed to, and is judged after a restart when Baaz
+/// closed in between.
+#[gpui::test]
+fn a_budget_stop_judges_the_commits_it_finds(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, sent) = agreed_check(cx, "orchestra-budget-judged");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "x", "provider": "codex", "budget": {"tokens": 1}, "criteria": ["the tests pass"]})));
+    let id = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    commit_in(status_of(&id).worktree.as_deref().unwrap(), "x.md", "x\n");
+    // The project's check is another one now, and nobody has said yes to it.
+    crate::project_run::Declared::Check.agree(&root, "another").unwrap();
+    overspend(&baaz, vc, &id, "half done");
+    let verdict = status_of(&id).verdict.unwrap();
+    assert_eq!(verdict["needs_you"], "spent 1200 of 1 tokens");
+    assert_eq!((&verdict["judged"]["commits"], &verdict["judged"]["passed"]), (&serde_json::json!(1), &serde_json::json!(false)), "{verdict}");
+    assert!(verdict["judged"]["cause"].as_str().unwrap_or_default().contains("not agreed"), "{verdict}");
+    assert!(super::agent_limits::cards(&baaz, vc, &lead).is_empty(), "no card for work nobody reported");
+    let wake = sent.lock().unwrap().iter().rev().find(|s| s.0.contains("your delegated tasks settled")).map(|s| s.0.clone()).expect("woken");
+    assert!(wake.contains("stopped before it reported: spent 1200 of 1 tokens") && wake.contains("committed before that: 1"), "{wake}");
+    let left = |id: &str| {
+        let id = id.to_owned();
+        crate::db::call(crate::db::path(), move |db| crate::db::tasks::pending(&db.conn).unwrap().into_iter().filter(|i| i.task_id == id && i.effect == baaz_core::tasks::Effect::Check).count()).unwrap()
+    };
+    assert_eq!(left(&id), 0, "its judgement is not owed any more");
+    // Baaz closed between the stop and the judgement: the row has only the reason.
+    crate::project_run::Declared::Check.agree(&root, "true").unwrap();
+    let mut row = status_of(&id);
+    row.verdict = Some(serde_json::json!({"needs_you": "spent 1200 of 1 tokens"}));
+    let saved = row.clone();
+    crate::db::call(crate::db::path(), move |db| crate::db::tasks::save_with(&mut db.conn, &saved, Some(&baaz_core::tasks::Effect::Check)).unwrap()).unwrap();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.check_task(row, cx)));
+    settle(vc);
+    assert_eq!(status_of(&id).verdict.unwrap()["judged"]["passed"], true);
+    assert_eq!(left(&id), 0);
+    // A report checked after a restart stays owed until its verdict is saved:
+    // here the check waits on the person.
+    crate::project_run::Declared::Check.agree(&root, "another").unwrap();
+    let mut row = status_of(&id);
+    (row.status, row.verdict, row.report) = (baaz_core::tasks::Status::Reported, None, Some(serde_json::json!({"result": "x"})));
+    crate::db::call(crate::db::path(), move |db| crate::db::tasks::save_with(&mut db.conn, &row, Some(&baaz_core::tasks::Effect::Check)).unwrap()).unwrap();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.reconcile_tasks_on_open(cx)));
+    settle(vc);
+    assert_eq!((super::agent_limits::cards(&baaz, vc, &lead).len(), left(&id)), (1, 1), "asked, and not judged yet");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F8: what a stopped writer left uncommitted is saved to a ref;
+/// its folder and its branch stay exactly as it left them, and a writer
+/// that left nothing names no ref.
+#[gpui::test]
+fn a_time_stop_preserves_uncommitted_files_in_a_ref(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-time-preserve");
+    let mut verdicts = Vec::new();
+    for dirty in [true, false] {
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "[hold 1200000] x", "provider": "codex", "budget": {"minutes": 1}})));
+        let id = out["result"]["task"].as_str().unwrap().to_owned();
+        settle(vc);
+        let folder = std::path::PathBuf::from(status_of(&id).worktree.unwrap());
+        if dirty {
+            std::fs::write(folder.join("new file.css"), "b {}\n").unwrap();
+        }
+        let before = super::checkpoints::git(&folder, &["status", "--porcelain"]);
+        let at = status_of(&id).started_at.unwrap() + 60_000;
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(at, cx)));
+        settle(vc);
+        assert_eq!(super::checkpoints::git(&folder, &["status", "--porcelain"]), before, "the folder is as it was");
+        verdicts.push(status_of(&id).verdict.unwrap());
+    }
+    assert_eq!(verdicts[0]["preserved"]["files"], serde_json::json!(["new file.css"]), "{}", verdicts[0]);
+    assert!(verdicts[1]["preserved"].is_null() && verdicts[1]["judged"]["commits"] == 0, "{}", verdicts[1]);
+    cleanup(&root, state);
+}
+
+/// Plan 101 F8: a reviewer stopped by its budget is answered for by its
+/// last reply, and one that said nothing has no report made up for it.
+#[gpui::test]
+fn a_stopped_reviewers_last_words_are_its_report(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-last-words");
+    let mut reports = Vec::new();
+    for said in ["Hold: the sheet is empty.", " "] {
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Review", "role": "reviewer", "provider": "codex", "budget": {"tokens": 1}})));
+        let id = out["result"]["task"].as_str().unwrap().to_owned();
+        settle(vc);
+        overspend(&baaz, vc, &id, said);
+        let task = status_of(&id);
+        assert_eq!(task.status, baaz_core::tasks::Status::NeedsYou);
+        reports.push(task.report);
+    }
+    assert_eq!(reports[0], Some(serde_json::json!({"result": "Hold: the sheet is empty.", "criteria": [], "taken_from_reply": true})));
+    assert_eq!(reports[1], None);
+    // Neither is judged again after a restart; nor is a writer sent back to
+    // work since Baaz stopped it, whose check was still owed.
+    let checks = || crate::db::call(crate::db::path(), |db| crate::db::tasks::pending(&db.conn).unwrap().into_iter().filter(|i| i.effect == baaz_core::tasks::Effect::Check).count()).unwrap();
+    assert_eq!(checks(), 0);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "[hold 1200000] x", "provider": "codex"})));
+    let id = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let row = status_of(&id);
+    assert_eq!(row.status, baaz_core::tasks::Status::Running);
+    crate::db::call(crate::db::path(), move |db| crate::db::tasks::save_with(&mut db.conn, &row, Some(&baaz_core::tasks::Effect::Check)).unwrap()).unwrap();
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.reconcile_tasks_on_open(cx)));
+    settle(vc);
+    assert_eq!((status_of(&id).status, status_of(&id).verdict, checks()), (baaz_core::tasks::Status::Running, None, 0), "its work is not judged half done");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F8: only the lead (or the person, from the worker's ⋯ menu)
+/// marks work as merged, and only once it is; then it leaves the menu and
+/// what waited on it starts.
+#[gpui::test]
+fn merged_outside_baaz_closes_only_merged_work(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-merged-outside");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "x", "provider": "codex", "budget": {"tokens": 1}})));
+    let id = out["result"]["task"].as_str().unwrap().to_owned();
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "look", "role": "reviewer", "provider": "codex", "after": [id]})));
+    let next = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &id);
+    let offered = |vc: &mut gpui::VisualTestContext| baaz.read_with(vc, |this, _| this.registry.orchestra.mergeable.contains_key(&worker));
+    assert!(!offered(vc), "not while it runs");
+    let folder = status_of(&id).worktree.unwrap();
+    commit_in(&folder, "x.md", "x\n");
+    overspend(&baaz, vc, &id, "done");
+    assert!(offered(vc));
+    let foreign = reply(&pane_call(&baaz, vc, &worker, &root, "task_merged", serde_json::json!({"task": id})));
+    assert!(error_text(&foreign).starts_with("[not_yours]"), "{foreign}");
+    let early = reply(&pane_call(&baaz, vc, &lead, &root, "task_merged", serde_json::json!({"task": id})));
+    assert!(error_text(&early).contains("x.md"), "{early}");
+    assert_eq!(status_of(&next).status, baaz_core::tasks::Status::Waiting);
+    let branch = super::checkpoints::git(std::path::Path::new(&folder), &["rev-parse", "--abbrev-ref", "HEAD"]);
+    super::checkpoints::git(&root, &["merge", "-q", "--squash", &branch]);
+    super::checkpoints::git(&root, &["commit", "-qm", "by hand"]);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_merged", serde_json::json!({"task": id})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    assert_eq!(status_of(&id).status, baaz_core::tasks::Status::Landed);
+    assert!(!std::path::Path::new(&folder).exists(), "its worktree is put away");
+    assert_eq!(super::checkpoints::git(&root, &["branch", "--list", &branch]).trim(), branch, "its branch stays");
+    assert!(!offered(vc));
+    let chained = status_of(&next);
+    assert_eq!(chained.status, baaz_core::tasks::Status::Running);
+    assert!(chained.inputs.iter().any(|i| i.contains("in this project's branch now")), "{:?}", chained.inputs);
+    cleanup(&root, state);
+}
+
 ///  through the tool: two passed writers land into the lead's
 /// folder one at a time (worktrees saved to refs first, branches deleted
 /// after), a third that conflicts stops with its file named, and a task
@@ -1752,7 +1908,7 @@ fn a_declined_land_leaves_the_check_card_to_be_answered(cx: &mut gpui::TestAppCo
     // Two cards: the not-passed work, and the changed check. No to the work.
     let cards = super::agent_limits::cards(&baaz, vc, &lead);
     assert_eq!(cards.len(), 2, "{cards:?}");
-    let work = cards.iter().find(|c| c.1.starts_with("Bring in work")).unwrap_or_else(|| panic!("the work's card: {cards:?}")).0.clone();
+    let work = cards.iter().find(|c| c.1.starts_with("Bring in “Write the notes”")).unwrap_or_else(|| panic!("the work's card: {cards:?}")).0.clone();
     let rt = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &lead, cx).unwrap());
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.decide(work, "deny".into(), None, cx)));
     settle(vc);
@@ -1835,7 +1991,7 @@ fn a_yes_lands_only_the_work_it_was_said_to(cx: &mut gpui::TestAppContext) {
         super::checkpoints::git(&root, &["commit", "-qam", "a new check"]);
         reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
         settle(vc);
-        press(vc, "Bring in work");
+        press(vc, "Bring in “Write the notes”");
         if stop {
             crate::db::call(crate::db::path(), {
                 let task = task.clone();

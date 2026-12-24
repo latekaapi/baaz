@@ -14,17 +14,18 @@ impl Harness {
         if workers.is_empty() {
             return;
         }
-        let heard: Vec<(String, i64, Option<Ended>)> = workers
+        let heard: Vec<(String, i64, Option<String>, Option<Ended>)> = workers
             .iter()
             .filter_map(|(w, _)| {
                 let rt = self.registry.find_runtime(self.active.as_ref(), w, cx)?;
                 let rt = rt.read(cx);
+                let said = rt.last_assistant_text();
                 // `Some` when no turn is in flight: the turn ended.
                 let idle = (!rt.turn.busy()).then(|| Ended {
-                    reply: rt.last_assistant_text(),
+                    reply: said.clone(),
                     failed: self.session_list.read(cx).overrides.get(w).and_then(|meta| meta.last_error.clone()),
                 });
-                Some((w.clone(), rt.last_event_ms, idle))
+                Some((w.clone(), rt.last_event_ms, said, idle))
             })
             .collect();
         cx.spawn(async move |this, cx| {
@@ -32,7 +33,7 @@ impl Harness {
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let mut out = Vec::new();
-                        for (worker, last, idle) in heard {
+                        for (worker, last, said, idle) in heard {
                             let Some(mut task) = crate::db::tasks::for_worker(conn, &worker).ok().flatten() else { continue };
                             if task.status != Status::Running || task.watched {
                                 continue;
@@ -41,7 +42,8 @@ impl Harness {
                                 task.stall = None;
                                 let _ = task.move_to(Status::NeedsYou, now);
                                 task.verdict = Some(json!({"needs_you": reason}));
-                                save_task(conn, &task);
+                                take_last_words(&mut task, said);
+                                save_stopped(conn, &task);
                                 out.push((worker, Tick::OverBudget, task));
                                 continue;
                             }
@@ -68,12 +70,14 @@ impl Harness {
                                             task.stall = None;
                                             let _ = task.move_to(Status::NeedsYou, now);
                                             task.verdict = Some(json!({"needs_you": "the worker went quiet: nudged, then interrupted, and still nothing"}));
+                                            take_last_words(&mut task, said);
                                         }
                                     }
                                     Tick::Stall(step)
                                 }
                             };
-                            let effect = (task.status == Status::Reported).then_some(Effect::Check);
+                            // Judged next, also after a restart.
+                            let effect = matches!(task.status, Status::Reported | Status::NeedsYou).then_some(Effect::Check);
                             let _ = crate::db::tasks::save_with(conn, &task, effect.as_ref());
                             out.push((worker, step, task));
                         }
@@ -95,13 +99,14 @@ impl Harness {
                             if let Some(rt) = runtime {
                                 rt.update(cx, |rt, cx| rt.interrupt(cx));
                             }
-                            this.task_settled(task, cx);
+                            this.settle_stop(task, cx);
                         }
                         (Tick::Prod, Some(rt)) => rt.update(cx, |rt, cx| rt.send_or_queue(core::UNREPORTED_TEXT.to_owned(), cx)),
                         (Tick::Settle, _) if task.status == Status::Reported => {
                             crate::baaz_log!("orchestra: {} stopped without report twice; its last reply is its report", task.id);
                             this.check_task(task, cx);
                         }
+                        (Tick::Settle, _) if task.status == Status::NeedsYou => this.settle_stop(task, cx),
                         (Tick::Settle, _) => {
                             crate::baaz_log!("orchestra: {} stopped without reporting (no commit)", task.id);
                             this.task_settled(task, cx);
@@ -111,13 +116,31 @@ impl Harness {
                             rt.interrupt(cx);
                             rt.send_or_queue(NUDGE_TEXT.to_owned(), cx);
                         }),
-                        (Tick::Stall(core::StallStep::NeedsYou), _) => this.task_settled(task, cx),
+                        (Tick::Stall(core::StallStep::NeedsYou), _) => this.settle_stop(task, cx),
                         _ => {}
                     }
                 }
             });
         })
         .detach();
+    }
+}
+
+/// Save a task Baaz stopped, with its work still to be judged: the outbox
+/// keeps that through a restart ([`Harness::settle_stop`]). A save that
+/// fails is put back by [`save_task`] as any other is.
+fn save_stopped(conn: &mut crate::db::Connection, task: &Task) {
+    if crate::db::tasks::save_with(conn, task, Some(&Effect::Check)).is_err() {
+        save_task(conn, task);
+    }
+}
+
+/// Plan 101 F8: a reviewer or helper stopped before it reported has nothing
+/// but its last reply (`said`): that is its report, as
+/// [`settle_unreported`] takes an idle one's.
+fn take_last_words(task: &mut Task, said: Option<String>) {
+    if let Some(said) = said.filter(|said| !task.role.writes() && task.report.is_none() && !said.trim().is_empty()) {
+        task.report = Some(json!({"result": said, "criteria": [], "taken_from_reply": true}));
     }
 }
 

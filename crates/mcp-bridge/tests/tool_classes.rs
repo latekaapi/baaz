@@ -86,6 +86,7 @@ fn tools_list_advertises_the_tables_annotations() {
         ("task_stop", &destroys),
         ("task_wait", &read),
         ("task_land", &destroys),
+        ("task_merged", &act),
         ("session_list", &read),
         ("session_send", &act),
         ("session_watch", &act),

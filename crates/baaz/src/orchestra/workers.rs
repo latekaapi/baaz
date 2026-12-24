@@ -106,6 +106,7 @@ impl Harness {
                 .await;
             let (tasks, unsaved) = with_unsaved(tasks);
             let _ = this.update(cx, |this, cx| {
+                this.registry.orchestra.note_mergeable(&tasks);
                 let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) else { return };
                 let waiting = this.workers_waiting(&tasks, cx);
                 let live = this.workers_live(&tasks, cx);
@@ -287,11 +288,14 @@ impl Harness {
         // the header line, as its header's click leaves it.
         let unchecked = rest.trim() == "unchecked";
         let folded = rest.trim() == "settled-folded";
+        // `stopped` (plan 101 F8): the running fixture with its writer
+        // stopped by its budget, its commits judged.
+        let stopped = rest.trim() == "stopped";
         let (settled, asking) = match rest.trim() {
             "" | "running" => (false, false),
             "settled" | "settled-folded" | "unchecked" => (true, false),
-            "needs-you" | "cost" => (false, rest.trim() == "needs-you"),
-            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you or cost")),
+            "needs-you" | "cost" | "stopped" => (false, rest.trim() == "needs-you"),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you, cost or stopped")),
         };
         // `cost` (docs/95 8.2): the running fixture with what its workers
         // spent, as the ledger would add it up — nothing is read or written.
@@ -321,38 +325,16 @@ impl Harness {
             let mut t = baaz_core::tasks::Task {
                 id: format!("task-{id}"),
                 lead_session: lead.clone(),
-                lead_provider: String::new(),
                 worker_session: Some(id.to_owned()),
                 provider: provider.to_owned(),
-                model: None,
-                parent: None,
-                depth: 1,
                 role,
-                worktree: None,
                 status,
                 title: title.to_owned(),
-                prompt: String::new(),
-                inputs: Vec::new(),
-                criteria: Vec::new(),
-                check: None,
-                scope: Vec::new(),
                 verdict,
-                report: None,
-                budget: Budget::default(),
-                used_tokens: 0,
-                generation: 0,
-                after: Vec::new(),
-                watched: false,
-                past_workers: Vec::new(),
-                base: None,
-                fixups: 0,
-                stall: None,
-                prodded: None,
-                setup_problem: None,
-                effort: None,
                 created_at: at,
                 updated_at: at,
                 started_at: (status != Status::Waiting).then_some(at - minutes * 60_000),
+                ..baaz_core::tasks::Task::blank()
             };
             t.updated_at = at;
             t
@@ -367,6 +349,13 @@ impl Harness {
                 task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::Passed, 6, Some(json!({"criteria": [line("15 questions on fractions", "not proven", "nothing checks it"), line("The tests pass", "met", "the check")]}))),
                 task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": [line("Each question reviewed as correct", "met", "the reviewer")]}))),
                 task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Passed, 1, Some(json!({"criteria": [line("14 rows in the questions table", "met", "the check"), line("The wording suits Quiz", "for you to judge", "you")]}))),
+            ]
+        } else if stopped {
+            let judged = json!({"passed": true, "commits": 3, "check": "`npm test` exits 0", "criteria": [line("Three widths render", "not proven", "nothing checks it"), line("The tests pass", "met", "the check")]});
+            vec![
+                task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::NeedsYou, 42, Some(json!({"needs_you": "spent 2100000 of 2000000 tokens", "judged": judged, "preserved": {"ref": "refs/baaz/preserved/fixture", "files": ["shots.mjs"]}}))),
+                task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::Waiting, 0, None),
+                task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Waiting, 0, None),
             ]
         } else {
             let review = if asking { Status::Running } else { Status::NeedsYou };
@@ -432,6 +421,20 @@ impl Harness {
     }
 }
 
+impl Orchestra {
+    /// Keep [`Self::mergeable`] by the rows of `tasks`.
+    pub(super) fn note_mergeable(&mut self, tasks: &[Task]) {
+        for task in tasks {
+            let Some(worker) = &task.worker_session else { continue };
+            if task.role.writes() && task.status.settled() && task.status != Status::Landed && task.worktree.is_some() {
+                self.mergeable.insert(worker.clone(), (task.id.clone(), task.lead_session.clone()));
+            } else {
+                self.mergeable.remove(worker);
+            }
+        }
+    }
+}
+
 /// A worker as its runtime is now (docs/90 5.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WorkerLive {
@@ -475,6 +478,19 @@ pub(super) fn minutes_words(start: i64, now: i64) -> String {
     }
 }
 
+/// "spent 2.1M of 2M tokens · 3 commits, the check passes": a task Baaz
+/// stopped before it reported, once its work is judged.
+fn stop_words(task: &Task) -> Option<String> {
+    let judged = task.verdict.as_ref()?.get("judged")?;
+    let reason = task.stop_reason().filter(|_| task.status == Status::NeedsYou)?;
+    let commits = match judged["commits"].as_u64() {
+        None => String::new(),
+        Some(0) => " · nothing committed".to_owned(),
+        Some(n) => format!(" · {n} commit{}{}", if n == 1 { "" } else { "s" }, if judged["passed"] == true { ", the check passes" } else { "" }),
+    };
+    Some(format!("{reason}{commits}"))
+}
+
 /// A lead's tasks as the Workers block and the summary card show them.
 /// `waiting`: a running worker waiting on the person, by worker session id,
 /// with what it waits for ([`Harness::workers_waiting`]) — its row reads
@@ -516,6 +532,8 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
             Some(what) => (WorkerState::NeedsYou, if elapsed.is_empty() { what.clone() } else { format!("{what} · {elapsed}") }),
             // docs/90 2.7: never read as a report it did not make.
             None if stopped_without_reporting(t) => (state, "without reporting".to_owned()),
+            // Plan 101 F8: why Baaz stopped it, and what there is to take.
+            None if stop_words(t).is_some() => (state, stop_words(t).unwrap_or_default()),
             None => match worker.and_then(|worker| live.get(worker)).filter(|_| t.status == Status::Running) {
                 Some(WorkerLive::Starting) => (WorkerState::Starting, elapsed),
                 Some(WorkerLive::Idle) => (state, if elapsed.is_empty() { "idle".to_owned() } else { format!("idle · {elapsed}") }),
@@ -594,7 +612,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
     let summary = tasks
         .iter()
         .filter_map(|t| {
-            let lines = t.verdict.as_ref()?.get("criteria")?.as_array()?;
+            let lines = t.judged()?.get("criteria")?.as_array()?;
             let lines = lines
                 .iter()
                 .map(|l| CriterionLine {

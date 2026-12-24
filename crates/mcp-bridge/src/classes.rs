@@ -112,7 +112,7 @@ macro_rules! tool_catalog {
         }
 
         /// Every socket tool in permission-table order.
-        pub const TOOL_TABLE: [ToolEntry; 61] = [
+        pub const TOOL_TABLE: [ToolEntry; 62] = [
             $($($class(names::$id $(, $destructive)?),)+)+
         ];
     };
@@ -169,7 +169,7 @@ tool_catalog! {
         // The person chooses what is added on the install sheet.
         SKILLS_ADD = consent("skills_add", false),
     }
-    Orchestra, ORCHESTRA_TOOL_NAMES [13] {
+    Orchestra, ORCHESTRA_TOOL_NAMES [14] {
         AGENTS_AVAILABLE = read("agents_available"),
         DELEGATE = act("delegate"),
         TASK_STATUS = read("task_status"),
@@ -177,6 +177,9 @@ tool_catalog! {
         TASK_STOP = destructive_act("task_stop"),
         TASK_WAIT = read("task_wait"),
         TASK_LAND = destructive_act("task_land"),
+        // Closes the row and archives the worktree; the branch stays and
+        // uncommitted files go to a ref, so nothing is lost.
+        TASK_MERGED = act("task_merged"),
         SESSION_LIST = read("session_list"),
         SESSION_SEND = act("session_send"),
         SESSION_WATCH = act("session_watch"),

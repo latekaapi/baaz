@@ -119,12 +119,16 @@ impl Harness {
     /// one at a time per project (under the worker's own mode,
     /// which already ran its commands there).
     pub(crate) fn check_task(&mut self, task: Task, cx: &mut Context<Self>) {
+        // Stopped before it reported, and Baaz closed before it was judged.
+        if task.status == Status::NeedsYou {
+            return self.settle_stop(task, cx);
+        }
         cx.spawn(async move |this, cx| {
             let lead_root = this.update(cx, |this, cx| this.session_workspace(&task.lead_session, cx)).ok().map(std::path::PathBuf::from);
             // docs/90 12.9: a check the task does not name is the project's,
             // and the person agrees to one its file declares.
             let counted = task.clone();
-            let runs = cx.background_spawn(async move { counted.role.writes() && commits_of(&counted) > 0 }).await;
+            let runs = cx.background_spawn(async move { counted.role.writes() && commits_of(&counted) != Ok(0) }).await;
             let check = match task.check.clone() {
                 Some(command) => Ok(baaz_core::checks::Check::Command(command)),
                 None if runs => {
@@ -141,11 +145,7 @@ impl Harness {
             cx.background_spawn(async move {
                 with_db(move |conn| {
                     save_task(conn, &saved);
-                    if let Ok(pending) = crate::db::tasks::pending(conn) {
-                        for item in pending.iter().filter(|i| i.task_id == saved.id && i.effect == Effect::Check) {
-                            let _ = crate::db::tasks::mark_done(conn, item.id);
-                        }
-                    }
+                    judged_once(conn, &saved.id);
                 });
             })
             .await;
@@ -161,6 +161,82 @@ impl Harness {
             });
         })
         .detach();
+    }
+
+    /// Plan 101 F8: Baaz stopped `task` before it reported (its budget, its
+    /// time, a quiet worker, turns that failed). A writer's commits are
+    /// judged and its uncommitted files saved ([`worker_work::judge_stop`]), and only then
+    /// is the lead woken, so the wake says what there is to take. The
+    /// person or the lead may have moved the task on meanwhile: then the
+    /// judgement is dropped, and they are not told of a stop that is over.
+    pub(crate) fn settle_stop(&mut self, task: Task, cx: &mut Context<Self>) {
+        if !task.role.writes() || task.worktree.is_none() || task.verdict.as_ref().is_some_and(|v| v.get("judged").is_some()) {
+            // Nothing to judge, so no judgement is owed after a restart.
+            let id = task.id.clone();
+            cx.background_spawn(async move { with_db(move |conn| judged_once(conn, &id)); }).detach();
+            return self.task_settled(task, cx);
+        }
+        let lead_root = std::path::PathBuf::from(self.session_workspace(&task.lead_session, cx));
+        cx.spawn(async move |this, cx| {
+            let settled = cx
+                .background_spawn(async move {
+                    let judged = super::worker_work::judge_stop(&task, Some(&lead_root));
+                    with_db(move |conn| {
+                        let mut current = crate::db::tasks::load(conn, &task.id).ok().flatten()?;
+                        // Resumed and reported meanwhile: that report's check is still owed.
+                        if current.status != Status::Reported {
+                            judged_once(conn, &task.id);
+                        }
+                        if current.status != Status::NeedsYou || current.generation != task.generation || current.verdict != task.verdict {
+                            crate::baaz_log!("orchestra: {} moved on while its stop was judged; the judgement is dropped", task.id);
+                            return None;
+                        }
+                        current.verdict = Some(judged);
+                        save_task(conn, &current);
+                        Some(current)
+                    })
+                    .flatten()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(task) = settled {
+                    this.refresh_workers(&task.lead_session, cx);
+                    this.task_settled(task, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Start the tasks of `lead` whose last wait is over: what they come
+    /// after was landed on the person's yes, or marked as merged. No wake:
+    /// the lead (or the person) did that itself.
+    pub(crate) fn release_waiting(&mut self, lead: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let released = cx
+                .background_spawn(async move {
+                    with_db(move |conn| {
+                        let all = crate::db::tasks::load_all(conn).unwrap_or_default();
+                        queue_ready(conn, &all, |task| task.lead_session == lead)
+                    })
+                    .unwrap_or_default()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.start_released(released, cx));
+        })
+        .detach();
+    }
+
+    fn start_released(&mut self, released: Vec<Task>, cx: &mut Context<Self>) {
+        for t in released {
+            let root = self.session_workspace(&t.lead_session, cx);
+            let mode = self
+                .registry
+                .find_runtime(self.active.as_ref(), &t.lead_session, cx)
+                .and_then(|rt| worker_mode(&t, rt.read(cx).mode()))
+                .unwrap_or(aui_protocol::PermissionMode::DenyUnmatched);
+            self.start_worker(t, mode, root, cx);
+        }
     }
 
     /// A task settled: tasks waiting on it start without the
@@ -185,24 +261,7 @@ impl Harness {
                                 save_task(conn, t);
                             }
                         }
-                        let mut released = Vec::new();
-                        for waiting in all.iter().filter(|t| t.status == Status::Waiting && t.after.contains(&task.id) && t.ready(&all)) {
-                            let mut t = waiting.clone();
-                            for id in t.after.clone() {
-                                if let Some(prev) = all.iter().find(|p| p.id == id) {
-                                    if let Some(result) = prev.report.as_ref().and_then(|r| r.get("result")).and_then(Value::as_str) {
-                                        t.inputs.push(format!("Result of \"{}\": {result}", prev.title));
-                                    }
-                                    if let Some(tree) = &prev.worktree {
-                                        let branch = baaz_core::git_ops::read_tree(std::path::Path::new(tree)).map(|g| g.branch).unwrap_or_default();
-                                        t.inputs.push(format!("\"{}\" is on branch {branch} in {tree}", prev.title));
-                                    }
-                                }
-                            }
-                            if t.move_to(Status::Queued, now()).is_ok() && crate::db::tasks::save_with(conn, &t, Some(&Effect::Start { generation: t.generation })).is_ok() {
-                                released.push(t);
-                            }
-                        }
+                        let released = queue_ready(conn, &all, |waiting| waiting.after.contains(&task.id));
                         let mine = crate::db::tasks::for_lead(conn, &lead).unwrap_or_default();
                         let all_settled = !mine.is_empty() && mine.iter().all(|t| t.status.settled());
                         let wake = (urgent || all_settled).then(|| (lead.clone(), mine));
@@ -215,15 +274,7 @@ impl Harness {
                 if let Some((lead, _)) = wake.as_ref() {
                     this.refresh_workers(lead, cx);
                 }
-                for t in released {
-                    let root = this.session_workspace(&t.lead_session, cx);
-                    let mode = this
-                        .registry
-                        .find_runtime(this.active.as_ref(), &t.lead_session, cx)
-                        .and_then(|rt| worker_mode(&t, rt.read(cx).mode()))
-                        .unwrap_or(aui_protocol::PermissionMode::DenyUnmatched);
-                    this.start_worker(t, mode, root, cx);
-                }
+                this.start_released(released, cx);
                 if let Some((lead, tasks)) = wake {
                     this.wake_lead(&lead, &tasks, cx);
                 }
@@ -325,6 +376,35 @@ impl Harness {
     }
 }
 
+/// Queue every waiting task `of` picks whose predecessors are all done,
+/// each carrying their results and where their work is; what was queued.
+/// Blocking.
+fn queue_ready(conn: &mut crate::db::Connection, all: &[Task], of: impl Fn(&Task) -> bool) -> Vec<Task> {
+    let mut released = Vec::new();
+    for waiting in all.iter().filter(|t| t.status == Status::Waiting && of(t) && t.ready(all)) {
+        let mut t = waiting.clone();
+        for id in t.after.clone() {
+            let Some(prev) = all.iter().find(|p| p.id == id) else { continue };
+            if let Some(result) = prev.report.as_ref().and_then(|r| r.get("result")).and_then(Value::as_str) {
+                t.inputs.push(format!("Result of \"{}\": {result}", prev.title));
+            }
+            match &prev.worktree {
+                // Its worktree went with the land.
+                Some(_) if prev.status == Status::Landed => t.inputs.push(format!("The work of \"{}\" is in this project's branch now", prev.title)),
+                Some(tree) => {
+                    let branch = baaz_core::git_ops::read_tree(std::path::Path::new(tree)).map(|g| g.branch).unwrap_or_default();
+                    t.inputs.push(format!("\"{}\" is on branch {branch} in {tree}", prev.title));
+                }
+                None => {}
+            }
+        }
+        if t.move_to(Status::Queued, now()).is_ok() && crate::db::tasks::save_with(conn, &t, Some(&Effect::Start { generation: t.generation })).is_ok() {
+            released.push(t);
+        }
+    }
+    released
+}
+
 /// A folded chain's title (docs/90 5.13): its steps in order of their
 /// depth in the chain, tasks at the same depth (after the same step) named
 /// once each, "A → B, C".
@@ -352,9 +432,21 @@ pub(super) fn steps_title(members: &[&Task], depth_of: &dyn Fn(&Task) -> usize) 
 /// something other than the criteria check and counts as proven; an empty
 /// list proves nothing.
 pub(super) fn some_criterion_proven(task: &Task) -> bool {
-    task.verdict.as_ref().is_none_or(|verdict| {
+    task.judged().is_none_or(|verdict| {
         verdict.get("criteria").and_then(Value::as_array).is_none_or(|lines| lines.iter().any(|line| line["state"].as_str() == Some("met")))
     })
+}
+
+/// How much of a stopped worker's last reply a wake carries; `task_status`
+/// has all of it.
+const LAST_WORDS: usize = 4_000;
+
+/// `text`, cut at `most` characters and said so.
+fn capped(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((at, _)) => format!("{}… (cut; task_status has the rest)", &text[..at]),
+        None => text.to_owned(),
+    }
 }
 
 /// The lead's wake-up: its tasks, each with its state and criteria.
@@ -365,7 +457,20 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
         // criterion proven met.
         let status = if task.status == Status::Passed && !some_criterion_proven(task) { "finished, not checked" } else { task.status.as_str() };
         out.push_str(&format!("\n- {} ({}, {}): {}", task.title, task.provider, task.role.as_str(), status));
-        if let Some(verdict) = &task.verdict {
+        // Why Baaz stopped it, before what it found.
+        if let Some(reason) = task.stop_reason() {
+            out.push_str(&format!("\n    stopped before it reported: {reason}"));
+        }
+        if let Some(verdict) = task.judged() {
+            if task.stop_reason().is_some() {
+                if let Some(commits) = verdict["commits"].as_u64() {
+                    let checked = match (commits, verdict["passed"].as_bool(), verdict["check"].as_str()) {
+                        (1.., Some(true), Some(check)) => format!("; {check} passes on them"),
+                        _ => String::new(),
+                    };
+                    out.push_str(&format!("\n    committed before that: {commits}{checked}"));
+                }
+            }
             if let Some(lines) = verdict.get("criteria").and_then(Value::as_array) {
                 for line in lines {
                     out.push_str(&format!("\n    · {} — {} ({})", line["criterion"].as_str().unwrap_or_default(), line["state"].as_str().unwrap_or_default(), line["by"].as_str().unwrap_or_default()));
@@ -374,16 +479,37 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
             if let Some(failures) = verdict.get("failures").and_then(Value::as_array).filter(|f| !f.is_empty()) {
                 out.push_str(&format!("\n    failed: {}", failures.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")));
             }
+            for brought in verdict["brings_in"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                out.push_str(&format!("\n    landing it also brings in {brought}"));
+            }
             if let Some(environment) = verdict.get("environment").and_then(Value::as_str) {
                 out.push_str(&format!("\n    not checked: {environment}"));
             }
         }
-        if task.report.as_ref().is_some_and(|report| report["taken_from_reply"] == true) {
+        if let Some(kept) = task.verdict.as_ref().and_then(|verdict| verdict.get("preserved")) {
+            let files: Vec<&str> = kept["files"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            out.push_str(&format!("\n    not committed, saved in {}: {}", kept["ref"].as_str().unwrap_or_default(), files.join(", ")));
+        }
+        if let Some(why) = task.verdict.as_ref().and_then(|verdict| verdict["preserve_failed"].as_str()) {
+            out.push_str(&format!("\n    not committed: {why}"));
+        }
+        if let Some(report) = task.report.as_ref().filter(|report| report["taken_from_reply"] == true) {
             out.push_str("\n    it did not call report: its last reply was taken as its report");
+            // Nothing else carries a stopped reviewer's findings.
+            if let Some(said) = report["result"].as_str().filter(|_| task.stop_reason().is_some()) {
+                out.push_str(&format!(":\n{}", capped(said, LAST_WORDS)));
+            }
         }
     }
-    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work (including work marked finished, not checked) with task_land if they asked for it (never by hand). If they want work that did not pass, task_land asks them on Baaz's card. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
+    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work (including work marked finished, not checked) with task_land if they asked for it (never by hand). If they want work that did not pass, or that Baaz stopped before it reported, task_land asks them on Baaz's card; delegate with base goes on from it instead. Work you merged yourself closes with task_merged. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
     out
+}
+
+/// `task`'s check is done: a restart does not run it again.
+fn judged_once(conn: &mut crate::db::Connection, task: &str) {
+    for item in crate::db::tasks::pending(conn).unwrap_or_default().iter().filter(|i| i.task_id == task && i.effect == Effect::Check) {
+        let _ = crate::db::tasks::mark_done(conn, item.id);
+    }
 }
 
 /// How a criterion will be proven, from its words: a

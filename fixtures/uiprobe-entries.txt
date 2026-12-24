@@ -309,5 +309,6 @@ workers-block-cost
 workers-needs-you
 workers-pane
 workers-sidebar
+worker-stopped-budget
 workers-summary
 workers-summary-folded

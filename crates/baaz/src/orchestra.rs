@@ -109,6 +109,12 @@ pub(crate) struct Orchestra {
     /// docs/90 workers whose task ended while their turn still runs,
     /// each held until it has ([`Harness::release_after_turn`]).
     pub(crate) ending: std::collections::HashSet<String>,
+    /// Plan 101 F8: the worker sessions whose task ended, did not land and
+    /// has a branch of its own, with its task and lead ids: their ⋯ menu
+    /// offers Mark as merged. By worker session id, set with the lead's
+    /// Workers block ([`Harness::refresh_workers`]) and when Baaz opens;
+    /// goes with the session ([`Harness::forget_session_messages`]).
+    pub(crate) mergeable: HashMap<String, (String, String)>,
     /// docs/90 6.2: what sessions sent each other and their receivers have
     /// not settled yet (the throttle).
     pub inbox: Inbox,
@@ -638,35 +644,10 @@ mod needs_you_tests {
             lead_provider: "claude-code".into(),
             worker_session: Some(worker.to_owned()),
             provider: "codex".into(),
-            model: None,
-            parent: None,
-            depth: 1,
-            role: Role::Writer,
-            worktree: None,
             status: Status::Running,
             title: "Build packs".into(),
-            prompt: String::new(),
-            inputs: Vec::new(),
-            criteria: Vec::new(),
-            check: None,
-            scope: Vec::new(),
-            verdict: None,
-            report: None,
-            budget: Budget::default(),
-            used_tokens: 0,
-            generation: 0,
-            after: Vec::new(),
-            watched: false,
-            past_workers: Vec::new(),
-            base: None,
-            fixups: 0,
-            stall: None,
-            prodded: None,
-            setup_problem: None,
-            effort: None,
-            created_at: 0,
-            updated_at: 0,
             started_at: Some(0),
+            ..Task::blank()
         }
     }
 

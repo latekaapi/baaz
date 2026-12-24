@@ -68,7 +68,7 @@ fn approval_question(kind: aui_protocol::ApprovalBodyKind, tool: &str) -> String
         "WebSearch" => transcript_core::Verbs::WEB_SEARCH.present.to_owned(),
         "Permissions" => "Change permissions".to_owned(),
         tool if is_terminal_tool_name(tool) => "Run this command in the terminal".to_owned(),
-        UNPROVEN_LAND => "Bring in work that did not pass its check".to_owned(),
+        UNPROVEN_LAND => "Bring in work that did not pass".to_owned(),
         tool if desktop_card(tool).is_some() => desktop_card(tool).map_or_else(String::new, |(question, _)| question.to_owned()),
         other => match kind {
             aui_protocol::ApprovalBodyKind::Command => "Run this command".to_owned(),
@@ -104,6 +104,7 @@ fn tool_does(tool: &str) -> String {
             names::TASK_SEND => "message an agent it started",
             names::TASK_STOP => "stop an agent it started",
             names::TASK_LAND => "bring in an agent's work",
+            names::TASK_MERGED => "close a task whose work is merged",
             names::SESSION_SEND => "message another session",
             names::SESSION_WATCH => "watch another session",
             names::SESSION_NEW => "open a new session",

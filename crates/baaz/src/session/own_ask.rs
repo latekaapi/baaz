@@ -369,16 +369,16 @@ impl SessionRuntime {
         self.ask_person(Question::check(command, &reason, "Run this project's setup?", None, "the setup was not run, and the worker starts without it"), reply, cx);
     }
 
-    /// Work that came back without passing its check, to be landed all
-    /// the same; asked every time.
-    pub(crate) fn ask_unproven(&mut self, title: &str, why: String, reply: AskReply, cx: &mut Context<Self>) {
+    /// Work that came back without passing (or that Baaz stopped), to be
+    /// landed all the same; `headline` says which. Asked every time.
+    pub(crate) fn ask_unproven(&mut self, title: &str, headline: String, why: String, reply: AskReply, cx: &mut Context<Self>) {
         let question = Question {
             terminal: None,
             tool: crate::transcript::UNPROVEN_LAND,
             body: ApprovalBodyKind::Other,
             line: title.to_owned(),
             reason: why,
-            headline: "Bring in work that did not pass its check?".to_owned(),
+            headline,
             allows: None,
             undone: "nothing was landed",
         };

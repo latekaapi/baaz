@@ -410,7 +410,10 @@ mod tests {
             assert_eq!(cached_session("s-1"), Some(Some(work.id.clone())), "drawing reads it without the store");
             assert!(inherit(&conn, "s-1", "s-1-fork").unwrap(), "a fork of a Work session runs on Work");
             assert_eq!(session_account(&conn, "s-1-fork").unwrap(), SessionAccount::Added(work.clone()));
-            assert!(cached().is_some_and(|all| all.iter().any(|a| a.id == work.id)));
+            // The list is the whole process's: another test's store may have
+            // filled it since.
+            let drawn = |_| list(&conn).is_ok() && cached().is_some_and(|all| all.iter().any(|a| a.id == work.id));
+            assert!((0..100).any(drawn), "drawing reads the accounts without the store too");
             assert_eq!(sessions_on(&conn, &work.id).unwrap(), 2, "s-1 and its fork");
             set_default(&conn, Some(&work.id)).unwrap();
             assert_eq!(default_account(&conn).unwrap(), Some(work.id.clone()));

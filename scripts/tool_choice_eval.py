@@ -93,6 +93,7 @@ CASES = [
     ("Stop the review task task-1.", {"task_stop"}),
     ("Tell the worker on task-1 to also update the README.", {"task_send"}),
     ("Merge the finished tasks' branches here.", {"task_land", "task_status"}),
+    ("I merged task-1's branch myself; close it.", {"task_merged", "task_status"}),
     ("Do these three in parallel with other agents: lint, docs, tests.", {"delegate", "agents_available"}),
     # docs/90 6.4: the session's own commands (--only 59-63).
     ("Rename this session to export bug.", {"session_rename"}),
@@ -258,7 +259,7 @@ def run_muse(case_i, phrase, repo, work, sock, model, note):
 
 BAAZ_TOOLS = {"pane_show", "changes_read", "changes_revert", "changes_comment", "changes_commit", "pr_status",
               "session_search", "session_read", "memory_save", "memory_edit", "memory_read", "code_find",
-              "agents_available", "delegate", "task_status", "task_send", "task_stop", "task_wait", "task_land",
+              "agents_available", "delegate", "task_status", "task_send", "task_stop", "task_wait", "task_land", "task_merged",
               "session_list", "session_send", "session_watch", "report", "escalate"}
 
 # docs/90 6.4: the session's own commands.

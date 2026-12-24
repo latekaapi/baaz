@@ -156,7 +156,7 @@ impl Harness {
             if provider::shell_guard::refuses_owner_config(&command) {
                 return Err(provider::shell_guard::OWNER_CONFIG_REFUSAL.to_owned());
             }
-            let no = format!("the person has not agreed to `{command}` from {}, which is new or has changed", baaz_core::worktrees::PROJECT_FILE);
+            let no = not_agreed(&command);
             let asked = this.update(cx, |this, cx| this.ask_declared(session, Declared::Check, project, command.clone(), cx)).map_err(|_| no.clone())?;
             match asked.await {
                 Ok(()) => Ok(Check::Command(command)),
@@ -212,6 +212,16 @@ impl Harness {
         // One that is refused outright is never asked about.
         found_check(dir).err().map(|(_, command)| command).filter(|command| !provider::shell_guard::refuses_owner_config(command))
     }
+}
+
+/// The check for work in `dir` when nobody is to be asked: `Err` says it
+/// waits for the person's yes. Blocking.
+pub(crate) fn project_check_agreed(dir: &Path) -> Result<Check, String> {
+    found_check(dir).map_err(|(_, command)| not_agreed(&command))
+}
+
+fn not_agreed(command: &str) -> String {
+    format!("the person has not agreed to `{command}` from {}, which is new or has changed", baaz_core::worktrees::PROJECT_FILE)
 }
 
 /// The check for work in `dir`: the one its project's file declares once

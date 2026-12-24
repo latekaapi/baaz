@@ -32,6 +32,7 @@ impl Harness {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
+                this.registry.orchestra.note_mergeable(&tasks);
                 // Every worker's row nests under its lead.
                 for task in &tasks {
                     if let Some(worker) = &task.worker_session {
@@ -68,7 +69,11 @@ impl Harness {
                         return;
                     }
                     Effect::Start { .. } => {}
-                    Effect::Check => self.check_task(task, cx),
+                    // Done once its judgement is saved, not once it starts:
+                    // a check can run for minutes, or wait on a card.
+                    Effect::Check if matches!(task.status, Status::Reported | Status::Checking | Status::NeedsYou) => return self.check_task(task, cx),
+                    // One sent back to work since is judged when it reports.
+                    Effect::Check => {}
                     Effect::WakeLead { lead_session } => {
                         let mine: Vec<Task> = tasks.iter().filter(|t| t.lead_session == lead_session).cloned().collect();
                         self.wake_lead(&lead_session, &mine, cx);
@@ -104,8 +109,14 @@ impl Harness {
                             let mut task = task;
                             let _ = task.move_to(Status::NeedsYou, now());
                             task.verdict = Some(json!({"needs_you": format!("the worker could not resume after a restart: {why}")}));
-                            cx.background_spawn(async move {
-                                with_db(move |conn| save_task(conn, &task));
+                            // What it committed before the restart is judged.
+                            let row = task.clone();
+                            cx.spawn(async move |this, cx| {
+                                cx.background_spawn(async move {
+                                    with_db(move |conn| save_task(conn, &row));
+                                })
+                                .await;
+                                let _ = this.update(cx, |this, cx| this.settle_stop(task, cx));
                             })
                             .detach();
                         }

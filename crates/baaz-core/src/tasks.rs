@@ -253,6 +253,16 @@ pub struct Task {
     /// commit exists" counts from here).
     #[serde(default)]
     pub base: Option<String>,
+    /// What the lead asked a writer to go on from (`delegate`'s `base`): a
+    /// task's id or a branch. `None`: the lead's folder as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<String>,
+    /// Where a writer that goes on from other work was cut: that work's
+    /// tip. Its own commits and scope count from here, while [`Self::base`]
+    /// is where the earlier work began, so a land brings both in. `None`
+    /// when the two are one commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<String>,
     /// Automatic fix-up turns spent on a failing check (one, 14.5).
     #[serde(default)]
     pub fixups: u8,
@@ -283,6 +293,88 @@ pub struct Task {
 }
 
 impl Task {
+    /// An empty record, for a literal that names only what it sets.
+    pub fn blank() -> Self {
+        Self {
+            id: String::new(),
+            lead_session: String::new(),
+            lead_provider: String::new(),
+            worker_session: None,
+            provider: String::new(),
+            model: None,
+            parent: None,
+            depth: 1,
+            role: Role::Writer,
+            worktree: None,
+            status: Status::Queued,
+            title: String::new(),
+            prompt: String::new(),
+            inputs: Vec::new(),
+            criteria: Vec::new(),
+            check: None,
+            scope: Vec::new(),
+            verdict: None,
+            report: None,
+            budget: Budget::default(),
+            used_tokens: 0,
+            generation: 0,
+            after: Vec::new(),
+            watched: false,
+            past_workers: Vec::new(),
+            base: None,
+            continues: None,
+            cut: None,
+            fixups: 0,
+            stall: None,
+            prodded: None,
+            setup_problem: None,
+            effort: None,
+            created_at: 0,
+            updated_at: 0,
+            started_at: None,
+        }
+    }
+
+    /// The commit this writer's own work counts from.
+    pub fn own_base(&self) -> Option<&str> {
+        self.cut.as_deref().or(self.base.as_deref())
+    }
+
+    /// What Baaz found when it judged the work: the verdict itself, or, for
+    /// a task Baaz stopped before it reported, the judgement kept beside
+    /// the stop's reason (`verdict.judged`).
+    pub fn judged(&self) -> Option<&serde_json::Value> {
+        self.verdict.as_ref().map(|verdict| verdict.get("judged").unwrap_or(verdict))
+    }
+
+    fn judged_mut(&mut self) -> Option<&mut serde_json::Value> {
+        let verdict = self.verdict.as_mut()?;
+        if verdict.get("judged").is_some() { verdict.get_mut("judged") } else { Some(verdict) }
+    }
+
+    /// Why Baaz stopped the task before its worker reported, when it did.
+    pub fn stop_reason(&self) -> Option<&str> {
+        self.verdict.as_ref()?.get("needs_you")?.as_str()
+    }
+
+    /// The task's work reached the lead's branch without `task_land` (a
+    /// merge or a squash by hand): the task is over, as a landed one is.
+    /// Refused while its worker is still at it.
+    pub fn close_merged(&mut self, now: i64) -> Result<(), Refusal> {
+        if !self.status.settled() {
+            return Err(Refusal::new(Code::WrongState, format!("task {} is {}; stop it first", self.id, self.status.as_str())));
+        }
+        if self.status == Status::Landed {
+            return Err(Refusal::new(Code::WrongState, format!("task {} is already landed", self.id)));
+        }
+        let mut verdict = self.verdict.take().filter(serde_json::Value::is_object).unwrap_or_else(|| serde_json::json!({}));
+        verdict["merged_outside"] = serde_json::json!(true);
+        self.verdict = Some(verdict);
+        self.status = Status::Landed;
+        self.updated_at = now;
+        Ok(())
+    }
+
     /// Move to `to`, or refuse a move the status does not allow.
     pub fn move_to(&mut self, to: Status, now: i64) -> Result<(), Refusal> {
         if !self.status.can_move(to) {
@@ -395,7 +487,8 @@ pub enum Place {
 
 /// A writer works in a worktree of its own; a reviewer or helper reads
 /// the worktree of the writer it follows (its first `after` writer that has
-/// one), else the project root.
+/// one and has not landed: a land removes the worktree and leaves the work
+/// in the root), else the project root.
 pub fn place_for(task: &Task, all: &[Task], root: &str) -> Place {
     if let Some(own) = &task.worktree {
         return Place::Folder(own.clone());
@@ -403,7 +496,7 @@ pub fn place_for(task: &Task, all: &[Task], root: &str) -> Place {
     if task.role.writes() {
         return Place::NewWorktree;
     }
-    let followed = task.after.iter().filter_map(|id| all.iter().find(|t| &t.id == id)).find(|t| t.role.writes() && t.worktree.is_some());
+    let followed = task.after.iter().filter_map(|id| all.iter().find(|t| &t.id == id)).find(|t| t.role.writes() && t.worktree.is_some() && t.status != Status::Landed);
     Place::Folder(followed.and_then(|t| t.worktree.clone()).unwrap_or_else(|| root.to_owned()))
 }
 
@@ -558,7 +651,8 @@ pub fn apply_review(reviewer: &Task, reviewed: &mut [Task]) -> Vec<String> {
     let by = format!("the reviewer ({})", reviewer.title);
     let mut changed = Vec::new();
     for task in reviewed.iter_mut().filter(|t| reviewer.after.contains(&t.id)) {
-        let Some(lines) = task.verdict.as_mut().and_then(|v| v.get_mut("criteria")).and_then(|c| c.as_array_mut()) else { continue };
+        let id = task.id.clone();
+        let Some(lines) = task.judged_mut().and_then(|v| v.get_mut("criteria")).and_then(|c| c.as_array_mut()) else { continue };
         let mut touched = false;
         for line in lines.iter_mut().filter(|l| l["by"] == "no reviewer yet") {
             line["state"] = serde_json::json!(if approved { "met" } else { "not met" });
@@ -566,7 +660,7 @@ pub fn apply_review(reviewer: &Task, reviewed: &mut [Task]) -> Vec<String> {
             touched = true;
         }
         if touched {
-            changed.push(task.id.clone());
+            changed.push(id);
         }
     }
     changed
@@ -730,37 +824,15 @@ pub(crate) fn sample(id: &str, status: Status) -> Task {
         id: id.into(),
         lead_session: "lead".into(),
         lead_provider: "claude-code".into(),
-        worker_session: None,
         provider: "codex".into(),
-        model: None,
-        parent: None,
-        depth: 1,
-        role: Role::Writer,
-        worktree: None,
         status,
         title: format!("task {id}"),
         prompt: "do it".into(),
-        inputs: Vec::new(),
         criteria: vec![Criterion { text: "tests pass".into(), proof: Proof::Check }],
         check: Some("cargo test".into()),
-        scope: Vec::new(),
-        verdict: None,
-        report: None,
-        budget: Budget::default(),
-        used_tokens: 0,
-        generation: 0,
-        after: Vec::new(),
-        watched: false,
-        past_workers: Vec::new(),
-        base: None,
-        fixups: 0,
-        stall: None,
-        prodded: None,
-        setup_problem: None,
-        effort: None,
         created_at: 1,
         updated_at: 1,
-        started_at: None,
+        ..Task::blank()
     }
 }
 
@@ -867,6 +939,8 @@ mod tests {
         reviewer.role = Role::Reviewer;
         reviewer.after = vec!["w".into()];
         assert_eq!(place_for(&reviewer, &[writer.clone()], "/repo"), Place::Folder("/state/worktrees/repo/w".into()));
+        let landed = Task { status: Status::Landed, ..writer.clone() };
+        assert_eq!(place_for(&reviewer, &[landed], "/repo"), Place::Folder("/repo".into()), "a landed writer's worktree is gone; its work is in the root");
         reviewer.after.clear();
         assert_eq!(place_for(&reviewer, &[writer], "/repo"), Place::Folder("/repo".into()), "no writer followed: the root, read-only");
     }
@@ -980,5 +1054,36 @@ mod tests {
         reviewer.report = Some(serde_json::json!({"criteria": [{"criterion": "1", "met": false}]}));
         apply_review(&reviewer, &mut tasks);
         assert_eq!(tasks[0].verdict.as_ref().unwrap()["criteria"][0]["state"], "not met");
+    }
+
+    /// Plan 101 F8: work merged by hand closes a settled task whatever it
+    /// settled as; a running one, or one that landed, is left as it is.
+    #[test]
+    fn a_task_merged_by_hand_closes_as_landed() {
+        for status in [Status::NeedsYou, Status::Stopped, Status::Failed, Status::Passed] {
+            let mut task = Task { verdict: Some(serde_json::json!({"needs_you": "spent 9 of 1 tokens"})), ..sample("t", status) };
+            task.close_merged(9).unwrap();
+            assert_eq!((task.status, task.updated_at), (Status::Landed, 9), "{status:?}");
+            assert_eq!(task.verdict.as_ref().unwrap()["merged_outside"], true);
+            assert_eq!(task.stop_reason(), Some("spent 9 of 1 tokens"), "what it settled with stays");
+            assert!(task.status.unblocks(), "what was chained after it may start");
+        }
+        for status in [Status::Running, Status::Queued, Status::Landed] {
+            let mut task = sample("t", status);
+            assert_eq!(task.close_merged(9).unwrap_err().code, Code::WrongState);
+            assert_eq!(task.status, status);
+        }
+    }
+
+    /// Plan 101 F8: a review settles the lines of a stopped task too, which
+    /// Baaz keeps beside the stop's reason.
+    #[test]
+    fn a_review_settles_a_stopped_tasks_judged_lines() {
+        let mut writer = sample("w", Status::NeedsYou);
+        writer.verdict = Some(serde_json::json!({"needs_you": "ran 60 minutes of its 60", "judged": {"criteria": [{"criterion": "answers are correct", "state": "not proven", "by": "no reviewer yet"}]}}));
+        let reviewer = Task { role: Role::Reviewer, after: vec!["w".into()], report: Some(serde_json::json!({"criteria": [{"criterion": "1", "met": true}]})), ..sample("r", Status::Passed) };
+        let mut tasks = vec![writer];
+        assert_eq!(apply_review(&reviewer, &mut tasks), ["w"]);
+        assert_eq!(tasks[0].judged().unwrap()["criteria"][0]["state"], "met");
     }
 }

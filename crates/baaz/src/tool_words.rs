@@ -216,6 +216,7 @@ fn words(tool: &str, params: Params, result: &str) -> Option<(&'static str, &'st
         names::TASK_STOP => ("Stopping a worker", "Stopped a worker", none()),
         names::TASK_WAIT => ("Waiting for a worker", "Waited for a worker", none()),
         names::TASK_LAND => ("Landing a worker's changes", "Landed a worker's changes", none()),
+        names::TASK_MERGED => ("Closing work merged by hand", "Closed work merged by hand", none()),
         names::REPORT => ("Reporting its result", "Reported its result", none()),
         names::ESCALATE => ("Asking the session that started it", "Asked the session that started it", said("question")),
         names::CODE_FIND => ("Searching the code", "Searched the code", said("query")),

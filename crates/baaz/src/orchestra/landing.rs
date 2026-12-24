@@ -7,21 +7,19 @@ impl Harness {
     /// card in the lead's session, whatever its mode: an agent's word is not
     /// enough for it. Answers the tasks of `ids` they said yes to, each with
     /// the commit they said it to; with none to ask about, none.
-    pub(super) fn ask_unproven(&mut self, lead: String, ids: Vec<String>, cx: &mut Context<Self>) -> gpui::Task<Result<Taken, String>> {
+    pub(super) fn ask_unproven(&mut self, lead: String, root: std::path::PathBuf, ids: Vec<String>, cx: &mut Context<Self>) -> gpui::Task<Result<Taken, String>> {
         cx.spawn(async move |this, cx| {
             let mine = lead.clone();
-            let unproven = cx
-                .background_spawn(async move {
-                    with_db(move |conn| ids.iter().filter_map(|id| crate::db::tasks::load(conn, id).ok().flatten()).filter(|task| task.lead_session == mine).filter_map(|task| unproven_why(&task).map(|why| (super::worker_work::tip_of(&task), task, why))).collect::<Vec<_>>()).unwrap_or_default()
-                })
-                .await;
+            let unproven = cx.background_spawn(async move { unproven_of(&mine, ids, &root) }).await;
             let mut taken = Taken::new();
             for (tip, task, why) in unproven {
                 let (tx, rx) = futures::channel::oneshot::channel();
-                let title = task.title.clone();
+                // A task Baaz stopped may well have passed its check.
+                let state = if task.stop_reason().is_some() { "which stopped before it reported" } else { "which did not pass its check" };
+                let headline = format!("Bring in “{}”, {state}?", task.title);
                 let _ = this.update(cx, |this, cx| {
                     if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) {
-                        runtime.update(cx, |rt, cx| rt.ask_unproven(&title, why, Box::new(move |answer| drop(tx.send(answer))), cx));
+                        runtime.update(cx, |rt, cx| rt.ask_unproven(&task.title, headline, why, Box::new(move |answer| drop(tx.send(answer))), cx));
                     }
                 });
                 match rx.await {
@@ -59,7 +57,7 @@ impl Harness {
         set_landing(self, &lead, &ids, "the land is starting");
         let root = self.session_workspace(&lead, cx);
         let agreed = self.project_check(lead.clone(), std::path::PathBuf::from(&root), cx);
-        let taken = self.ask_unproven(lead.clone(), ids.clone(), cx);
+        let taken = self.ask_unproven(lead.clone(), std::path::PathBuf::from(&root), ids.clone(), cx);
         cx.spawn(async move |this, cx| {
             // What the person has to answer before anything moves.
             let (dir, mine, asked) = (std::path::PathBuf::from(&root), lead.clone(), ids.clone());
@@ -69,8 +67,8 @@ impl Harness {
                     if let Some(command) = Harness::project_check_waits(&dir) {
                         steps.push(format!("agree to the project's check `{command}` on the card in your session"));
                     }
-                    let unproven = with_db(move |conn| asked.iter().filter_map(|id| crate::db::tasks::load(conn, id).ok().flatten()).filter(|t| t.lead_session == mine && unproven_why(t).is_some()).map(|t| t.title).collect::<Vec<_>>()).unwrap_or_default();
-                    steps.extend(unproven.into_iter().map(|title| format!("say whether to take \"{title}\", which did not pass, on the card in your session")));
+                    let unproven = unproven_of(&mine, asked, &dir).into_iter().map(|(_, task, _)| task.title);
+                    steps.extend(unproven.map(|title| format!("say whether to take \"{title}\", which did not pass, on the card in your session")));
                     steps
                 })
                 .await;
@@ -112,8 +110,10 @@ impl Harness {
                 for id in &ids {
                     this.registry.orchestra.landing.remove(&(lead.clone(), id.clone()));
                 }
-                // The Workers block says landed once the tasks do.
+                // The Workers block says landed once the tasks do, and what
+                // was chained after them starts: a yes counts as passed.
                 this.refresh_workers(&lead, cx);
+                this.release_waiting(lead.clone(), cx);
                 match waiting.take() {
                     Some(call) => call.answer(answer),
                     // The lead's call was answered `waiting_for_you`: Baaz
@@ -124,6 +124,72 @@ impl Harness {
         })
         .detach();
     }
+}
+
+impl Harness {
+    /// `task_merged`: the lead brought a task's work in by hand; it closes
+    /// when all of it is in the lead's branch.
+    pub(super) fn task_merged_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
+        let Some(id) = text(&call.params, "task") else {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the task"))));
+        };
+        let lead = call.session.clone();
+        self.mark_task_merged(id, lead, true, move |_, outcome, _| call.answer(outcome.map_err(refuse)), cx);
+    }
+
+    /// Mark as merged, from the ⋯ menu of a worker's session: the same as the lead's.
+    pub(crate) fn mark_worker_merged(&mut self, cx: &mut Context<Self>) {
+        let Some((task, lead)) = self.mergeable_worker(cx) else { return };
+        self.mark_task_merged(task, lead, false, |this, outcome, cx| {
+            this.overlays.update(cx, |overlays, cx| match outcome {
+                Ok(_) => overlays.toast("Marked as merged", "Its work is in the project's branch. The task is closed.", cx),
+                Err(why) => overlays.toast("Not marked as merged", why.message, cx),
+            });
+        }, cx);
+    }
+
+    /// The open session's task and its lead, when it can be marked as
+    /// merged: ended, not landed, on a branch of its own.
+    pub(crate) fn mergeable_worker(&self, cx: &gpui::App) -> Option<(String, String)> {
+        let session = &self.active.as_ref()?.read(cx).rt(cx).session_id;
+        self.registry.orchestra.mergeable.get(session).cloned()
+    }
+
+    fn mark_task_merged(&mut self, id: String, lead: String, by_lead: bool, then: impl FnOnce(&mut Self, Result<Value, Refusal>, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+        if self.registry.orchestra.landing.contains_key(&(lead.clone(), id.clone())) {
+            return then(self, Err(Refusal::new(Code::WrongState, format!("a land of task {id} is under way"))), cx);
+        }
+        let root = std::path::PathBuf::from(self.session_workspace(&lead, cx));
+        let mine = lead.clone();
+        cx.spawn(async move |this, cx| {
+            let outcome = cx.background_spawn(async move { worker_work::mark_merged(&id, by_lead.then_some(mine.as_str()), &root) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if outcome.is_ok() {
+                    this.refresh_workers(&lead, cx);
+                    this.release_waiting(lead, cx);
+                }
+                then(this, outcome, cx);
+            });
+        })
+        .detach();
+    }
+}
+
+/// The tasks of `ids`, `lead`'s own, that land only on the person's yes:
+/// each with the commit it stands at and why it did not pass. One whose
+/// work is in `root`'s branch already needs none. Blocking.
+fn unproven_of(lead: &str, ids: Vec<String>, root: &std::path::Path) -> Vec<(Option<String>, Task, String)> {
+    let state = crate::store::support_dir();
+    with_db(move |conn| ids.iter().filter_map(|id| crate::db::tasks::load(conn, id).ok().flatten()).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|task| task.lead_session == lead)
+        .filter_map(|task| {
+            let why = unproven_why(&task)?;
+            let merged = matches!(worker_work::merged_already(&state, root, &task), Ok(baaz_core::land::Merged::Yes));
+            (!merged).then(|| (worker_work::tip_of(&task), task, why))
+        })
+        .collect()
 }
 
 /// The work the person said yes to: task id → the commit it stood at.
@@ -147,16 +213,52 @@ pub(super) fn land_told(ids: &[String], answer: &Result<Value, String>) -> Strin
 }
 
 /// Why `task` came back with work that did not pass, when it did: a judged
-/// change on a branch of its own, waiting on the person.
+/// change on a branch of its own, waiting on the person; then what a yes
+/// leaves out, and what else it brings in.
 pub(super) fn unproven_why(task: &core::Task) -> Option<String> {
-    let verdict = task.verdict.as_ref()?;
-    if task.status != Status::NeedsYou || task.worktree.is_none() || verdict["commits"].as_u64().unwrap_or(0) == 0 {
+    let mut why = came_back(task)?;
+    let verdict = task.verdict.as_ref();
+    let mut also = |text: String| {
+        why = format!("{}. {text}.", why.trim_end_matches('.'));
+    };
+    let files: Vec<&str> = verdict.and_then(|v| v["preserved"]["files"].as_array()).into_iter().flatten().filter_map(Value::as_str).collect();
+    match files[..] {
+        [] => {}
+        [one] => also(format!("It never committed {one}, so that is not in this; it is saved")),
+        _ => also(format!("It never committed {} files, so those are not in this; they are saved", files.len())),
+    }
+    if let Some(failed) = verdict.and_then(|v| v["preserve_failed"].as_str()) {
+        also(format!("Not in this: {failed}"));
+    }
+    for brought in task.judged().and_then(|v| v["brings_in"].as_array()).into_iter().flatten().filter_map(Value::as_str) {
+        also(format!("It brings in {brought}"));
+    }
+    Some(why)
+}
+
+/// Why `task` needs the person, when it has work they could still take.
+fn came_back(task: &core::Task) -> Option<String> {
+    let verdict = task.judged()?;
+    if task.status != Status::NeedsYou || task.worktree.is_none() {
         return None;
     }
-    if let (Some(check), Some(cause)) = (verdict["check"].as_str(), verdict["cause"].as_str()) {
-        return Some(format!("The check ({check}) could not run here: {cause}"));
+    // Baaz stopped it before it reported: that comes first.
+    let stopped = task.stop_reason().map(|reason| format!("Baaz stopped it before it reported: {reason}"));
+    let cause = verdict["cause"].as_str();
+    match (verdict["commits"].as_u64(), cause) {
+        (Some(0), _) | (None, None) => return None,
+        // Nothing is known of its commits; the land reads them again.
+        (None, Some(cause)) => return Some(stopped.into_iter().chain([cause.to_owned()]).collect::<Vec<_>>().join(". ")),
+        (Some(_), _) => {}
     }
-    let mut why: Vec<String> = verdict["failures"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+    if let (Some(check), Some(cause)) = (verdict["check"].as_str(), cause) {
+        return Some(stopped.into_iter().chain([format!("The check ({check}) could not run here: {cause}")]).collect::<Vec<_>>().join(". "));
+    }
+    if let (Some(stopped), Some(true)) = (&stopped, verdict["passed"].as_bool()) {
+        return Some(format!("{stopped}. What it committed passes {}.", verdict["check"].as_str().unwrap_or("its check")));
+    }
+    let mut why: Vec<String> = stopped.into_iter().collect();
+    why.extend(verdict["failures"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
     // The last line a failed check printed is what went wrong in it.
     why.extend(verdict["tail"].as_str().and_then(|tail| tail.lines().rev().map(str::trim).find(|line| !line.is_empty())).map(str::to_owned));
     Some(if why.is_empty() { "Its check did not pass.".to_owned() } else { why.join(". ") })

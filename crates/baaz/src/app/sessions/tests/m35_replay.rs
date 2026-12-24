@@ -7,7 +7,7 @@
 //! with its stage so the gate stays green (`cargo test -p baaz m35_replay
 //! -- --ignored` shows them failing); each stage of plan 101 removes the
 //! mark from its own scenarios and turns them green (R1–R2, R9–R10: stage 3;
-//! R3–R5, R13: 2a; R6–R8: 1; R11–R12: 5; R14–R16: 4a).
+//! R3–R5, R13, R17: 2a; R6–R8: 1; R11–R12: 5; R14–R16: 4a).
 //!
 //! §3's final assertion — the person acts only on R3's yes, and Baaz, not
 //! the test, sends every wake — is each scenario's closing
@@ -209,7 +209,6 @@ fn r02_three_settles_mid_turn_give_one_wake_naming_all(cx: &mut gpui::TestAppCon
 /// R3 · A writer stops at its budget with commits and a green check: the
 /// verdict holds both, one yes lands it, and the chained review starts.
 #[gpui::test]
-#[ignore = "plan 101 stage 2a: run with --ignored to see it fail"]
 fn r03_a_budget_stop_keeps_the_judged_work_and_one_yes_lands_it(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r03");
     let mut tally = Tally::default();
@@ -248,7 +247,6 @@ fn r03_a_budget_stop_keeps_the_judged_work_and_one_yes_lands_it(cx: &mut gpui::T
 /// are in a preserved ref the verdict names, and nothing is committed on the
 /// worker's branch for them.
 #[gpui::test]
-#[ignore = "plan 101 stage 2a: run with --ignored to see it fail"]
 fn r04_a_time_stop_preserves_uncommitted_files_in_a_ref(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r04");
     let mut tally = Tally::default();
@@ -278,7 +276,6 @@ fn r04_a_time_stop_preserves_uncommitted_files_in_a_ref(cx: &mut gpui::TestAppCo
 /// R5 · A reviewer stops at its budget: its last words are its report and
 /// reach the lead in the wake (M3.5: 11.7M tokens of findings lost).
 #[gpui::test]
-#[ignore = "plan 101 stage 2a: run with --ignored to see it fail"]
 fn r05_a_stopped_reviewers_last_words_are_its_report(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r05");
     let mut tally = Tally::default();
@@ -539,7 +536,6 @@ fn r12_merging_an_after_branch_passes_scope(cx: &mut gpui::TestAppContext) {
 /// R13 · A task merged by hand: it closes when its work is in `HEAD` (a
 /// squash, or a real merge), and refuses, naming the paths, when it is not.
 #[gpui::test]
-#[ignore = "plan 101 stage 2a: run with --ignored to see it fail"]
 fn r13_a_task_merged_by_hand_closes_only_when_merged(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r13");
     let mut tally = Tally::default();
@@ -576,6 +572,172 @@ fn r13_a_task_merged_by_hand_closes_only_when_merged(cx: &mut gpui::TestAppConte
     assert!(out["ok"] == false && out.to_string().contains("e.css"), "refused, naming the path: {out}");
     assert_eq!(status_of(&not_merged).status, Status::NeedsYou);
     tally.assert(0, 0, "R13");
+    cleanup(&root, state);
+}
+
+/// R17 · A writer stops part way: `delegate` with `base` goes on from its
+/// branch (M3.5's was cut from the project, and the lead had to tell it to
+/// merge). It is told where the uncommitted file is, is judged on what it
+/// adds, and its land brings both in and closes the first task.
+#[gpui::test]
+fn r17_a_continuation_starts_on_the_stopped_workers_branch(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r17");
+    let mut tally = Tally::default();
+    let first = delegate(&baaz, vc, &lead, &root, json!({"task": "Phase C", "title": "Phase C", "provider": "codex", "budget": {"tokens": 1}}));
+    tally.step(&baaz, vc, &lead);
+    let folder = status_of(&first).worktree.clone().unwrap();
+    commit_in(&folder, "c1.css", "a {}\n");
+    std::fs::write(std::path::Path::new(&folder).join("c5.css"), "b {}\n").unwrap();
+    // While it runs there is nothing settled to go on from.
+    let early = call(&baaz, vc, &lead, &root, "delegate", json!({"task": "Finish it", "provider": "codex", "base": first}));
+    assert!(early["ok"] == false && early.to_string().contains("stop it first"), "{early}");
+    let w = worker_of(&baaz, vc, &first);
+    let rt = runtime(&baaz, vc, &w);
+    super::goals::finish_turn(&rt, vc, 1, "Half of it.");
+    tally.step(&baaz, vc, &lead);
+    tick(&baaz, vc, crate::orchestra::now());
+    let second = delegate(&baaz, vc, &lead, &root, json!({"task": "Finish Phase C", "title": "Phase C, rest", "provider": "codex", "base": first, "scope": ["c5.css"]}));
+    tally.step(&baaz, vc, &lead);
+    let t = status_of(&second);
+    let folder = t.worktree.clone().expect("a worktree");
+    assert!(std::path::Path::new(&folder).join("c1.css").exists(), "the first writer's commit is there");
+    let writer = worker_of(&baaz, vc, &second);
+    let brief = sent_to(&to, &writer).join("\n");
+    assert!(brief.contains("goes on from the work of \"Phase C\"") && brief.contains("refs/baaz/preserved/") && brief.contains("c5.css"), "{brief}");
+    commit_in(&folder, "c5.css", "b {}\n");
+    report(&baaz, vc, &second, &root, json!({"result": "c5.css"}));
+    tally.step(&baaz, vc, &lead);
+    let t = status_of(&second);
+    assert_eq!(t.status, Status::Passed, "the first writer's file is not out of its scope: {:?}", t.verdict);
+    assert_eq!(t.verdict.unwrap()["commits"], 1, "judged on what it adds");
+    ok(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [second]}));
+    tally.step(&baaz, vc, &lead);
+    assert!(root.join("c1.css").exists() && root.join("c5.css").exists(), "both came in");
+    assert_eq!((status_of(&second).status, status_of(&first).status), (Status::Landed, Status::Landed));
+    tally.assert(0, 0, "R17");
+    cleanup(&root, state);
+}
+
+/// R17, the ordinary case: every task edits the file the one before it
+/// touched. The last land closes them all; or each lands in turn, whatever
+/// order they are named in.
+#[gpui::test]
+fn r17b_a_chain_on_one_file_lands_whole_or_in_turn(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r17b");
+    let mut tally = Tally::default();
+    let writer = |vc: &mut gpui::VisualTestContext, tally: &mut Tally, file: &str, text: &str, base: Option<&str>| -> String {
+        let id = delegate(&baaz, vc, &lead, &root, json!({"task": format!("{file}: {text}"), "provider": "codex", "base": base}));
+        tally.step(&baaz, vc, &lead);
+        commit_in(status_of(&id).worktree.as_deref().unwrap(), file, text);
+        report(&baaz, vc, &id, &root, json!({"result": "done"}));
+        tally.step(&baaz, vc, &lead);
+        assert_eq!(status_of(&id).status, Status::Passed, "{:?}", status_of(&id).verdict);
+        id
+    };
+    // The last one lands: the two before it came in with it.
+    let a = writer(vc, &mut tally, "c1.css", "a {}\n", None);
+    let b = writer(vc, &mut tally, "c1.css", "a {}\nb {}\n", Some(&a));
+    let c = writer(vc, &mut tally, "c1.css", "z {}\nb {}\n", Some(&b));
+    let out = ok(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [c]}));
+    assert_eq!([&a, &b, &c].map(|id| status_of(id).status), [Status::Landed; 3], "{out}");
+    assert_eq!(std::fs::read_to_string(root.join("c1.css")).unwrap(), "z {}\nb {}\n");
+    // Both named, the later one first: each lands its own part.
+    let a = writer(vc, &mut tally, "c2.css", "a {}\n", None);
+    let b = writer(vc, &mut tally, "c2.css", "b {}\n", Some(&a));
+    let out = ok(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [b, a]}));
+    assert_eq!([&a, &b].map(|id| status_of(id).status), [Status::Landed; 2], "{out}");
+    assert_eq!(std::fs::read_to_string(root.join("c2.css")).unwrap(), "b {}\n");
+    // The first lands alone, and the second after it; then by hand.
+    let a = writer(vc, &mut tally, "c3.css", "a {}\n", None);
+    let b = writer(vc, &mut tally, "c3.css", "b {}\n", Some(&a));
+    let c = writer(vc, &mut tally, "c3.css", "c {}\n", Some(&b));
+    ok(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [a]}));
+    assert_eq!(status_of(&b).status, Status::Passed);
+    let branch = git(std::path::Path::new(status_of(&c).worktree.as_deref().unwrap()), &["rev-parse", "--abbrev-ref", "HEAD"]);
+    std::fs::write(root.join("c3.css"), git(&root, &["show", &format!("{branch}:c3.css")]) + "\n").unwrap();
+    git(&root, &["commit", "-qam", "Both by hand"]);
+    ok(&baaz, vc, &lead, &root, "task_merged", json!({"task": c}));
+    assert_eq!([&b, &c].map(|id| status_of(id).status), [Status::Landed; 2]);
+    // Two that both go on from one: the first brings it in, not both.
+    let a = writer(vc, &mut tally, "c4.css", "a {}\n", None);
+    let b = writer(vc, &mut tally, "c4.css", "b {}\n", Some(&a));
+    let d = writer(vc, &mut tally, "d4.css", "d {}\n", Some(&a));
+    let out = ok(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [b, d]}));
+    assert_eq!([&a, &b, &d].map(|id| status_of(id).status), [Status::Landed; 3], "{out}");
+    // The later one is in by hand, so the first is too: only the third lands.
+    let a = writer(vc, &mut tally, "c5.css", "a {}\n", None);
+    let b = writer(vc, &mut tally, "c5.css", "b {}\n", Some(&a));
+    let e = writer(vc, &mut tally, "e5.css", "e {}\n", None);
+    std::fs::write(root.join("c5.css"), "b {}\n").unwrap();
+    git(&root, &["add", "c5.css"]);
+    git(&root, &["commit", "-qm", "B by hand"]);
+    let out = ok(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [a, b, e]}));
+    assert_eq!([&a, &b, &e].map(|id| status_of(id).status), [Status::Landed; 3], "{out}");
+    // The first lands and is edited since; the second, by hand, still closes.
+    let a = writer(vc, &mut tally, "c6.css", "a {}\n", None);
+    let b = writer(vc, &mut tally, "d6.css", "b {}\n", Some(&a));
+    ok(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [a]}));
+    for (file, text) in [("c6.css", "z {}\n"), ("d6.css", "b {}\n")] {
+        std::fs::write(root.join(file), text).unwrap();
+        git(&root, &["add", file]);
+    }
+    git(&root, &["commit", "-qm", "An edit, and B by hand"]);
+    ok(&baaz, vc, &lead, &root, "task_merged", json!({"task": b}));
+    // One the lead stopped was never checked: the next one's verdict says so.
+    let a = delegate(&baaz, vc, &lead, &root, json!({"task": "Halted", "title": "Halted", "provider": "codex"}));
+    tally.step(&baaz, vc, &lead);
+    commit_in(status_of(&a).worktree.as_deref().unwrap(), "c7.css", "a {}\n");
+    ok(&baaz, vc, &lead, &root, "task_stop", json!({"task": a}));
+    tally.step(&baaz, vc, &lead);
+    let b = writer(vc, &mut tally, "d7.css", "b {}\n", Some(&a));
+    assert_eq!(status_of(&b).verdict.unwrap()["brings_in"], json!(["“Halted”, which was stopped before Baaz checked it"]));
+    cleanup(&root, state);
+}
+
+/// R17, held: the second writer waits (`after`) on the first, whose work the
+/// person takes on a yes. It starts from this folder, where that work is
+/// now. A worker's branch named as `base` is that worker's task.
+#[gpui::test]
+fn r17c_a_continuation_that_waited_starts_once_the_first_lands(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r17c");
+    let mut tally = Tally::default();
+    let first = delegate(&baaz, vc, &lead, &root, json!({"task": "Phase C", "title": "Phase C", "provider": "codex", "scope": ["c5.css"]}));
+    tally.step(&baaz, vc, &lead);
+    let folder = status_of(&first).worktree.clone().unwrap();
+    let branch = git(std::path::Path::new(&folder), &["rev-parse", "--abbrev-ref", "HEAD"]);
+    let second = delegate(&baaz, vc, &lead, &root, json!({"task": "Finish Phase C", "title": "Phase C, rest", "provider": "codex", "base": branch, "after": [first]}));
+    tally.step(&baaz, vc, &lead);
+    assert_eq!((status_of(&second).status, status_of(&second).continues), (Status::Waiting, Some(first.clone())));
+    commit_in(&folder, "c1.css", "a {}\n");
+    for _ in 0..2 {
+        report(&baaz, vc, &first, &root, json!({"result": "c1.css"}));
+        tally.step(&baaz, vc, &lead);
+    }
+    assert_eq!(status_of(&first).status, Status::NeedsYou, "out of its scope");
+    // Meanwhile one that goes on from it says what comes with it.
+    let side = delegate(&baaz, vc, &lead, &root, json!({"task": "Tidy", "title": "Tidy", "provider": "codex", "base": first}));
+    tally.step(&baaz, vc, &lead);
+    commit_in(status_of(&side).worktree.as_deref().unwrap(), "c6.css", "b {}\n");
+    report(&baaz, vc, &side, &root, json!({"result": "c6.css"}));
+    tally.step(&baaz, vc, &lead);
+    let verdict = status_of(&side).verdict.unwrap();
+    assert!(verdict["passed"] == true && verdict["brings_in"][0].as_str().is_some_and(|b| b.contains("Phase C") && b.contains("c1.css")), "{verdict}");
+    // Taken by hand, as the person's yes takes it: the one that waited starts.
+    git(&root, &["merge", "-q", "--squash", &branch]);
+    git(&root, &["commit", "-qm", "Phase C by hand"]);
+    ok(&baaz, vc, &lead, &root, "task_merged", json!({"task": first}));
+    git(&root, &["branch", "-D", &branch]);
+    tally.step(&baaz, vc, &lead);
+    let t = status_of(&second);
+    assert_eq!((t.status, t.continues.clone()), (Status::Running, None), "{:?}", t.verdict);
+    let folder = t.worktree.clone().unwrap();
+    assert!(std::path::Path::new(&folder).join("c1.css").exists(), "the first writer's work is there");
+    let writer = worker_of(&baaz, vc, &second);
+    assert!(sent_to(&to, &writer).join("\n").contains("The work of \"Phase C\", which you go on from, is in your branch already"));
+    commit_in(&folder, "c5.css", "b {}\n");
+    report(&baaz, vc, &second, &root, json!({"result": "c5.css"}));
+    tally.step(&baaz, vc, &lead);
+    assert!(wakes(&to, &lead).iter().any(|wake| wake.contains("landing it also brings in “Phase C”")), "{:#?}", wakes(&to, &lead));
     cleanup(&root, state);
 }
 

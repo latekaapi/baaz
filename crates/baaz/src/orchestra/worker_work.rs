@@ -6,6 +6,10 @@ use serde_json::{json, Value};
 
 use super::{now, with_db};
 
+/// How long one git read about a task's work may take. Longer than the
+/// header's: a read that is given up on is never taken as "no commit".
+const JUDGE_READ: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 20 });
+
 /// How long a check may run before it fails.
 const CHECK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(600);
 
@@ -114,8 +118,23 @@ pub(crate) fn archive_lead_task_worktrees(state_dir: &std::path::Path, tasks: &[
 /// measure from), gives it a copy-on-write clone of the lead's installed
 /// dependencies (docs/90 5.10, 5.11, [`baaz_core::worktrees::lend_dependencies`])
 /// and returns the worktree with the tool result's account of what was
-/// carried, what was left out and what was cloned (or linked). Blocking.
+/// carried, what was left out and what was cloned (or linked). A task that
+/// goes on from other work (`continues`) is cut from that work's tip
+/// instead, and lands it with its own ([`continued`]); once that work has
+/// landed, from the lead's folder as any other. Blocking.
 pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, root: &std::path::Path, project: Option<&str>, prefix: &str) -> Result<(baaz_core::worktrees::Worktree, Value), String> {
+    if let Some(from) = task.continues.clone() {
+        let id = from.clone();
+        match with_db(move |conn| crate::db::tasks::load(conn, &id).ok().flatten()).flatten().filter(|task| task.status == Status::Landed) {
+            None => return cut_from_earlier(task, &from, state_dir, root, project, prefix),
+            // It landed while this one waited: its branch may be gone, and
+            // its work is in the folder this one is cut from.
+            Some(landed) => {
+                task.continues = None;
+                task.inputs.push(format!("The work of \"{}\", which you go on from, is in your branch already: read it with git log, and do not redo it.", landed.title));
+            }
+        }
+    }
     let lead = baaz_core::worktrees::lead_state(root)?;
     let short: String = task.id.trim_start_matches("task-").chars().take(8).collect();
     let worktree = baaz_core::worktrees::create(&baaz_core::worktrees::CreateSpec {
@@ -128,10 +147,6 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     })?;
     task.worktree = Some(worktree.path.to_string_lossy().into_owned());
     task.base = Some(worktree.base.clone());
-    // docs/90 5.10, 5.11: the worker (and Baaz's check)
-    // find the lead's installed dependencies there, never a missing tool,
-    // as a clone of its own that it may write into.
-    let lent = baaz_core::worktrees::lend_dependencies(root, &worktree.path);
     let skipped: Vec<Value> = lead.skipped.iter().map(|(path, why)| json!({"path": path, "why": why})).collect();
     let mut carried = json!({
         "branch": worktree.branch,
@@ -143,6 +158,15 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     if lead.skipped_more > 0 {
         carried["skipped_more"] = json!(lead.skipped_more);
     }
+    lend(root, &worktree, &mut carried);
+    Ok((worktree, carried))
+}
+
+/// docs/90 5.10, 5.11: the worker (and Baaz's check) find the lead's
+/// installed dependencies in `worktree`, never a missing tool, as a clone of
+/// its own that it may write into; `carried` says so.
+fn lend(root: &std::path::Path, worktree: &baaz_core::worktrees::Worktree, carried: &mut Value) {
+    let lent = baaz_core::worktrees::lend_dependencies(root, &worktree.path);
     if !lent.cloned.is_empty() {
         carried["dependencies"] = json!({"cloned_from_this_folder": lent.cloned, "note": "the installed dependencies are a copy of this folder's, the worker's own to write into; do not install them again"});
     }
@@ -150,7 +174,155 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
         carried["dependencies"]["linked_from_this_folder"] = json!(lent.linked);
         carried["dependencies"]["linked_note"] = json!("these could not be copied here, so they are links to this folder's: a write there changes this folder's");
     }
+}
+
+/// The work a task goes on from (`delegate`'s `base`).
+struct Continued {
+    /// Where that work stands.
+    tip: String,
+    /// Where it began: a land brings in everything after it.
+    base: String,
+    /// What the new worker is told of it.
+    input: String,
+}
+
+/// The task `from` means: its id, or the branch its worktree is on, so a
+/// worker's branch named as `base` is that task's work, not a branch of the
+/// person's. Anything else is `from` itself. Blocking.
+pub(super) fn task_named(from: String) -> String {
+    let all = with_db(|conn| crate::db::tasks::load_all(conn).unwrap_or_default()).unwrap_or_default();
+    if all.iter().any(|task| task.id == from) {
+        return from;
+    }
+    let state_dir = crate::store::support_dir();
+    let on = |task: &&Task| task.worktree.as_deref().and_then(|folder| baaz_core::worktrees::by_path(&state_dir, std::path::Path::new(folder))).is_some_and(|worktree| worktree.branch == from);
+    all.iter().filter(|task| task.status != Status::Landed).find(on).map(|task| task.id.clone()).unwrap_or(from)
+}
+
+/// The tasks `task` went on from, nearest first. Blocking.
+fn earlier_work(task: &Task) -> Vec<Task> {
+    let mut out: Vec<Task> = Vec::new();
+    let mut next = task.continues.clone();
+    while let Some(id) = next.take().filter(|id| out.iter().all(|t| &t.id != id)) {
+        let Some(from) = with_db(move |conn| crate::db::tasks::load(conn, &id).ok().flatten()).flatten() else { break };
+        next = from.continues.clone();
+        out.push(from);
+    }
+    out
+}
+
+/// Where a land of `task` starts: at the beginning of the `earlier` work it
+/// brings in, or, once some of that is in the lead's branch (`landed`), at
+/// where the work after it was cut.
+fn land_base(task: &Task, earlier: &[Task], landed: impl Fn(&Task) -> bool) -> Option<String> {
+    let mut step = task;
+    for from in earlier {
+        if landed(from) {
+            return step.own_base().map(str::to_owned);
+        }
+        step = from;
+    }
+    task.base.clone()
+}
+
+/// The earlier work a land of `task` would bring in that did not pass, in
+/// words: the task itself is judged on what it adds. Blocking.
+fn brings_unproven(task: &Task) -> Vec<String> {
+    let earlier = earlier_work(task);
+    let brought = earlier.iter().take_while(|from| from.status != Status::Landed);
+    brought
+        .filter_map(|from| {
+            // One stopped with `task_stop` was never judged.
+            let Some(judged) = from.judged().filter(|judged| judged.get("commits").is_some()) else {
+                return (commits_of(from) != Ok(0)).then(|| format!("“{}”, which was stopped before Baaz checked it", from.title));
+            };
+            if judged["passed"] == true || judged["commits"] == 0 {
+                return None;
+            }
+            let why: Vec<&str> = judged["failures"].as_array().into_iter().flatten().filter_map(Value::as_str).chain(judged["cause"].as_str()).collect();
+            Some(if why.is_empty() { format!("“{}”, which did not pass", from.title) } else { format!("“{}”, which did not pass ({})", from.title, why.join("; ")) })
+        })
+        .collect()
+}
+
+/// Find the work `from` names: a task's id, or a branch of this
+/// repository. A task's uncommitted files are saved to a ref first, and the
+/// new worker is told where. Blocking.
+fn continued(from: &str, state_dir: &std::path::Path, root: &std::path::Path) -> Result<Continued, String> {
+    let id = from.to_owned();
+    let earlier = with_db(move |conn| crate::db::tasks::load(conn, &id).ok().flatten()).flatten();
+    let (branch, base) = match &earlier {
+        Some(task) => (task_branch(state_dir, task).1, task.base.clone()),
+        None => (from.to_owned(), None),
+    };
+    let tip = lead_git(root, &["rev-parse", "--verify", "--end-of-options", &format!("{branch}^{{commit}}")])?.ok_or_else(|| format!("there is no task or branch {from} here"))?;
+    let base = match base {
+        Some(base) => base,
+        None => lead_git(root, &["merge-base", "HEAD", &tip])?.ok_or_else(|| format!("{from} shares no history with this folder"))?,
+    };
+    let mut input = match &earlier {
+        Some(task) => format!("Your branch goes on from the work of \"{}\", which is committed on it already: read it with git log and git diff {base}..HEAD, and do not redo it.", task.title),
+        None => format!("Your branch goes on from {from}: read it with git log and git diff {base}..HEAD, and do not redo it."),
+    };
+    if let Some(task) = &earlier {
+        if let Some(kept) = preserve_uncommitted(state_dir, task)?.or_else(|| task.verdict.as_ref()?.get("preserved").cloned()) {
+            let files: Vec<&str> = kept["files"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let reference = kept["ref"].as_str().unwrap_or_default();
+            input.push_str(&format!(" It also left uncommitted files, saved in the git ref {reference} ({}): take what you need with git show {reference}:<path>.", files.join(", ")));
+        }
+    }
+    Ok(Continued { tip, base, input })
+}
+
+/// [`cut_writer_worktree`] for a task that goes on from other work.
+fn cut_from_earlier(task: &mut Task, from: &str, state_dir: &std::path::Path, root: &std::path::Path, project: Option<&str>, prefix: &str) -> Result<(baaz_core::worktrees::Worktree, Value), String> {
+    let earlier = continued(from, state_dir, root)?;
+    let short: String = task.id.trim_start_matches("task-").chars().take(8).collect();
+    let worktree = baaz_core::worktrees::create(&baaz_core::worktrees::CreateSpec {
+        state_dir,
+        project_root: root,
+        project_id: project,
+        branch_prefix: prefix,
+        name: Some(&format!("task-{short}")),
+        base: Some(&earlier.tip),
+    })?;
+    task.worktree = Some(worktree.path.to_string_lossy().into_owned());
+    task.base = Some(earlier.base);
+    task.cut = Some(earlier.tip.clone());
+    task.inputs.push(earlier.input);
+    let mut carried = json!({
+        "branch": worktree.branch,
+        "from": earlier.tip,
+        "continues": from,
+        "note": format!("cut from the tip of {from}, not from this folder: your uncommitted work here is not in it. The worker is judged on what it adds; landing it brings in the earlier work with it"),
+    });
+    lend(root, &worktree, &mut carried);
     Ok((worktree, carried))
+}
+
+/// Save what `task`'s worktree holds uncommitted to a ref of its own,
+/// touching neither its folder nor its branch: `{ref, files}`, `None` when
+/// there is nothing to save. Blocking.
+fn preserve_uncommitted(state_dir: &std::path::Path, task: &Task) -> Result<Option<Value>, String> {
+    let (Some(worktree), _) = task_branch(state_dir, task) else { return Ok(None) };
+    if !worktree.path.is_dir() {
+        return Ok(None);
+    }
+    let files = baaz_core::land::dirty_paths(&worktree.path)?;
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let saved = baaz_core::worktrees::one_at_a_time(|| baaz_core::worktrees::save(&worktree, &task.id))?;
+    Ok(saved.map(|reference| json!({"ref": reference, "files": files})))
+}
+
+/// A task's worktree, when it is one of Baaz's, and the branch its work is
+/// on (empty when neither the row nor the folder names one). Blocking.
+fn task_branch(state_dir: &std::path::Path, task: &Task) -> (Option<baaz_core::worktrees::Worktree>, String) {
+    let Some(folder) = task.worktree.as_deref().map(std::path::Path::new) else { return (None, String::new()) };
+    let worktree = baaz_core::worktrees::by_path(state_dir, folder);
+    let branch = worktree.as_ref().map(|w| w.branch.clone()).or_else(|| baaz_core::git_ops::read_tree(folder).map(|g| g.branch)).unwrap_or_default();
+    (worktree, branch)
 }
 
 /// What a writer itself changed, for its scope: the
@@ -160,41 +332,74 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
 /// `HEAD` equals the lead folder's (its `HEAD` or its file on disk): a
 /// baseline the worker carried, or one the lead committed after the cut,
 /// never counts. `lead` is the lead's folder; `None` skips both. Blocking.
-pub(crate) fn own_changes(task: &Task, base: &str, lead: Option<&std::path::Path>) -> Vec<String> {
+pub(crate) fn own_changes(task: &Task, base: &str, lead: Option<&std::path::Path>) -> Result<Vec<String>, String> {
     let git = |args: &[&str]| task_git(task, args);
-    let lead_head = lead.and_then(|lead| lead_git(lead, &["rev-parse", "--verify", "HEAD^{commit}"]));
+    let lead_head = match lead {
+        Some(lead) => lead_git(lead, &["rev-parse", "--verify", "HEAD^{commit}"])?,
+        None => None,
+    };
     let mut from = base.to_owned();
     if let Some(lead_head) = &lead_head {
-        if let Some(meet) = git(&["merge-base", "HEAD", lead_head]) {
+        if let Some(meet) = git(&["merge-base", "HEAD", lead_head])? {
             // The lead moved on and the worker's branch holds that: measure
             // from where the two meet, never from behind it.
-            if meet != from && git(&["merge-base", "--is-ancestor", &from, &meet]).is_some() {
+            if meet != from && git(&["merge-base", "--is-ancestor", &from, &meet])?.is_some() {
                 from = meet;
             }
         }
     }
-    let changed: Vec<String> = git(&["diff", "--name-only", "--no-renames", &format!("{from}..HEAD")]).map(|s| s.lines().map(str::to_owned).collect()).unwrap_or_default();
-    let Some(lead) = lead else { return changed };
-    changed
-        .into_iter()
-        .filter(|path| {
-            let mine = git(&["rev-parse", "--verify", "--quiet", &format!("HEAD:{path}")]);
-            let in_lead_head = lead_head.as_ref().and_then(|head| lead_git(lead, &["rev-parse", "--verify", "--quiet", &format!("{head}:{path}")]));
-            let on_disk = lead.join(path);
-            let in_lead_files = if on_disk.is_file() { lead_git(lead, &["hash-object", "--", path]) } else { None };
-            let same = match &mine {
-                Some(blob) => in_lead_head.as_ref() == Some(blob) || in_lead_files.as_ref() == Some(blob),
-                // Deleted by the worker: the lead has it nowhere either.
-                None => in_lead_head.is_none() && !on_disk.exists(),
-            };
-            !same
-        })
-        .collect()
+    let changed = changed_since(task, &from)?;
+    let Some(lead) = lead else { return Ok(changed) };
+    let mut own = Vec::new();
+    for path in changed {
+        let mine = git(&["rev-parse", "--verify", "--quiet", &format!("HEAD:{path}")])?;
+        let in_lead_head = match &lead_head {
+            Some(head) => lead_git(lead, &["rev-parse", "--verify", "--quiet", &format!("{head}:{path}")])?,
+            None => None,
+        };
+        let on_disk = lead.join(&path);
+        let in_lead_files = if on_disk.is_file() { lead_git(lead, &["hash-object", "--", &path])? } else { None };
+        let same = match &mine {
+            Some(blob) => in_lead_head.as_ref() == Some(blob) || in_lead_files.as_ref() == Some(blob),
+            // Deleted by the worker: the lead has it nowhere either.
+            None => in_lead_head.is_none() && !on_disk.exists(),
+        };
+        if !same {
+            own.push(path);
+        }
+    }
+    Ok(own)
 }
 
-/// `git <args>` in the lead's folder: trimmed output, `None` on failure.
-fn lead_git(lead: &std::path::Path, args: &[&str]) -> Option<String> {
-    baaz_core::git_ops::run_git(lead, args, baaz_core::git_ops::READ_TIMEOUT).ok().map(|text| text.trim().to_owned())
+/// The paths `task`'s branch changed since `from`; a list of any size.
+fn changed_since(task: &Task, from: &str) -> Result<Vec<String>, String> {
+    let folder = task.worktree.clone().unwrap_or_default();
+    match baaz_core::git_ops::run_git_large(std::path::Path::new(&folder), &["diff", "--name-only", "--no-renames", "-z", &format!("{from}..HEAD")], JUDGE_READ) {
+        Ok(text) => Ok(text.split('\0').filter(|p| !p.is_empty()).map(str::to_owned).collect()),
+        Err(why) if baaz_core::git_ops::unanswered(&why) => Err(unread("the worktree", &why)),
+        Err(_) => Ok(Vec::new()),
+    }
+}
+
+/// Why nothing is known: git never answered. Never read as "no commit".
+fn unread(what: &str, why: &str) -> String {
+    format!("Baaz could not read {what} ({why})")
+}
+
+/// `git <args>` in `dir` (`what`, in words): its trimmed output, `Ok(None)`
+/// when git answered with a failure (no such commit), `Err` when it never
+/// answered.
+fn read_git(dir: &std::path::Path, what: &str, args: &[&str]) -> Result<Option<String>, String> {
+    match baaz_core::git_ops::run_git(dir, args, JUDGE_READ) {
+        Ok(text) => Ok(Some(text.trim().to_owned())),
+        Err(why) if baaz_core::git_ops::unanswered(&why) => Err(unread(what, &why)),
+        Err(_) => Ok(None),
+    }
+}
+
+/// [`read_git`] in the lead's folder.
+fn lead_git(lead: &std::path::Path, args: &[&str]) -> Result<Option<String>, String> {
+    read_git(lead, "this folder", args)
 }
 
 /// The verdict on `task` (blocking): the task with its new status and
@@ -212,18 +417,62 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
         let _ = task.move_to(if reviewer_ok { Status::Passed } else { Status::Failed }, at);
         return (task, None);
     }
+    let Found { verdict, ok, failures, tail } = look_at(&task, lead, check);
+    task.verdict = Some(verdict);
+    if ok {
+        let _ = task.move_to(Status::Passed, at);
+        return (task, None);
+    }
+    // Only the worker's own failures go back to it; one that is only
+    // Baaz's needs the person (or the lead) instead.
+    if task.fixups == 0 && !failures.is_empty() {
+        task.fixups = 1;
+        task.prodded = None;
+        let _ = task.move_to(Status::Running, at);
+        let tail_block = if tail.is_empty() { String::new() } else { format!("\nThe end of the check's output:\n```\n{tail}\n```") };
+        let message = baaz_core::origin::from_baaz(&format!("Baaz checked your work and it is not done yet:\n- {}{tail_block}\nFix it, commit, and call report again.", failures.join("\n- ")));
+        return (task, Some(message));
+    }
+    let _ = task.move_to(Status::NeedsYou, at);
+    (task, None)
+}
+
+/// What Baaz found when it looked at a writer's work.
+struct Found {
+    /// For the task: passed, commits, failures, per-criterion lines.
+    verdict: Value,
+    ok: bool,
+    /// The worker's own failures, for a fix-up.
+    failures: Vec<String>,
+    /// The end of the check's output.
+    tail: String,
+}
+
+/// Look at what a writer committed: how much, in scope or not, and whether
+/// the check passes on it. Its report, when it made one, is matched to the
+/// criteria; one it never made counts for nothing. Blocking.
+fn look_at(task: &Task, lead: Option<&std::path::Path>, check: Result<baaz_core::checks::Check, String>) -> Found {
     let folder = task.worktree.clone().unwrap_or_default();
     let dir = std::path::Path::new(&folder);
-    let git = |args: &[&str]| task_git(&task, args);
-    let base = task.base.clone().unwrap_or_else(|| "HEAD~1".into());
-    let commits = commits_of(&task);
-    let dirty = git(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty());
-    let changed: Vec<String> = git(&["diff", "--name-only", &format!("{base}..HEAD")]).map(|s| s.lines().map(str::to_owned).collect()).unwrap_or_default();
+    let base = own_base(task);
+    let read = || -> Result<(u32, bool, Vec<String>, Vec<String>), String> {
+        let commits = commits_of(task)?;
+        let dirty = task_git(task, &["status", "--porcelain", "--untracked-files=normal"])?.is_some_and(|s| !s.is_empty());
+        Ok((commits, dirty, changed_since(task, &base)?, own_changes(task, &base, lead)?))
+    };
+    let (commits, dirty, changed, own) = match read() {
+        Ok(read) => read,
+        // Nothing is known of its commits: Baaz's, and said as that.
+        Err(cause) => {
+            let lines: Vec<Value> = task.criteria.iter().map(|c| core::criterion_line(c, None, None, None)).collect();
+            let environment = format!("{cause}, so it does not know what the worker committed. This is Baaz's, not the worker's work.");
+            return Found { verdict: json!({"passed": false, "failures": [], "criteria": lines, "cause": cause, "environment": environment}), ok: false, failures: Vec::new(), tail: String::new() };
+        }
+    };
     let (check, not_agreed) = match check {
         Ok(check) => (check, None),
         Err(why) => (baaz_core::checks::detect(dir), Some(why)),
     };
-    let own = own_changes(&task, &base, lead);
     let out_of_scope: Vec<String> = if task.scope.is_empty() { Vec::new() } else { own.iter().filter(|f| !task.scope.iter().any(|s| f.starts_with(s.as_str()))).cloned().collect() };
     let check_files: Vec<String> = own.iter().filter(|f| touches_check(&check, f)).cloned().collect();
     let mut failures: Vec<String> = Vec::new();
@@ -263,7 +512,7 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
     let ok = failures.is_empty() && environment.is_none();
     // A check that could not run proves nothing either way.
     let lines: Vec<Value> = task.criteria.iter().zip(&matched).map(|(c, claim)| core::criterion_line(c, claim.as_ref(), environment.is_none().then_some(ok), None)).collect();
-    task.verdict = Some(json!({
+    let mut verdict = json!({
         "passed": ok,
         "check": check.describe(),
         "commits": commits,
@@ -271,27 +520,43 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
         "check_files_touched": check_files,
         "tail": if ok { Value::Null } else { json!(short_tail) },
         "criteria": lines,
-    }));
-    if let (Some(verdict), Some(cause)) = (task.verdict.as_mut(), &environment) {
+    });
+    let brings = if commits == 0 { Vec::new() } else { brings_unproven(task) };
+    if !brings.is_empty() {
+        verdict["brings_in"] = json!(brings);
+    }
+    if let Some(cause) = &environment {
         verdict["cause"] = json!(cause);
         verdict["environment"] = json!(format!("Baaz could not run {} where the worker's change is: {cause}. This is Baaz's, not the worker's work.", check.describe()));
     }
-    if ok {
-        let _ = task.move_to(Status::Passed, at);
-        return (task, None);
+    Found { verdict, ok, failures, tail: short_tail }
+}
+
+/// Plan 101 F8: a writer stopped before it reported (its budget, its time,
+/// gone quiet, its turns failing). What it committed is judged as a report's
+/// would be and kept beside the reason (`verdict.judged`), so the person can
+/// still take it; what it left uncommitted goes to a ref the verdict names,
+/// never onto its branch. Blocking.
+pub(crate) fn judge_stop(task: &Task, lead: Option<&std::path::Path>) -> Value {
+    let mut verdict = task.verdict.clone().unwrap_or_else(|| json!({}));
+    match preserve_uncommitted(&crate::store::support_dir(), task) {
+        Ok(Some(kept)) => verdict["preserved"] = kept,
+        Ok(None) => {}
+        Err(why) => {
+            crate::baaz_log!("orchestra: {}: its uncommitted files were not saved ({why}); they stay in its worktree", task.id);
+            verdict["preserve_failed"] = json!(format!("its uncommitted files could not be saved ({why}); they are still in its worktree"));
+        }
     }
-    // Only the worker's own failures go back to it; one that is only
-    // Baaz's needs the person (or the lead) instead.
-    if task.fixups == 0 && !failures.is_empty() {
-        task.fixups = 1;
-        task.prodded = None;
-        let _ = task.move_to(Status::Running, at);
-        let tail_block = if short_tail.is_empty() { String::new() } else { format!("\nThe end of the check's output:\n```\n{short_tail}\n```") };
-        let message = baaz_core::origin::from_baaz(&format!("Baaz checked your work and it is not done yet:\n- {}{tail_block}\nFix it, commit, and call report again.", failures.join("\n- ")));
-        return (task, Some(message));
-    }
-    let _ = task.move_to(Status::NeedsYou, at);
-    (task, None)
+    let dir = std::path::PathBuf::from(task.worktree.clone().unwrap_or_default());
+    // No card goes up for work nobody reported: a check the person has not
+    // agreed to is the cause it was not run.
+    let check = match (&task.check, commits_of(task)) {
+        (Some(command), _) => Ok(baaz_core::checks::Check::Command(command.clone())),
+        (None, Ok(0)) => Ok(baaz_core::checks::Check::Parse),
+        (None, _) => crate::agent_checks::project_check_agreed(&dir),
+    };
+    verdict["judged"] = look_at(task, lead, check).verdict;
+    verdict
 }
 
 /// Run a writer's check `command` in its worktree `dir`: one at a time per project ([`baaz_core::checks::one_at_a_time`]),
@@ -319,22 +584,28 @@ pub(crate) fn run_task_check(dir: &std::path::Path, command: &str, lead: Option<
     })
 }
 
-/// `git <args>` in `task`'s worktree: its trimmed output, `None` on a
-/// failure. Blocking.
-fn task_git(task: &Task, args: &[&str]) -> Option<String> {
-    let folder = task.worktree.clone().unwrap_or_default();
-    lead_git(std::path::Path::new(&folder), args)
+/// [`read_git`] in `task`'s worktree. Blocking.
+fn task_git(task: &Task, args: &[&str]) -> Result<Option<String>, String> {
+    // It worked in the project folder: no branch of its own to read.
+    let Some(folder) = task.worktree.as_deref() else { return Ok(None) };
+    read_git(std::path::Path::new(folder), "the worktree", args)
+}
+
+/// Where a writer's own work counts from ([`Task::own_base`]).
+fn own_base(task: &Task) -> String {
+    task.own_base().unwrap_or("HEAD~1").to_owned()
 }
 
 /// The commit a task's branch stands at. Blocking.
 pub(super) fn tip_of(task: &Task) -> Option<String> {
-    task_git(task, &["rev-parse", "HEAD"]).filter(|tip| !tip.is_empty())
+    task_git(task, &["rev-parse", "HEAD"]).ok().flatten().filter(|tip| !tip.is_empty())
 }
 
-/// The commits a writer made since its worktree was cut. Blocking.
-pub(super) fn commits_of(task: &Task) -> u32 {
-    let base = task.base.clone().unwrap_or_else(|| "HEAD~1".into());
-    task_git(task, &["rev-list", "--count", &format!("{base}..HEAD")]).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0)
+/// The commits a writer made since its worktree was cut; `Err` when git
+/// did not answer. Blocking.
+pub(super) fn commits_of(task: &Task) -> Result<u32, String> {
+    let counted = task_git(task, &["rev-list", "--count", &format!("{}..HEAD", own_base(task))])?;
+    Ok(counted.and_then(|n| n.parse().ok()).unwrap_or(0))
 }
 
 /// docs/90 2.7 (D6): a worker that ended a turn without `report` after
@@ -353,7 +624,13 @@ pub(crate) fn settle_unreported(mut task: Task, ended: Ended, at: i64) -> Task {
         return task;
     }
     let reply = ended.reply.unwrap_or_default();
-    let nothing = if task.role.writes() { (commits_of(&task) == 0).then_some("it stopped without calling report, and made no commit") } else { reply.trim().is_empty().then_some("it stopped without calling report, and said nothing") };
+    let commits = if task.role.writes() { commits_of(&task) } else { Ok(0) };
+    if let Err(why) = commits {
+        task.verdict = Some(json!({"needs_you": format!("it stopped without calling report, and {why}")}));
+        let _ = task.move_to(Status::NeedsYou, at);
+        return task;
+    }
+    let nothing = if task.role.writes() { (commits == Ok(0)).then_some("it stopped without calling report, and made no commit") } else { reply.trim().is_empty().then_some("it stopped without calling report, and said nothing") };
     if let Some(why) = nothing {
         let lines: Vec<Value> = task.criteria.iter().map(|c| core::criterion_line(c, None, None, None)).collect();
         task.verdict = Some(json!({"passed": false, "stopped_without_reporting": true, "failures": [why], "criteria": lines}));
@@ -411,9 +688,15 @@ pub(super) fn land_tasks(
     let tasks = with_db(move |conn| ids.into_iter().map(|id| crate::db::tasks::load(conn, &id).ok().flatten().ok_or(id)).collect::<Vec<_>>()).unwrap_or_default();
     let state_dir = crate::store::support_dir();
     let mut items = Vec::new();
-    let mut found = Vec::new();
-    for task in tasks {
-        let task = task.map_err(|id| Refusal::new(Code::NotFound, format!("no task {id}")))?;
+    // The tasks to land, each with its branch's tip and what it went on from.
+    let mut found: Vec<(Task, Option<String>, Vec<Task>)> = Vec::new();
+    let mut by_hand: Vec<Task> = Vec::new();
+    let tasks = tasks.into_iter().collect::<Result<Vec<Task>, String>>().map_err(|id| Refusal::new(Code::NotFound, format!("no task {id}")))?;
+    let mut tasks: Vec<(Task, Vec<Task>)> = tasks.into_iter().map(|task| { let earlier = earlier_work(&task); (task, earlier) }).collect();
+    // A task lands after the work it went on from, in whatever order named.
+    let named: Vec<String> = tasks.iter().map(|(task, _)| task.id.clone()).collect();
+    tasks.sort_by_key(|(_, earlier)| earlier.iter().filter(|from| named.contains(&from.id)).count());
+    for (task, earlier) in tasks {
         if task.lead_session != lead {
             return Err(Refusal::new(Code::NotYours, format!("task {} is another session's", task.id)));
         }
@@ -422,28 +705,57 @@ pub(super) fn land_tasks(
         // lead retried or stopped since does not, nor one with a newer
         // commit (the land itself refuses that).
         let took = task.status == Status::NeedsYou && taken.contains_key(&task.id);
+        // Merged by hand already: nothing to bring in, the task just closes.
+        if task.status.settled() && task.status != Status::Landed && matches!(merged_already(&state_dir, root, &task), Ok(baaz_core::land::Merged::Yes)) {
+            by_hand.push(task);
+            continue;
+        }
         let ready = took || task.status == Status::Passed || (task.watched && matches!(task.status, Status::Reported | Status::Passed));
         if !ready {
             return Err(Refusal::new(Code::WrongState, format!("task {} is {}; passed work lands, and work that came back without passing when the person says yes on Baaz's card", task.id, task.status.as_str())));
         }
-        let Some(folder) = task.worktree.clone() else {
+        if task.worktree.is_none() {
             return Err(Refusal::new(Code::WrongState, format!("task {} has no branch of its own to land (it worked in the project folder)", task.id)));
-        };
-        let worktree = baaz_core::worktrees::by_path(&state_dir, std::path::Path::new(&folder));
-        let branch = worktree.as_ref().map(|w| w.branch.clone()).or_else(|| baaz_core::git_ops::read_tree(std::path::Path::new(&folder)).map(|g| g.branch)).unwrap_or_default();
-        items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, base: task.base.clone(), worktree, accepted: took.then(|| taken[&task.id].clone().unwrap_or_default()) });
-        found.push(task);
+        }
+        let (worktree, branch) = task_branch(&state_dir, &task);
+        let in_already = |from: &Task| from.status == Status::Landed || found.iter().any(|(t, _, before)| t.id == from.id || before.iter().any(|t| t.id == from.id)) || matches!(merged_already(&state_dir, root, from), Ok(baaz_core::land::Merged::Yes));
+        let base = land_base(&task, &earlier, in_already);
+        items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, base, worktree, accepted: took.then(|| taken[&task.id].clone().unwrap_or_default()) });
+        let tip = tip_of(&task);
+        found.push((task, tip, earlier));
     }
     // A check Baaz found by itself whose tool is not on this Mac
     // would refuse every land: each task passed its own.
     let missing = baaz_core::checks::missing_tool(&check, root);
     let check = if missing.is_some() { baaz_core::checks::Check::Parse } else { check };
-    let steps = baaz_core::land::land_skipping(&state_dir, root, &items, skip, &check, CHECK_DEADLINE);
+    let mut closed = Vec::new();
+    let mut in_by_hand: Vec<String> = Vec::new();
+    for task in &by_hand {
+        let earlier = came_in(&state_dir, root, tip_of(task).as_deref(), &earlier_work(task));
+        closed.push(json!({"task": task.id, "already_merged": true, "saved_as": close_merged(&state_dir, &task.id)?, "note": "its work was in this folder's branch already (merged by hand), so nothing was landed; the task is closed"}));
+        in_by_hand.extend(earlier.iter().cloned());
+        closed.extend(close_with(&state_dir, earlier, &task.title));
+    }
+    // What came in with those is closed: it does not land again.
+    items.retain(|item| !in_by_hand.contains(&item.task_id));
+    found.retain(|(task, ..)| !in_by_hand.contains(&task.id));
+    let steps = if items.is_empty() { Vec::new() } else { baaz_core::land::land_skipping(&state_dir, root, &items, skip, &check, CHECK_DEADLINE) };
     let landed: Vec<String> = steps.iter().filter_map(|s| match s { baaz_core::land::Step::Landed { task_id, .. } | baaz_core::land::Step::LandedWithout { task_id, .. } => Some(task_id.clone()), _ => None }).collect();
     let at = now();
+    // The work a landed task went on from came in with it: all of it, unless
+    // paths were left out or that work has moved on since.
+    let whole = |id: &str| steps.iter().any(|s| matches!(s, baaz_core::land::Step::Landed { task_id, .. } if task_id == id));
+    let came_in: Vec<(Vec<String>, String)> = found
+        .iter()
+        .filter(|(t, ..)| landed.contains(&t.id))
+        .map(|(task, tip, earlier)| {
+            let open: Vec<Task> = earlier.iter().filter(|from| !landed.contains(&from.id)).cloned().collect();
+            (came_in(&state_dir, root, tip.as_deref().filter(|_| whole(&task.id)), &open), task.title.clone())
+        })
+        .collect();
     let unproven: Vec<String> = items.iter().filter(|item| item.accepted.is_some()).map(|item| item.task_id.clone()).collect();
     with_db(move |conn| {
-        for mut task in found.into_iter().filter(|t| landed.contains(&t.id)) {
+        for mut task in found.into_iter().map(|(task, ..)| task).filter(|t| landed.contains(&t.id)) {
             if task.watched && task.status == Status::Reported || taken.contains_key(&task.id) {
                 task.status = Status::Passed;
             }
@@ -454,11 +766,14 @@ pub(super) fn land_tasks(
             super::save_task(conn, &task);
         }
     });
+    for (ids, with) in came_in {
+        closed.extend(close_with(&state_dir, ids, &with));
+    }
     let rows: Vec<Value> = steps
         .iter()
         .map(|step| match step {
             baaz_core::land::Step::Landed { task_id, branch, saved, left_modified } if unproven.contains(task_id) => {
-                left_modified_note(json!({"task": task_id, "landed": branch, "saved_as": saved, "note": "the person landed it though its check had not passed; say so, and never call it checked"}), left_modified)
+                left_modified_note(json!({"task": task_id, "landed": branch, "saved_as": saved, "note": "the person landed it though it had not passed; say so, and never call it checked"}), left_modified)
             }
             baaz_core::land::Step::Landed { task_id, branch, saved, left_modified } => left_modified_note(json!({"task": task_id, "landed": branch, "saved_as": saved}), left_modified),
             baaz_core::land::Step::LandedWithout { task_id, branch, saved, skipped, left_modified } => left_modified_note(json!({"task": task_id, "landed": branch, "saved_as": saved, "left_on_branch": skipped, "note": format!("landed without {}: the worker's change to those files stays on {branch}; the person's edits there are untouched", skipped.join(", "))}), left_modified),
@@ -468,6 +783,7 @@ pub(super) fn land_tasks(
             baaz_core::land::Step::CheckFailed { task_id, tail, kept } => json!({"task": task_id, "check_failed": check.describe(), "tail": tail, "edited_meanwhile": kept, "note": "nothing was committed. The person edited these files while the check ran, so they were left as they are, with the task's change still in them. Tell the person"}),
             baaz_core::land::Step::Refused { task_id, why } => json!({"task": task_id, "refused": why}),
         })
+        .chain(closed)
         .collect();
     let mut answer = json!({"steps": rows, "check": check.describe()});
     if let Some(tool) = missing {
@@ -476,8 +792,95 @@ pub(super) fn land_tasks(
     Ok(answer)
 }
 
-#[cfg(test)]
-use baaz_core::tasks::{Budget, Role};
+/// Which of the open tasks `earlier` are in `root`'s branch, now that work
+/// that went on from them is: those whose own work is all there, and those
+/// `tip` (what came in, whole) was built on. Blocking.
+fn came_in(state_dir: &std::path::Path, root: &std::path::Path, tip: Option<&str>, earlier: &[Task]) -> Vec<String> {
+    let built_on = |from: &Task| tip.zip(tip_of(from)).and_then(|(tip, own)| lead_git(root, &["rev-list", "--count", &format!("{tip}..{own}")]).ok().flatten()).is_some_and(|ahead| ahead == "0");
+    let open = earlier.iter().filter(|from| from.status.settled() && from.status != Status::Landed);
+    open.filter(|from| built_on(from) || matches!(merged_already(state_dir, root, from), Ok(baaz_core::land::Merged::Yes))).map(|from| from.id.clone()).collect()
+}
+
+/// Close the tasks that came in with the task called `with`. Blocking.
+fn close_with(state_dir: &std::path::Path, ids: Vec<String>, with: &str) -> Vec<Value> {
+    ids.into_iter()
+        .filter_map(|id| match close_merged(state_dir, &id) {
+            Ok(saved) => Some(json!({"task": id, "landed_with": with, "saved_as": saved, "note": "the task that went on from it landed, and what it committed with it; saved_as names files it never committed"})),
+            Err(why) => {
+                crate::baaz_log!("orchestra: {id} came in with a later task but stays open ({})", why.message);
+                None
+            }
+        })
+        .collect()
+}
+
+/// Whether `task`'s work is in `root`'s branch already
+/// ([`baaz_core::land::merged`]). Blocking.
+pub(super) fn merged_already(state_dir: &std::path::Path, root: &std::path::Path, task: &Task) -> Result<baaz_core::land::Merged, String> {
+    let (_, branch) = task_branch(state_dir, task);
+    if branch.is_empty() {
+        return Err("it has no branch of its own".into());
+    }
+    // Work it went on from that landed first may have been edited since.
+    let base = land_base(task, &earlier_work(task), |from| from.status == Status::Landed);
+    baaz_core::land::merged(root, base.as_deref(), &branch)
+}
+
+/// Close a task whose work was merged by hand: Landed, its worktree
+/// archived (its branch stays, and anything uncommitted is in the ref this
+/// answers). The row is read again, so a worker started on it meanwhile
+/// keeps it open. Blocking.
+fn close_merged(state_dir: &std::path::Path, id: &str) -> Result<Option<String>, Refusal> {
+    let key = id.to_owned();
+    let task = with_db(move |conn| {
+        let mut task = crate::db::tasks::load(conn, &key).ok().flatten().ok_or_else(|| Refusal::new(Code::NotFound, format!("no task {key}")))?;
+        task.close_merged(now())?;
+        super::save_task(conn, &task);
+        Ok(task)
+    })
+    .unwrap_or_else(|| Err(Refusal::new(Code::WrongState, "Baaz's database is not open")))?;
+    let Some(worktree) = task_branch(state_dir, &task).0 else { return Ok(None) };
+    match baaz_core::worktrees::one_at_a_time(|| baaz_core::worktrees::archive(state_dir, &worktree, &task.id)) {
+        Ok(archived) => Ok(archived.snapshot.and_then(|snapshot| snapshot.reference)),
+        Err(why) => {
+            crate::baaz_log!("orchestra: {id} is merged, but its worktree stays ({why})");
+            Ok(None)
+        }
+    }
+}
+
+/// `task_merged` (and the person's Mark as merged): close `id` once all its
+/// work is in `root`'s branch, else refuse with the paths that are not.
+/// `lead`: whose task it must be. Blocking.
+pub(super) fn mark_merged(id: &str, lead: Option<&str>, root: &std::path::Path) -> Result<Value, Refusal> {
+    let key = id.to_owned();
+    let task = with_db(move |conn| crate::db::tasks::load(conn, &key).ok().flatten()).flatten().ok_or_else(|| Refusal::new(Code::NotFound, format!("no task {id}")))?;
+    if lead.is_some_and(|lead| lead != task.lead_session) {
+        return Err(Refusal::new(Code::NotYours, format!("task {id} is another session's")));
+    }
+    // Refuses a running or a landed one before git is asked.
+    task.clone().close_merged(now())?;
+    let state_dir = crate::store::support_dir();
+    match merged_already(&state_dir, root, &task) {
+        Ok(baaz_core::land::Merged::Yes) => {
+            let earlier = came_in(&state_dir, root, tip_of(&task).as_deref(), &earlier_work(&task));
+            let saved = close_merged(&state_dir, id)?;
+            let with = close_with(&state_dir, earlier, &task.title);
+            let mut answer = json!({"task": id, "status": Status::Landed.as_str(), "note": "its work is in this folder's branch; the task is closed and its worktree is put away (its branch stays)"});
+            if !with.is_empty() {
+                answer["closed_with_it"] = json!(with);
+            }
+            if let Some(reference) = saved {
+                answer["saved_as"] = json!(reference);
+                answer["saved_note"] = json!("files it never committed are in this ref; they were not merged");
+            }
+            Ok(answer)
+        }
+        Ok(baaz_core::land::Merged::Nothing) => Err(Refusal::new(Code::WrongState, format!("task {id} committed nothing, so there is nothing to have merged; {} ends it", names::TASK_STOP))),
+        Ok(baaz_core::land::Merged::Differs(paths)) => Err(Refusal::new(Code::WrongState, format!("task {id} is not all merged: this folder's HEAD differs from its branch in {}. Nothing was closed; {} brings the work in", paths.join(", "), names::TASK_LAND))),
+        Err(why) => Err(Refusal::new(Code::WrongState, format!("Baaz could not tell whether task {id} is merged ({why})"))),
+    }
+}
 
 /// [`judge`] with the check the task names, else the one its folder has.
 #[cfg(test)]
@@ -727,37 +1130,9 @@ mod writer_base_tests {
             id: "task-0123456789".into(),
             lead_session: "lead".into(),
             lead_provider: "claude-code".into(),
-            worker_session: None,
             provider: "codex".into(),
-            model: None,
-            parent: None,
-            depth: 1,
-            role: Role::Writer,
-            worktree: None,
-            status: Status::Queued,
             title: "Build packs".into(),
-            prompt: String::new(),
-            inputs: Vec::new(),
-            criteria: Vec::new(),
-            check: None,
-            scope: Vec::new(),
-            verdict: None,
-            report: None,
-            budget: Budget::default(),
-            used_tokens: 0,
-            generation: 0,
-            after: Vec::new(),
-            watched: false,
-            past_workers: Vec::new(),
-            base: None,
-            fixups: 0,
-            stall: None,
-            prodded: None,
-            setup_problem: None,
-            effort: None,
-            created_at: 0,
-            updated_at: 0,
-            started_at: None,
+            ..Task::blank()
         }
     }
 }
@@ -805,35 +1180,16 @@ mod judge_scope_tests {
             lead_provider: "claude-code".into(),
             worker_session: Some("w".into()),
             provider: "codex".into(),
-            model: None,
-            parent: None,
-            depth: 1,
-            role: Role::Writer,
             worktree: Some(wt.to_string_lossy().into_owned()),
             status: Status::Reported,
             title: "Build packs".into(),
-            prompt: String::new(),
-            inputs: Vec::new(),
-            criteria: Vec::new(),
             check: Some("true".into()),
             scope: vec!["src/".into()],
-            verdict: None,
             report: Some(json!({"result": "done"})),
-            budget: Budget::default(),
-            used_tokens: 0,
-            generation: 0,
-            after: Vec::new(),
-            watched: false,
-            past_workers: Vec::new(),
             base: Some(base.to_owned()),
             fixups: 1,
-            stall: None,
-            prodded: None,
-            setup_problem: None,
-            effort: None,
-            created_at: 0,
-            updated_at: 0,
             started_at: Some(0),
+            ..Task::blank()
         }
     }
 
@@ -871,6 +1227,51 @@ mod judge_scope_tests {
         let (judged, _) = judge_found(passing, Some(&root));
         assert_eq!(judged.status, Status::Passed, "{:?}", judged.verdict);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Plan 101 F7: git that never answers (its folder's `HEAD` is a pipe
+    /// nobody writes to) is Baaz's trouble, said as that: never "there is no
+    /// commit", never a fix-up, and the work can still be landed.
+    #[test]
+    fn a_timed_out_git_read_is_not_no_commit() {
+        let (dir, root) = lead("unread");
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        let wt = worker(&dir, &root, &head);
+        std::fs::write(wt.join("src/app.js"), "two\n").unwrap();
+        commit(&wt, "work");
+        let pipe = PathBuf::from(git(&wt, &["rev-parse", "--absolute-git-dir"])).join("HEAD");
+        std::fs::remove_file(&pipe).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let mut unread = task(&wt, &head);
+        unread.fixups = 0;
+        assert!(commits_of(&unread).unwrap_err().contains("could not read the worktree"));
+        let (judged, fixup) = judge_found(unread, Some(&root));
+        assert_eq!((fixup, judged.status), (None, Status::NeedsYou), "{:?}", judged.verdict);
+        let verdict = judged.verdict.clone().unwrap();
+        assert!(verdict["cause"].as_str().unwrap_or_default().contains("could not read the worktree"), "{verdict}");
+        assert!(verdict["commits"].is_null() && !verdict.to_string().contains("no commit"), "{verdict}");
+        assert!(crate::orchestra::landing::unproven_why(&judged).is_some(), "the person can still take it");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The card a yes is given on says what is not in the work, and what
+    /// else comes with it.
+    #[test]
+    fn the_card_names_what_a_yes_leaves_out_and_brings_in() {
+        let words = |more: Value| {
+            let mut verdict = json!({"needs_you": "spent 2100 of 2000 tokens", "judged": {"commits": 2, "passed": true, "check": "npm test"}});
+            verdict.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let mut task = judged_with(verdict);
+            task.status = Status::NeedsYou;
+            crate::orchestra::landing::unproven_why(&task).unwrap()
+        };
+        let start = "Baaz stopped it before it reported: spent 2100 of 2000 tokens. What it committed passes npm test.";
+        assert_eq!(words(json!({})), start);
+        assert_eq!(words(json!({"preserved": {"ref": "r", "files": ["a.css"]}})), format!("{start} It never committed a.css, so that is not in this; it is saved."));
+        assert_eq!(words(json!({"preserved": {"ref": "r", "files": ["a.css", "b.css"]}})), format!("{start} It never committed 2 files, so those are not in this; they are saved."));
+        assert_eq!(words(json!({"preserve_failed": "its uncommitted files could not be saved"})), format!("{start} Not in this: its uncommitted files could not be saved."));
+        let judged = json!({"commits": 1, "passed": true, "check": "npm test", "brings_in": ["“Phase C”, which did not pass (npm test failed)"]});
+        assert_eq!(words(json!({"judged": judged})), format!("{start} It brings in “Phase C”, which did not pass (npm test failed)."));
     }
 
     fn judged_with(verdict: Value) -> Task {

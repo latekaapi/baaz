@@ -16,7 +16,7 @@ pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Son
     woken when your tasks settle; task_status shows them meanwhile, and task_wait waits for one (never poll in a loop, and never replace a worker that is still starting). If you were given a task, finish by \
     calling report, or escalate when blocked. A worker's change reaches this folder only through task_land: never \
     copy, apply or merge it by hand. When task_land stops on the person's uncommitted files, ask the person with the \
-    choices it returns; a reviewer's findings go back to the writer with task_send (or a fix-up task), never into \
+    choices it returns; to go on from work that stopped early, delegate with base; a reviewer's findings go back to the writer with task_send (or a fix-up task), never into \
     this folder by you. Never edit a file the person has uncommitted changes in while you have tasks open: that \
     work is theirs; have the writer change it on its branch and let task_land ask. To open a session that works on its own, nested under yours \
     (\"open a new session with X and have it…\"), use session_new: it runs the prompt now (draft leaves it unsent). \
@@ -50,6 +50,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "2-5 acceptance criteria; the worker meets them as given, and only you revise them (task_send with amend)."},
                 "check": {"type": "string", "description": "A command that must exit 0 (default: the project's tests, found by Baaz)."},
                 "after": {"type": "array", "items": {"type": "string"}, "description": "Task ids that must pass first."},
+                "base": {"type": "string", "description": "Go on from earlier work instead of starting over: a task of yours that stopped or did not pass (its id), or a branch. The new writer's branch starts at that work's tip, and it is told where any uncommitted files were saved. Writers only."},
                 "inputs": {"type": "array", "items": {"type": "string"}, "description": "Files, notes or facts the worker needs."},
                 "scope": {"type": "array", "items": {"type": "string"}, "description": "A writer: the paths its change may touch. A reviewer or helper: the files to look at (it reads them and writes nothing; name only files that exist)."},
                 "budget": {"type": "object", "properties": {"tokens": {"type": "integer"}, "minutes": {"type": "integer"}}},
@@ -86,6 +87,11 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "tasks": {"type": "array", "items": {"type": "string"}},
                 "skip_paths": {"type": "array", "items": {"type": "string"}, "description": "Only files a land stopped on because the person has uncommitted edits there, when the person chose to land without them; any other path is refused."},
             }}),
+        ),
+        def(
+            names::TASK_MERGED,
+            "Close a task whose work is in this folder's branch already, because it was merged or squashed outside task_land. Baaz compares its branch with HEAD first: when anything is missing it names the files and closes nothing. Its worktree is put away, its branch stays, and tasks waiting on it start.",
+            task.clone(),
         ),
         def(
             names::SESSION_LIST,

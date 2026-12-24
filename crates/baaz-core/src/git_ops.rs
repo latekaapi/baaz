@@ -294,9 +294,19 @@ pub(crate) fn run_git_bytes(
     finish_git(spawn_with_input("git", root, args, input, true, env), deadline)
 }
 
+const NOT_STARTED: &str = "git could not start";
+const TIMED_OUT: &str = "git timed out";
+
+/// Whether [`run_git`]'s error `why` means git never answered (it did not
+/// start or timed out), rather than that it answered with a failure (no such
+/// commit, not an ancestor).
+pub fn unanswered(why: &str) -> bool {
+    why == NOT_STARTED || why == TIMED_OUT
+}
+
 fn finish_git(job: Option<Job>, deadline: Instant) -> Result<Vec<u8>, String> {
-    let job = job.ok_or_else(|| "git could not start".to_owned())?;
-    let (ok, output) = job.finish_output(deadline).ok_or_else(|| "git timed out".to_owned())?;
+    let job = job.ok_or_else(|| NOT_STARTED.to_owned())?;
+    let (ok, output) = job.finish_output(deadline).ok_or_else(|| TIMED_OUT.to_owned())?;
     if !ok {
         return Err(git_reason(&String::from_utf8_lossy(&output.stderr)));
     }

@@ -48,6 +48,7 @@ impl Harness {
             names::SESSION_NEW => self.session_new_call(call, cx),
             names::TASK_WAIT => self.task_wait_call(call, cx),
             names::TASK_LAND => self.task_land_call(call, cx),
+            names::TASK_MERGED => self.task_merged_call(call, cx),
             names::REPORT => self.report_call(call, cx),
             names::ESCALATE => self.escalate_call(call, cx),
             other => call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("{other} is not built yet"))))),
@@ -410,41 +411,30 @@ impl Harness {
         let budget = asked.within(baaz_core::goals::limits_for(billing));
         let caller = call.session.clone();
         let root = call.root.to_string_lossy().into_owned();
+        let continues = text(&params, "base");
+        if continues.is_some() && !role.writes() {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "base is where a writer goes on from; to have work looked at, chain the reviewer with after"))));
+        }
         let task = Task {
             id: format!("task-{}", uuid::Uuid::new_v4().simple()),
             lead_session: caller.clone(),
             lead_provider,
-            worker_session: None,
             provider: provider_id.as_str().to_owned(),
             model,
-            parent: None,
-            depth: 1,
             role,
-            worktree: None,
-            status: Status::Queued,
             title: text(&params, "title").unwrap_or_else(|| prompt.chars().take(60).collect()),
             prompt,
             inputs,
             criteria,
             check: text(&params, "check"),
             scope,
-            verdict: None,
-            report: None,
             budget,
-            used_tokens: 0,
-            generation: 0,
             after: texts(&params, "after"),
-            watched: false,
-            past_workers: Vec::new(),
-            base: None,
-            fixups: 0,
-            stall: None,
-            prodded: None,
-            setup_problem: None,
+            continues,
             effort: effort.clone(),
             created_at: now(),
             updated_at: now(),
-            started_at: None,
+            ..Task::blank()
         };
         if worker_mode(&task, lead_mode).is_none() {
             return call.answer(Err(refuse(push_unguarded(provider_id))));
@@ -462,14 +452,29 @@ impl Harness {
             // Off the UI thread: the limits read every task.
             let made = cx
                 .background_spawn(async move {
+                    let mut task = task;
+                    task.continues = task.continues.take().map(super::worker_work::task_named);
                     with_db(move |conn| -> Result<Task, Refusal> {
                         let all = crate::db::tasks::load_all(conn).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
-                        let mut task = task;
                         let parent = all.iter().find(|t| t.worker_session.as_deref() == Some(caller.as_str()) && !t.status.settled());
                         task.depth = core::child_depth(parent)?;
                         task.parent = parent.map(|p| p.id.clone());
                         if let Some(missing) = task.after.iter().find(|id| !all.iter().any(|t| &t.id == *id)) {
                             return Err(Refusal::new(Code::NotFound, format!("no task {missing} to wait for")));
+                        }
+                        if let Some(from) = task.continues.as_ref().and_then(|from| all.iter().find(|t| &t.id == from)) {
+                            if from.lead_session != task.lead_session {
+                                return Err(Refusal::new(Code::NotYours, format!("task {} is another session's", from.id)));
+                            }
+                            if from.status == Status::Landed {
+                                return Err(Refusal::new(Code::WrongState, format!("task {} has landed: its work is in this folder, so leave base out", from.id)));
+                            }
+                            if from.worktree.is_none() && !task.after.contains(&from.id) {
+                                return Err(Refusal::new(Code::WrongState, format!("task {} has no branch to go on from", from.id)));
+                            }
+                            if !from.status.settled() && !task.after.contains(&from.id) {
+                                return Err(Refusal::new(Code::WrongState, format!("task {} is {}: stop it first, or name it in after too", from.id, from.status.as_str())));
+                            }
                         }
                         if !task.after.is_empty() && !task.ready(&all) {
                             task.status = Status::Waiting;
@@ -547,15 +552,18 @@ impl Harness {
                         }
                         core::Place::NewWorktree => match cut_writer_worktree(&mut task, &crate::store::support_dir(), std::path::Path::new(&root_bg), project_bg.as_deref(), &prefix) {
                             Ok((worktree, carried)) => {
-                                let (path, base) = (task.worktree.clone(), task.base.clone());
+                                let (path, base, cut, inputs, continues) = (task.worktree.clone(), task.base.clone(), task.cut.clone(), task.inputs.clone(), task.continues.clone());
                                 let Some(current) = update_queued(&task, move |current| {
                                     current.worktree = path;
                                     current.base = base;
+                                    current.cut = cut;
+                                    current.continues = continues;
+                                    current.inputs = inputs;
                                     None
                                 }) else {
                                     let state = crate::store::support_dir();
                                     let _ = baaz_core::worktrees::one_at_a_time(|| baaz_core::worktrees::release_ended_task(&state, &worktree, &task.id));
-                                    return Err((task.lead_session, "The task is no longer available to start.".into(), false));
+                                    return Err((task.lead_session, "The task is no longer available to start.".into(), None));
                                 };
                                 let folder = worktree.path.to_string_lossy().into_owned();
                                 // Plan 101 F3: a setup the person has not
@@ -577,7 +585,7 @@ impl Harness {
                                     let _ = current.move_to(Status::NeedsYou, now());
                                     current.verdict = Some(verdict);
                                     None
-                                }).is_some();
+                                });
                                 return Err((lead, reason, saved));
                             }
                         },
@@ -588,8 +596,11 @@ impl Harness {
             let (task, workspace, worktree, carried) = match placed {
                 Ok(placed) => placed,
                 Err((lead, reason, saved)) => {
+                    // One that waited on others has no call to answer: its
+                    // lead is woken instead.
+                    let untold = saved.clone().filter(|_| pending.is_none());
                     if let Some((asker, mut answer)) = pending {
-                        if saved {
+                        if saved.is_some() {
                             answer["status"] = json!(Status::NeedsYou.as_str());
                             answer["note"] = json!(reason);
                             asker.answer(Ok(answer), &this, cx);
@@ -597,7 +608,12 @@ impl Harness {
                             asker.answer(Err(refuse(Refusal::new(Code::WrongState, format!("{reason} The task status could not be saved.")))), &this, cx);
                         }
                     }
-                    let _ = this.update(cx, |this, cx| this.refresh_workers(&lead, cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.refresh_workers(&lead, cx);
+                        if let Some(task) = untold {
+                            this.task_settled(task, cx);
+                        }
+                    });
                     return;
                 }
             };
