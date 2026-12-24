@@ -197,6 +197,34 @@ charged. The default is 2M tokens and 120 minutes. A lead may name up to a goal'
   unheard. Time a running worker waits on the person's approval is charged. A task from before this stage keeps the
   tokens it was charged in the old unit, and only the person can give it more than 5M.
 
+## Stage 3 · The lead stays awake, and every question can be answered (F4, F6) — MERGED (`c045fadd`)
+
+R1, R2, R9 and R10 pass. A lead is woken for each task that settles, in one message that names what is new and what
+still runs. Mid-turn it waits for the turn to end; a closed lead hears it on opening. `escalate` asks the lead unless
+it says `to: "person"`; the lead answers with `task_send`. A person's card takes typed words with nothing ticked, Skip
+reaches the worker, and the card is there again after a reopen. An answer opens its worker first when nobody has it
+open. A wake counts as heard once a turn starts on it, so one the session refused is told again. A card settled
+elsewhere is drawn settled at once: its event did not rebuild the drawn cards, so it stood open and kept the text
+field (found by this stage's own test). aui is pinned at v0.7.51 (a local tag, not pushed).
+
+- **Fail-first** (`~/Projects/c91-wt/p101/s3-failfirst.txt`): with no switch on, all 24 new tests pass; each of the 20 switches, which
+  undo one part of the change each, fails between 1 and 6 of them. Four switches were written badly at first and failed
+  nothing: they left a second guard in place or could not matter. Corrected, they are in `s3b-failfirst.txt`.
+- **Tier V.** `worker-question-typed` (new): the worker's card stands under the lead's own, "Review them asks", with
+  "Keep it, but gate it at release." in its field, neither option ticked, and Continue ready. `workers-needs-you`: the
+  row says "Codex · Needs you · Use baaz/session_search? · 3m". Two shots of each were the same.
+- **Independent check.** Five fresh agents. The second found nothing that blocks and three things to mend: a wake refused by an
+  idle lead was not sent again, a wake whose turn failed counted as heard, and a task merged by hand left its question
+  up. All three are fixed, with tests. Two more read those fixes. They
+  found a wake resent at once, for ever, when another task had settled as its turn failed, a refused one resent each
+  minute with no end, and a first repair that would have lost the news on Codex and Claude Code. All fixed, with a test.
+- **Gate.** `gates/s3b`: all 11 commands pass; 4,236 workspace tests, none failing. The first run stopped at the ratchet on
+  `cx.notify()` (290 over 289); the extra call was not needed and is gone.
+- **Different from the plan.** What a lead has heard is kept on the task's row (`Task.lead_told`), not as queued
+  `Effect::WakeLead` rows: a queued wake says what was true when it was queued, the row says what is still unheard.
+- **Known limit.** When a wake was heard and a turn the lead's agent then starts by itself fails, the same news is told
+  once more.
+
 ## Stage 4b · Screens (V3, V4) — ANSWERED, being built
 
 **The owner's decision, 25 Dec 2026: reviewers never click** (choice 2 below). A reviewer gets `browser_emulate` and
