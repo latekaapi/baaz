@@ -300,7 +300,6 @@ fn r05_a_stopped_reviewers_last_words_are_its_report(cx: &mut gpui::TestAppConte
 /// R6 · A change of 300 binary files lands; a land refused for a conflict
 /// keeps the worktree.
 #[gpui::test]
-#[ignore = "plan 101 stage 1: run with --ignored to see it fail"]
 fn r06_three_hundred_binary_files_land_and_a_refused_land_keeps_the_worktree(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r06");
     let mut tally = Tally::default();
@@ -340,7 +339,6 @@ fn r06_three_hundred_binary_files_land_and_a_refused_land_keeps_the_worktree(cx:
 /// already landing; one card; the tree stays clean and the change is in
 /// `HEAD` once.
 #[gpui::test]
-#[ignore = "plan 101 stage 1: run with --ignored to see it fail"]
 fn r07_a_second_land_while_the_first_waits_says_already_landing(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r07");
     let mut tally = Tally::default();
@@ -358,7 +356,10 @@ fn r07_a_second_land_while_the_first_waits_says_already_landing(cx: &mut gpui::T
     let answered = answer_within(&second, vc, 3).expect("the second land answers at once");
     assert!(answered["result"]["already_landing"].is_string(), "{answered}");
     tally.look(&baaz, vc, &lead);
-    assert_eq!(super::agent_limits::cards(&baaz, vc, &lead).len(), 1, "one card for one check");
+    // The lead ends its turn, as the answer asks: the card stays up.
+    super::orchestra::end_turn(&baaz, vc, &lead);
+    tally.look(&baaz, vc, &lead);
+    assert_eq!(super::agent_limits::cards(&baaz, vc, &lead).len(), 1, "one card for one check, past the turn that asked");
     super::agent_limits::answer(&baaz, vc, &lead, "once");
     tally.person_acts();
     tally.step(&baaz, vc, &lead);
@@ -374,7 +375,6 @@ fn r07_a_second_land_while_the_first_waits_says_already_landing(cx: &mut gpui::T
 /// R8 · The first `delegate` needs the project's setup agreed: it answers
 /// `waiting_for_you` within seconds, and `task_status` says the same.
 #[gpui::test]
-#[ignore = "plan 101 stage 1: run with --ignored to see it fail"]
 fn r08_the_first_delegate_says_it_waits_for_the_person(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r08");
     let mut tally = Tally::default();
@@ -389,7 +389,11 @@ fn r08_the_first_delegate_says_it_waits_for_the_person(cx: &mut gpui::TestAppCon
     let row = &status["result"]["tasks"][0];
     assert_eq!(row["status"], "waiting_for_you", "{row}");
     assert!(row["waiting_for_you"].as_str().unwrap_or_default().contains("setup"), "{row}");
-    // The setup card is up for the person to answer later; nothing else asks.
+    // The setup card is up for the person to answer later, past the turn
+    // that asked; nothing else asks.
+    super::orchestra::end_turn(&baaz, vc, &lead);
+    tally.look(&baaz, vc, &lead);
+    assert_eq!(super::agent_limits::cards(&baaz, vc, &lead).len(), 1, "the card outlives the turn");
     tally.assert(1, 0, "R8");
     cleanup(&root, state);
 }

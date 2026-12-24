@@ -890,9 +890,9 @@ fn a_worktree_gets_its_own_clone_of_the_leads_dependencies_and_leaves_no_ref_for
     std::fs::write(worktree.path.join("web/app.js"), "y\n").expect("work");
     run(&worktree.path, &["add", "-A"]);
     run(&worktree.path, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "work"]);
-    let item = crate::land::Item { task_id: "task-lent".into(), branch: worktree.branch.clone(), base: Some(worktree.base.clone()), worktree: Some(worktree.clone()), accepted: false };
+    let item = crate::land::Item { task_id: "task-lent".into(), branch: worktree.branch.clone(), base: Some(worktree.base.clone()), worktree: Some(worktree.clone()), accepted: None };
     let steps = crate::land::land(&state, &root, &[item], &crate::checks::Check::Command("true".into()), Duration::from_secs(10));
-    assert_eq!(steps, vec![crate::land::Step::Landed { task_id: "task-lent".into(), branch: worktree.branch.clone(), saved: None }], "landed, nothing preserved");
+    assert_eq!(steps, vec![crate::land::Step::Landed { task_id: "task-lent".into(), branch: worktree.branch.clone(), saved: None, left_modified: vec![] }], "landed, nothing preserved");
     assert_eq!(run(&root, &["show", "--name-only", "--format=", "HEAD"]).trim(), "web/app.js", "the land carries nothing of the clone");
     assert_eq!(run(&root, &["for-each-ref", "refs/baaz/preserved/"]), "");
     assert!(!worktree.path.exists(), "the clone went with the worktree");

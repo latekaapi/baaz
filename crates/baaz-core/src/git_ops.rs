@@ -25,6 +25,10 @@ pub const READ_TIMEOUT: Duration = Duration::from_secs(2);
 pub const WRITE_TIMEOUT: Duration = Duration::from_secs(600);
 /// The most of one command's output read.
 const OUTPUT_CAP: usize = 4 * 1024 * 1024;
+/// The cap of [`run_git_large`]: path lists of a change of any size a
+/// person makes (plan 101 F2: 284 files overflowed nothing here, but a list
+/// of tens of thousands would overflow [`OUTPUT_CAP`]).
+const LARGE_OUTPUT_CAP: usize = 256 * 1024 * 1024;
 /// Lines a file's diff shows before it is cut.
 pub const DIFF_LINE_CAP: usize = 500;
 /// Untracked files counted line by line, at most this many and this big.
@@ -173,7 +177,11 @@ fn spawn_with_input(
     spawn_command(command, root, stdin, merge_stderr)
 }
 
-fn spawn_command(mut command: std::process::Command, root: &Path, stdin: Option<&[u8]>, merge_stderr: bool) -> Option<Job> {
+fn spawn_command(command: std::process::Command, root: &Path, stdin: Option<&[u8]>, merge_stderr: bool) -> Option<Job> {
+    spawn_command_capped(command, root, stdin, merge_stderr, OUTPUT_CAP)
+}
+
+fn spawn_command_capped(mut command: std::process::Command, root: &Path, stdin: Option<&[u8]>, merge_stderr: bool, cap: usize) -> Option<Job> {
     use provider::runtime::run::{self, Io, Stream};
     command
         .current_dir(root)
@@ -202,8 +210,8 @@ fn spawn_command(mut command: std::process::Command, root: &Path, stdin: Option<
     let stderr = child.stderr.take();
     let (tx, output) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let err = stderr.map(|pipe| std::thread::spawn(move || read_output(pipe).0));
-        let (stdout, truncated) = read_output(stdout);
+        let err = stderr.map(|pipe| std::thread::spawn(move || read_output(pipe, OUTPUT_CAP).0));
+        let (stdout, truncated) = read_output(stdout, cap);
         let stderr = err.and_then(|thread| thread.join().ok()).unwrap_or_default();
         let _ = tx.send(GitOutput { stdout, stderr, truncated });
     });
@@ -216,11 +224,11 @@ struct GitOutput {
     truncated: bool,
 }
 
-fn read_output(mut pipe: impl std::io::Read) -> (Vec<u8>, bool) {
+fn read_output(mut pipe: impl std::io::Read, cap: usize) -> (Vec<u8>, bool) {
     let mut bytes = Vec::new();
-    let read = (&mut pipe).take(OUTPUT_CAP as u64 + 1).read_to_end(&mut bytes);
-    let overflow = bytes.len() > OUTPUT_CAP;
-    bytes.truncate(OUTPUT_CAP);
+    let read = (&mut pipe).take(cap as u64 + 1).read_to_end(&mut bytes);
+    let overflow = bytes.len() > cap;
+    bytes.truncate(cap);
     if overflow {
         let _ = std::io::copy(&mut pipe, &mut std::io::sink());
     }
@@ -260,6 +268,17 @@ impl Job {
 pub fn run_git(root: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
     run_git_bytes(root, args, timeout, None, &[])
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// [`run_git`] with `LARGE_OUTPUT_CAP`: for path lists that grow with
+/// the size of a change (a land's paths, a folder's status).
+pub fn run_git_large(root: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let deadline = Instant::now() + timeout;
+    let job = provider::env_path::background_git(root, args).ok().and_then(|mut command| {
+        command.env("GIT_OPTIONAL_LOCKS", "0");
+        spawn_command_capped(command, root, None, true, LARGE_OUTPUT_CAP)
+    });
+    finish_git(job, deadline).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Run Git with binary stdin, keeping stdout and stderr separate. Refuse

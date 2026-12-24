@@ -409,6 +409,9 @@ impl SessionRuntime {
             return reply(Ok(()));
         }
         let id = format!("{OWN_PREFIX}{}", provider::new_request_id());
+        // Plan 101 F3: no turn waits on a command Baaz itself runs, or on a
+        // land: the lead is told to end its turn, and the card stays up.
+        let outlives_turn = matches!(question.tool, "check" | crate::transcript::UNPROVEN_LAND);
         let mut deny = provider::ApprovalAnswer::Deny.choice("deny");
         deny.accepts_feedback = false;
         // A yes that is kept says so ("Always here"), never "Once".
@@ -449,7 +452,7 @@ impl SessionRuntime {
         self.asks.own_asks.waiting.insert(id.clone(), Waiting { terminal, allows: question.allows, undone: question.undone, reply });
         self.inject_external_approval(
             ExternalApproval {
-                id,
+                id: id.clone(),
                 session_id: self.session_id.clone(),
                 provider: self.provider_kind(),
                 options,
@@ -460,6 +463,9 @@ impl SessionRuntime {
             },
             cx,
         );
+        if outlives_turn {
+            self.asks.external_approvals.note_outlives_turn(&id);
+        }
     }
 
     /// The person answered one of Baaz's own cards; `false` when `approval_id` is
@@ -520,6 +526,16 @@ impl super::runtime_parts::Asks {
     /// Whether the person allowed this session's terminal commands.
     pub(crate) fn allows_terminal(&self) -> bool {
         self.own_asks.allowed.contains(&Allowed::Command)
+    }
+
+    /// The provider's child is gone: its cards go, and so do Baaz's own
+    /// that a call of its turn waited on; the ones no turn waits on stay.
+    pub(super) fn drop_own_of_child(&mut self) {
+        self.external_approvals.clear_except(|id| id.starts_with(OWN_PREFIX));
+        let gone: Vec<String> = self.own_asks.waiting.keys().filter(|id| self.external_approvals.arrival(id).is_none()).cloned().collect();
+        for id in gone {
+            self.drop_own(&id);
+        }
     }
 
     /// The ask left without an answer (its turn ended, its task was

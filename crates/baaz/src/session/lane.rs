@@ -960,7 +960,8 @@ impl SessionRuntime {
         // The turn ran until the child went: what it left is checkpointed.
         self.checkpoint_running_ended(cx);
         self.clear_running();
-        self.asks.external_approvals.clear();
+        // Baaz's own cards that no turn waits on (a check, a land) stay.
+        self.asks.drop_own_of_child();
         self.asks.external_questions.clear();
         // Every surface that read the waiting approval (the row,
         // the header, the badge) re-reads it now.

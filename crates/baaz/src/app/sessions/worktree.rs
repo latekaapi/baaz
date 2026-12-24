@@ -243,11 +243,12 @@ impl Harness {
     /// (Plan 100 §8): a worker that starts on a half-set-up folder, or one
     /// whose setup never ran, fails its check for reasons that are not its
     /// own. A setup the person has not agreed to is asked on the lead's
-    /// card (`lead`), which waits for them, never in a dialog that another
-    /// dialog can skip. Resolves to why setup did not run (failed, or not
+    /// card (`lead`; one card for every worker that waits on it), never in a
+    /// dialog that another dialog can skip; `task` reads `waiting_for_you`
+    /// until they answer. Resolves to why setup did not run (failed, or not
     /// agreed to), `None` when it ran, ran before, or the project declares
     /// none.
-    pub(crate) fn setup_before_worker(&mut self, lead: String, worktree: worktrees::Worktree, cx: &mut Context<Self>) -> gpui::Task<Option<String>> {
+    pub(crate) fn setup_before_worker(&mut self, lead: String, task: String, worktree: worktrees::Worktree, cx: &mut Context<Self>) -> gpui::Task<Option<String>> {
         let state_dir = crate::store::support_dir();
         let run = move |worktree: worktrees::Worktree| {
             let agreed = Declared::Setup.agreed(&worktree.project_root);
@@ -264,19 +265,18 @@ impl Harness {
                 // Shown to the person as it is, like the setup dialog: the
                 // refusal list is for what an agent types (docs/90 4.10).
                 let command = command.clone();
-                let (tx, rx) = futures::channel::oneshot::channel::<Result<(), String>>();
-                let line_shown = command.clone();
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) {
-                        runtime.update(cx, |rt, cx| rt.ask_declared_setup(&line_shown, Box::new(move |answer| drop(tx.send(answer))), cx));
-                    }
-                });
-                if !matches!(rx.await, Ok(Ok(()))) {
-                    return Some(format!("the person did not agree to `{}` from {}", command.trim(), worktrees::PROJECT_FILE));
-                }
-                let (project, agreed) = (worktree.project_root.clone(), command.clone());
-                if let Err(why) = cx.background_spawn(async move { Declared::Setup.agree(&project, &agreed) }).await {
-                    return Some(format!("Baaz could not record the yes to the project's setup ({why})"));
+                let project = worktree.project_root.clone();
+                let asked = this.update(cx, |this, cx| this.ask_declared(lead, Declared::Setup, project, command.clone(), cx));
+                let answer = match asked {
+                    Ok(asked) => asked.await,
+                    Err(_) => Err(None),
+                };
+                // The person's step is over: the setup itself runs now.
+                let _ = this.update(cx, |this, _| this.registry.orchestra.waiting_for_you.remove(&task));
+                match answer {
+                    Ok(()) => {}
+                    Err(None) => return Some(format!("the person did not agree to `{}` from {}", command.trim(), worktrees::PROJECT_FILE)),
+                    Err(Some(why)) => return Some(format!("Baaz could not record the yes to the project's setup ({why})")),
                 }
                 (outcome, log, line) = cx.background_spawn(async move { run(worktree) }).await;
             }

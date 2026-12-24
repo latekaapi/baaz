@@ -313,7 +313,8 @@ pub(super) fn answer(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext, i
 }
 
 /// A check an agent supplies is asked about where it was
-/// supplied, before any task is made — as a terminal command is, so a push in
+/// supplied, before any task is made — and the call says so at once, the
+/// agent hearing the rest once they answer (plan 101 F3) — as a terminal command is, so a push in
 /// it has a push's card, an install is refused, and "This session" is one
 /// answer for both — and runs for that task without asking again. Full
 /// access asks nothing, and a check nobody runs is not asked about.
@@ -322,7 +323,7 @@ fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestApp
     use aui_protocol::PermissionMode::{AllowAll, OnRequest};
     let state = hermetic_state("agent-check");
     let root = folder(&state.2, true);
-    let (factory, _sent) = recording_factory_numbered(true);
+    let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
     set_mode(&baaz, vc, &lead, OnRequest);
     let marker = state.2.join("check-ran");
@@ -333,10 +334,20 @@ fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestApp
         waits
     };
     let tasks = || crate::db::call(crate::db::path(), |db| crate::db::tasks::load_all(&db.conn).unwrap().len()).unwrap();
-    let waits = delegate(vc, &check, "writer");
+    // What the call says while the card is up, then what the agent is told.
+    let asked = |out: serde_json::Value| assert!(out["result"]["waiting_for_you"].as_str().unwrap_or_default().contains("agree to the check"), "{out}");
+    let told = |vc: &mut gpui::VisualTestContext, tool: &str| {
+        super::orchestra::settle(vc);
+        let sent = sent.lock().unwrap();
+        let last = sent.iter().rev().map(|s| s.0.clone()).find(|t| t.contains(&format!("The {tool} that waited for the person")));
+        last.unwrap_or_else(|| panic!("{tool}: nothing told: {sent:#?}"))
+    };
+    asked(reply(&delegate(vc, &check, "writer")));
     assert_eq!((cards(&baaz, vc, &lead).len(), tasks()), (1, 0), "asked before anything is made");
+    super::orchestra::end_turn(&baaz, vc, &lead);
+    assert_eq!(cards(&baaz, vc, &lead).len(), 1, "the card outlives the turn that asked");
     answer(&baaz, vc, &lead, "deny");
-    let why = refusal(&reply(&waits));
+    let why = told(vc, "delegate");
     assert!(why.contains("said no") && why.contains("no task was made"), "{why}");
     assert_eq!(tasks(), 0);
     // Installs: refused, nobody asked.
@@ -345,13 +356,11 @@ fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestApp
     // A reviewer's is never run.
     assert_eq!(reply(&delegate(vc, &check, "reviewer"))["ok"], true);
     // Once: for this task, however often it runs.
-    let waits = delegate(vc, &check, "writer");
+    asked(reply(&delegate(vc, &check, "writer")));
     answer(&baaz, vc, &lead, "once");
-    let out = reply(&waits);
-    assert_eq!(out["ok"], true, "{out}");
+    let out = told(vc, "delegate");
     assert!(!marker.exists(), "agreed to, not run yet");
-    let task = out["result"]["task"].as_str().expect("a task").to_owned();
-    super::orchestra::settle(vc);
+    let task = serde_json::from_str::<serde_json::Value>(&out[out.find('{').expect("its answer")..]).unwrap()["task"].as_str().expect("a task").to_owned();
     let worker = super::orchestra::worker_of(&baaz, vc, &task);
     super::orchestra::commit_in(super::orchestra::status_of(&task).worktree.as_deref().expect("a worktree"), "a.txt", "a");
     let out = reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "done"})));
@@ -360,10 +369,10 @@ fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestApp
     assert_eq!(super::orchestra::status_of(&task).status, baaz_core::tasks::Status::Passed);
     assert!(marker.exists() && cards(&baaz, vc, &lead).is_empty(), "run, unasked");
     // Once was that task's; another asks, by session_watch too.
-    let waits = delegate(vc, &check, "writer");
+    asked(reply(&delegate(vc, &check, "writer")));
     assert_eq!(cards(&baaz, vc, &lead).len(), 1);
     answer(&baaz, vc, &lead, "deny");
-    refusal(&reply(&waits));
+    assert!(told(vc, "delegate").contains("said no"));
     let peer = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Look", "title": "peer"})))["result"]["session"].as_str().expect("a session").to_owned();
     vc.run_until_parked();
     let before = tasks();
@@ -372,17 +381,17 @@ fn a_check_an_agent_supplies_asks_like_a_terminal_command(cx: &mut gpui::TestApp
         vc.run_until_parked();
         waits
     };
-    let waits = watch(vc, "make check");
+    asked(reply(&watch(vc, "make check")));
     assert_eq!((cards(&baaz, vc, &lead).len(), tasks()), (1, before));
     // This session is the terminal's too, and frees no push.
     answer(&baaz, vc, &lead, "session");
-    assert_eq!(reply(&waits)["ok"], true);
+    assert!(told(vc, "session_watch").contains("\"watching\""));
     let runtime = runtime_by_id(&baaz, vc, &lead);
     assert!(vc.update(|_, cx| runtime.read(cx).asks.allows_terminal()));
-    let waits = watch(vc, "make check && git push --force");
+    asked(reply(&watch(vc, "make check && git push --force")));
     assert!(cards(&baaz, vc, &lead)[0].1.contains("remote"), "a push's card: {:?}", cards(&baaz, vc, &lead));
     answer(&baaz, vc, &lead, "deny");
-    refusal(&reply(&waits));
+    assert!(told(vc, "session_watch").contains("said no"));
     // Full access.
     set_mode(&baaz, vc, &lead, AllowAll);
     assert_eq!(reply(&watch(vc, "git push"))["ok"], true, "asks nothing");

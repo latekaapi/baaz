@@ -20,6 +20,7 @@ use baaz_core::tasks::{self as core, Budget, Code, Criterion, Effect, Proof, Ref
 use gpui::{AppContext as _, Context};
 use serde_json::{json, Value};
 
+use crate::agent_checks::Asker;
 use crate::app::Harness;
 use crate::layout::LayoutGlobal as _;
 use crate::providers::ProviderId;
@@ -132,6 +133,21 @@ pub(crate) struct Orchestra {
     /// to): its messages, and Baaz's notices that it finished. An entry goes
     /// when either leaves the list.
     pub wakes: Hourly<(String, String)>,
+    /// Plan 101 F1/F3: tasks a `task_land` is under way for, by (the
+    /// session that called, task id): one that names another's task never
+    /// holds up its real lead. With what that land waits for now (the person's card, the check). A
+    /// second `task_land` naming one answers `already_landing` and starts
+    /// nothing. An entry goes when its land ends.
+    pub(crate) landing: HashMap<(String, String), String>,
+    /// Plan 101 F3: queued tasks whose worker cannot open until the person
+    /// answers a card (the project's setup), by task id, with that step:
+    /// `delegate` and `task_status` say `waiting_for_you`. An entry goes
+    /// when the person answers, or the setup step ends.
+    pub(crate) waiting_for_you: HashMap<String, String>,
+    /// Plan 101 F3: the cards up now for a check or a setup a project
+    /// declares, by (session, which, command), with the asks that joined each: one card per command, and its answer
+    /// goes to every ask ([`Harness::ask_declared`]).
+    pub(crate) check_asks: HashMap<(String, crate::project_run::Declared, String), Vec<crate::agent_checks::DeclaredReply>>,
 }
 
 /// docs/90 12.3: how many sessions one session's agent may open in an hour.
@@ -353,7 +369,7 @@ pub(crate) fn check_model(provider: &str, word: &str, listed: &[(String, String)
 
 /// A refusal as the tool's error text: its code first, so a lead can act
 /// on the kind.
-fn refuse(refusal: Refusal) -> String {
+pub(crate) fn refuse(refusal: Refusal) -> String {
     let code = serde_json::to_value(refusal.code).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
     format!("[{code}] {}", refusal.message)
 }

@@ -326,6 +326,11 @@ fn task_git(task: &Task, args: &[&str]) -> Option<String> {
     lead_git(std::path::Path::new(&folder), args)
 }
 
+/// The commit a task's branch stands at. Blocking.
+pub(super) fn tip_of(task: &Task) -> Option<String> {
+    task_git(task, &["rev-parse", "HEAD"]).filter(|tip| !tip.is_empty())
+}
+
 /// The commits a writer made since its worktree was cut. Blocking.
 pub(super) fn commits_of(task: &Task) -> u32 {
     let base = task.base.clone().unwrap_or_else(|| "HEAD~1".into());
@@ -385,14 +390,23 @@ pub(crate) fn land_overlap(task: &str, paths: &[String]) -> Value {
     })
 }
 
+/// Plan 101 F1: a land's row names the landed files that differ from the
+/// commit it just made, as the folder holds them now.
+fn left_modified_note(mut row: Value, left: &[String]) -> Value {
+    if !left.is_empty() {
+        row["left_modified"] = json!(left);
+        row["left_modified_note"] = json!("these landed files differ in the folder from what was just committed (an edit saved while the check ran, or something put a file back). Nothing was touched: tell the person, and never commit them without looking");
+    }
+    row
+}
+
 pub(super) fn land_tasks(
     ids: Vec<String>,
     lead: &str,
     root: &std::path::Path,
     skip: &[String],
     check: baaz_core::checks::Check,
-    taken: Vec<String>,
-    saved: impl FnOnce(),
+    taken: super::landing::Taken,
 ) -> Result<Value, Refusal> {
     let tasks = with_db(move |conn| ids.into_iter().map(|id| crate::db::tasks::load(conn, &id).ok().flatten().ok_or(id)).collect::<Vec<_>>()).unwrap_or_default();
     let state_dir = crate::store::support_dir();
@@ -403,7 +417,12 @@ pub(super) fn land_tasks(
         if task.lead_session != lead {
             return Err(Refusal::new(Code::NotYours, format!("task {} is another session's", task.id)));
         }
-        let ready = taken.contains(&task.id) || task.status == Status::Passed || (task.watched && matches!(task.status, Status::Reported | Status::Passed));
+        // Plan 101 F3: work the person took on the card lands only while it
+        // still waits on them, as it stood when they said yes; a task the
+        // lead retried or stopped since does not, nor one with a newer
+        // commit (the land itself refuses that).
+        let took = task.status == Status::NeedsYou && taken.contains_key(&task.id);
+        let ready = took || task.status == Status::Passed || (task.watched && matches!(task.status, Status::Reported | Status::Passed));
         if !ready {
             return Err(Refusal::new(Code::WrongState, format!("task {} is {}; passed work lands, and work that came back without passing when the person says yes on Baaz's card", task.id, task.status.as_str())));
         }
@@ -412,7 +431,7 @@ pub(super) fn land_tasks(
         };
         let worktree = baaz_core::worktrees::by_path(&state_dir, std::path::Path::new(&folder));
         let branch = worktree.as_ref().map(|w| w.branch.clone()).or_else(|| baaz_core::git_ops::read_tree(std::path::Path::new(&folder)).map(|g| g.branch)).unwrap_or_default();
-        items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, base: task.base.clone(), worktree, accepted: taken.contains(&task.id) });
+        items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, base: task.base.clone(), worktree, accepted: took.then(|| taken[&task.id].clone().unwrap_or_default()) });
         found.push(task);
     }
     // A check Baaz found by itself whose tool is not on this Mac
@@ -422,10 +441,10 @@ pub(super) fn land_tasks(
     let steps = baaz_core::land::land_skipping(&state_dir, root, &items, skip, &check, CHECK_DEADLINE);
     let landed: Vec<String> = steps.iter().filter_map(|s| match s { baaz_core::land::Step::Landed { task_id, .. } | baaz_core::land::Step::LandedWithout { task_id, .. } => Some(task_id.clone()), _ => None }).collect();
     let at = now();
-    let unproven = taken.clone();
+    let unproven: Vec<String> = items.iter().filter(|item| item.accepted.is_some()).map(|item| item.task_id.clone()).collect();
     with_db(move |conn| {
         for mut task in found.into_iter().filter(|t| landed.contains(&t.id)) {
-            if task.watched && task.status == Status::Reported || taken.contains(&task.id) {
+            if task.watched && task.status == Status::Reported || taken.contains_key(&task.id) {
                 task.status = Status::Passed;
             }
             // A refused move (a task already landed) is a no-op by design
@@ -435,15 +454,14 @@ pub(super) fn land_tasks(
             super::save_task(conn, &task);
         }
     });
-    saved();
     let rows: Vec<Value> = steps
         .iter()
         .map(|step| match step {
-            baaz_core::land::Step::Landed { task_id, branch, saved } if unproven.contains(task_id) => {
-                json!({"task": task_id, "landed": branch, "saved_as": saved, "note": "the person landed it though its check had not passed; say so, and never call it checked"})
+            baaz_core::land::Step::Landed { task_id, branch, saved, left_modified } if unproven.contains(task_id) => {
+                left_modified_note(json!({"task": task_id, "landed": branch, "saved_as": saved, "note": "the person landed it though its check had not passed; say so, and never call it checked"}), left_modified)
             }
-            baaz_core::land::Step::Landed { task_id, branch, saved } => json!({"task": task_id, "landed": branch, "saved_as": saved}),
-            baaz_core::land::Step::LandedWithout { task_id, branch, saved, skipped } => json!({"task": task_id, "landed": branch, "saved_as": saved, "left_on_branch": skipped, "note": format!("landed without {}: the worker's change to those files stays on {branch}; the person's edits there are untouched", skipped.join(", "))}),
+            baaz_core::land::Step::Landed { task_id, branch, saved, left_modified } => left_modified_note(json!({"task": task_id, "landed": branch, "saved_as": saved}), left_modified),
+            baaz_core::land::Step::LandedWithout { task_id, branch, saved, skipped, left_modified } => left_modified_note(json!({"task": task_id, "landed": branch, "saved_as": saved, "left_on_branch": skipped, "note": format!("landed without {}: the worker's change to those files stays on {branch}; the person's edits there are untouched", skipped.join(", "))}), left_modified),
             baaz_core::land::Step::Overlap { task_id, paths } => land_overlap(task_id, paths),
             baaz_core::land::Step::Conflict { task_id, files } => json!({"task": task_id, "conflict": files, "note": "stopped; nothing was resolved and the change stays on the task's branch. Ask the person how to go on; never apply it by hand"}),
             baaz_core::land::Step::CheckFailed { task_id, tail, kept } if kept.is_empty() => json!({"task": task_id, "check_failed": check.describe(), "tail": tail}),

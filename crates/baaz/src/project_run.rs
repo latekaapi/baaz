@@ -183,7 +183,7 @@ fn project_config(folder: &Path, project_root: &Path) -> ProjectConfig {
 
 /// A command a project's file declares that the person agrees to once.
 /// Each kind has a file in the state folder: project root → command.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Declared {
     Run,
     /// A new worktree's `setup`, with its `teardown` when one is declared

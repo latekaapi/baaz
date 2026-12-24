@@ -852,6 +852,20 @@ pub enum SetupOutcome {
     Failed(String),
 }
 
+/// Plan 101 F3: the setup command `worktree` would wait on the person
+/// for — declared, not yet run there, and not the one they agreed to
+/// (`agreed`) — or `None` when nothing would ask. Blocks.
+pub fn setup_waits(state_dir: &Path, worktree: &Worktree, agreed: Option<&str>) -> Option<String> {
+    let config = crate::project::read(&worktree.path, &worktree.project_root);
+    let setup = config.setup.clone()?;
+    let id = worktree.id.clone();
+    if crate::db::call(crate::db::path_in(state_dir), move |db| crate::db::worktrees::setup_ran(&db.conn, &id)) == Some(Ok(true)) {
+        return None;
+    }
+    let agreement = setup_agreement(&config).unwrap_or(setup);
+    (agreed != Some(agreement.as_str())).then_some(agreement)
+}
+
 /// Run the project's `setup` in `worktree`, once: the row's stamp says
 /// whether it already ran, and is set before the script starts (a setup
 /// that crashed Baaz is not run again on the next open). `base_env` is
@@ -1431,6 +1445,14 @@ fn record_archived(state_dir: &Path, worktree: &Worktree, snapshot: &Snapshot) -
         Some(Err(error)) => Err(format!("the worktree's row did not take the snapshot ({error})")),
         None => Err("Baaz's database is not available.".to_owned()),
     }
+}
+
+/// Save a worktree's uncommitted work under `key` without touching its
+/// folder or row: the preserved ref's name, `None` when it is clean (its
+/// commits are on its branch). A land saves first and archives only after
+/// its commit (plan 101 F2). Blocks.
+pub fn save(worktree: &Worktree, key: &str) -> Result<Option<String>, String> {
+    snapshot_of(worktree, key).map(|snapshot| snapshot.reference)
 }
 
 /// Archive a worktree: [`preserve`] its work under `key`

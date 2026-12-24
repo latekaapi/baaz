@@ -1573,7 +1573,7 @@ fn the_delegated_summary_folds_and_opens_from_its_header(cx: &mut gpui::TestAppC
 fn work_that_did_not_pass_lands_when_the_person_says_so(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("orchestra-land-unproven");
     let root = folder(&state.2, true);
-    let (factory, _) = recording_factory_numbered(true);
+    let (factory, sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
     super::agent_limits::set_mode(&baaz, vc, &lead, aui_protocol::PermissionMode::AllowAll);
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "notes", "title": "Write the notes", "provider": "codex", "check": "echo no such tool; false"})));
@@ -1587,29 +1587,372 @@ fn work_that_did_not_pass_lands_when_the_person_says_so(cx: &mut gpui::TestAppCo
     }
     assert_eq!(status_of(&task).status, baaz_core::tasks::Status::NeedsYou, "{:?}", status_of(&task).verdict);
 
-    let land = |vc: &mut gpui::VisualTestContext, choice: &str| {
-        let waiting = pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]}));
+    // Plan 101 F3: the call answers at once that it waits on the person,
+    // and the lead hears how the land went once they answer.
+    let land = |vc: &mut gpui::VisualTestContext, choice: &str| -> String {
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+        assert!(out["result"]["waiting_for_you"].as_str().unwrap_or_default().contains("Write the notes"), "{out}");
         settle(vc);
+        end_turn(&baaz, vc, &lead);
         let asked = super::agent_limits::cards(&baaz, vc, &lead);
-        assert!(asked.len() == 1 && waiting.try_recv().is_err(), "it waits on the card: {asked:?}");
+        assert!(asked.len() == 1, "it waits on the card, past the turn that asked: {asked:?}");
+        let before = sent.lock().unwrap().len();
         super::agent_limits::answer(&baaz, vc, &lead, choice);
         settle(vc);
-        reply(&waiting)
+        let told: Vec<String> = sent.lock().unwrap()[before..].iter().map(|s| s.0.clone()).filter(|t| t.contains("The land that waited for the person")).collect();
+        assert_eq!(told.len(), 1, "the lead is told once: {told:#?}");
+        told[0].clone()
     };
     let out = land(vc, "deny");
-    assert!(out["ok"] == false && out.to_string().contains("nothing was landed"), "{out}");
+    assert!(out.contains("nothing was landed"), "{out}");
     assert!(!root.join("notes.txt").exists());
     // The project's own check fails too: the yes covers it.
     std::fs::write(root.join("package.json"), r#"{"scripts":{"test":"exit 1"}}"#).unwrap();
     assert!(matches!(baaz_core::checks::detect(&root), baaz_core::checks::Check::Command(_)), "{:?}", baaz_core::checks::detect(&root));
     let out = land(vc, "once");
-    assert!(out["result"]["steps"][0]["landed"].is_string() && out["result"]["steps"][0]["note"].is_string(), "{out}");
+    assert!(out.contains("\"landed\"") && out.contains("\"note\""), "{out}");
     assert!(root.join("notes.txt").exists());
     assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Landed);
     // The lead's Workers block says so too.
     settle(vc);
     let states = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &lead, cx).unwrap().read(cx).delegation.workers.iter().map(|w| w.state).collect::<Vec<_>>());
     assert_eq!(states, [aui::transcript::WorkerState::Landed]);
+    cleanup(&root, state);
+}
+
+/// The state, the project's root, the window, the lead and what was sent.
+type Agreed<'a> = ((std::sync::MutexGuard<'static, ()>, Option<std::ffi::OsString>, std::path::PathBuf), std::path::PathBuf, gpui::Entity<Harness>, &'a mut gpui::VisualTestContext, String, super::undo::Sent);
+
+/// A project whose check (`true`) is agreed, so work passes it;
+/// [`change_check`] then makes a land ask the person first.
+fn agreed_check<'a>(cx: &'a mut gpui::TestAppContext, name: &str) -> Agreed<'a> {
+    let state = hermetic_state(name);
+    let root = folder(&state.2, true);
+    std::fs::create_dir_all(root.join(".baaz")).unwrap();
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    crate::project_run::Declared::Check.agree(&root, "true").unwrap();
+    super::checkpoints::git(&root, &["add", "-A"]);
+    super::checkpoints::git(&root, &["commit", "-qm", "a check"]);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    (state, root, baaz, vc, lead, sent)
+}
+
+/// The project's check changes after it was agreed: the next land asks.
+fn change_check(root: &std::path::Path) {
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"true && true\"\n").unwrap();
+    super::checkpoints::git(root, &["commit", "-qam", "a new check"]);
+}
+
+fn passed_task(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, lead: &str, root: &std::path::Path, file: &str) -> String {
+    let out = reply(&pane_call(baaz, vc, lead, root, "delegate", serde_json::json!({"task": format!("Write {file}"), "title": format!("Write {file}"), "provider": "codex"})));
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    commit_in(status_of(&task).worktree.as_deref().unwrap(), file, "work\n");
+    let worker = worker_of(baaz, vc, &task);
+    let out = reply(&pane_call(baaz, vc, &worker, root, "report", serde_json::json!({"result": "done"})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Passed, "{:?}", status_of(&task).verdict);
+    task
+}
+
+/// Plan 101 F1: a second `task_land` of a task whose land is under way
+/// starts nothing, and says so.
+#[gpui::test]
+fn a_second_task_land_for_a_landing_task_says_so(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-land-twice");
+    let task = passed_task(&baaz, vc, &lead, &root, "a.md");
+    change_check(&root);
+    let first = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+    assert!(first["result"]["waiting_for_you"].is_string(), "{first}");
+    let second = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+    assert!(second["result"]["already_landing"].as_str().unwrap_or_default().contains("waiting for the person"), "{second}");
+    settle(vc);
+    assert_eq!(super::agent_limits::cards(&baaz, vc, &lead).len(), 1, "one card");
+    super::agent_limits::answer(&baaz, vc, &lead, "once");
+    settle(vc);
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Landed);
+    assert_eq!(super::checkpoints::git(&root, &["log", "--format=%s", "--", "a.md"]).lines().count(), 1, "landed once");
+    assert_eq!(super::checkpoints::git(&root, &["status", "--porcelain"]), "");
+    // Once it has landed, the land is no longer under way.
+    let again = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+    assert!(again["result"]["already_landing"].is_null(), "{again}");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F3: while the project's check waits on the person, `task_land`
+/// answers at once with what they must do, and `task_status` shows it.
+#[gpui::test]
+fn task_land_answers_waiting_for_you_while_the_check_card_is_open(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-land-waits");
+    let task = passed_task(&baaz, vc, &lead, &root, "a.md");
+    change_check(&root);
+    let waiting = pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]}));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let out = loop {
+        vc.run_until_parked();
+        if let Ok(text) = waiting.try_recv() {
+            break serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        }
+        assert!(std::time::Instant::now() < until, "task_land answers within seconds");
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    assert!(out["result"]["waiting_for_you"].as_str().unwrap_or_default().contains("`true && true`"), "names the check: {out}");
+    let status = reply(&pane_call(&baaz, vc, &lead, &root, "task_status", serde_json::json!({"task": task})));
+    assert!(status["result"]["tasks"][0]["landing"].as_str().unwrap_or_default().contains("waiting for the person"), "{status}");
+    assert!(!root.join("a.md").exists(), "nothing landed yet");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F3: two lands that both need the project's check agreed show
+/// one card, and one answer lets both through.
+#[gpui::test]
+fn two_lands_needing_one_check_show_one_card(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-land-one-card");
+    let a = passed_task(&baaz, vc, &lead, &root, "a.md");
+    let b = passed_task(&baaz, vc, &lead, &root, "b.md");
+    change_check(&root);
+    reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [a]})));
+    reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [b]})));
+    settle(vc);
+    assert_eq!(super::agent_limits::cards(&baaz, vc, &lead).len(), 1, "one card for one check");
+    super::agent_limits::answer(&baaz, vc, &lead, "once");
+    settle(vc);
+    assert!(super::agent_limits::cards(&baaz, vc, &lead).is_empty(), "no second card");
+    assert_eq!(status_of(&a).status, baaz_core::tasks::Status::Landed);
+    assert_eq!(status_of(&b).status, baaz_core::tasks::Status::Landed);
+    assert!(root.join("a.md").exists() && root.join("b.md").exists());
+    assert_eq!(super::checkpoints::git(&root, &["status", "--porcelain"]), "");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F3 (independent check, 24 Dec): the person says no to work that
+/// did not pass while the project's changed check is also waiting. The land
+/// ends there; the check's card still stands, and once answered it clears,
+/// so the next land and the next check are asked and go on.
+#[gpui::test]
+fn a_declined_land_leaves_the_check_card_to_be_answered(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-land-declined");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "notes", "title": "Write the notes", "provider": "codex", "scope": ["docs/"]})));
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    // Out of its scope, so it does not pass.
+    commit_in(status_of(&task).worktree.as_deref().unwrap(), "notes.txt", "notes\n");
+    let worker = worker_of(&baaz, vc, &task);
+    for _ in 0..2 {
+        reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "done"})));
+        settle(vc);
+    }
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::NeedsYou, "{:?}", status_of(&task).verdict);
+    change_check(&root);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+    assert!(out["result"]["waiting_for_you"].is_string(), "{out}");
+    settle(vc);
+    // Two cards: the not-passed work, and the changed check. No to the work.
+    let cards = super::agent_limits::cards(&baaz, vc, &lead);
+    assert_eq!(cards.len(), 2, "{cards:?}");
+    let work = cards.iter().find(|c| c.1.starts_with("Bring in work")).unwrap_or_else(|| panic!("the work's card: {cards:?}")).0.clone();
+    let rt = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &lead, cx).unwrap());
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.decide(work, "deny".into(), None, cx)));
+    settle(vc);
+    assert!(!root.join("notes.txt").exists());
+    // The check's card still stands; a yes to it is heard and clears it.
+    let left = super::agent_limits::cards(&baaz, vc, &lead);
+    assert!(left.len() == 1 && left[0].1.starts_with("Run this project's check"), "the check's card stands: {left:?}");
+    super::agent_limits::answer(&baaz, vc, &lead, "once");
+    settle(vc);
+    let asks = baaz.read_with(vc, |this, _| this.registry.orchestra.check_asks.len());
+    assert_eq!(asks, 0, "no ask is left waiting on a card");
+    // The land is no longer under way, and a new one is asked about again.
+    let again = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+    assert!(again["result"]["already_landing"].is_null() && again["result"]["waiting_for_you"].is_string(), "{again}");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F3: when the person agrees, Baaz lands and tells the lead how
+/// it went, without the lead calling again.
+#[gpui::test]
+fn the_lead_is_woken_when_the_person_agrees(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, sent) = agreed_check(cx, "orchestra-land-told");
+    let task = passed_task(&baaz, vc, &lead, &root, "a.md");
+    change_check(&root);
+    reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+    settle(vc);
+    // The lead ends its turn, as it is told to: the card still stands.
+    end_turn(&baaz, vc, &lead);
+    assert_eq!(super::agent_limits::cards(&baaz, vc, &lead).len(), 1, "the card outlives the turn that asked");
+    let before = sent.lock().unwrap().len();
+    super::agent_limits::answer(&baaz, vc, &lead, "once");
+    settle(vc);
+    let told: Vec<String> = sent.lock().unwrap()[before..].iter().map(|s| s.0.clone()).filter(|t| t.contains("The land that waited for the person")).collect();
+    assert_eq!(told.len(), 1, "{told:#?}");
+    assert!(told[0].contains(&task) && told[0].contains("\"landed\""), "{}", told[0]);
+    assert!(root.join("a.md").exists());
+    cleanup(&root, state);
+}
+
+/// `lead` ends the turn it is in.
+pub(super) fn end_turn(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, lead: &str) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(9_000);
+    let rt = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), lead, cx).unwrap());
+    super::goals::finish_turn(&rt, vc, NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed), "Waiting for you.");
+    settle(vc);
+}
+
+/// A task that came back out of its scope, so the person decides on it.
+fn unproven_task(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, lead: &str, root: &std::path::Path) -> String {
+    let out = reply(&pane_call(baaz, vc, lead, root, "delegate", serde_json::json!({"task": "notes", "title": "Write the notes", "provider": "codex", "scope": ["docs/"]})));
+    let task = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    commit_in(status_of(&task).worktree.as_deref().unwrap(), "notes.txt", "notes\n");
+    let worker = worker_of(baaz, vc, &task);
+    for _ in 0..2 {
+        reply(&pane_call(baaz, vc, &worker, root, "report", serde_json::json!({"result": "done"})));
+        settle(vc);
+    }
+    assert_eq!(status_of(&task).status, baaz_core::tasks::Status::NeedsYou, "{:?}", status_of(&task).verdict);
+    task
+}
+
+/// Plan 101 F3 (second check, 24 Dec): a yes to unproven work covers it as
+/// it stood. One stopped, or changed, while the check's card was still up
+/// does not land.
+#[gpui::test]
+fn a_yes_lands_only_the_work_it_was_said_to(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, sent) = agreed_check(cx, "orchestra-land-stale-yes");
+    let press = |vc: &mut gpui::VisualTestContext, starts: &str| {
+        let cards = super::agent_limits::cards(&baaz, vc, &lead);
+        let card = cards.iter().find(|c| c.1.starts_with(starts)).unwrap_or_else(|| panic!("{starts}: {cards:?}")).0.clone();
+        let rt = baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &lead, cx).unwrap());
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.decide(card, "once".into(), None, cx)));
+        settle(vc);
+    };
+    let told = |sent: &super::undo::Sent| sent.lock().unwrap().iter().map(|s| s.0.clone()).filter(|t| t.contains("The land that waited for the person")).collect::<Vec<_>>();
+    for (n, stop) in [(1, true), (2, false)] {
+        let task = unproven_task(&baaz, vc, &lead, &root);
+        std::fs::write(root.join(".baaz/project.toml"), format!("check = \"true || {n}\"\n")).unwrap();
+        super::checkpoints::git(&root, &["commit", "-qam", "a new check"]);
+        reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+        settle(vc);
+        press(vc, "Bring in work");
+        if stop {
+            crate::db::call(crate::db::path(), {
+                let task = task.clone();
+                move |db| {
+                    let mut row = crate::db::tasks::load(&db.conn, &task).unwrap().unwrap();
+                    row.status = baaz_core::tasks::Status::Stopped;
+                    crate::db::tasks::save_with(&mut db.conn, &row, None).unwrap();
+                }
+            });
+        } else {
+            commit_in(status_of(&task).worktree.as_deref().unwrap(), "more.txt", "later\n");
+        }
+        press(vc, "Run this project's check");
+        let told = told(&sent);
+        assert_eq!(told.len(), n, "{told:#?}");
+        assert!(told[n - 1].contains(if stop { "is stopped" } else { "it changed after the person said yes" }), "{}", told[n - 1]);
+        assert!(!root.join("notes.txt").exists() && status_of(&task).status != baaz_core::tasks::Status::Landed);
+    }
+    cleanup(&root, state);
+}
+
+/// Plan 101 F3 (second check, 24 Dec): two delegates that need one setup
+/// agreed put up one card, which outlives the lead's turn; one yes starts
+/// both workers. `task_status` stops saying `waiting_for_you` with it.
+#[gpui::test]
+fn two_delegates_needing_one_setup_show_one_card(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-setup-one-card");
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\nsetup = \"touch set-up\"\n").unwrap();
+    super::checkpoints::git(&root, &["commit", "-qam", "setup"]);
+    let tasks: Vec<String> = ["a", "b"]
+        .iter()
+        .map(|name| {
+            let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": name, "provider": "codex"})));
+            assert!(out["result"]["waiting_for_you"].as_str().unwrap_or_default().contains("setup"), "{out}");
+            out["result"]["task"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    settle(vc);
+    end_turn(&baaz, vc, &lead);
+    assert_eq!(super::agent_limits::cards(&baaz, vc, &lead).len(), 1, "one card for one setup, past the turn");
+    super::agent_limits::answer(&baaz, vc, &lead, "once");
+    settle(vc);
+    assert!(super::agent_limits::cards(&baaz, vc, &lead).is_empty());
+    for task in &tasks {
+        let row = status_of(task);
+        assert_eq!(row.status, baaz_core::tasks::Status::Running, "{row:?}");
+        assert!(std::path::Path::new(row.worktree.as_deref().unwrap()).join("set-up").exists(), "its setup ran");
+        assert_eq!(row.setup_problem, None);
+        let status = reply(&pane_call(&baaz, vc, &lead, &root, "task_status", serde_json::json!({"task": task})));
+        assert!(status["result"]["tasks"][0]["waiting_for_you"].is_null(), "{status}");
+    }
+    cleanup(&root, state);
+}
+
+/// Plan 101 F3 (third check, 24 Dec): a delegate the person answers later
+/// opens its worker in the mode the lead has then, never the wider one it
+/// had when it asked; and a watched session that went idle meanwhile is
+/// checked.
+#[gpui::test]
+fn a_late_yes_goes_by_how_things_stand_then(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::PermissionMode::{DenyUnmatched, OnRequest};
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-late-yes");
+    super::agent_limits::set_mode(&baaz, vc, &lead, OnRequest);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "x", "title": "Late", "provider": "codex", "check": "make check"})));
+    assert!(out["result"]["waiting_for_you"].is_string(), "{out}");
+    super::agent_limits::set_mode(&baaz, vc, &lead, DenyUnmatched);
+    super::agent_limits::answer(&baaz, vc, &lead, "once");
+    settle(vc);
+    let task = crate::db::call(crate::db::path(), |db| crate::db::tasks::load_all(&db.conn).unwrap()).unwrap().into_iter().find(|t| t.title == "Late").expect("made");
+    let mode_of = |vc: &mut gpui::VisualTestContext, task: &str| {
+        let worker = worker_of(&baaz, vc, task);
+        baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &worker, cx).unwrap().read(cx).mode())
+    };
+    assert_eq!(mode_of(vc, &task.id), DenyUnmatched, "no wider than its lead is now");
+    // The same for one held by the project's setup card.
+    super::agent_limits::set_mode(&baaz, vc, &lead, OnRequest);
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\nsetup = \"touch set-up\"\n").unwrap();
+    super::checkpoints::git(&root, &["commit", "-qam", "setup"]);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "y", "title": "Held", "provider": "codex"})));
+    assert!(out["result"]["waiting_for_you"].as_str().unwrap_or_default().contains("setup"), "{out}");
+    super::agent_limits::set_mode(&baaz, vc, &lead, DenyUnmatched);
+    settle(vc);
+    super::agent_limits::answer(&baaz, vc, &lead, "once");
+    settle(vc);
+    assert_eq!(mode_of(vc, out["result"]["task"].as_str().unwrap()), DenyUnmatched, "nor after the setup card");
+    // The watched session works while the card is up, and is done by the yes.
+    super::agent_limits::set_mode(&baaz, vc, &lead, OnRequest);
+    let peer = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Look", "title": "peer"})))["result"]["session"].as_str().expect("a session").to_owned();
+    settle(vc);
+    let working = |vc: &mut gpui::VisualTestContext| baaz.read_with(vc, |this, cx| this.registry.find_runtime(this.active.as_ref(), &peer, cx).unwrap().read(cx).working());
+    assert!(working(vc), "the peer is on its prompt");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "session_watch", serde_json::json!({"sessions": [peer], "check": "make check"})));
+    assert!(out["result"]["waiting_for_you"].is_string(), "{out}");
+    end_turn(&baaz, vc, &peer);
+    assert!(!working(vc));
+    super::agent_limits::answer(&baaz, vc, &lead, "once");
+    settle(vc);
+    let watched = crate::db::call(crate::db::path(), |db| crate::db::tasks::load_all(&db.conn).unwrap()).unwrap().into_iter().find(|t| t.watched).expect("watched");
+    assert!(watched.verdict.is_some(), "checked at once, not left running: {:?}", watched.status);
+    cleanup(&root, state);
+}
+
+/// Plan 101 F1 (second check, 24 Dec): a session that names another's task
+/// is refused, and never holds up the land of the lead it belongs to.
+#[gpui::test]
+fn another_sessions_land_never_holds_up_the_real_lead(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _sent) = agreed_check(cx, "orchestra-land-foreign");
+    let task = passed_task(&baaz, vc, &lead, &root, "a.md");
+    // Another session names the task while its own check card is up.
+    change_check(&root);
+    let other = reply(&pane_call(&baaz, vc, &lead, &root, "session_new", serde_json::json!({"prompt": "Look", "title": "peer"})))["result"]["session"].as_str().expect("a session").to_owned();
+    settle(vc);
+    let held = reply(&pane_call(&baaz, vc, &other, &root, "task_land", serde_json::json!({"tasks": [task]})));
+    assert!(held["result"]["waiting_for_you"].is_string(), "{held}");
+    crate::project_run::Declared::Check.agree(&root, "true && true").unwrap();
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_land", serde_json::json!({"tasks": [task]})));
+    assert!(out["result"]["steps"][0]["landed"].is_string(), "{out}");
     cleanup(&root, state);
 }
 

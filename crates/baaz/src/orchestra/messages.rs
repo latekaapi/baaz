@@ -429,7 +429,6 @@ impl Harness {
             let rt = runtime.read(cx);
             let workspace = rt.workspace_path().to_owned();
             let title = self.session_list.read(cx).sessions.iter().find(|row| &row.id == session).map(|row| row.label.clone()).unwrap_or_else(|| session.clone());
-            let working = rt.working();
             tasks.push(Task {
                 id: format!("task-{}", uuid::Uuid::new_v4().simple()),
                 lead_session: call.session.clone(),
@@ -441,7 +440,7 @@ impl Harness {
                 depth: 1,
                 role: Role::Writer,
                 worktree: Self::in_worktree(&workspace).then_some(workspace),
-                status: if working { Status::Running } else { Status::Reported },
+                status: Status::Running,
                 title,
                 prompt: String::new(),
                 inputs: Vec::new(),
@@ -469,16 +468,20 @@ impl Harness {
         }
         // docs/90 12.9: Baaz runs the check itself.
         let agreed = self.agree_check(&call.session, &call.root, text(&call.params, "check"), cx);
-        cx.spawn(async move |this, cx| match agreed.await {
-            Ok(()) => drop(this.update(cx, |this, cx| this.watch_as_tasks(call, tasks, cx))),
-            Err(why) => call.answer(Err(refuse(Refusal::new(Code::WrongState, why)))),
+        cx.spawn(async move |this, cx| {
+            let Some(asker) = Asker::agreed(call, agreed, &this, cx).await else { return };
+            let _ = this.update(cx, |this, cx| this.watch_as_tasks(asker, tasks, cx));
         })
         .detach();
     }
 
-    /// The watched sessions become `call`'s tasks.
-    pub(super) fn watch_as_tasks(&mut self, call: PaneCall, tasks: Vec<Task>, cx: &mut Context<Self>) {
-        for task in &tasks {
+    /// The watched sessions become the asker's tasks.
+    pub(super) fn watch_as_tasks(&mut self, asker: Asker, mut tasks: Vec<Task>, cx: &mut Context<Self>) {
+        for task in &mut tasks {
+            // Working or done as it is now: the person may have answered
+            // long after the call.
+            let working = task.worker_session.as_deref().is_some_and(|worker| self.registry.find_runtime(self.active.as_ref(), worker, cx).is_some_and(|rt| rt.read(cx).working()));
+            task.status = if working { Status::Running } else { Status::Reported };
             if let Some(worker) = &task.worker_session {
                 self.registry.orchestra.workers.insert(worker.clone(), task.id.clone());
                 let lead = task.lead_session.clone();
@@ -486,8 +489,8 @@ impl Harness {
             }
         }
         let rows: Vec<Value> = tasks.iter().map(|t| task_summary(t, None)).collect();
-        call.answer(Ok(json!({"watching": rows})));
-        let lead = call.session.clone();
+        let lead = asker.call().session.clone();
+        asker.answer_in(Ok(json!({"watching": rows})), self, cx);
         cx.spawn(async move |this, cx| {
             let saved = cx
                 .background_spawn(async move {
@@ -541,7 +544,9 @@ impl Harness {
                             Some(task) if task.status.settled() || std::time::Instant::now() >= deadline => {
                                 let mut v = task_summary(&task, None);
                                 if !task.status.settled() {
-                                    v["note"] = json!("not settled yet; end your turn and you will be woken when it is");
+                                    // Plan 101 F3: no promise of a wake here until F4 (stage 3)
+                                    // makes every settle reach the lead.
+                                    v["note"] = json!("not settled yet; end your turn, and call task_status when you next run to see where it stands");
                                 }
                                 break (call.answer(Ok(v)), Some(task));
                             }

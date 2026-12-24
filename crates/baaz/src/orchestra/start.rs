@@ -446,15 +446,19 @@ impl Harness {
             updated_at: now(),
             started_at: None,
         };
-        let Some(mode) = worker_mode(&task, lead_mode) else {
+        if worker_mode(&task, lead_mode).is_none() {
             return call.answer(Err(refuse(push_unguarded(provider_id))));
-        };
+        }
         // docs/90 12.9: Baaz runs a writer's check itself.
         let agreed = self.agree_check(&call.session, &call.root, task.check.clone().filter(|_| role.writes()), cx);
         cx.spawn(async move |this, cx| {
-            if let Err(why) = agreed.await {
-                return call.answer(Err(refuse(Refusal::new(Code::WrongState, why))));
-            }
+            let Some(asker) = Asker::agreed(call, agreed, &this, cx).await else { return };
+            // The person may have answered much later: never wider than the
+            // lead is now.
+            let now_mode = this.update(cx, |this, cx| this.caller_facts(&task.lead_session, cx).map(|facts| facts.mode)).ok().flatten();
+            let Some(mode) = now_mode.and_then(|lead_mode| worker_mode(&task, lead_mode)) else {
+                return asker.answer(Err(refuse(push_unguarded(provider_id))), &this, cx);
+            };
             // Off the UI thread: the limits read every task.
             let made = cx
                 .background_spawn(async move {
@@ -481,10 +485,10 @@ impl Harness {
                 .await;
             let task = match made {
                 Ok(task) => task,
-                Err(refusal) => return call.answer(Err(refuse(refusal))),
+                Err(refusal) => return asker.answer(Err(refuse(refusal)), &this, cx),
             };
             let mut answer = json!({"task": task.id, "status": task.status.as_str(), "role": task.role.as_str(), "provider": task.provider,
-                "note": if task.status == Status::Waiting { "waits for its after tasks; starts by itself" } else { "starting; task_status shows it, and you are woken when your tasks settle" }});
+                "note": if task.status == Status::Waiting { "waits for its after tasks; starts by itself" } else { "starting; task_status shows where it stands" }});
             if let Some(effort) = &task.effort {
                 answer["effort"] = json!(effort);
             }
@@ -494,9 +498,9 @@ impl Harness {
             if task.status == Status::Queued {
                 // Answered once the worker is placed, so the answer says what
                 // of this folder's uncommitted work it carries (docs/90 5.1).
-                let _ = this.update(cx, |this, cx| this.start_worker_answering(task, mode, root, Some((call, answer)), cx));
+                let _ = this.update(cx, |this, cx| this.start_worker_answering(task, mode, root, Some((asker, answer)), cx));
             } else {
-                call.answer(Ok(answer));
+                asker.answer(Ok(answer), &this, cx);
             }
         })
         .detach();
@@ -512,11 +516,13 @@ impl Harness {
 
     /// [`Self::start_worker`], answering `delegate`'s call (with its prepared
     /// answer) once the worker is placed: a writer's worktree adds what of
-    /// the lead's uncommitted work it carries and what it left out.
-    pub(super) fn start_worker_answering(&mut self, task: Task, mode: aui_protocol::PermissionMode, root: String, pending: Option<(PaneCall, Value)>, cx: &mut Context<Self>) {
+    /// the lead's uncommitted work it carries and what it left out. `mode` is
+    /// the lead's say now; a setup card can hold the start for hours, so the
+    /// worker opens by [`Self::mode_at_open`].
+    pub(super) fn start_worker_answering(&mut self, task: Task, mode: aui_protocol::PermissionMode, root: String, pending: Option<(Asker, Value)>, cx: &mut Context<Self>) {
         let Some(provider_id) = crate::providers::ProviderId::parse_known(&task.provider) else {
-            if let Some((call, answer)) = pending {
-                call.answer(Ok(answer));
+            if let Some((asker, answer)) = pending {
+                asker.answer_in(Ok(answer), self, cx);
             }
             return;
         };
@@ -524,6 +530,7 @@ impl Harness {
         let prefix = crate::layout::Layout::get(cx).worktree_branch_prefix();
         let isolated = crate::runtime::state_isolated();
         let model = task.model.clone();
+        let lead_open = self.caller_facts(&task.lead_session, cx).is_some();
         cx.spawn(async move |this, cx| {
             let (project_bg, root_bg) = (project.clone(), root.clone());
             let placed = cx
@@ -551,6 +558,14 @@ impl Harness {
                                     return Err((task.lead_session, "The task is no longer available to start.".into(), false));
                                 };
                                 let folder = worktree.path.to_string_lossy().into_owned();
+                                // Plan 101 F3: a setup the person has not
+                                // agreed to holds the worker; say so.
+                                let agreed = crate::project_run::Declared::Setup.agreed(&worktree.project_root);
+                                let held = baaz_core::worktrees::setup_waits(&crate::store::support_dir(), &worktree, agreed.as_deref());
+                                let mut carried = carried;
+                                if let (Some(command), Some(object)) = (held, carried.as_object_mut()) {
+                                    object.insert("waiting_for_you".into(), json!(format!("agree to the project's setup `{}` on the card in your session; the worker starts when they do", command.trim())));
+                                }
                                 (current, folder, Some(worktree), Some(carried))
                             }
                             Err(why) => {
@@ -573,24 +588,37 @@ impl Harness {
             let (task, workspace, worktree, carried) = match placed {
                 Ok(placed) => placed,
                 Err((lead, reason, saved)) => {
-                    if let Some((call, mut answer)) = pending {
+                    if let Some((asker, mut answer)) = pending {
                         if saved {
                             answer["status"] = json!(Status::NeedsYou.as_str());
                             answer["note"] = json!(reason);
-                            call.answer(Ok(answer));
+                            asker.answer(Ok(answer), &this, cx);
                         } else {
-                            call.answer(Err(refuse(Refusal::new(Code::WrongState, format!("{reason} The task status could not be saved.")))));
+                            asker.answer(Err(refuse(Refusal::new(Code::WrongState, format!("{reason} The task status could not be saved.")))), &this, cx);
                         }
                     }
                     let _ = this.update(cx, |this, cx| this.refresh_workers(&lead, cx));
                     return;
                 }
             };
-            if let Some((call, mut answer)) = pending {
-                if let (Some(carried), Some(object)) = (carried, answer.as_object_mut()) {
+            let held = carried.as_ref().and_then(|c| c.get("waiting_for_you")).and_then(Value::as_str).map(str::to_owned);
+            if let Some(step) = &held {
+                let (id, step) = (task.id.clone(), step.clone());
+                let _ = this.update(cx, |this, _| this.registry.orchestra.waiting_for_you.insert(id, step));
+            }
+            if let Some((asker, mut answer)) = pending {
+                if let Some(step) = &held {
+                    answer["status"] = json!("waiting_for_you");
+                    answer["waiting_for_you"] = json!(step);
+                    answer["note"] = json!("the task waits for the person; end your turn, and call task_status when you next run to see where it stands");
+                }
+                if let (Some(mut carried), Some(object)) = (carried, answer.as_object_mut()) {
+                    if let Some(map) = carried.as_object_mut() {
+                        map.remove("waiting_for_you");
+                    }
                     object.insert("worktree".into(), carried);
                 }
-                call.answer(Ok(answer));
+                asker.answer(Ok(answer), &this, cx);
             }
             // Plan 100 §8: the worktree's setup runs to its end first, so the
             // worker never starts on a half-set-up folder; why it did not run
@@ -598,8 +626,11 @@ impl Harness {
             let mut task = task;
             if let Some(worktree) = worktree {
                 let lead = task.lead_session.clone();
-                let Ok(setup) = this.update(cx, |this, cx| this.setup_before_worker(lead, worktree, cx)) else { return };
-                if let Some(problem) = setup.await {
+                let Ok(setup) = this.update(cx, |this, cx| this.setup_before_worker(lead, task.id.clone(), worktree, cx)) else { return };
+                let problem = setup.await;
+                let id = task.id.clone();
+                let _ = this.update(cx, |this, _| this.registry.orchestra.waiting_for_you.remove(&id));
+                if let Some(problem) = problem {
                     crate::baaz_log!("orchestra: {}: setup did not run ({problem}); the worker starts without it", task.id);
                     let held = task.clone();
                     match cx.background_spawn(async move { update_queued(&held, move |current| { current.setup_problem = Some(problem); None }) }).await {
@@ -615,11 +646,23 @@ impl Harness {
             }
             let _ = this.update(cx, move |this, cx| {
                 this.run_on_main(cx, move |this, window, cx| {
+                    let mode = this.mode_at_open(&task, mode, lead_open, cx);
                     this.open_worker(provider_id, model, mode, project, workspace, move |this, opened, cx| this.worker_opened(task, opened, cx), window, cx);
                 });
             });
         })
         .detach();
+    }
+
+    /// The mode a worker opens in, by its lead's as it is now: never wider.
+    /// `mode` stands only for a lead that was not open when the start began
+    /// (a replay at launch); one that closed since leaves the narrowest.
+    fn mode_at_open(&self, task: &Task, mode: aui_protocol::PermissionMode, lead_was_open: bool, cx: &gpui::App) -> aui_protocol::PermissionMode {
+        match self.caller_facts(&task.lead_session, cx) {
+            Some(lead) => worker_mode(task, lead.mode).unwrap_or(aui_protocol::PermissionMode::DenyUnmatched),
+            None if lead_was_open => aui_protocol::PermissionMode::DenyUnmatched,
+            None => mode,
+        }
     }
 
     pub(crate) fn worker_opened(&mut self, task: Task, opened: Result<String, String>, cx: &mut Context<Self>) {
@@ -694,7 +737,21 @@ impl Harness {
             }
             let rows = this
                 .update(cx, |this, cx| {
-                    tasks.iter().map(|t| task_summary(t, this.worker_line(t, cx).as_deref())).collect::<Vec<_>>()
+                    tasks
+                        .iter()
+                        .map(|t| {
+                            let mut row = task_summary(t, this.worker_line(t, cx).as_deref());
+                            // Plan 101 F3: a step the person must take, named.
+                            if let Some(step) = this.registry.orchestra.waiting_for_you.get(&t.id).filter(|_| t.status == Status::Queued) {
+                                row["status"] = json!("waiting_for_you");
+                                row["waiting_for_you"] = json!(step);
+                            }
+                            if let Some(waits) = this.registry.orchestra.landing.get(&(t.lead_session.clone(), t.id.clone())) {
+                                row["landing"] = json!(waits);
+                            }
+                            row
+                        })
+                        .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
             call.answer(Ok(json!({"tasks": rows})));

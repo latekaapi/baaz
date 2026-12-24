@@ -1131,6 +1131,15 @@ impl ExternalApprovalStore {
         }
     }
 
+    /// The child is gone: what it asked goes with it, and what waits on
+    /// past a turn and is `kept` (Baaz's own) stays for the person.
+    pub fn clear_except(&mut self, kept: impl Fn(&str) -> bool) {
+        let outliving = &self.outliving;
+        self.approvals.retain(|id, _| outliving.contains(id) && kept(id));
+        let approvals = &self.approvals;
+        self.outliving.retain(|id| approvals.contains_key(id));
+    }
+
     /// The ids that end with the turn that raised them.
     pub fn ids_of_turn(&self) -> Vec<String> {
         self.ids().into_iter().filter(|id| !self.outliving.contains(id)).collect()
@@ -1739,6 +1748,21 @@ mod tests {
         // Only the server's notification settles the card.
         assert!(store.resolve("appr-1"));
         assert!(!store.has_pending());
+    }
+
+    /// Plan 101 F3: a child that goes takes what it asked with it; a card
+    /// of Baaz's own that no turn waits on stays for the person.
+    #[test]
+    fn a_lost_child_keeps_only_baazs_own_waiting_cards() {
+        let mut store = ExternalApprovalStore::empty();
+        for id in ["own-1", "own-2", "theirs"] {
+            store.inject(ExternalApproval { id: id.into(), ..sample() });
+        }
+        store.note_outlives_turn("own-1");
+        store.note_outlives_turn("theirs");
+        store.clear_except(|id| id.starts_with("own-"));
+        assert_eq!(store.ids(), ["own-1"], "own-2 was a call the lost turn held; theirs was the child's");
+        assert!(store.ids_of_turn().is_empty());
     }
 
     /// docs/90 a background sub-agent's ask is not among the ones its
