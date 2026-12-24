@@ -46,6 +46,7 @@ built twice.
 | 23 | Turn gaps are uneven; markdown tables are heavier than the prose; a progress bar shows "120%" | P2 | transcript | — |
 | 24 | Hovering a sidebar row truncates its title further; the "1 page" badges and five header icons are unlabelled; the account footer truncates the email | P2 | sidebar, header | — |
 | 25 | Provider names appear in Settings › General copy (rule 14) | P2 | settings | — |
+| 26 | A lead's workers can't be folded: they nest under the lead (`nest_workers`, `sidebar.rs:506`), but only a whole project folds (`group.folded`, `:448`). One lead with 24 workers pushes every other session off the sidebar, and many leads would bury it (the owner, 24 Dec) | P1 | `sidebar.rs:488-530` | item 6 |
 
 ## 2. How Stage 7 runs
 
@@ -62,6 +63,16 @@ built twice.
   left. Add `approval_buttons_share_one_order` in aui.
 - **Counts (item 4).** One function computes the counts that every surface shows. Add
   `every_surface_shows_the_same_counts`.
+- **Item 26: fold a lead with its workers.**
+  - A lead row with workers gets a disclosure chevron.
+  - When folded, the row carries one compact summary: the number running and the number needing you.
+  - A worker that needs the person stays visible while folded: lift its row out, or badge the lead.
+  - A lead folds by itself once all its workers have settled.
+  - The fold state persists per lead, through the sidebar's state owner (not `Harness`, rule 9).
+  - The arrow keys fold and unfold. The row's tree role reports expanded or collapsed (rule 15).
+  - Tests: `a_lead_folds_its_workers`, `a_needs_you_worker_shows_while_its_lead_is_folded`,
+    `a_settled_lead_folds_itself`.
+  - Tier V: new `sidebar-lead-folded` and `sidebar-lead-expanded`.
 - **Stop for the owner on any choice of visual direction** this list does not settle, e.g. where the workers
   list should live once it is capped. Leave the item open, with the options shown as captures.
 
