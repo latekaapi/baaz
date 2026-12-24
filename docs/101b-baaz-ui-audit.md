@@ -47,6 +47,8 @@ built twice.
 | 24 | Hovering a sidebar row truncates its title further; the "1 page" badges and five header icons are unlabelled; the account footer truncates the email | P2 | sidebar, header | — |
 | 25 | Provider names appear in Settings › General copy (rule 14) | P2 | settings | — |
 | 26 | A lead's workers can't be folded: they nest under the lead (`nest_workers`, `sidebar.rs:506`), but only a whole project folds (`group.folded`, `:448`). One lead with 24 workers pushes every other session off the sidebar, and many leads would bury it (the owner, 24 Dec) | P1 | `sidebar.rs:488-530` | item 6 |
+| 27 | The sidebar's loading spinner is janky: it stutters, stops, then starts again after a short gap (the owner, 24 Dec) | P1 | `aui-motion/src/looping.rs` | — |
+| 28 | Baaz stops repainting in the background: while the person used another app, a capture showed a stale frame for minutes (an old hover card, an empty composer that held text), though the accessibility tree had changed | P2 | window drawing while inactive | S3 |
 
 ## 2. How Stage 7 runs
 
@@ -73,6 +75,23 @@ built twice.
   - Tests: `a_lead_folds_its_workers`, `a_needs_you_worker_shows_while_its_lead_is_folded`,
     `a_settled_lead_folds_itself`.
   - Tier V: new `sidebar-lead-folded` and `sidebar-lead-expanded`.
+- **Item 27: the spinner.** Three likely causes, to confirm in this order and record:
+  1. The loop wakes every 33 ms (`SMOOTH_TICK`, `looping.rs:24`), which is 30 fps on a 120 Hz display. Use the
+     display's frame (`request_animation_frame`) while a spinner is on screen.
+  2. A loop restarts at phase 0 whenever its element is mounted again (`LoopEpoch`, `looping.rs:74`). The
+     sidebar rebuilds its rows as statuses change, so the arc snaps back. Key the epoch by session id, or use
+     one shared clock (`synced`) for every spinner.
+  3. Loops in one view share one pending wake (`PENDING`, `looping.rs:81`, `wake_after` `:156`). If a wake is
+     dropped without a redraw, the entry stays and no loop in that view schedules again until something else
+     repaints: the stop-then-restart gap.
+
+  Tests:
+  - `a_spinner_keeps_its_phase_when_the_sidebar_rebuilds`;
+  - `a_dropped_wake_does_not_stall_the_view`;
+  - a `--bench` frame-interval budget for a sidebar with 3 running rows: no gap over 50 ms.
+- **Item 28: background drawing.** Find out whether gpui skips frames for an occluded or inactive window, and
+  whether the a11y tree and the drawn frame can disagree. Fix only if a person can see the stale frame on
+  return. Otherwise record it as a capture-tool limit.
 - **Stop for the owner on any choice of visual direction** this list does not settle, e.g. where the workers
   list should live once it is capped. Leave the item open, with the options shown as captures.
 
