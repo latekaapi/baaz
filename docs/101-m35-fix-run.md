@@ -415,6 +415,28 @@ cannot.**
 - Send while busy queues the message.
 - Stop with running workers asks first.
 
+### Stage 7 · The UI audit (docs/101b)
+
+A live walk and a design-engineer review of the captures found 25 UI problems in Baaz. The worst:
+- the banner band lets the transcript show through and covers cards;
+- the two approval footers order their buttons in reverse;
+- the workers block takes over the conversation;
+- the counts disagree across four surfaces;
+- the sidebar's workers show no state;
+- a worker's own screen has no task context.
+
+The ranked list, its overlaps with Stages 2a–6, and how the stage runs are in
+[101b-baaz-ui-audit.md](101b-baaz-ui-audit.md). Run it after Stage 6, under the same §0 done-test.
+
+### Added during the run (24 Dec)
+
+- **Into Stage 2a: `delegate(base: <task or branch>)`.** A continuation worker was cut from `tenx`, not from the
+  stopped worker's branch, and the lead had to tell it to merge that branch by hand. Add a replay scenario.
+- **Into Stage 6: links relative to another folder.** A transcript file link resolves only against the
+  workspace root (`resolve_link_path`, `session/render.rs:1089`, toast at `:1106`). The lead wrote a path
+  relative to the evidence folder, and the link toasted "No such file". Try the folders the session touched,
+  then a unique suffix match. Test: `a_relative_link_resolves_against_a_folder_the_session_touched`.
+
 ## 3. The end-to-end proof: an offline replay of M3.5
 
 `crates/baaz/src/app/sessions/tests/m35_replay.rs` builds on the harness the orchestration tests already use:
@@ -482,6 +504,7 @@ If the owner approves a few Codex turns before the run (rule 19), one live pass 
        │      ├─ 4a ─ 4b ─┐
        │      └─ 5        ├─ 6
        └─ 3 ──────────────┘
+                          6 ─ 7
 ```
 
 Run 2a before 2b: stranded work blocks a run, while budget tuning does not. 4a and 4b come before 5 and 6.
