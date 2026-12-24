@@ -49,6 +49,9 @@ built twice.
 | 26 | A lead's workers can't be folded: they nest under the lead (`nest_workers`, `sidebar.rs:506`), but only a whole project folds (`group.folded`, `:448`). One lead with 24 workers pushes every other session off the sidebar, and many leads would bury it (the owner, 24 Dec) | P1 | `sidebar.rs:488-530` | item 6 |
 | 27 | The sidebar's loading spinner is janky: it stutters, stops, then starts again after a short gap (the owner, 24 Dec) | P1 | `aui-motion/src/looping.rs` | — |
 | 28 | Baaz stops repainting in the background: while the person used another app, a capture showed a stale frame for minutes (an old hover card, an empty composer that held text), though the accessibility tree had changed | P2 | window drawing while inactive | S3 |
+| 29 | Answering a card while the lead works picks the wrong option. The transcript grows under the card, so a press lands on the row that has moved under it: option 2 got selected, then option 3, before option 1 held (24 Dec, two wrong answers in one card). One wrong Continue would have reverted the owner's approved Tamil | P0 | card and transcript scroll | F12, C2, item 10 |
+| 30 | "Claude Code couldn't do that." shows as a red banner over the composer with no cause, no action that failed, and no next step | P1 | composer error banner | F12 failure notices |
+| 31 | A worker that finished well still shows its exploratory commands as red "✕ Ran … exit 1" rows at the top of its last turn. A person reads the run as failing | P2 | transcript tool rows | — |
 
 ## 2. How Stage 7 runs
 
@@ -92,6 +95,11 @@ built twice.
 - **Item 28: background drawing.** Find out whether gpui skips frames for an occluded or inactive window, and
   whether the a11y tree and the drawn frame can disagree. Fix only if a person can see the stale frame on
   return. Otherwise record it as a capture-tool limit.
+- **Item 29 is the one P0.** While a card waits on the person, the transcript above it must not move it. Pin the
+  card's position: new rows insert above the viewport, or the card leaves the scrolling transcript. Each option
+  keeps a stable element id, so a press acts on the option the person saw.
+  Test: `a_card_option_press_survives_transcript_growth`, which appends rows between the press's hit-test and
+  its dispatch.
 - **Stop for the owner on any choice of visual direction** this list does not settle, e.g. where the workers
   list should live once it is capped. Leave the item open, with the options shown as captures.
 
