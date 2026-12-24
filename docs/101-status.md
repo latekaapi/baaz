@@ -111,7 +111,36 @@ transcript links resolved against folders the session touched
 (`a_relative_link_resolves_against_a_folder_the_session_touched`). Items 26 (fold a lead's workers) and 27
 (spinner jank in aui-motion `looping.rs`) and 28 (stale frame to background captures) are in Stage 7.
 
+## Stage 1 · Land safety (F1, F2, F3) — IN PROGRESS, not merged
+
+**Paused 24 Dec at the owner's request (app update and restart).** Where it stands:
+- Worktree `~/Projects/c91-wt/p101-s1/harness`, branch `p101/s1` on `main` `be238dfe`: commit `10e84146`
+  (the stage) plus `Plan 101 stage 1: fixes from the independent check (not yet gated)`.
+- **Fail-first:** done. The four core tests fail against `main`'s land behaviour; the new type names are
+  shimmed (`~/Projects/c91-wt/p101/s1-failfirst-core.txt`). The app tests and R6–R8 fail against `main`'s
+  app files (`s1-failfirst-app.txt`: the `task_land` calls time out waiting on the card). The new
+  `a_declined_land_leaves_no_stale_check_card` fails on `10e84146`, with one ask left waiting
+  (`s1-failfirst-declined.txt`).
+- **Independent check** (fresh agent, 24 Dec): F1/F2 core sound. One blocker, fixed: a dropped first ask stranded
+  the `check_asks` entry, so every later check for that session waited forever. Should-fixes also fixed: joiners
+  cleared the entry, a panic left `landing` set, and a task taken on the card landed whatever its status now.
+  Notes taken: the dead `saved` parameter, `nul_list(trim)`, the delegate notes' wake promise, `land_told`
+  wording, and the test doc label. Left as known gaps: if the archive after a land's commit fails, the step
+  still says Landed (it is logged); the lead has no way to cancel a pending land; a waiting land blocks one
+  background thread.
+- **Deviation from the plan (F3):** the plan says Baaz wakes the lead and the lead calls `task_land` again.
+  Instead, once the person answers, Baaz finishes the land the lead asked for and sends the lead its result
+  (`land_told`). The lead's request stands, and `already_landing` blocks a double land meanwhile.
+- **Next on resume:** run the gate on `p101/s1`. An earlier run was stopped because these fixes superseded
+  it. Have a fresh session re-check the fixes. Then write the commit message's rule 10/12 notes into the final
+  squash, merge, and start Stage 2a. Stage 2a's survey is done; it adds `delegate(base:)` with replay R17.
+  The criteria tally lives in agentic-ui `workers.rs:354`, so the reword needs tag `v0.7.50`. `session_read`
+  needs no change: with no query it already returns the last turns, and its description says so.
+
 ## Follow-ups (not this plan's)
+
+- `baaz-core` `land::tests::repo()` can collide in `git init` under parallel runs ("cannot copy … hooks …: File
+  exists"); seen once on two tests, passing alone.
 
 - `baaz-core` `claude_accounts::tests::a_session_is_on_the_default_an_added_or_a_removed_account` is flaky under
   the full workspace run (a process-wide `cached()`).
