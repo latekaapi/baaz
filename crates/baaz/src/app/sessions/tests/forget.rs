@@ -158,6 +158,7 @@ fn live_holders(harness: &Harness, id: &str, token: &str, cx: &gpui::App) -> Vec
         ("workers", orchestra.workers.contains_key(id)),
         ("agent_opened", orchestra.agent_opened.contains(id)),
         ("ending", orchestra.ending.contains(id)),
+        ("worker_offers", orchestra.worker_offers.contains_key(id)),
     ] {
         if present {
             held.push(field.into());

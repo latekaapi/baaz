@@ -283,6 +283,34 @@ fn a_lane_approval_tap_drives_the_needs_you_row(cx: &mut gpui::TestAppContext) {
     });
 }
 
+/// Plan 101 F7: an ACP agent takes one prompt at a time. What Baaz tells a
+/// worker while its turn runs (its budget is half spent, it must finish up)
+/// waits for that turn to end and goes then; sent at once the agent refused
+/// it and the words were lost.
+#[gpui::test]
+fn words_for_a_busy_acp_agent_go_when_its_turn_ends(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("acp-held-words");
+    cx.update(|cx| aui::init(aui_tokens::ThemeKind::Dark, cx));
+    let vc = cx.add_empty_window();
+    let (adapter, handle) = RecordingProvider::new();
+    let (view, tx) = open_recording_view(vc, "s-1", "acp", adapter);
+    let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_or_queue("the task".into(), cx)));
+    vc.run_until_parked();
+    drain_recording(&view, &tx, vc);
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.send_or_queue("half of your budget is used".into(), cx)));
+    vc.run_until_parked();
+    assert_eq!(handle.commands_of("submit-input").len(), 1, "nothing goes under the running turn");
+    let turn = vc.update(|_, cx| runtime.read(cx).turn.running.as_ref().map(|running| running.turn_id.clone())).expect("a running turn");
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| {
+        rt.on_provider_event(finished_turn(&turn), cx);
+        rt.on_provider_event(provider::ProviderEvent::TurnSettled { session_id: "s-1".into(), turn_id: turn.clone(), outcome: provider::facts::TurnOutcome::Completed }, cx);
+    }));
+    vc.run_until_parked();
+    assert_eq!(handle.commands_of("submit-input").len(), 2, "they start the next one");
+    drop(state);
+}
+
 /// A-051 (9 Dec audit): Stop means stop everything. Messages queued for
 /// the next turn stay queued when the person stops the running one — the
 /// late finish and settle of the stopped turn start nothing — and wait,

@@ -53,7 +53,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "base": {"type": "string", "description": "Go on from earlier work instead of starting over: a task of yours that stopped or did not pass (its id), or a branch. The new writer's branch starts at that work's tip, and it is told where any uncommitted files were saved. Writers only."},
                 "inputs": {"type": "array", "items": {"type": "string"}, "description": "Files, notes or facts the worker needs."},
                 "scope": {"type": "array", "items": {"type": "string"}, "description": "A writer: the paths its change may touch. A reviewer or helper: the files to look at (it reads them and writes nothing; name only files that exist)."},
-                "budget": {"type": "object", "properties": {"tokens": {"type": "integer"}, "minutes": {"type": "integer"}}},
+                "budget": {"type": "object", "properties": {"tokens": {"type": "integer"}, "minutes": {"type": "integer"}}, "description": "Its ceiling: tokens (new input and output; input re-read from the provider's cache is not counted) and minutes. You and the worker are told at 50% and 80%; at the limit it gets about five minutes to commit and report, and then its work is judged as it stands."},
             }}),
         ),
         def(
@@ -68,9 +68,10 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "task": {"type": "string"},
                 "text": {"type": "string", "description": "The message. Over ~1 KB, use brief_file instead."},
                 "brief_file": {"type": "string", "description": "A file you wrote holding the message, in this folder or /tmp; read after text when both are given."},
-                "amend": {"type": "object", "description": "Revise the task: criteria replaces its acceptance criteria (1-5), scope the paths its change may touch.", "properties": {
+                "amend": {"type": "object", "description": "Revise the task: criteria replaces its acceptance criteria (1-5), scope the paths its change may touch, budget its ceiling in all (a task that stopped at its budget goes on).", "properties": {
                     "criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5},
                     "scope": {"type": "array", "items": {"type": "string"}},
+                    "budget": {"type": "object", "properties": {"tokens": {"type": "integer"}, "minutes": {"type": "integer"}}},
                 }},
             }}),
         ),

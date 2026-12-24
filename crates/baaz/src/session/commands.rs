@@ -145,10 +145,16 @@ impl SessionRuntime {
     /// Send `text` now, or — while the session is still starting — queue it
     /// to go the moment the start lands (`start_landed`), as the composer's
     /// Enter does. A browser chat sends its first ask before its provider
-    /// has answered (R3; seen live: the ask was dropped).
+    /// has answered (R3; seen live: the ask was dropped). Under a running
+    /// turn of an agent that takes one prompt at a time (ACP) it waits for
+    /// the next turn, as the composer's does: the agent would refuse it.
     pub(crate) fn send_or_queue(&mut self, text: String, cx: &mut Context<Self>) {
         if self.start_queue().is_some() {
             self.queue_start_send(text, cx);
+            return;
+        }
+        if self.turn.busy() && !crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn).allows_attempt() {
+            self.hold_send(text, cx);
             return;
         }
         self.submit(text, cx);
@@ -551,15 +557,20 @@ impl SessionRuntime {
             match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
                 provider::CapabilityState::Native if !self.asks_for_a_plan() => return self.steer_text(text, cx),
                 provider::CapabilityState::Native | provider::CapabilityState::Emulated { .. } if words_only => {
-                    self.turn.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text, stopped: false });
-                    cx.emit(SessionEvent::DraftChanged);
-                    cx.emit(RuntimeEvent::Changed);
+                    self.hold_send(text, cx);
                     return;
                 }
                 _ => {}
             }
         }
         self.submit(text, cx);
+    }
+
+    /// `text` waits as a row of its own for the next turn.
+    fn hold_send(&mut self, text: String, cx: &mut Context<Self>) {
+        self.turn.held.push(super::HeldSend { id: format!("{}{}", super::HELD_ROW_PREFIX, provider::new_request_id()), text, stopped: false });
+        cx.emit(SessionEvent::DraftChanged);
+        cx.emit(RuntimeEvent::Changed);
     }
 
     /// docs/90 plan mode through a plan skill is asked for in the

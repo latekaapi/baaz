@@ -98,6 +98,17 @@ fn push_unguarded(provider: ProviderId) -> Refusal {
     )
 }
 
+/// What the person can do for a worker's task from its session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct WorkerOffer {
+    pub task: String,
+    pub lead: String,
+    /// It ended, did not land and has a branch of its own: Mark as merged.
+    pub merged: bool,
+    /// Baaz stopped it at its budget: Give it more.
+    pub more: bool,
+}
+
 /// What the app keeps of orchestration in memory: which live session is
 /// which task's worker (the database is the truth; this answers "is this
 /// session a worker?" on every event without a read). Owned by the
@@ -109,12 +120,11 @@ pub(crate) struct Orchestra {
     /// docs/90 workers whose task ended while their turn still runs,
     /// each held until it has ([`Harness::release_after_turn`]).
     pub(crate) ending: std::collections::HashSet<String>,
-    /// Plan 101 F8: the worker sessions whose task ended, did not land and
-    /// has a branch of its own, with its task and lead ids: their ⋯ menu
-    /// offers Mark as merged. By worker session id, set with the lead's
+    /// Plan 101 F7, F8: what the ⋯ menu of a worker's session offers for its
+    /// task. By worker session id, set with the lead's
     /// Workers block ([`Harness::refresh_workers`]) and when Baaz opens;
     /// goes with the session ([`Harness::forget_session_messages`]).
-    pub(crate) mergeable: HashMap<String, (String, String)>,
+    pub(crate) worker_offers: HashMap<String, WorkerOffer>,
     /// docs/90 6.2: what sessions sent each other and their receivers have
     /// not settled yet (the throttle).
     pub inbox: Inbox,
@@ -509,6 +519,7 @@ pub(crate) fn task_summary(task: &Task, live: Option<&str>) -> Value {
         "role": task.role.as_str(),
         "status": task.status.as_str(),
         "attempt": task.generation + 1,
+        "budget": {"tokens": task.budget.tokens, "minutes": task.budget.minutes, "used_tokens": task.used_tokens},
     });
     if let Some(started) = task.started_at {
         v["minutes"] = json!((now() - started).max(0) / 60_000);

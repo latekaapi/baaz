@@ -46,17 +46,17 @@ fn the_header_menus_own_rows_follow_what_the_session_has() {
     use super::HostRow;
     use crate::project_run::RunOffer;
     let labels = |rows: &[gpui::SharedString]| rows.iter().map(|r| r.to_string()).collect::<Vec<_>>();
-    let (rows, actions) = super::host_rows(None, false, false, false, None);
+    let (rows, actions) = super::host_rows(None, false, false, None, None);
     assert!(rows.is_empty() && actions.is_empty(), "nothing of its own: the session menu alone");
-    let (rows, actions) = super::host_rows(Some(RunOffer::Idle), true, true, true, Some("Open project in Zed".into()));
-    assert_eq!(labels(&rows), ["Run", "Undo last turn", "Move back to project folder", "Mark as merged", "Open project in Zed"]);
-    assert_eq!(actions, [HostRow::Run, HostRow::UndoLastTurn, HostRow::MoveBack, HostRow::MarkMerged, HostRow::OpenProject]);
+    let (rows, actions) = super::host_rows(Some(RunOffer::Idle), true, true, Some(&crate::orchestra::WorkerOffer { task: "t".into(), lead: "l".into(), merged: true, more: true }), Some("Open project in Zed".into()));
+    assert_eq!(labels(&rows), ["Run", "Undo last turn", "Move back to project folder", "Give it more time and tokens", "Mark as merged", "Open project in Zed"]);
+    assert_eq!(actions, [HostRow::Run, HostRow::UndoLastTurn, HostRow::MoveBack, HostRow::GiveMore, HostRow::MarkMerged, HostRow::OpenProject]);
     // While it runs, Show run and Stop run instead — never a second Run
     //.
-    let (rows, actions) = super::host_rows(Some(RunOffer::Running), false, false, false, None);
+    let (rows, actions) = super::host_rows(Some(RunOffer::Running), false, false, None, None);
     assert_eq!(labels(&rows), ["Show run", "Stop run"]);
     assert_eq!(actions, [HostRow::ShowRun, HostRow::StopRun]);
-    for (rows, _) in [super::host_rows(Some(RunOffer::Idle), true, true, true, Some("Open project in Zed".into()))] {
+    for (rows, _) in [super::host_rows(Some(RunOffer::Idle), true, true, Some(&crate::orchestra::WorkerOffer { task: "t".into(), lead: "l".into(), merged: true, more: true }), Some("Open project in Zed".into()))] {
         for shared in ["Rename", "Pin", "Fork", "Continue in…", "Archive", "Delete…"] {
             assert!(!labels(&rows).iter().any(|l| l == shared), "{shared} is the session menu's, not the header's own");
         }

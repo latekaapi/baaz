@@ -2,8 +2,9 @@
 use super::*;
 
 impl Harness {
-    /// At `now` (ms), stop workers at their task's token or time limit
-    /// before any prod. Otherwise nudge after 10 quiet minutes, interrupt and resend the
+    /// At `now` (ms), tell workers (and their lead) as their task's budget
+    /// runs down, give one that spent it a few minutes to finish up, then
+    /// stop it ([`core::budget_step`]), all before any prod. Otherwise nudge after 10 quiet minutes, interrupt and resend the
     /// nudge after 5 more, then the task needs the person and its lead is
     /// woken. docs/90 2.7: a worker with no turn in flight has ended its
     /// turn without `report` — it is prodded at once, and after it answers
@@ -38,7 +39,28 @@ impl Harness {
                             if task.status != Status::Running || task.watched {
                                 continue;
                             }
-                            if let Some(reason) = core::over_budget(&task, now) {
+                            let budget = core::budget_step(&task, now, idle.as_ref().map(|_| last));
+                            let told = match &budget {
+                                core::BudgetStep::Within | core::BudgetStep::Stop(_) => None,
+                                core::BudgetStep::Finishing => continue,
+                                core::BudgetStep::Warn(percent) => {
+                                    task.warned = *percent;
+                                    Some(Tick::Warned(*percent))
+                                }
+                                core::BudgetStep::Grace(_) => {
+                                    task.grace = Some(now);
+                                    // Its answer to this is not a turn that
+                                    // ended unreported again.
+                                    (task.stall, task.prodded) = (None, None);
+                                    Some(Tick::SpentBudget)
+                                }
+                            };
+                            if let Some(tick) = told {
+                                let _ = crate::db::tasks::save(conn, &task);
+                                out.push((worker, tick, task));
+                                continue;
+                            }
+                            if let core::BudgetStep::Stop(reason) = budget {
                                 task.stall = None;
                                 let _ = task.move_to(Status::NeedsYou, now);
                                 task.verdict = Some(json!({"needs_you": reason}));
@@ -101,6 +123,21 @@ impl Harness {
                             }
                             this.settle_stop(task, cx);
                         }
+                        (Tick::Warned(percent), runtime) => {
+                            if let Some(rt) = runtime {
+                                super::messages::steer_or_send(&rt, core::warning_text(&task, percent, now), cx);
+                            }
+                            let words = format!(
+                                "\"{}\" ({}) has used {percent}% of its budget ({}). It was told to commit as it goes. Nothing is needed from you, unless it should have more: {} with amend.budget.",
+                                task.title, task.id, core::budget_words(&task, now), mcp_bridge::names::TASK_SEND
+                            );
+                            this.tell_lead(&task.lead_session, words, cx);
+                        }
+                        (Tick::SpentBudget, Some(rt)) => {
+                            let reason = core::over_budget(&task, now).unwrap_or_default();
+                            crate::baaz_log!("orchestra: {} {reason}; it has a few minutes to finish up", task.id);
+                            super::messages::steer_or_send(&rt, core::grace_text(&reason), cx);
+                        }
                         (Tick::Prod, Some(rt)) => rt.update(cx, |rt, cx| rt.send_or_queue(core::UNREPORTED_TEXT.to_owned(), cx)),
                         (Tick::Settle, _) if task.status == Status::Reported => {
                             crate::baaz_log!("orchestra: {} stopped without report twice; its last reply is its report", task.id);
@@ -156,7 +193,11 @@ pub(crate) const NUDGE_TEXT: &str = "From Baaz (not the user): you have been qui
 /// What one [`Harness::stall_tick`] did for one worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tick {
-    /// The task reached its ceiling. Interrupt any active turn and wake its lead.
+    /// This much of its budget, in percent, is used: worker and lead hear it.
+    Warned(u8),
+    /// The task reached its ceiling: its worker is told to finish up.
+    SpentBudget,
+    /// It had its time to finish up. Interrupt any active turn and wake its lead.
     OverBudget,
     /// Its turn ended with no report: prodded (docs/90 2.7).
     Prod,

@@ -80,8 +80,7 @@ impl Harness {
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let mut task = crate::db::tasks::load(conn, &id).ok().flatten()?;
-                        task.move_to(Status::Running, now()).ok()?;
-                        task.prodded = None;
+                        task.run_again(now()).ok()?;
                         // A failed save still goes on: the person's answer
                         // or the fix-up reaches the worker, and the block
                         // says the status was not saved (N-02).
@@ -140,15 +139,23 @@ impl Harness {
                 }
                 None => Ok(baaz_core::checks::Check::Parse),
             };
+            let had = task.budget;
             let (task, fixup) = cx.background_spawn(async move { judge(task, lead_root.as_deref(), check) }).await;
-            let saved = task.clone();
-            cx.background_spawn(async move {
-                with_db(move |conn| {
-                    save_task(conn, &saved);
-                    judged_once(conn, &saved.id);
-                });
-            })
-            .await;
+            let judged = task.clone();
+            let saved = cx
+                .background_spawn(async move {
+                    with_db(move |conn| {
+                        let mut task = judged;
+                        if let Some(row) = crate::db::tasks::load(conn, &task.id).ok().flatten() {
+                            task.keep_given(had, &row);
+                        }
+                        save_task(conn, &task);
+                        judged_once(conn, &task.id);
+                        task
+                    })
+                })
+                .await;
+            let task = saved.unwrap_or(task);
             let _ = this.update(cx, |this, cx| {
                 this.refresh_workers(&task.lead_session, cx);
                 if let Some(text) = fixup {
@@ -501,7 +508,7 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
             }
         }
     }
-    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work (including work marked finished, not checked) with task_land if they asked for it (never by hand). If they want work that did not pass, or that Baaz stopped before it reported, task_land asks them on Baaz's card; delegate with base goes on from it instead. Work you merged yourself closes with task_merged. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
+    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work (including work marked finished, not checked) with task_land if they asked for it (never by hand). If they want work that did not pass, or that Baaz stopped before it reported, task_land asks them on Baaz's card; delegate with base goes on from it instead, and one stopped at its budget goes on itself with task_send and amend.budget (its new total). Work you merged yourself closes with task_merged. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
     out
 }
 

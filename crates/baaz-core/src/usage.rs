@@ -107,6 +107,16 @@ pub fn row_from_finished(
 }
 
 impl UsageRow {
+    /// What a worker's budget is charged: input the provider had not read
+    /// before, and the output. Every fold's `tokens_in` holds the cached
+    /// input too (Claude Code's sums it in, Codex and Muse report it that
+    /// way), which a long turn re-reads on every step. A provider says it in
+    /// one of the two counters; the larger is it when one says both.
+    pub fn new_tokens(&self) -> i64 {
+        let cached = self.cache_read_tokens.unwrap_or(0).max(self.cached_tokens).max(0);
+        self.tokens_in.saturating_sub(cached).max(0).saturating_add(self.tokens_out.max(0))
+    }
+
     /// Tag the row with the lane that served it. The muse lane never calls
     /// this — its rows keep today's untagged shape — while the provider
     /// lane tags every row it writes.

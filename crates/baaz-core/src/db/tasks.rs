@@ -18,10 +18,11 @@ fn record_json(task: &Task) -> String {
     serde_json::to_string(task).expect("a task serialises")
 }
 
-/// Charge the worker's new assistant turn in the ledger transaction. A
+/// Charge the worker's new assistant turn ([`crate::usage::UsageRow::new_tokens`]:
+/// never the input it re-read from the provider's cache) in the ledger transaction. A
 /// watched session is not a delegate, even when it watches the same worker.
 pub(super) fn charge_turn(conn: &Connection, row: &crate::usage::UsageRow) -> rusqlite::Result<()> {
-    let tokens = row.tokens_in.max(0).saturating_add(row.tokens_out.max(0));
+    let tokens = row.new_tokens();
     super::exec(conn,
         "UPDATE task SET record = json_set(record, '$.used_tokens',
              CAST(COALESCE(json_extract(record, '$.used_tokens'), 0) + ?3 AS INTEGER))
@@ -274,6 +275,47 @@ mod tests {
         assert_eq!(load(&conn, "watch").unwrap().unwrap().used_tokens, 0);
         save(&mut conn, &task).unwrap();
         assert_eq!(load(&conn, "task").unwrap().unwrap().used_tokens, 20);
+    }
+
+    /// Plan 101 F7: a recorded turn of each provider charges what was new
+    /// (Claude Code's 10 + 8165 written to the cache + 57 out; Codex's 14918
+    /// less 10624 cached + 5 out), not the input it re-read, which was most
+    /// of M3.5's 47.5M.
+    #[test]
+    fn cache_reads_are_not_charged_as_input() {
+        use aui_protocol::{Delta, TurnMeta};
+        let fixture = |name: &str| {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../baaz/tests/fixtures/conformance").join(name);
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|why| panic!("{}: {why}", path.display()));
+            text.lines().filter(|line| !line.starts_with('#') && !line.trim().is_empty()).map(str::to_owned).collect::<Vec<_>>()
+        };
+        let finished = |deltas: Vec<Delta>| -> TurnMeta {
+            deltas.into_iter().rev().find_map(|delta| match delta { Delta::TurnFinished { meta, .. } if meta.tokens_in > 0 => Some(meta), _ => None }).expect("a finished turn")
+        };
+        let mut claude = Vec::new();
+        let mut fold = provider_claude_code::fold::ClaudeFold::new();
+        for line in fixture("claude-failed-turn.jsonl") {
+            provider_claude_code::fold::step_line(&mut fold, &line, &mut |event| {
+                if let provider::ProviderEvent::Deltas { deltas, .. } = event {
+                    claude.extend(deltas);
+                }
+            });
+        }
+        let mut codex = Vec::new();
+        let mut fold = provider_codex::fold::CodexFold::new();
+        for line in fixture("codex-failed-turn.jsonl") {
+            codex.extend(fold.apply(&provider_codex::frame::decode_envelope(&line).unwrap().1));
+        }
+        let mut conn = super::super::open_memory();
+        for (provider, meta, new) in [("claude-code", finished(claude), 8_232), ("codex", finished(codex), 4_299)] {
+            assert!(meta.tokens_in > new, "{provider} re-read input: {meta:?}");
+            let mut task = sample(provider, Status::Running);
+            task.worker_session = Some(provider.into());
+            task.provider = provider.into();
+            save(&mut conn, &task).unwrap();
+            crate::usage::record_turn(&conn, &crate::usage::row_from_finished(provider, "v", "one", 1, &meta).with_provider(provider)).unwrap();
+            assert_eq!(load(&conn, provider).unwrap().unwrap().used_tokens, new, "{provider}");
+        }
     }
 
     /// A task and its start are one write; the start stays pending until

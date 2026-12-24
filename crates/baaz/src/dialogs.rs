@@ -80,6 +80,8 @@ impl FormDialog {
 const MOVE_BACK_LABEL: &str = "Move back to project folder";
 /// The overflow row that closes a worker's task merged by hand.
 const MARK_MERGED_LABEL: &str = "Mark as merged";
+/// The overflow row that lets a worker stopped at its budget go on.
+const GIVE_MORE_LABEL: &str = "Give it more time and tokens";
 /// The overflow row that undoes the newest undoable turn.
 const UNDO_LAST_LABEL: &str = "Undo last turn";
 /// The header menu's Run rows.
@@ -97,6 +99,7 @@ enum HostRow {
     StopRun,
     UndoLastTurn,
     MoveBack,
+    GiveMore,
     MarkMerged,
     OpenProject,
 }
@@ -106,14 +109,15 @@ enum HostRow {
 /// (`run`), Undo last turn only while a finished turn can be
 /// undone (`undo_last`), Move back only for a worktree session
 /// whose provider can resume it in the project folder (`move_back`),
-/// Mark as merged only for a worker whose task ended with its work still
-/// on its own branch (`merged`),
+/// Give it more only for a worker Baaz stopped at its budget, and Mark as
+/// merged only for one whose task ended with its work still on its own
+/// branch (`worker`),
 /// and "Open project in …" (`open_project`, the row's words)
 /// only while Settings › General › "Open files in" names an installed
 /// editor. Rename, Pin, Fork, Continue in…, Move to project,
 /// Reveal folder, Archive and Delete… are the session menu's
 /// ([`Harness::row_menu_offers`]), drawn by the same builder as the row's.
-fn host_rows(run: Option<crate::project_run::RunOffer>, undo_last: bool, move_back: bool, merged: bool, open_project: Option<String>) -> (Vec<SharedString>, Vec<HostRow>) {
+fn host_rows(run: Option<crate::project_run::RunOffer>, undo_last: bool, move_back: bool, worker: Option<&crate::orchestra::WorkerOffer>, open_project: Option<String>) -> (Vec<SharedString>, Vec<HostRow>) {
     use crate::project_run::RunOffer;
     let mut rows: Vec<SharedString> = Vec::new();
     let mut actions = Vec::new();
@@ -138,7 +142,11 @@ fn host_rows(run: Option<crate::project_run::RunOffer>, undo_last: bool, move_ba
         rows.push(MOVE_BACK_LABEL.into());
         actions.push(HostRow::MoveBack);
     }
-    if merged {
+    if worker.is_some_and(|offer| offer.more) {
+        rows.push(GIVE_MORE_LABEL.into());
+        actions.push(HostRow::GiveMore);
+    }
+    if worker.is_some_and(|offer| offer.merged) {
         rows.push(MARK_MERGED_LABEL.into());
         actions.push(HostRow::MarkMerged);
     }
@@ -820,7 +828,7 @@ impl Harness {
         session.pinned = entry.as_ref().is_some_and(|entry| entry.pinned);
         let folder = self.active.as_ref().and_then(|view| crate::open_in::project_folder(view.read(cx).rt(cx).workspace_path()));
         let open_project = folder.as_ref().and_then(|_| crate::open_in::project_label(cx));
-        let (labels, actions) = host_rows(self.run_offer(cx), self.undo_last_offered(cx), self.move_back_offered(cx), self.mergeable_worker(cx).is_some(), open_project);
+        let (labels, actions) = host_rows(self.run_offer(cx), self.undo_last_offered(cx), self.move_back_offered(cx), self.worker_offer(cx), open_project);
         let mut offers = self.row_menu_offers(&head, cx);
         offers.host_rows = labels;
         let me = cx.entity().downgrade();
@@ -893,6 +901,7 @@ impl Harness {
                         self.overlays.update(cx, |overlays, cx| overlays.toast("Couldn't move back", why, cx));
                     }
                 }
+                Some(HostRow::GiveMore) => self.give_worker_more(cx),
                 Some(HostRow::MarkMerged) => self.mark_worker_merged(cx),
                 Some(HostRow::OpenProject) => {
                     if let Some(folder) = folder {

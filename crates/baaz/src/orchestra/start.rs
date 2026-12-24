@@ -333,7 +333,7 @@ impl Harness {
                 })
             })
             .collect();
-        json!({"agents": agents, "limits": {"depth": core::MAX_DEPTH, "writers": core::MAX_WRITERS, "sessions_an_hour": OPENS_AN_HOUR, "messages_an_hour": MESSAGES_AN_HOUR, "budget": {"tokens": Budget::default().tokens, "minutes": Budget::default().minutes}}})
+        json!({"agents": agents, "limits": {"depth": core::MAX_DEPTH, "writers": core::MAX_WRITERS, "sessions_an_hour": OPENS_AN_HOUR, "messages_an_hour": MESSAGES_AN_HOUR, "budget": {"tokens": Budget::default().tokens, "minutes": Budget::default().minutes, "note": "tokens are new input and output; input re-read from the provider's cache is not counted"}}})
     }
 
     /// `delegate`: make the task, then start its worker (or leave it
@@ -405,10 +405,9 @@ impl Harness {
             tokens: params.pointer("/budget/tokens").and_then(Value::as_u64).unwrap_or(Budget::default().tokens),
             minutes: params.pointer("/budget/minutes").and_then(Value::as_u64).map(|m| u32::try_from(m).unwrap_or(u32::MAX)).unwrap_or(Budget::default().minutes),
         };
-        // docs/90 12.3: at most a goal's own ceiling on that billing.
         let status = self.provider_statuses(cx).iter().find(|s| s.provider == provider_id);
         let billing = baaz_core::billing::mode_from_status(provider_id, status).unwrap_or_default();
-        let budget = asked.within(baaz_core::goals::limits_for(billing));
+        let budget = asked.within(Budget::most(billing));
         let caller = call.session.clone();
         let root = call.root.to_string_lossy().into_owned();
         let continues = text(&params, "base");

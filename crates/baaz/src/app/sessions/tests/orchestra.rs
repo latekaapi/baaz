@@ -52,8 +52,8 @@ fn worker_billing_and_both_ceilings_follow_the_reported_tier(cx: &mut gpui::Test
     }
     billing::reset();
     cleanup(&root, state);
-    let plan = Budget { tokens: 5_000_000, minutes: 180 };
-    let metered = Budget { tokens: 500_000, minutes: 30 };
+    let plan = Budget { tokens: 5_000_000, minutes: 360 };
+    let metered = Budget { tokens: 500_000, minutes: 60 };
     assert_eq!(observed, [
         ("subscription".into(), plan), ("pertoken".into(), metered), ("subscription".into(), plan),
     ], "the catalog and accepted budget must follow a tier change");
@@ -646,11 +646,15 @@ fn a_restart_mid_task_resumes_its_worker(cx: &mut gpui::TestAppContext) {
         h.registry.orchestra.workers.clear();
     }));
     assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Running);
+    // It was in its last minutes when Baaz quit.
+    let late = baaz_core::tasks::Task { grace: Some(1), ..status_of(&task) };
+    crate::db::call(crate::db::path(), move |db| crate::db::tasks::save(&mut db.conn, &late).unwrap()).unwrap();
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.reconcile_tasks_on_open(cx)));
     settle(vc);
     let seen = sent.lock().unwrap().clone();
     assert!(seen.iter().any(|s| s.0 == format!("resumed:{worker}")), "resumed from the provider's record: {seen:#?}");
     assert!(seen.iter().any(|s| s.0 == crate::orchestra::CONTINUE_TEXT), "told to continue, not the task again");
+    assert_eq!(status_of(&task).grace, None, "and has its last minutes again");
     assert_eq!(worker_of(&baaz, vc, &task), worker, "the same session, live again");
     let active = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap().read(cx).rt(cx).session_id.clone());
     assert_eq!(active, lead);
@@ -743,8 +747,10 @@ fn worker_budget_stops_after_one_finished_turn_before_any_prod(cx: &mut gpui::Te
     settle(vc);
     let row = crate::usage::find_recorded(&worker, "goal-turn-1").expect("the finished turn reached the ledger");
     assert_eq!(row.tokens_in + row.tokens_out, 1200);
-    vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(crate::orchestra::now(), cx)));
-    settle(vc);
+    let at = crate::orchestra::now();
+    tick_at(&baaz, vc, at);
+    assert_eq!(status_of(id).status, baaz_core::tasks::Status::Running, "it may finish up first");
+    tick_at(&baaz, vc, at + baaz_core::tasks::GRACE_MS);
     let task = status_of(id);
     assert_eq!(task.status, baaz_core::tasks::Status::NeedsYou, "a worker over its ceiling cannot stay running");
     assert_eq!(task.used_tokens, 1200);
@@ -764,10 +770,172 @@ fn worker_budget_interrupts_an_in_flight_turn_at_the_time_limit(cx: &mut gpui::T
     })));
     let id = out["result"]["task"].as_str().unwrap();
     let at = status_of(id).started_at.unwrap() + 60_000;
-    vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(at, cx)));
-    settle(vc);
+    tick_at(&baaz, vc, at);
+    let interrupts = || sent.lock().unwrap().iter().filter(|(text, _)| text.starts_with("interrupt:")).count();
+    assert_eq!((status_of(id).status, interrupts()), (baaz_core::tasks::Status::Running, 0), "it may finish up first");
+    tick_at(&baaz, vc, at + baaz_core::tasks::GRACE_MS);
     assert_eq!(status_of(id).status, baaz_core::tasks::Status::NeedsYou);
     assert_eq!(sent.lock().unwrap().iter().filter(|(text, _)| text.starts_with("interrupt:")).count(), 1);
+    cleanup(&root, state);
+}
+
+/// Plan 101 F7: the lead and the worker hear once that half of a budget is
+/// used, and once that four fifths is.
+#[gpui::test]
+fn the_lead_is_warned_at_80_percent(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("worker-budget-warned");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "[hold 1200000] slow job", "title": "Slow job", "provider": "codex", "budget": {"minutes": 100}})));
+    let id = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &id);
+    let started = status_of(&id).started_at.unwrap();
+    let told = |session: &str, words: &str| to.lock().unwrap().iter().filter(|s| s.0 == session && s.1.contains(words)).count();
+    let m = 60_000;
+    // Its turn is heard from, so the quiet rules stay out of it.
+    let at = |vc: &mut gpui::VisualTestContext, minutes: i64| {
+        let runtime = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap());
+        vc.update(|_, cx| runtime.update(cx, |rt, _| rt.last_event_ms = started + minutes * m));
+        tick_at(&baaz, vc, started + minutes * m);
+    };
+    at(vc, 49);
+    assert_eq!((told(&lead, "of its budget"), told(&worker, "of this task's budget")), (0, 0));
+    at(vc, 50);
+    at(vc, 60);
+    assert_eq!((told(&lead, "\"Slow job\""), told(&lead, "has used 50% of its budget"), told(&worker, "you have used 50%")), (1, 1, 1));
+    at(vc, 80);
+    at(vc, 90);
+    assert_eq!((told(&lead, "has used 80% of its budget"), told(&worker, "you have used 80%")), (1, 1));
+    assert!(to.lock().unwrap().iter().any(|s| s.0 == lead && s.1.contains("80 of 100 minutes") && s.1.contains("amend.budget")));
+    assert_eq!(status_of(&id).status, baaz_core::tasks::Status::Running);
+    cleanup(&root, state);
+}
+
+/// Plan 101 F7: at its limit a worker is told once to finish up; one that
+/// commits and reports then is checked as any other, and not stopped.
+#[gpui::test]
+fn a_worker_at_its_limit_gets_one_grace_turn(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, sent) = agreed_check(cx, "orchestra-grace");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "x", "provider": "codex", "budget": {"tokens": 1}})));
+    let id = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &id);
+    let runtime = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap());
+    super::goals::finish_turn(&runtime, vc, 1, "most of it");
+    settle(vc);
+    let at = crate::orchestra::now();
+    tick_at(&baaz, vc, at);
+    let grace = || sent.lock().unwrap().iter().filter(|s| s.0.contains("this task's budget is spent (spent 1200 of 1 tokens)")).count();
+    assert_eq!((grace(), status_of(&id).status), (1, baaz_core::tasks::Status::Running));
+    commit_in(status_of(&id).worktree.as_deref().unwrap(), "x.md", "x\n");
+    let out = reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "x.md; the rest is left"})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    assert_eq!(status_of(&id).status, baaz_core::tasks::Status::Passed, "{:?}", status_of(&id).verdict);
+    tick_at(&baaz, vc, at + baaz_core::tasks::GRACE_MS);
+    assert_eq!((grace(), status_of(&id).status), (1, baaz_core::tasks::Status::Passed));
+    cleanup(&root, state);
+}
+
+/// Plan 101 F7: a task stopped at its budget goes on once the lead gives it
+/// more (and not for less than it used), and once the person does.
+#[gpui::test]
+fn amend_budget_resumes_a_stopped_task(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, sent) = agreed_check(cx, "orchestra-more-budget");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "x", "provider": "codex", "budget": {"tokens": 1}})));
+    let id = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &id);
+    overspend(&baaz, vc, &id, "half");
+    assert_eq!(status_of(&id).status, baaz_core::tasks::Status::NeedsYou);
+    let offered = |vc: &mut gpui::VisualTestContext| baaz.read_with(vc, |this, _| this.registry.orchestra.worker_offers.get(&worker).is_some_and(|offer| offer.more));
+    assert!(offered(vc), "the person can give it more too");
+    let send = |vc: &mut gpui::VisualTestContext, tokens: u64| reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": id, "text": "Go on.", "amend": {"budget": {"tokens": tokens}}})));
+    let short = send(vc, 5);
+    assert!(error_text(&short).starts_with("[over_budget]"), "{short}");
+    assert_eq!(status_of(&id).status, baaz_core::tasks::Status::NeedsYou);
+    // Baaz restarts meanwhile: nobody has the worker open.
+    forget_worker(&baaz, vc, &worker);
+    let out = send(vc, 100_000);
+    assert_eq!((out["ok"].as_bool(), out["result"]["status"].as_str(), out["result"]["budget"]["tokens"].as_u64()), (Some(true), Some("running"), Some(100_000)), "{out}");
+    settle(vc);
+    let task = status_of(&id);
+    assert_eq!((task.status, task.verdict.is_none()), (baaz_core::tasks::Status::Running, true));
+    assert!(sent.lock().unwrap().iter().any(|s| s.0.contains("Go on.") && s.0.contains("Your budget is now 100k tokens")));
+    assert!(!offered(vc));
+    assert!(baaz.read_with(vc, |this, _| this.registry.orchestra.workers.contains_key(&worker)), "and it is watched");
+    // The ceiling is on what the lead names: the person's own amount stays
+    // when only the minutes change, and more than the ceiling is not cut.
+    let more = baaz_core::tasks::Budget { tokens: 90_000_000, minutes: 100 };
+    crate::db::call(crate::db::path(), {
+        let task = baaz_core::tasks::Task { budget: more, ..status_of(&id) };
+        move |db| crate::db::tasks::save(&mut db.conn, &task).unwrap()
+    })
+    .unwrap();
+    for budget in [serde_json::json!({"minutes": 200}), serde_json::json!({"tokens": 95_000_000})] {
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": id, "text": format!("More: {budget}"), "amend": {"budget": budget}})));
+        assert_eq!((out["result"]["budget"]["tokens"].as_u64(), out["result"]["budget"]["minutes"].as_u64()), (Some(90_000_000), Some(200)), "{out}");
+    }
+    // It can report now: the row runs again.
+    commit_in(task.worktree.as_deref().unwrap(), "x.md", "x\n");
+    let out = reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "x.md"})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    assert_eq!(status_of(&id).status, baaz_core::tasks::Status::Passed);
+    cleanup(&root, state);
+}
+
+/// Plan 101 F7: Give it more, in the ⋯ menu of the stopped worker's session.
+#[gpui::test]
+fn the_person_gives_a_stopped_worker_more(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, sent) = agreed_check(cx, "orchestra-person-more");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "x", "provider": "codex", "budget": {"tokens": 1}})));
+    let id = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &id);
+    overspend(&baaz, vc, &id, "half");
+    // After a restart it is opened by hand, and is nobody's to watch.
+    forget_worker(&baaz, vc, &worker);
+    vc.update(|window, cx| baaz.update(cx, |h, cx| h.resume(worker.clone(), window, cx)));
+    settle(vc);
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.give_worker_more(cx)));
+    settle(vc);
+    let task = status_of(&id);
+    assert_eq!((task.status, task.grace), (baaz_core::tasks::Status::Running, None), "{:?}", task.verdict);
+    assert_eq!(task.budget.tokens, task.used_tokens + baaz_core::tasks::Budget::default().tokens);
+    assert!(sent.lock().unwrap().iter().any(|s| s.0.contains("the person gave this task more")));
+    assert!(baaz.read_with(vc, |this, _| this.registry.orchestra.workers.contains_key(&worker)), "its budget is watched again");
+    tick_at(&baaz, vc, crate::orchestra::now());
+    assert_eq!(status_of(&id).status, baaz_core::tasks::Status::Running, "and it is not stopped again at once");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F7: a plain message to a worker Baaz stopped at its budget (the
+/// M3.5 phase C reviewer was cut off twice within a minute of one) has its
+/// few minutes to act on it.
+#[gpui::test]
+fn a_message_to_a_stopped_worker_gives_it_time(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, sent) = agreed_check(cx, "orchestra-message-stopped");
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "x", "provider": "codex", "budget": {"tokens": 1}})));
+    let id = out["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &id);
+    overspend(&baaz, vc, &id, "half");
+    assert_eq!(status_of(&id).status, baaz_core::tasks::Status::NeedsYou);
+    forget_worker(&baaz, vc, &worker);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": id, "text": "Write down what you found."})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    assert!(sent.lock().unwrap().iter().any(|s| s.0.ends_with("Write down what you found.")));
+    let at = crate::orchestra::now();
+    let finishing = |vc: &mut gpui::VisualTestContext, minutes: i64| {
+        tick_at(&baaz, vc, at + minutes * 60_000);
+        status_of(&id).status
+    };
+    assert_eq!(finishing(vc, 1), baaz_core::tasks::Status::Running, "told to finish up");
+    assert_eq!(finishing(vc, 2), baaz_core::tasks::Status::Running, "it has five minutes");
     cleanup(&root, state);
 }
 
@@ -915,14 +1083,34 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
     cleanup(&root, state);
 }
 
-/// Run `task`'s worker past a budget of one token.
+/// As after a restart: `worker` is open nowhere, and nobody watches it.
+fn forget_worker(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, worker: &str) {
+    vc.update(|_, cx| baaz.update(cx, |h, _| {
+        h.registry.forget_where(|id| id == worker);
+        h.registry.orchestra.workers.clear();
+    }));
+}
+
+/// One stall tick at `at`, and what it started.
+fn tick_at(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, at: i64) {
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(at, cx)));
+    settle(vc);
+}
+
+/// Run `task`'s worker past a budget of one token, and past its time to
+/// finish up.
 fn overspend(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, task: &str, said: &str) {
     let worker = worker_of(baaz, vc, task);
     let runtime = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap());
     super::goals::finish_turn(&runtime, vc, 1, said);
     settle(vc);
-    vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(crate::orchestra::now(), cx)));
+    let at = crate::orchestra::now();
+    tick_at(baaz, vc, at);
+    assert_eq!(status_of(task).status, baaz_core::tasks::Status::Running, "it may finish up first");
+    // It says the same again, and does not report.
+    super::goals::finish_turn(&runtime, vc, 2, said);
     settle(vc);
+    tick_at(baaz, vc, at + baaz_core::tasks::GRACE_MS);
 }
 
 /// Plan 101 F8: a budget stop judges the commits it finds, puts no card up
@@ -939,12 +1127,12 @@ fn a_budget_stop_judges_the_commits_it_finds(cx: &mut gpui::TestAppContext) {
     crate::project_run::Declared::Check.agree(&root, "another").unwrap();
     overspend(&baaz, vc, &id, "half done");
     let verdict = status_of(&id).verdict.unwrap();
-    assert_eq!(verdict["needs_you"], "spent 1200 of 1 tokens");
+    assert_eq!(verdict["needs_you"], "spent 2400 of 1 tokens");
     assert_eq!((&verdict["judged"]["commits"], &verdict["judged"]["passed"]), (&serde_json::json!(1), &serde_json::json!(false)), "{verdict}");
     assert!(verdict["judged"]["cause"].as_str().unwrap_or_default().contains("not agreed"), "{verdict}");
     assert!(super::agent_limits::cards(&baaz, vc, &lead).is_empty(), "no card for work nobody reported");
     let wake = sent.lock().unwrap().iter().rev().find(|s| s.0.contains("your delegated tasks settled")).map(|s| s.0.clone()).expect("woken");
-    assert!(wake.contains("stopped before it reported: spent 1200 of 1 tokens") && wake.contains("committed before that: 1"), "{wake}");
+    assert!(wake.contains("stopped before it reported: spent 2400 of 1 tokens") && wake.contains("committed before that: 1"), "{wake}");
     let left = |id: &str| {
         let id = id.to_owned();
         crate::db::call(crate::db::path(), move |db| crate::db::tasks::pending(&db.conn).unwrap().into_iter().filter(|i| i.task_id == id && i.effect == baaz_core::tasks::Effect::Check).count()).unwrap()
@@ -989,8 +1177,9 @@ fn a_time_stop_preserves_uncommitted_files_in_a_ref(cx: &mut gpui::TestAppContex
         }
         let before = super::checkpoints::git(&folder, &["status", "--porcelain"]);
         let at = status_of(&id).started_at.unwrap() + 60_000;
-        vc.update(|_, cx| baaz.update(cx, |h, cx| h.stall_tick(at, cx)));
-        settle(vc);
+        tick_at(&baaz, vc, at);
+        assert_eq!(status_of(&id).status, baaz_core::tasks::Status::Running, "it may finish up first");
+        tick_at(&baaz, vc, at + baaz_core::tasks::GRACE_MS);
         assert_eq!(super::checkpoints::git(&folder, &["status", "--porcelain"]), before, "the folder is as it was");
         verdicts.push(status_of(&id).verdict.unwrap());
     }
@@ -1044,7 +1233,7 @@ fn merged_outside_baaz_closes_only_merged_work(cx: &mut gpui::TestAppContext) {
     let next = out["result"]["task"].as_str().unwrap().to_owned();
     settle(vc);
     let worker = worker_of(&baaz, vc, &id);
-    let offered = |vc: &mut gpui::VisualTestContext| baaz.read_with(vc, |this, _| this.registry.orchestra.mergeable.contains_key(&worker));
+    let offered = |vc: &mut gpui::VisualTestContext| baaz.read_with(vc, |this, _| this.registry.orchestra.worker_offers.get(&worker).is_some_and(|offer| offer.merged));
     assert!(!offered(vc), "not while it runs");
     let folder = status_of(&id).worktree.unwrap();
     commit_in(&folder, "x.md", "x\n");

@@ -408,7 +408,7 @@ fn lead_git(lead: &std::path::Path, args: &[&str]) -> Result<Option<String>, Str
 /// `lead` is the lead's folder). `check` is what it runs, or why it may not
 /// (the project check supplied by the caller).
 pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Result<baaz_core::checks::Check, String>) -> (Task, Option<String>) {
-    let at = now();
+    let (at, reported) = (now(), task.updated_at);
     let _ = task.move_to(Status::Checking, at);
     if !task.role.writes() {
         let reviewer_ok = task.report.is_some();
@@ -428,7 +428,12 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
     if task.fixups == 0 && !failures.is_empty() {
         task.fixups = 1;
         task.prodded = None;
-        let _ = task.move_to(Status::Running, at);
+        // One bounded turn to fix it, also past its budget.
+        task.grace = None;
+        // The check, and the person's yes to it, were not its time.
+        let back = now();
+        task.uncharge(back - reported);
+        let _ = task.move_to(Status::Running, back);
         let tail_block = if tail.is_empty() { String::new() } else { format!("\nThe end of the check's output:\n```\n{tail}\n```") };
         let message = baaz_core::origin::from_baaz(&format!("Baaz checked your work and it is not done yet:\n- {}{tail_block}\nFix it, commit, and call report again.", failures.join("\n- ")));
         return (task, Some(message));
@@ -1217,6 +1222,14 @@ mod judge_scope_tests {
         };
         let (judged, fixup) = judge_found(failing(None), Some(&root));
         assert!(fixup.is_some() && judged.status == Status::Running, "setup ran: the failure goes back to the worker: {:?}", judged.verdict);
+        // The person said yes to the check three hours after the report: its
+        // worker has used the half hour it worked, and no more.
+        let mut waited = failing(None);
+        let hour = 3_600_000;
+        (waited.started_at, waited.updated_at) = (Some(now() - 3 * hour - hour / 2), now() - 3 * hour);
+        let (judged, _) = judge_found(waited, Some(&root));
+        let used = (now() - judged.started_at.unwrap()) / 60_000;
+        assert!((29..=31).contains(&used), "{used} minutes used");
         let (judged, fixup) = judge_found(failing(Some("exit 1")), Some(&root));
         assert_eq!((fixup, judged.status), (None, Status::NeedsYou), "{:?}", judged.verdict);
         let verdict = judged.verdict.unwrap();

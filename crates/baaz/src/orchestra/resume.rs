@@ -32,7 +32,7 @@ impl Harness {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                this.registry.orchestra.note_mergeable(&tasks);
+                this.registry.orchestra.note_offers(&tasks);
                 // Every worker's row nests under its lead.
                 for task in &tasks {
                     if let Some(worker) = &task.worker_session {
@@ -92,9 +92,21 @@ impl Harness {
                 .detach();
             }
             core::Reconcile::Resume { task_id } => {
-                let Some(task) = find(&task_id) else { return };
+                let Some(mut task) = find(&task_id) else { return };
                 let Some(worker) = task.worker_session.clone() else { return };
                 let mode = lead_mode(self, &task, cx);
+                // Its row was last touched when its worker was last heard.
+                let heard = self.session_list.read(cx).sessions.iter().find(|row| row.id == worker).map_or(0, |row| row.updated.timestamp_millis());
+                task.resumed(heard, now());
+                let id = task.id.clone();
+                cx.background_spawn(async move {
+                    with_db(move |conn| {
+                        let Some(mut task) = crate::db::tasks::load(conn, &id).ok().flatten().filter(|task| task.status == Status::Running) else { return };
+                        task.resumed(heard, now());
+                        save_task(conn, &task);
+                    })
+                })
+                .detach();
                 self.run_on_main(cx, move |this, window, cx| {
                     this.reopen_worker(&worker, mode, move |this, resumed, cx| match resumed {
                         Ok(session) => {

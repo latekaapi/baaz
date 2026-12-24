@@ -139,6 +139,13 @@ fn tick(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, at: i64)
     settle(vc);
 }
 
+/// Baaz stops a worker whose budget was spent at `at`: it is told to finish
+/// up (stage 2b), and its few minutes pass without a report.
+fn stop_at_limit(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, at: i64) {
+    tick(baaz, vc, at);
+    tick(baaz, vc, at + baaz_core::tasks::GRACE_MS);
+}
+
 fn write_random(dir: &std::path::Path, name: &str, len: usize, seed: u64) {
     let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
     let bytes: Vec<u8> = (0..len)
@@ -220,7 +227,7 @@ fn r03_a_budget_stop_keeps_the_judged_work_and_one_yes_lands_it(cx: &mut gpui::T
     let rt = runtime(&baaz, vc, &writer);
     super::goals::finish_turn(&rt, vc, 1, "Phase A is committed.");
     tally.step(&baaz, vc, &lead);
-    tick(&baaz, vc, crate::orchestra::now());
+    stop_at_limit(&baaz, vc, crate::orchestra::now());
     tally.look(&baaz, vc, &lead);
     let t = status_of(&write);
     assert_eq!(t.status, Status::NeedsYou, "{:?}", t.verdict);
@@ -257,7 +264,7 @@ fn r04_a_time_stop_preserves_uncommitted_files_in_a_ref(cx: &mut gpui::TestAppCo
     std::fs::write(std::path::Path::new(&folder).join("c5.css"), "b {}\n").unwrap();
     std::fs::write(std::path::Path::new(&folder).join("shots.mjs"), "// three widths\n").unwrap();
     let at = status_of(&write).started_at.unwrap() + 60_000;
-    tick(&baaz, vc, at);
+    stop_at_limit(&baaz, vc, at);
     tally.look(&baaz, vc, &lead);
     let t = status_of(&write);
     assert_eq!(t.status, Status::NeedsYou);
@@ -285,7 +292,7 @@ fn r05_a_stopped_reviewers_last_words_are_its_report(cx: &mut gpui::TestAppConte
     let rt = runtime(&baaz, vc, &reviewer);
     super::goals::finish_turn(&rt, vc, 1, "Hold: P0 the trip sheet draws a box inside a box.");
     tally.step(&baaz, vc, &lead);
-    tick(&baaz, vc, crate::orchestra::now());
+    stop_at_limit(&baaz, vc, crate::orchestra::now());
     tally.look(&baaz, vc, &lead);
     let report = status_of(&review).report.unwrap_or(Value::Null);
     assert!(report["result"].as_str().unwrap_or_default().contains("box inside a box"), "its last words are its report: {report}");
@@ -548,7 +555,7 @@ fn r13_a_task_merged_by_hand_closes_only_when_merged(cx: &mut gpui::TestAppConte
         let rt = runtime(&baaz, vc, &w);
         super::goals::finish_turn(&rt, vc, 1, "done");
         tally.step(&baaz, vc, &lead);
-        tick(&baaz, vc, crate::orchestra::now());
+        stop_at_limit(&baaz, vc, crate::orchestra::now());
         tally.look(&baaz, vc, &lead);
         assert_eq!(status_of(&id).status, Status::NeedsYou);
         let branch = git(std::path::Path::new(&folder), &["rev-parse", "--abbrev-ref", "HEAD"]);
@@ -595,7 +602,7 @@ fn r17_a_continuation_starts_on_the_stopped_workers_branch(cx: &mut gpui::TestAp
     let rt = runtime(&baaz, vc, &w);
     super::goals::finish_turn(&rt, vc, 1, "Half of it.");
     tally.step(&baaz, vc, &lead);
-    tick(&baaz, vc, crate::orchestra::now());
+    stop_at_limit(&baaz, vc, crate::orchestra::now());
     let second = delegate(&baaz, vc, &lead, &root, json!({"task": "Finish Phase C", "title": "Phase C, rest", "provider": "codex", "base": first, "scope": ["c5.css"]}));
     tally.step(&baaz, vc, &lead);
     let t = status_of(&second);

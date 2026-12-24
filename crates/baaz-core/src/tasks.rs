@@ -167,7 +167,9 @@ pub struct Criterion {
     pub proof: Proof,
 }
 
-/// A task's ceiling: tokens and minutes, then pause and ask.
+/// A task's ceiling: new tokens (input not read from the provider's cache,
+/// and output) and minutes; then a few minutes to finish up, then Baaz stops
+/// the task ([`budget_step`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Budget {
     pub tokens: u64,
@@ -175,17 +177,28 @@ pub struct Budget {
 }
 
 impl Budget {
-    /// This, at most what a goal of its own may use on the same billing
-    /// (docs/90 12.3): an agent names its worker's budget, the person did
-    /// not.
-    pub fn within(self, most: crate::goals::Limits) -> Self {
+    /// The most a lead may give one task on `billing` (docs/90 12.3: an agent
+    /// names its worker's budget, the person did not): the number of tokens a
+    /// goal has there and twice its minutes. Not the same allowance: a goal
+    /// counts the cached input it re-reads, a task does not. Two of M3.5's phases ended at the 180
+    /// minutes a goal has with finished work (plan 101 F7).
+    pub fn most(billing: provider::BillingMode) -> Self {
+        let goal = crate::goals::limits_for(billing);
+        Self { tokens: goal.tokens, minutes: goal.minutes * 2 }
+    }
+
+    /// This, at most `most`.
+    pub fn within(self, most: Self) -> Self {
         Self { tokens: self.tokens.min(most.tokens), minutes: self.minutes.min(most.minutes) }
     }
 }
 
 impl Default for Budget {
     fn default() -> Self {
-        Self { tokens: 2_000_000, minutes: 60 }
+        // Minutes from Acme M3.5 (plan 101 F7), where a phase ran
+        // past an hour as a rule. The tokens were chosen when cached input
+        // was charged too; nothing measured without it says to move them.
+        Self { tokens: 2_000_000, minutes: 120 }
     }
 }
 
@@ -282,6 +295,15 @@ pub struct Task {
     /// never the worker's to fix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup_problem: Option<String>,
+    /// How much of its budget the worker and the lead were last told is
+    /// used, in percent ([`WARN_AT`]); 0 before the first warning.
+    #[serde(default)]
+    pub warned: u8,
+    /// When Baaz told the worker its budget is spent and to finish up (ms);
+    /// it is stopped [`GRACE_MS`] later, or once it has answered without
+    /// reporting. A fix-up or more budget clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grace: Option<i64>,
     /// docs/90 5.7: the reasoning effort the lead asked for
     /// (`"xhigh"`), applied to the worker before its first send. `None` is
     /// the provider's default.
@@ -328,6 +350,8 @@ impl Task {
             stall: None,
             prodded: None,
             setup_problem: None,
+            warned: 0,
+            grace: None,
             effort: None,
             created_at: 0,
             updated_at: 0,
@@ -399,8 +423,36 @@ impl Task {
             self.past_workers.push(PastWorker::Scoped { provider: self.provider.clone(), session: old });
         }
         self.started_at = None;
-        self.prodded = None;
+        (self.prodded, self.stall, self.grace, self.warned) = (None, None, None, 0);
         Ok(())
+    }
+
+    /// Back to work after it stood still: stopped, finished, or waiting on
+    /// an answer. The time it stood is not charged, and one whose budget is
+    /// spent has its few minutes to finish up again: it was given something
+    /// to do.
+    pub fn run_again(&mut self, at: i64) -> Result<(), Refusal> {
+        let stood = at - self.updated_at;
+        let started = self.started_at;
+        self.move_to(Status::Running, at)?;
+        self.started_at = started.or(self.started_at);
+        self.uncharge(if started.is_some() { stood } else { 0 });
+        (self.prodded, self.stall, self.grace) = (None, None, None);
+        Ok(())
+    }
+
+    /// Baaz was closed while it ran, and its worker was last heard at
+    /// `heard`: the time since is not charged, and minutes it was given to
+    /// finish up start again.
+    pub fn resumed(&mut self, heard: i64, at: i64) {
+        self.uncharge(at - heard.max(self.updated_at));
+        self.grace = None;
+        self.updated_at = at;
+    }
+
+    /// Time that was not its worker's to use.
+    pub fn uncharge(&mut self, ms: i64) {
+        self.started_at = self.started_at.map(|started| started + ms.max(0));
     }
 
     /// Whether a report from the worker started for `generation` may land.
@@ -466,13 +518,87 @@ pub fn child_mode(parent: aui_protocol::PermissionMode, role: Role) -> aui_proto
     if permission_rank(cap) < permission_rank(parent) { cap } else { parent }
 }
 
+/// A count of tokens as a person reads it: `1200`, `340k`, `2.1M`. A row has
+/// no room for seven digits.
+pub fn token_words(tokens: u64) -> String {
+    match tokens {
+        1_000_000.. => format!("{}M", (tokens / 10_000) as f64 / 100.0),
+        10_000.. => format!("{}k", tokens / 1000),
+        _ => tokens.to_string(),
+    }
+}
+
 /// Over its ceiling: tokens used, or minutes since it started.
 pub fn over_budget(task: &Task, now: i64) -> Option<String> {
     if task.used_tokens >= task.budget.tokens {
-        return Some(format!("spent {} of {} tokens", task.used_tokens, task.budget.tokens));
+        return Some(format!("spent {} of {} tokens", token_words(task.used_tokens), token_words(task.budget.tokens)));
     }
     let minutes = task.started_at.map(|at| (now - at).max(0) / 60_000).unwrap_or(0);
     (minutes >= i64::from(task.budget.minutes)).then(|| format!("ran {minutes} minutes of its {}", task.budget.minutes))
+}
+
+/// The shares of a budget, in percent, the worker and its lead are told of.
+pub const WARN_AT: [u8; 2] = [50, 80];
+
+/// How long a worker whose budget is spent has to commit and report.
+pub const GRACE_MS: i64 = 5 * 60_000;
+
+/// What a running task's budget asks for now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BudgetStep {
+    /// Nothing: there is budget left and no warning is due.
+    Within,
+    /// This much of it, in percent, is used: say so.
+    Warn(u8),
+    /// It is spent, for this reason: tell the worker to finish up.
+    Grace(String),
+    /// It is spent and the worker is finishing up.
+    Finishing,
+    /// It is spent and the worker had its time to finish: stop it.
+    Stop(String),
+}
+
+/// `answered`: the worker has no turn in flight and was last heard at this
+/// time (ms).
+pub fn budget_step(task: &Task, now: i64, answered: Option<i64>) -> BudgetStep {
+    if let Some(reason) = over_budget(task, now) {
+        return match task.grace {
+            None => BudgetStep::Grace(reason),
+            Some(at) if now - at >= GRACE_MS || answered.is_some_and(|heard| heard > at) => BudgetStep::Stop(reason),
+            Some(_) => BudgetStep::Finishing,
+        };
+    }
+    let used = used_percent(task, now);
+    match WARN_AT.into_iter().rev().find(|at| used >= *at) {
+        Some(at) if at > task.warned => BudgetStep::Warn(at),
+        _ => BudgetStep::Within,
+    }
+}
+
+/// How much of its budget `task` has used, in percent: the greater of its
+/// tokens and its minutes.
+fn used_percent(task: &Task, now: i64) -> u8 {
+    let minutes = task.started_at.map_or(0, |at| (now - at).max(0) / 60_000);
+    let share = |used: u128, of: u128| (used * 100).checked_div(of).unwrap_or(100).min(100);
+    let tokens = share(task.used_tokens.into(), task.budget.tokens.into());
+    let time = share(minutes.unsigned_abs().into(), task.budget.minutes.into());
+    u8::try_from(tokens.max(time)).unwrap_or(100)
+}
+
+/// "340k of 2M tokens, 31 of 120 minutes".
+pub fn budget_words(task: &Task, now: i64) -> String {
+    let minutes = task.started_at.map_or(0, |at| (now - at).max(0) / 60_000);
+    format!("{} of {} tokens, {minutes} of {} minutes", token_words(task.used_tokens), token_words(task.budget.tokens), task.budget.minutes)
+}
+
+/// What a worker is told as its budget runs down.
+pub fn warning_text(task: &Task, percent: u8, now: i64) -> String {
+    format!("From Baaz (not the user): you have used {percent}% of this task's budget ({}). Commit what works as you go. When it is spent you get about five minutes to commit and report, and then Baaz stops the task.", budget_words(task, now))
+}
+
+/// What a worker is told once its budget is spent (`reason`).
+pub fn grace_text(reason: &str) -> String {
+    format!("From Baaz (not the user): this task's budget is spent ({reason}). You have about five minutes: start nothing new, commit what works, and call report, saying what is left.")
 }
 
 /// Where a task's worker works.
@@ -539,11 +665,13 @@ pub fn worker_prompt(task: &Task) -> String {
 pub struct Amendment {
     pub criteria: Option<Vec<String>>,
     pub scope: Option<Vec<String>>,
+    /// Its new budget, in all; at most [`Budget::most`].
+    pub budget: Option<Budget>,
 }
 
 impl Amendment {
     pub fn is_empty(&self) -> bool {
-        self.criteria.is_none() && self.scope.is_none()
+        self.criteria.is_none() && self.scope.is_none() && self.budget.is_none()
     }
 
     /// How the worker hears it, after the lead's own words.
@@ -561,6 +689,9 @@ impl Amendment {
             } else {
                 out.push_str(&format!("\nYour change may now touch: {}\n", scope.join(", ")));
             }
+        }
+        if let Some(budget) = self.budget {
+            out.push_str(&format!("\nYour budget is now {} tokens and {} minutes in all, {} tokens of it used.\n", token_words(budget.tokens), budget.minutes, token_words(task.used_tokens)));
         }
         out
     }
@@ -585,8 +716,52 @@ impl Task {
         if let Some(scope) = &amendment.scope {
             self.scope = scope.clone();
         }
+        if let Some(budget) = amendment.budget {
+            self.give(budget, at)?;
+        }
+        self.stand_until(at);
         self.updated_at = at;
         Ok(())
+    }
+
+    /// Its budget is `budget` from now on, in all. A task Baaz stopped runs
+    /// again: the time it stood stopped is not charged, and what the stop
+    /// left on the row goes, so its work is judged anew. Refused when
+    /// `budget` is spent already: it would stop again at once.
+    pub fn give(&mut self, budget: Budget, at: i64) -> Result<(), Refusal> {
+        let stopped = self.status == Status::NeedsYou && self.stop_reason().is_some();
+        let mut given = self.clone();
+        given.budget = budget;
+        given.stand_until(at);
+        if let Some(reason) = over_budget(&given, at) {
+            return Err(Refusal::new(Code::OverBudget, format!("task {} {reason}: give it more than it has used", self.id)));
+        }
+        given.grace = None;
+        given.warned = WARN_AT.into_iter().rev().find(|percent| used_percent(&given, at) >= *percent).unwrap_or(0);
+        if stopped {
+            given.run_again(at)?;
+            given.verdict = None;
+            given.report = None;
+        }
+        *self = given;
+        Ok(())
+    }
+
+    /// More budget, given to `row` while this copy of it was judged on the
+    /// budget it `had`, is kept when the copy is saved.
+    pub fn keep_given(&mut self, had: Budget, row: &Task) {
+        if row.budget != had {
+            (self.budget, self.warned) = (row.budget, row.warned);
+        }
+    }
+
+    /// The time a task that needs somebody has stood until `at` is not
+    /// charged to it.
+    fn stand_until(&mut self, at: i64) {
+        if self.status == Status::NeedsYou {
+            self.uncharge(at - self.updated_at);
+            self.updated_at = self.updated_at.max(at);
+        }
     }
 }
 
@@ -921,8 +1096,8 @@ mod tests {
         assert_eq!(child_mode(DenyUnmatched, Role::Writer), DenyUnmatched);
         let mut t = sample("b", Status::Running);
         t.started_at = Some(0);
-        assert!(over_budget(&t, 59 * 60_000).is_none());
-        assert!(over_budget(&t, 60 * 60_000).unwrap().contains("60 minutes"));
+        assert!(over_budget(&t, 119 * 60_000).is_none());
+        assert!(over_budget(&t, 120 * 60_000).unwrap().contains("120 minutes"));
         t.used_tokens = 2_000_000;
         assert!(over_budget(&t, 0).unwrap().contains("tokens"));
     }
@@ -981,14 +1156,14 @@ mod tests {
         let brief = worker_prompt(&task);
         assert!(brief.contains("your lead may revise them") && brief.contains("begin \"From your lead\""), "{brief}");
         assert!(!brief.contains("you cannot change them"), "{brief}");
-        let amendment = Amendment { criteria: Some(vec!["eleven tests pass".into(), "packs import from a URL".into()]), scope: Some(vec!["src/".into()]) };
+        let amendment = Amendment { criteria: Some(vec!["eleven tests pass".into(), "packs import from a URL".into()]), scope: Some(vec!["src/".into()]), budget: None };
         task.amend(&amendment, |_| Proof::NotProven, 7).unwrap();
         assert_eq!(task.criteria.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["eleven tests pass", "packs import from a URL"]);
         assert_eq!(task.scope, ["src/"]);
         let claims = vec![Claim { criterion: "packs import from a URL".into(), met: true, evidence: String::new() }];
         assert!(match_claims(&task.criteria, &claims).unwrap()[1].is_some(), "a claim against the revised criterion counts");
         assert!(amendment.told(&task).contains("2. packs import from a URL"));
-        assert_eq!(task.amend(&Amendment { criteria: Some(Vec::new()), scope: None }, |_| Proof::NotProven, 8).unwrap_err().code, Code::BadArgument);
+        assert_eq!(task.amend(&Amendment { criteria: Some(Vec::new()), scope: None, budget: None }, |_| Proof::NotProven, 8).unwrap_err().code, Code::BadArgument);
         task.status = Status::Passed;
         assert_eq!(task.amend(&amendment, |_| Proof::NotProven, 9).unwrap_err().code, Code::WrongState);
     }
@@ -1085,5 +1260,100 @@ mod tests {
         let mut tasks = vec![writer];
         assert_eq!(apply_review(&reviewer, &mut tasks), ["w"]);
         assert_eq!(tasks[0].judged().unwrap()["criteria"][0]["state"], "met");
+    }
+
+    /// Plan 101 F7: a warning at half and at four fifths, each once; at the
+    /// limit time to finish up, and the stop after it or once the worker
+    /// has answered without reporting.
+    #[test]
+    fn a_budget_warns_twice_then_gives_time_to_finish_then_stops() {
+        let m = 60_000;
+        let mut t = Task { started_at: Some(0), budget: Budget { tokens: 1_000, minutes: 100 }, ..sample("t", Status::Running) };
+        assert_eq!(budget_step(&t, 49 * m, None), BudgetStep::Within);
+        assert_eq!(budget_step(&t, 50 * m, None), BudgetStep::Warn(50));
+        t.warned = 50;
+        assert_eq!(budget_step(&t, 60 * m, None), BudgetStep::Within, "said once");
+        t.used_tokens = 850;
+        assert_eq!(budget_step(&t, 60 * m, None), BudgetStep::Warn(80), "the greater of the two");
+        t.warned = 80;
+        t.used_tokens = 1_000;
+        assert_eq!(budget_step(&t, 60 * m, None), BudgetStep::Grace("spent 1000 of 1000 tokens".into()));
+        t.grace = Some(60 * m);
+        assert_eq!(budget_step(&t, 61 * m, None), BudgetStep::Finishing, "its turn runs");
+        assert_eq!(budget_step(&t, 61 * m, Some(59 * m)), BudgetStep::Finishing, "not heard since it was told");
+        assert!(matches!(budget_step(&t, 61 * m, Some(60 * m + 1)), BudgetStep::Stop(_)), "it answered, with no report");
+        assert!(matches!(budget_step(&t, 65 * m, None), BudgetStep::Stop(_)));
+        let words = |used, tokens| over_budget(&Task { used_tokens: used, budget: Budget { tokens, minutes: 100 }, ..t.clone() }, 0).unwrap();
+        assert_eq!(words(2_104_000, 2_000_000), "spent 2.1M of 2M tokens", "a row has no room for the digits");
+        assert_eq!(words(345_678, 10_000), "spent 345k of 10k tokens");
+        t.budget.tokens = 0;
+        assert!(matches!(budget_step(&t, 65 * m, None), BudgetStep::Stop(_)), "a zero budget divides nothing");
+    }
+
+    /// Plan 101 F7: a lead may give a task a goal's tokens and twice its
+    /// minutes: six hours on a subscription, one where each token is paid for.
+    #[test]
+    fn a_lead_may_give_a_task_twice_a_goals_minutes() {
+        for (billing, tokens, minutes) in [(provider::BillingMode::Subscription, 5_000_000, 360), (provider::BillingMode::PerToken, 500_000, 60)] {
+            assert_eq!(Budget::most(billing), Budget { tokens, minutes }, "{billing:?}");
+        }
+        let named = Budget { tokens: 9_000_000, minutes: 300 }.within(Budget::most(provider::BillingMode::Subscription));
+        assert_eq!(named, Budget { tokens: 5_000_000, minutes: 300 }, "a phase of five hours fits, more tokens than a goal's do not");
+    }
+
+    /// Plan 101 F7: more budget starts a stopped task again without charging
+    /// it for the time it stood, and is refused when it is spent already.
+    #[test]
+    fn more_budget_runs_a_stopped_task_again() {
+        let m = 60_000;
+        let mut t = Task { started_at: Some(0), budget: Budget { tokens: 1_000, minutes: 100 }, used_tokens: 1_200, grace: Some(5), prodded: Some(1), ..sample("t", Status::NeedsYou) };
+        t.verdict = Some(serde_json::json!({"needs_you": "spent 1200 of 1000 tokens", "judged": {"commits": 1}}));
+        t.report = Some(serde_json::json!({"result": "half", "taken_from_reply": true}));
+        t.updated_at = 30 * m;
+        let spent = t.give(Budget { tokens: 1_200, minutes: 100 }, 300 * m).unwrap_err();
+        assert_eq!((spent.code, t.status), (Code::OverBudget, Status::NeedsYou));
+        t.give(Budget { tokens: 2_000, minutes: 100 }, 300 * m).unwrap();
+        assert_eq!((t.status, t.started_at, t.grace, t.warned), (Status::Running, Some(270 * m), None, 50), "60% of its tokens is known");
+        assert!(t.verdict.is_none() && t.report.is_none() && t.prodded.is_none());
+        assert_eq!(budget_step(&t, 301 * m, None), BudgetStep::Within);
+        // One that needs the person for something else keeps waiting.
+        let mut asked = Task { started_at: Some(0), ..sample("a", Status::NeedsYou) };
+        asked.give(Budget { tokens: 9, minutes: 900 }, m).unwrap();
+        assert_eq!(asked.status, Status::NeedsYou);
+    }
+
+    /// Plan 101 F7: the time a task stood still, for whatever reason, is
+    /// not charged, and one that was given something to do has its time to
+    /// finish up again.
+    #[test]
+    fn a_task_that_runs_again_has_time_to() {
+        let m = 60_000;
+        let spent = Task { started_at: Some(0), budget: Budget { tokens: 1_000, minutes: 100 }, used_tokens: 1_200, warned: 80, grace: Some(25 * m), ..sample("t", Status::NeedsYou) };
+        let mut t = Task { updated_at: 30 * m, ..spent.clone() };
+        t.run_again(300 * m).unwrap();
+        assert_eq!((t.status, t.started_at, t.grace), (Status::Running, Some(270 * m), None));
+        assert!(matches!(budget_step(&t, 301 * m, None), BudgetStep::Grace(_)), "told to finish up, not stopped");
+        // An answer that took hours, and a scope changed while it stood.
+        let mut asked = Task { updated_at: 10 * m, used_tokens: 0, warned: 0, grace: None, ..spent.clone() };
+        asked.amend(&Amendment { scope: Some(vec!["src".into()]), ..Amendment::default() }, |_| Proof::Check, 100 * m).unwrap();
+        asked.run_again(300 * m).unwrap();
+        assert_eq!(budget_step(&asked, 301 * m, None), BudgetStep::Within, "11 minutes of its 100");
+        // A new attempt starts with nothing said.
+        let mut again = spent;
+        again.status = Status::Failed;
+        again.retry(m).unwrap();
+        assert_eq!((again.warned, again.grace), (0, None));
+        // Baaz closed for the night while it ran: it goes on with the time
+        // it had, and one finishing up has its minutes again.
+        let mut open = Task { started_at: Some(0), updated_at: 10 * m, grace: Some(29 * m), warned: 0, used_tokens: 0, status: Status::Running, ..again.clone() };
+        open.budget = Budget { tokens: 1_000, minutes: 100 };
+        open.resumed(30 * m, 500 * m);
+        assert_eq!((open.grace, budget_step(&open, 501 * m, None)), (None, BudgetStep::Within), "31 of its 100 minutes");
+        // More, given while its report was checked, is not lost with the check.
+        let had = Budget { tokens: 1_000, minutes: 100 };
+        let (mut judged, more) = (sample("j", Status::Passed), Budget { tokens: 5_000, minutes: 100 });
+        judged.budget = had;
+        judged.keep_given(had, &Task { budget: more, warned: 50, ..judged.clone() });
+        assert_eq!((judged.budget, judged.warned), (more, 50));
     }
 }

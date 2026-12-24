@@ -263,14 +263,14 @@ fn a_more_permitted_session_or_another_projects_is_the_persons_to_wake(cx: &mut 
     cleanup(&root, state);
 }
 
-/// The budget a lead names is at most a goal's own ceiling.
+/// The budget a lead names is at most what a task may have on that billing.
 #[gpui::test]
 fn a_delegated_budget_stops_at_the_goal_ceiling(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("delegate-budget");
     let root = folder(&state.2, true);
     let (factory, _sent) = recording_factory_numbered(true);
     let (baaz, vc, lead) = session_with(cx, &root, factory);
-    let most = [provider::BillingMode::PerToken, provider::BillingMode::Subscription].map(baaz_core::goals::limits_for);
+    let most = [provider::BillingMode::PerToken, provider::BillingMode::Subscription].map(baaz_core::tasks::Budget::most);
     let out = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Read it", "provider": "codex", "role": "helper", "budget": {"tokens": 900_000_000_u64, "minutes": 4_294_967_400_u64}})));
     assert_eq!(out["ok"], true, "{out}");
     let task = super::orchestra::status_of(out["result"]["task"].as_str().expect("a task"));

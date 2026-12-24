@@ -577,8 +577,9 @@ impl Harness {
         self.open_state.admit_turn(&session_id);
         self.keep_picks(&runtime, None, cx);
         // a settled worker that gets a new message (a
-        // comment on its diff, a correction) is working on its task again.
-        if self.registry.orchestra.workers.contains_key(&session_id) {
+        // comment on its diff, a correction) is working on its task again,
+        // also one opened by hand after a restart.
+        if self.registry.orchestra.workers.contains_key(&session_id) || self.session_list.read(cx).worker_leads.contains_key(&session_id) {
             self.reopen_for_fix(&session_id, cx);
         }
         let handoff_dest =

@@ -106,7 +106,7 @@ impl Harness {
                 .await;
             let (tasks, unsaved) = with_unsaved(tasks);
             let _ = this.update(cx, |this, cx| {
-                this.registry.orchestra.note_mergeable(&tasks);
+                this.registry.orchestra.note_offers(&tasks);
                 let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) else { return };
                 let waiting = this.workers_waiting(&tasks, cx);
                 let live = this.workers_live(&tasks, cx);
@@ -256,11 +256,10 @@ impl Harness {
                         if !matches!(task.status, Status::Passed | Status::Failed | Status::NeedsYou) {
                             return None;
                         }
-                        task.move_to(Status::Running, now()).ok()?;
+                        task.run_again(now()).ok()?;
                         task.fixups = 0;
                         task.verdict = None;
                         task.report = None;
-                        task.prodded = None;
                         // A failed save still goes on: the person's answer
                         // or the fix-up reaches the worker, and the block
                         // says the status was not saved (N-02).
@@ -272,7 +271,11 @@ impl Harness {
                 .await;
             if let Some(task) = reopened {
                 crate::baaz_log!("orchestra: {} reopened for a fix", task.id);
-                let _ = this.update(cx, |this, cx| this.refresh_workers(&task.lead_session, cx));
+                let _ = this.update(cx, |this, cx| {
+                    // One opened by hand after a restart was not watched.
+                    this.reach_worker(&task, |_, _, _| {}, cx);
+                    this.refresh_workers(&task.lead_session, cx);
+                });
             }
         })
         .detach();
@@ -353,7 +356,7 @@ impl Harness {
         } else if stopped {
             let judged = json!({"passed": true, "commits": 3, "check": "`npm test` exits 0", "criteria": [line("Three widths render", "not proven", "nothing checks it"), line("The tests pass", "met", "the check")]});
             vec![
-                task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::NeedsYou, 42, Some(json!({"needs_you": "spent 2100000 of 2000000 tokens", "judged": judged, "preserved": {"ref": "refs/baaz/preserved/fixture", "files": ["shots.mjs"]}}))),
+                task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::NeedsYou, 42, Some(json!({"needs_you": "spent 2.1M of 2M tokens", "judged": judged, "preserved": {"ref": "refs/baaz/preserved/fixture", "files": ["shots.mjs"]}}))),
                 task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::Waiting, 0, None),
                 task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Waiting, 0, None),
             ]
@@ -422,14 +425,16 @@ impl Harness {
 }
 
 impl Orchestra {
-    /// Keep [`Self::mergeable`] by the rows of `tasks`.
-    pub(super) fn note_mergeable(&mut self, tasks: &[Task]) {
+    /// Keep [`Self::worker_offers`] by the rows of `tasks`.
+    pub(super) fn note_offers(&mut self, tasks: &[Task]) {
         for task in tasks {
             let Some(worker) = &task.worker_session else { continue };
-            if task.role.writes() && task.status.settled() && task.status != Status::Landed && task.worktree.is_some() {
-                self.mergeable.insert(worker.clone(), (task.id.clone(), task.lead_session.clone()));
+            let merged = task.role.writes() && task.status.settled() && task.status != Status::Landed && task.worktree.is_some();
+            let more = task.status == Status::NeedsYou && core::over_budget(task, task.updated_at).is_some() && task.stop_reason().is_some();
+            if merged || more {
+                self.worker_offers.insert(worker.clone(), WorkerOffer { task: task.id.clone(), lead: task.lead_session.clone(), merged, more });
             } else {
-                self.mergeable.remove(worker);
+                self.worker_offers.remove(worker);
             }
         }
     }

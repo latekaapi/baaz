@@ -1,6 +1,25 @@
 //! Words between sessions: sends, the wake rules, background opens, watches and waits.
 use super::*;
 
+/// Say `message` to the session behind `runtime` as soon as it can hear it;
+/// how, in words. A steer needs a turn the server has accepted; one still
+/// being submitted (or a provider that does not steer) queues behind, where
+/// the provider queues: an ACP agent takes one prompt at a time and hears
+/// nothing until its turn ends.
+pub(super) fn steer_or_send(runtime: &gpui::Entity<crate::session::SessionRuntime>, message: String, cx: &mut Context<Harness>) -> &'static str {
+    let (running, busy, steers) = {
+        let rt = runtime.read(cx);
+        (rt.turn.turn_running(), rt.turn.busy(), baaz_core::providers::capability_state(rt.provider_kind(), provider::Capability::SteerTurn).allows_attempt())
+    };
+    let steer = running && steers;
+    runtime.update(cx, |rt, cx| if steer { rt.steer_text(message, cx) } else { rt.send_or_queue(message, cx) });
+    match (steer, busy) {
+        (true, _) => "steered into its running turn",
+        (false, true) => "queued for the end of its turn",
+        (false, false) => "sent; it starts a turn",
+    }
+}
+
 impl Harness {
     /// `session_send`: [`Self::deliver_from`], after opening the receiver in
     /// the background when it is in the sidebar but has not been opened
@@ -200,19 +219,7 @@ impl Harness {
             let mark = format!("{}{title} · {}", crate::sidebar::MESSAGE_MARK, baaz_core::origin::first_line(words));
             self.session_list.update(cx, |list, cx| list.set_message_mark(to, Some(mark), cx));
         }
-        let (running, busy, steers) = {
-            let rt = runtime.read(cx);
-            (rt.turn.turn_running(), rt.turn.busy(), baaz_core::providers::capability_state(rt.provider_kind(), provider::Capability::SteerTurn).allows_attempt())
-        };
-        // A steer needs a turn the server has accepted; one still being
-        // submitted (or a provider that does not steer) queues behind.
-        let steer = running && steers;
-        let how = match (steer, busy) {
-            (true, _) => "steered into its running turn",
-            (false, true) => "queued for the end of its turn",
-            (false, false) => "sent; it starts a turn",
-        };
-        runtime.update(cx, |rt, cx| if steer { rt.steer_text(message, cx) } else { rt.send_or_queue(message, cx) });
+        let how = steer_or_send(&runtime, message, cx);
         Ok(json!({"delivered": how, "session": to}))
     }
 
@@ -309,7 +316,7 @@ impl Harness {
                 self.registry.orchestra.workers.remove(id);
                 self.registry.orchestra.agent_opened.remove(id);
                 self.registry.orchestra.ending.remove(id);
-                self.registry.orchestra.mergeable.remove(id);
+                self.registry.orchestra.worker_offers.remove(id);
             }
         }
         self.registry.orchestra.watches.forget_watchers(sessions);
@@ -321,6 +328,28 @@ impl Harness {
                 list.set_message_mark(session, None, cx);
             }
         });
+    }
+
+    /// Bring `task`'s worker to where it hears: opened in the background
+    /// when it is not (Baaz restarted, or it was let go), and known as this
+    /// task's, so its budget and its quiet minutes are watched.
+    pub(crate) fn reach_worker(&mut self, task: &Task, then: impl FnOnce(&mut Self, Result<String, String>, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+        let Some(worker) = task.worker_session.clone() else {
+            return then(self, Err("the task has no worker".to_owned()), cx);
+        };
+        let (id, lead) = (task.id.clone(), task.lead_session.clone());
+        let known = move |this: &mut Self, opened: Result<String, String>, cx: &mut Context<Self>| {
+            if let Ok(session) = &opened {
+                this.registry.orchestra.workers.insert(session.clone(), id);
+                this.session_list.update(cx, |list, cx| list.set_worker_lead(session, &lead, cx));
+                this.terminal_service.page_tools.set_worker_lead(session, Some(&lead));
+            }
+            then(this, opened, cx);
+        };
+        if self.registry.find_runtime(self.active.as_ref(), &worker, cx).is_some() {
+            return known(self, Ok(worker), cx);
+        }
+        self.open_in_background(&worker, known, cx);
     }
 
     /// `task_send`: a message to one of the caller's tasks' worker, from
@@ -342,20 +371,39 @@ impl Harness {
                 let amendment = core::Amendment {
                     criteria: amend.get("criteria").map(|_| texts(amend, "criteria")),
                     scope: amend.get("scope").map(|_| texts(amend, "scope")),
+                    budget: None,
                 };
-                if amendment.is_empty() {
-                    return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "amend takes criteria, scope or both"))));
+                // What it leaves out of a budget stays as it is, whoever
+                // gave it.
+                let budget = amend.get("budget").map(|b| (b.get("tokens").and_then(Value::as_u64), b.get("minutes").and_then(Value::as_u64)));
+                if amendment.is_empty() && !matches!(budget, Some((Some(_), _) | (_, Some(_)))) {
+                    return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "amend takes criteria, scope or budget (tokens, minutes or both)"))));
                 }
-                Some(amendment)
+                Some((amendment, budget))
             }
         };
         let lead = call.session.clone();
         let root = call.root.clone();
         let amended = amendment.is_some();
+        let billing: HashMap<String, provider::BillingMode> = self.provider_statuses(cx).iter().map(|s| (s.provider.as_str().to_owned(), baaz_core::billing::mode_from_status(s.provider, Some(s)).unwrap_or_default())).collect();
         cx.spawn(async move |this, cx| {
+            // A worker nobody has open hears nothing: it is opened first. A
+            // watched session is the person's own, and is not.
+            let (key, mine) = (id.clone(), lead.clone());
+            let to_reach = cx
+                .background_spawn(async move { with_db(move |conn| crate::db::tasks::load(conn, &key).ok().flatten()).flatten() })
+                .await
+                .filter(|t| t.lead_session == mine && t.worker_session.is_some() && !t.watched && !matches!(t.status, Status::Stopped | Status::Landed) && !(amended && matches!(t.status, Status::Passed | Status::Failed)));
+            if let Some(task) = to_reach {
+                let (tx, rx) = futures::channel::oneshot::channel();
+                let _ = this.update(cx, |this, cx| this.reach_worker(&task, move |_, opened, _| drop(tx.send(opened)), cx));
+                if let Ok(Err(why)) = rx.await {
+                    return call.answer(Err(refuse(Refusal::new(Code::WrongState, format!("its worker's session could not be opened, so nothing was sent: {why}")))));
+                }
+            }
             let found = cx
                 .background_spawn(async move {
-                    with_db(move |conn| -> Result<(Task, String), Refusal> {
+                    with_db(move |conn| -> Result<(Task, Task, String), Refusal> {
                         let mut task = crate::db::tasks::load(conn, &id).ok().flatten().ok_or_else(|| Refusal::new(Code::NotFound, "no such task"))?;
                         if task.lead_session != lead {
                             return Err(Refusal::new(Code::NotYours, format!("task {} is another session's", task.id)));
@@ -364,19 +412,35 @@ impl Harness {
                             return Err(Refusal::new(Code::WrongState, format!("task {} has no worker yet ({})", task.id, task.status.as_str())));
                         }
                         let mut words = words;
-                        if let Some(amendment) = &amendment {
-                            task.amend(amendment, proof_for, now())?;
+                        let before = task.clone();
+                        if let Some((mut amendment, budget)) = amendment {
+                            let most = Budget::most(billing.get(&task.provider).copied().unwrap_or_default());
+                            let minutes = |m: u64| u32::try_from(m).unwrap_or(u32::MAX);
+                            // The ceiling is on what the lead names. More than
+                            // that is the person's to give, and stays.
+                            amendment.budget = budget.map(|(tokens, mins)| Budget {
+                                tokens: tokens.map_or(task.budget.tokens, |t| t.min(most.tokens.max(task.budget.tokens))),
+                                minutes: mins.map_or(task.budget.minutes, |m| minutes(m).min(most.minutes.max(task.budget.minutes))),
+                            });
+                            let past_the_ceiling = budget.is_some_and(|(tokens, mins)| tokens.is_some_and(|t| t > most.tokens) || mins.is_some_and(|m| minutes(m) > most.minutes));
+                            task.amend(&amendment, proof_for, now()).map_err(|refusal| match refusal.code {
+                                Code::OverBudget if past_the_ceiling => Refusal::new(
+                                    Code::OverBudget,
+                                    format!("{}. You may give a task at most {} tokens and {} minutes in all; the person can give it more, from the \u{22ef} menu of its session", refusal.message, core::token_words(most.tokens), most.minutes),
+                                ),
+                                _ => refusal,
+                            })?;
                             crate::db::tasks::save(conn, &task).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
                             words.push_str(&amendment.told(&task));
                         }
-                        Ok((task, words))
+                        Ok((task, before, words))
                     })
                     .unwrap_or_else(|| Err(Refusal::new(Code::WrongState, "Baaz's database is not open")))
                 })
                 .await;
             let outcome = match found {
                 Err(refusal) => Err(refuse(refusal)),
-                Ok((task, words)) => {
+                Ok((task, before, words)) => {
                     let worker = task.worker_session.clone().unwrap_or_default();
                     let delivered = this
                         .update(cx, |this, cx| {
@@ -389,8 +453,16 @@ impl Harness {
                             this.deliver_from(&task.lead_session, &worker, &words, cx)
                         })
                         .unwrap_or_else(|_| Err("the window closed".into()));
+                    // Started again, and its worker was not reached: it
+                    // stands stopped, as it did.
+                    if delivered.is_err() && task.status != before.status {
+                        cx.background_spawn(async move { with_db(move |conn| save_task(conn, &before)) }).await;
+                    }
+                    let _ = this.update(cx, |this, cx| this.refresh_workers(&task.lead_session, cx));
                     delivered.map(|mut v| {
                         if amended {
+                            v["status"] = json!(task.status.as_str());
+                            v["budget"] = json!({"tokens": task.budget.tokens, "minutes": task.budget.minutes, "used_tokens": task.used_tokens});
                             v["criteria"] = json!(task.criteria.iter().map(|c| c.text.clone()).collect::<Vec<_>>());
                             v["scope"] = json!(task.scope);
                         }

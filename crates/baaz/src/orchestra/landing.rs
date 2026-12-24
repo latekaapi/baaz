@@ -139,7 +139,7 @@ impl Harness {
 
     /// Mark as merged, from the ⋯ menu of a worker's session: the same as the lead's.
     pub(crate) fn mark_worker_merged(&mut self, cx: &mut Context<Self>) {
-        let Some((task, lead)) = self.mergeable_worker(cx) else { return };
+        let Some(WorkerOffer { task, lead, merged: true, .. }) = self.worker_offer(cx).cloned() else { return };
         self.mark_task_merged(task, lead, false, |this, outcome, cx| {
             this.overlays.update(cx, |overlays, cx| match outcome {
                 Ok(_) => overlays.toast("Marked as merged", "Its work is in the project's branch. The task is closed.", cx),
@@ -148,11 +148,50 @@ impl Harness {
         }, cx);
     }
 
-    /// The open session's task and its lead, when it can be marked as
-    /// merged: ended, not landed, on a branch of its own.
-    pub(crate) fn mergeable_worker(&self, cx: &gpui::App) -> Option<(String, String)> {
+    /// What the open session's ⋯ menu offers for its task, when it is a
+    /// worker's.
+    pub(crate) fn worker_offer<'a>(&'a self, cx: &'a gpui::App) -> Option<&'a WorkerOffer> {
         let session = &self.active.as_ref()?.read(cx).rt(cx).session_id;
-        self.registry.orchestra.mergeable.get(session).cloned()
+        self.registry.orchestra.worker_offers.get(session)
+    }
+
+    /// Give it more, from the ⋯ menu of a worker Baaz stopped at its budget:
+    /// a default budget on top of what it used, and it goes on from where it
+    /// stopped. The person's say, so a lead's ceiling does not hold it.
+    pub(crate) fn give_worker_more(&mut self, cx: &mut Context<Self>) {
+        let Some(WorkerOffer { task, lead, more: true, .. }) = self.worker_offer(cx).cloned() else { return };
+        cx.spawn(async move |this, cx| {
+            let given = cx
+                .background_spawn(async move {
+                    with_db(move |conn| {
+                        let mut task = crate::db::tasks::load(conn, &task).ok().flatten().ok_or_else(|| Refusal::new(Code::NotFound, "its task is gone"))?;
+                        let ran = task.started_at.map_or(0, |at| (task.updated_at - at).max(0) / 60_000);
+                        let more = Budget::default();
+                        task.give(Budget { tokens: task.used_tokens.saturating_add(more.tokens), minutes: u32::try_from(ran).unwrap_or(u32::MAX).saturating_add(more.minutes) }, now())?;
+                        save_task(conn, &task);
+                        Ok(task)
+                    })
+                    .unwrap_or_else(|| Err(Refusal::new(Code::WrongState, "Baaz's database is not open")))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match given {
+                    Ok(task) => {
+                        let words = format!("the person gave this task more: {} tokens and {} minutes in all. Go on from where you stopped, commit as you go, and call report when it is done.", core::token_words(task.budget.tokens), task.budget.minutes);
+                        this.reach_worker(&task, move |this, opened, cx| match opened.map(|worker| this.registry.find_runtime(this.active.as_ref(), &worker, cx)) {
+                            Ok(Some(runtime)) => drop(super::messages::steer_or_send(&runtime, baaz_core::origin::from_baaz(&words), cx)),
+                            Ok(None) => {}
+                            Err(why) => crate::baaz_log!("orchestra: a worker that was given more could not be reached ({why})"),
+                        }, cx);
+                    }
+                    Err(why) => this.overlays.update(cx, |overlays, cx| {
+                        overlays.toast("It was not given more", why.message, cx);
+                    }),
+                }
+                this.refresh_workers(&lead, cx);
+            });
+        })
+        .detach();
     }
 
     fn mark_task_merged(&mut self, id: String, lead: String, by_lead: bool, then: impl FnOnce(&mut Self, Result<Value, Refusal>, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
