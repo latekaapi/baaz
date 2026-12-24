@@ -142,6 +142,33 @@ Branch `p101/s1` (seven commits, `10e84146` to `10ec2365`), squashed onto `main`
   under heavy load, `project_key` falls back to the folder, so two checks of one project could overlap (older than
   this plan).
 
+## Stage 2a · Stopped work stays reachable (F8) — MERGED (`1a34970a`)
+
+R3, R4, R5, R13 and R17 pass. A worker Baaz stops is judged on what it committed; its uncommitted files go to a
+git ref the verdict names; a stopped reviewer's last reply is its report; one yes lands stopped work and starts
+what was chained after it; `task_merged` (and "Mark as merged" in the worker's menu) closes work merged by hand,
+only when all of it is there; `delegate(base:)` goes on from a stopped worker's branch. aui is pinned at v0.7.50
+(a local tag, not pushed).
+
+- **Fail-first** (`~/Projects/c91-wt/p101/s2a-failfirst.txt`): eight fixes switched off one at a time, tests kept.
+  Each fails its own tests; with none off all 11 pass. For example: judged commits "left: Null, right: 1" (R3);
+  the saved file list "left: Null, right: [new file.css]"; the chained review "left: Waiting, right: Running";
+  a branch not merged "left: Yes, right: Differs([d.txt])".
+- **Tier V.** `worker-stopped-budget`: the stopped row says "Needs you", why it stopped and "3 commits, the check
+  passes". `workers-summary`: "3 criteria met · 1 for you to judge · 1 nobody has judged". `workers-block`: same
+  rows as before. The sidebar still shows a ring on settled workers (Stage 7, item 6).
+- **Independent check.** A fresh session named seven failures. Two blocked the merge: a continuation that edited a
+  file the first task touched landed but left that task open, and it could not land once the first task had. All
+  seven were fixed; its second look confirmed them and named five smaller gaps (two continuations of one task landed
+  together; a task closed by a hand merge landed again; earlier work stopped with `task_stop` not named; a hand merge
+  refused after a later edit; a check dropped by a restart while it ran), fixed too. New tests: `r17b_…`, `r17c_…`,
+  `the_card_names_what_a_yes_leaves_out_and_brings_in`, and more of two others. Those fixes were switched off one at
+  a time as well (13 in all) and each fails its test.
+- **Gate.** `docs/99-build/gate.sh cu post` exit 0 on `97a9dc80`: 11 commands, 4,202 tests passed, none failed (run `s2a7`). Four earlier runs failed: a stale `walk_skill` binary in the shared target, one broken doc link, a test that read an account list other tests refill, and a store budget missed under load (465 ms against 450; about 112 ms in three runs after it, and nothing was changed for it). The commits after the independent check touch a doc comment and that test only.
+- **Known limits.** A time stop interrupts the turn and judges at once, so the worker may still be writing: a commit
+  made in those seconds is not in the verdict, though the land reads the branch again. A check the person has not
+  agreed to is not run for stopped work; the verdict says so.
+
 ## Stage 4b · Screens (V3, V4) — STOPPED, question for the owner
 
 The plan's stop condition fired before any code was written: `browser_act` for a reviewer is to be allowed **only
