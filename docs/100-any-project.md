@@ -732,5 +732,48 @@ Found while Baaz ran Acme M3.5 Phase A (a Codex writer under a Claude Code lead)
    "not a stall", so a lead without a kickoff doc would wait forever. The fix: a state that names the
    person's step (`waiting_for_you: agree to the project's setup`) in both the result and the status.
 
-The issues above are the follow-up fix list. Each is evidenced by the run's screenshots of 23 Dec. Stage them
-after Stage A, or before it if the run is still going: items 3, 4, 5 and 6 (and 8 at the start of every run) interrupt every phase.
+Items 9–29 were found while the person drove the rest of the run (Phases B to E, 23–24 Dec). The M3.5 lead's own
+notes (`acme-10x/docs/revival/10x/evidence/m3.5/baaz-notes.md`, 15 entries) agree with them and add L10
+and L14, which are project-side.
+
+9. **The lead is woken only when all its tasks have settled** (`orchestra/reports.rs:207-208`). A finished review
+   or worker sat unread nine times, for up to 32 minutes, while another task ran. The person had to prompt the
+   lead each time.
+10. **A task merged by hand stays "Needs you" for good**, with its worktree locked and nothing to dismiss it.
+    Five tasks ended this way.
+11. **A goal offer misreads a statement as a condition.** "Keep going until … has passed" was offered beside a
+    status message.
+12. **`task_land` waits silently on the project-check card.** The lead saw only "Landing…", retried, and a second
+    identical card appeared. The land sat 20 minutes.
+13. **Limits shape the plan.** At 141 of 180 minutes the lead cut B4 to save the by-eye round. Nothing warned the
+    worker or the lead as a limit neared.
+14. **A land left the lead folder reverting what it had just landed** (`a9916a6`, `check-guide.mjs` back at its
+    pre-fix blob). No lock serialises lands on one root, and `put_back` can rewrite a path another land had just
+    committed. The likely cause is item 12's retry. This was the most serious issue in the run.
+15. **Send becomes Stop in the same place** once a turn starts. The person stopped the lead's turn by accident
+    twice.
+16. **A card's "Other…" answer is an `AXButton`, not a text field.** No screen reader or automation can type an
+    answer.
+17. **Cards get buried.** The waiting banner, five "Sent, not read yet" rows, the terminal and the workers list
+    covered a worker's question for 14 minutes. "Needs you 2" did not say which.
+18. **Worker messages go unread while the lead waits on a card.** Five sat "Sent, not read yet".
+19. **An escalation card is a one-way door.** After the lead answered by `task_send`, Skip gave "Codex couldn't
+    do that". The task stayed needs_you and the worker could not call `report`.
+20. **The workers list cuts off its newest row** at 13 or more workers.
+21. **The sidebar reorders under the pointer** and opens the wrong session.
+22. **`task_land` refuses large binary diffs** ("git output exceeded the read limit", `git_ops.rs:284-285`), and
+    archives the worktree before it reads the diff (`land.rs:280-283`).
+23. **Owner-question numbers collide** across worktrees: two branches both added a 34.
+24. **A failure notice names neither the action nor the cause** ("Claude Code couldn't do that").
+25. **A reviewer's `browser_emulate` and `browser_run` are refused** ("approval policy is never"), so a visual
+    review can look but not measure.
+26. **The criteria tally counts every review criterion as not proven** ("13 of 41 met" when every phase had
+    passed).
+27. **A reviewer stopped at its budget loses its findings.** It commits nothing, and `session_read` returns the
+    brief, not the findings.
+28. **A card moves while the person answers it.** A click meant for option 1 ticked option 4.
+29. **The scope check counts files merged in from a branch the worker was told to build on**, so finished,
+    green work was refused.
+
+**The fix run is planned in [docs/101-m35-fix-run.md](101-m35-fix-run.md):** twelve fixes (F1–F12) in six
+stages, safety first.
