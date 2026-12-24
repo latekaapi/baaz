@@ -111,31 +111,65 @@ transcript links resolved against folders the session touched
 (`a_relative_link_resolves_against_a_folder_the_session_touched`). Items 26 (fold a lead's workers) and 27
 (spinner jank in aui-motion `looping.rs`) and 28 (stale frame to background captures) are in Stage 7.
 
-## Stage 1 · Land safety (F1, F2, F3) — IN PROGRESS, not merged
+## Stage 1 · Land safety (F1, F2, F3) — MERGED (`705c19f7`)
 
-**Paused 24 Dec at the owner's request (app update and restart).** Where it stands:
-- Worktree `~/Projects/c91-wt/p101-s1/harness`, branch `p101/s1` on `main` `be238dfe`: commit `10e84146`
-  (the stage) plus `Plan 101 stage 1: fixes from the independent check (not yet gated)`.
-- **Fail-first:** done. The four core tests fail against `main`'s land behaviour; the new type names are
-  shimmed (`~/Projects/c91-wt/p101/s1-failfirst-core.txt`). The app tests and R6–R8 fail against `main`'s
-  app files (`s1-failfirst-app.txt`: the `task_land` calls time out waiting on the card). The new
-  `a_declined_land_leaves_no_stale_check_card` fails on `10e84146`, with one ask left waiting
-  (`s1-failfirst-declined.txt`).
-- **Independent check** (fresh agent, 24 Dec): F1/F2 core sound. One blocker, fixed: a dropped first ask stranded
-  the `check_asks` entry, so every later check for that session waited forever. Should-fixes also fixed: joiners
-  cleared the entry, a panic left `landing` set, and a task taken on the card landed whatever its status now.
-  Notes taken: the dead `saved` parameter, `nul_list(trim)`, the delegate notes' wake promise, `land_told`
-  wording, and the test doc label. Left as known gaps: if the archive after a land's commit fails, the step
-  still says Landed (it is logged); the lead has no way to cancel a pending land; a waiting land blocks one
-  background thread.
-- **Deviation from the plan (F3):** the plan says Baaz wakes the lead and the lead calls `task_land` again.
-  Instead, once the person answers, Baaz finishes the land the lead asked for and sends the lead its result
-  (`land_told`). The lead's request stands, and `already_landing` blocks a double land meanwhile.
-- **Next on resume:** run the gate on `p101/s1`. An earlier run was stopped because these fixes superseded
-  it. Have a fresh session re-check the fixes. Then write the commit message's rule 10/12 notes into the final
-  squash, merge, and start Stage 2a. Stage 2a's survey is done; it adds `delegate(base:)` with replay R17.
-  The criteria tally lives in agentic-ui `workers.rs:354`, so the reword needs tag `v0.7.50`. `session_read`
-  needs no change: with no query it already returns the last turns, and its description says so.
+Branch `p101/s1` (seven commits, `10e84146` to `10ec2365`), squashed onto `main`. R6, R7 and R8 pass.
+
+- **Fail-first.** Each fix was taken out with the tests kept; every new test then fails on its own claim.
+  Records in `~/Projects/c91-wt/p101/`:
+  - `s1-failfirst-core.txt`: "[Refused … git output exceeded the read limit]" (300 binary files); "land B waits
+    while land A holds the folder"; "the worktree and its uncommitted work stay"; "named, not put back".
+  - `s1-failfirst-app.txt`: R6, R7, R8 and the `task_land` tests time out or fail behind the card.
+  - `s1-failfirst-declined.txt`: "no ask is left waiting on a card".
+  - `s1-failfirst-second-check.txt`: "the card outlives the turn that asked", "one card for one setup, past the turn".
+  - `s1-failfirst-third-check.txt`: "no wider than its lead is now", "nor after the setup card".
+- **Independent checks.** Three rounds by fresh sessions. The first found one blocker (a dropped first ask left
+  every later check for that session waiting) and the second and third found cards that died with the turn and a
+  late yes that went by old facts. All fixed. Last verdict, on `27521aed`: no blockers, no should-fixes. The two
+  commits after it change a test's expected list and a doc comment.
+- **Gate.** `gate.sh cu post` exit 0 on `10ec2365` (run s1h, 24 Dec 18:50–19:03): 4,186 passed, 0 failed, 19 ignored (13 replay scenarios of later stages, 6 older ones). Earlier runs, all recorded in `~/Projects/c91-wt/p101/gates/`: s1d was stopped and superseded;
+  s1e failed on a test's expected list and a private doc link, both fixed; s1f failed only the `small_roles`
+  ratchet, because it read uncommitted library source (every gate since reads the library at its pinned tag,
+  through `AUI_SOURCE_DIR`); s1g failed two git tests and one speed budget while I ran library builds beside it.
+  No ratchet was raised.
+- **Tier V:** no screen changed, so no entry was run.
+- **Different from the plan (F3).** The plan has Baaz wake the lead, which then calls `task_land` again. Here Baaz
+  finishes the land the lead asked for once the person says yes, and tells the lead the result.
+- **Known limits.** Waits for a card live in memory only, so quitting Baaz drops them. `session_send` still holds
+  its call on a person's card. If the archive after a land's commit fails, the step says Landed and logs it. The
+  lead cannot cancel a pending land, and a waiting land holds one background thread. Pressing Stop with a card up
+  is untested. That the double land caused the M3.5 revert is inferred from the log, not proven. When git times out
+  under heavy load, `project_key` falls back to the folder, so two checks of one project could overlap (older than
+  this plan).
+
+## Stage 4b · Screens (V3, V4) — STOPPED, question for the owner
+
+The plan's stop condition fired before any code was written: `browser_act` for a reviewer is to be allowed **only
+on the task's own preview origin**, "if the origin is not known where `answer_call` runs, stop and ask". It is
+not known there.
+
+- `mcp_bridge::classes::answer_call` runs inside each provider's adapter (`provider-codex/src/child.rs:132`,
+  `provider-muse/src/baaz_tools.rs:32,45`, `provider-acp/src/child.rs:191`), which sees a tool's name and
+  arguments and no tab.
+- Claude Code's refusals are a fixed list on its command line (`provider-claude-code/src/argv.rs:154`), written
+  before the session has a page.
+- Only Baaz's own socket (`mode_refusal`, `terminal/service.rs:1133`) could look the tab's origin up.
+
+**The question.** A reviewer that may click needs one of two things:
+1. Baaz's socket decides. The adapters let `browser_act` through for a reviewer's session, and the socket refuses
+   it anywhere but the task's preview. This widens what the adapters allow a Read-only session beyond the two
+   tools V3 names, with one check left behind it.
+2. Reviewers never click. They get `browser_emulate` (built in 4a) and `browser_measure`, and a walk's own steps
+   (run by Baaz, not the agent) reach the states that need a click.
+
+The second needs no widening and most of V4 still works with it. **Which one?**
+
+What V3 asked to confirm first is confirmed: a worker with no page of its own does borrow its lead's
+(`page_tools.rs:397-413`).
+
+**What leaving it means:** a criterion with `proof: "screen"` (4a) can never be met, only accepted by the person,
+since nothing records a capture delivered to a reviewer. R15's second half stays open. Stages 5, 6 and 7 do not
+depend on it and go on.
 
 ## Follow-ups (not this plan's)
 
