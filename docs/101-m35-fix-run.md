@@ -1,351 +1,505 @@
-# 101 · The Baaz fix run after Acme M3.5 (24 Dec 2026)
+# 101 · The Baaz improvement run after Acme M3.5
 
-This plan fixes every Baaz problem the Acme M3.5 Calm run turned up (23–24 Dec 2026). That run drove a real
-milestone end to end through Baaz: one Claude Code lead, 20 workers on both providers, five phases, every review
-and every fix. It finished: `tenx` ends at `9e9e6f78`, full Pest 942/942, Node 78/78. But it only finished
-because a person watched it the whole time. That person prompted the lead 9 times, answered 7 cards, routed 3
-answers round Baaz, and merged 5 tasks by hand that Baaz could not land.
+Written 24 Dec 2026, revised the same day after an independent review by Fable (kept in full as
+[101a-fable-advice.md](101a-fable-advice.md); read it for the code traces behind each item). This plan is
+built for an **autonomous Opus run**: nobody watches it, and the owner reads the result. §0 tells that run how
+to work. §1 says what went wrong. §2 is the work, stage by stage. §3 is the end-to-end proof. §8 is the
+kickoff prompt.
 
-The goal of this run is that the next milestone needs the person only for real decisions.
+## 0. How the run works
 
-**Sources.** Three sources feed this plan; each item cites the ones that evidence it:
+**Inputs.** Read these first, in this order:
 
-- Plan 100 §13 items 1–8 (written during Phase A), and items 9–29 added in the same commit as this plan.
-- The lead's own notes, `acme-10x/docs/revival/10x/evidence/m3.5/baaz-notes.md` §1–15, cited as **L1–L15**.
-- The run log beside those notes, `baaz-run.md`.
+1. `AGENTS.md`. Its rules 1–20 bind every stage.
+2. This file.
+3. `101a-fable-advice.md`.
+4. Plan 100 §13, the evidence list (items 1–30).
+5. The run's own record, all under `acme-10x/docs/revival/10x/evidence/m3.5/` (read-only):
+   - `baaz-notes.md`, the lead's notes L1–L15;
+   - `baaz-run.md`, `triage.md` and `milestone-report.md`;
+   - `owner-round/`, the owner's ten screenshots and their list.
 
-## 1. What it cost
+**Where to work.**
+- One branch per stage, in a worktree under `~/Projects/c91-wt/`.
+- Merge a stage to `main` only after its done-test passes. Remove the worktree once it is merged.
+- Never push.
 
-| Cost in the run | How often | Items |
+**Status file.** Keep `docs/101-status.md` current. Give each stage:
+- what it changed (commits);
+- each test's fail-first output;
+- one line per Tier V image, describing what the image shows;
+- the independent check's findings, and what was done about each;
+- open questions.
+
+The owner reads this file first.
+
+**The done-test, the same for every stage.**
+
+1. The stage's unit tests pass, and its replay scenarios pass (§3).
+2. **Fail-first proof is recorded.** Revert the stage's source changes but keep its tests: every new test must
+   then fail. Paste the last lines of each failure into the status file. A test that passes without the fix is
+   rewritten or deleted.
+3. `GATE_LOG_DIR=<scratch> docs/99-build/gate.sh cu post` exits 0. Read the log (rule 20), then run
+   `cargo build -p baaz` again (rule 2).
+4. Run the stage's Tier V entries. Open each image and describe it in one line. Add new entries to
+   `fixtures/uiprobe-entries.txt` and to the AGENTS.md groups, and pass `python3 scripts/uiprobe.py --check-docs`.
+5. **An independent check.** Start a fresh session with the M3.5 evidence, the stage's diff and the test
+   output, but not the builder's summary. Ask it: "Name a failure in this evidence that the stage claims to fix
+   and does not." Fix each finding, or list it as open.
+6. The commit message lists the holders and enumerators of anything keyed by session or task id (rule 10), and
+   the comments the change made false (rule 12).
+7. The ratchets in `scripts/check-architecture.py` did not rise, and `Harness` and `SessionView` have no new
+   field (rule 9). New state goes on `Task` (with `#[serde(default)]`), on `registry.orchestra`, or in
+   `baaz-core`.
+
+**Size.**
+- Aim for about 800 changed source lines per stage, tests not counted. A stage at twice that stops and reports.
+- Prune `target/*/incremental` between stages (rule 7).
+
+**Stop conditions.** Leave the stage unmerged, write the question in the status file, and go on with stages
+that do not depend on it, when:
+
+- a cause this plan marks **unverified** is not what the code shows;
+- F1's log forensics show one land, not two;
+- a fix needs a new field on `Harness` or `SessionView`, or a ratchet to rise;
+- the gate fails three times on the same cause;
+- a Tier V capture will not settle, or shows an unscripted screen;
+- a change would widen what a Read-only session may do beyond what this plan names (V3 names two widenings);
+- the `Task` record needs a migration that cannot read older rows;
+- anything needs a real CLI turn, a push, a download, a password or a macOS prompt.
+
+**Never stop for** an existing test that asserts behaviour this plan changes on purpose. Three are named below:
+change them, and say so in the commit.
+
+**The final report** goes to `docs/101-status.md` and back to the owner. It covers:
+- stages merged and stages left, with their questions;
+- the replay table (§3) with each scenario's result;
+- the not-proven list (§4), word for word, with anything this run added to it.
+
+## 1. What went wrong in M3.5
+
+M3.5 Calm ran end to end through Baaz on 23–24 Dec 2026: one Claude Code lead, about 20 workers on both
+providers, five phases. It finished green (Pest 942/942), but only with a person watching throughout. Then
+the owner opened the finished site and found ten obvious visual defects in minutes. Five reviews had passed
+them all.
+
+| What it cost | How often | Fixed by |
 |---|---|---|
-| The lead sat idle beside a finished result until the person prompted it | 9 times, up to 32 min each | F4 |
-| A finished, green worker could not land and was merged by hand | 5 tasks (A, B4, B-fix, C, C-fix) | F2, F12, F13, F14 |
-| A worker's question could not be answered on its card | 3 cards | F10, F11 |
-| A land left the lead's folder silently reverting what it had just landed | once; caught by the lead | F1 |
-| A reviewer could not see, run or measure what it reviewed | every review (5) | F15 |
-| A reviewer's findings were lost at its budget stop | once (C review, 11.7M tokens) | F12, F15 |
-| The person stopped the lead's turn by accident | twice | F8 |
+| The lead sat idle beside a finished result until prompted | 9 times, up to 32 min | F4 |
+| A finished, green worker could not land; merged by hand | 5 tasks | F2, F8, F9 |
+| A question card that could not be answered on the card | 3 | F6 |
+| A land left the lead folder reverting what it had just landed | once, caught by the lead | F1 |
+| A tool call waited silently on a card; the lead retried it blind | twice | F3 |
+| A reviewer stranded at its budget, findings lost | once (11.7M tokens) | F8 |
+| A review said "hold, 2 P0" and showed as Passed | every hold | V1 |
+| Visual criteria counted proven with nobody looking | every phase | V2, V4 |
+| Reviewers could not resize, click or measure; nobody walked desktop English | every review | V3, V4 |
+| The person stopped the lead's turn by accident | twice | F12 |
 
-## 2. Rules for this run
+## 2. The work
 
-- Harness rules 1–20 apply (`AGENTS.md`). In particular: never `cargo fmt`, tests never reach a real CLI, and no
-  new field on `Harness` or `SessionView`. Anything keyed by session or task id lists every holder and every
-  enumerator in its commit.
-- Every fix gets a test that fails before the fix: the M3.5 lead's strongest lesson was that a test written
-  beside a change tends to freeze the change. Write the failing case first, from the run's evidence.
-- A change to a screen runs relay Tier V on its entries and adds a probe entry for the new state. The workers
-  entries (`workers-*`) and the card entries are named in each stage below.
-- Each stage ends with the full gate (`docs/99-build/gate.sh cu post`), log read, build again.
-- Nothing is pushed without the owner's OK.
+"Confirmed" means Fable or I read the code. **Unverified** means the run must confirm the cause before
+building on it, and stop if the code says otherwise.
 
-## 3. The fixes
+### Stage 0 · Preflight
 
-Each item says what happened, the cause in code where it is known, the fix, and the test.
+- The gate is green on `main`, and the disk has room.
+- `design/baseline/` and the agentic-ui gallery baselines have been stale since 19 Dec (AGENTS.md). If they
+  still are, regenerate them on `main`, each in its own commit, before anything else.
+- **F1 forensics.** Search `logs/baaz.log` in the state directory for 23 Dec around commit `a9916a6`. Look for
+  two land sequences for one task, or "git refused to apply" beside a landed step. Record what you find. If it
+  shows a single land, F1's cause is something else: stop F1 and report.
+- Create `crates/baaz/src/app/sessions/tests/m35_replay.rs` with all sixteen scenarios (§3), each failing.
+  Each stage turns its own scenarios green.
+- Done when: the gate is green, the forensics are recorded, and the replay file compiles with 16 failures.
 
-### F1 · One land at a time per folder, and a land never writes over what it did not apply (safety)
+### Stage 1 · Land safety (F1, F2, F3)
 
-**Happened.** After `task_land` committed the Phase A P1 fix (`a9916a6`), the lead folder held
-`scripts/tenx/check-guide.mjs` at its pre-fix blob as an uncommitted change (L6; §13 item 14). The lead caught
-it before merging Phase B. A `git commit -a` would have reverted the fix silently.
+**F1 · One land per folder, and a land never undoes another.**
+- *Evidence:* L6; §13 item 14. After `a9916a6` landed, the lead folder held `check-guide.mjs` at its pre-fix blob.
+- *Cause (confirmed in code; that it happened is unverified until stage 0):*
+  - `task_land_call` awaits the project check card before `land_tasks` (`orchestra/landing.rs:44-74`), and each
+    call puts up its own card (`agent_checks.rs:80-89`).
+  - `land_skipping` (`baaz-core/src/land.rs:233`) holds no lock.
+  - The task still reads `Passed` until `land_skipping` returns (`worker_work.rs:414-429`).
+  - So two lands can interleave. B's `put_back` (`land.rs:205`) checks out the old `HEAD` while A's change is
+    applied but not committed. A then commits from a private index (`land.rs:119-134`), and the file is left
+    behind. Fable's trace has the steps (101a §1).
+- *Fix:*
+  - A per-root lock around the whole of `land_skipping`, keyed by `rev-parse --show-toplevel`. Take the land
+    lock before the check lock.
+  - `put_back` restores a path only when the file still holds what its own replay wrote, and reports the rest.
+  - After each commit, run `git diff --quiet HEAD -- <landed paths>`, and report any difference as
+    `left_modified`.
+  - A set of in-flight task ids on `registry.orchestra`. A second `task_land` for a task in the set answers
+    `already_landing: <what it waits for>`.
+- *Tests (fail first):*
+  - `land::tests::a_second_land_of_one_root_waits_for_the_first`: A's check blocks on a sentinel, and B must not
+    return within 300 ms;
+  - `land::tests::put_back_leaves_a_path_it_did_not_write`;
+  - `orchestra::a_second_task_land_for_a_landing_task_says_so`.
 
-**Cause (likely).** The lead called `task_land` twice: the first call was waiting on the "Run this command?" card
-for the project check, and the lead took the silence for a failure (§13 item 12). Nothing serialises lands on
-one root: `land_tasks` (`crates/baaz/src/orchestra/worker_work.rs:388-422`) calls `land_skipping` directly, and
-`baaz-core/src/land.rs` holds no lock. One land committed (`Landed::commit`). The other, refused or failing,
-ran `put_back` (`land.rs`). `put_back` restores paths with `checkout HEAD --` or `without_change` against the
-state *before its own replay*, which can rewrite a path the first land had just committed.
+**F2 · Lands of any size; the work is saved before anything moves.**
+- *Evidence:* L12; item 22. 284 files ran into "git output exceeded the read limit".
+- *Cause (confirmed):*
+  - The patch is read whole (`land.rs:291-296`), and `run_git_bytes` refuses truncated output
+    (`git_ops.rs:284-286`).
+  - The worktree is archived first (`land.rs:280-289`).
+- *Fix:*
+  - Use `git diff --output=<temp>` and `git apply <temp>`.
+  - Raise or stream the other reads a large change can overflow: `change_of` (`:223`) and `dirty_paths`
+    (`:91`).
+  - Split the archive step. Save the uncommitted work to `refs/baaz/preserved/<id>` first, without touching the
+    folder. Remove the folder only after the commit, then delete the branch.
+  - Rule 12: this makes `land.rs:20-24` false; reword it.
+- *Tests:*
+  - `land::tests::a_change_of_300_binary_files_lands`;
+  - `land::tests::a_refused_land_keeps_the_worktree`.
 
-**Fix.**
-- One land per root at a time (a per-root lock around `land_skipping`). A second `task_land` for a task
-  already landing answers `already landing: waiting for <what>` instead of starting again.
-- `put_back` never writes a path whose `HEAD` blob changed since its replay began; it leaves the path and
-  reports it.
-- Every land result lists the paths it wrote, and ends by checking that `git status --porcelain` holds no path
-  it touched that it did not intend to leave.
+**F3 · No orchestration tool call waits on a person.** This absorbs the old F5.
+- *Evidence:* items 8, 12 and 18; L2.
+- *Cause (confirmed):*
+  - `task_land` and the first `delegate` hold the lead's tool call open while a card waits
+    (`landing.rs:60-71`).
+  - The lead's turn stays busy, so worker messages queue as "Sent, not read yet".
+- *Fix:*
+  - Both answer within seconds with `waiting_for_you: <the step>`, and the lead's turn ends.
+  - Baaz wakes the lead when the person answers, and the lead calls again.
+  - One card per command: a repeat request joins the open card.
+  - Correct `task_wait`'s promise of a wake (`messages.rs:544`); it is true only once F4 lands.
+- *Tests:*
+  - `orchestra::task_land_answers_waiting_for_you_while_the_check_card_is_open`;
+  - `orchestra::two_lands_needing_one_check_show_one_card`;
+  - `orchestra::the_lead_is_woken_when_the_person_agrees`.
 
-**Test.** Two concurrent `land_skipping` calls for the same item on a temp repo; a second call while the first
-waits on a check that blocks; after both, the working tree is clean and `HEAD` has the change exactly once.
+*Replay:* R6, R7, R8. *Tier V:* none.
 
-### F2 · Land changes of any size, and archive only after landing
+### Stage 2a · Stopped work stays reachable (F8)
 
-**Happened.** `task_land` refused the B-fix worker: "git output exceeded the read limit" (176 baseline PNGs plus 93
-screenshots, 284 files) (L12; §13 item 22). The worktree had already been archived, so a refused land had removed
-it; the branch survived.
+- *Evidence:* items 6, 10 and 27; L5, L13 and L15. Five hand merges.
+- *Cause (confirmed):*
+  - `stall_tick` replaces the verdict with a stop reason (`stalls.rs:40-44`).
+  - B4, Phase C and the C fix had never reported, so there was no verdict to keep.
+  - `unproven_why` (`landing.rs:80-84`) needs commits in the verdict, and `task_land` needs `Passed`
+    (`worker_work.rs:406`).
+- *Fix:*
+  - At a budget or time stop, Baaz judges what is committed. It runs `judge`'s writer body with no report:
+    commits, scope and the check. It stores the result beside the stop reason.
+  - Uncommitted files at the stop go to a preserved ref. The verdict names the ref and the files, and Baaz
+    never commits them on the worker's branch.
+  - A stopped reviewer's `last_assistant_text()` (already read at `stalls.rs:24`) becomes its report, as
+    `settle_unreported` does.
+  - "Take the work as it is" (the person's yes) counts as passed for the `after` chain.
+  - "Merged outside Baaz", for the lead (a tool) and the person (the card). It closes the task when the tip is
+    an ancestor of `HEAD`, or when every path in `base..tip` has the tip's blob in `HEAD`. Otherwise it refuses
+    and lists the differing paths.
+  - Separate failed git reads from empty results. Today `judge`'s `lead_git` calls time out silently into "no
+    commit" (`worker_work.rs:196-198`). Make that "Baaz could not read the worktree".
+  - Check whether `session_read` with no `query` already returns the last turns (`mcp-bridge/src/memory.rs:36`).
+    If it does, fix only its description.
+- *Not done:* the "13 of 41 criteria" tally stays. It was true: 28 criteria were judged by nobody. Reword it
+  to "28 criteria nobody has judged". V1 makes the count useful.
+- *Tests:*
+  - `orchestra::a_budget_stop_judges_the_commits_it_finds`;
+  - `orchestra::a_time_stop_preserves_uncommitted_files_in_a_ref`;
+  - `orchestra::a_stopped_reviewers_last_words_are_its_report`;
+  - `orchestra::merged_outside_baaz_closes_only_merged_work`;
+  - `worker_work::a_timed_out_git_read_is_not_no_commit`.
+- *Replay:* R3, R4, R5, R13. *Tier V:* `workers-block`, `workers-summary`, new `worker-stopped-budget`.
 
-**Cause.** `land_skipping` archives the worktree first (`land.rs:280-283`), then reads the whole
-`git diff --binary` into memory (`land.rs:291-296`) through `run_git_bytes`, whose output reader truncates and
-fails (`git_ops.rs:284-285`).
+### Stage 2b · Budgets that fit a phase (F7)
 
-**Fix.** Write the diff to a temp file and pass it to `git apply` by path, or land binary paths by blob with
-`update-index`, as `Landed::commit_on` already does. Archive the worktree only after the land commits. A refusal
-names the limit and the size.
+- *Evidence:* items 3, 3b and 13; L7 and L13. Workers ran to 8.9M and 47.5M against caps of 2M and 5M, and
+  wall-clock stops stranded work.
+- *Cause (confirmed):*
+  - Both provider folds count cache reads.
+  - `charge_turn` sums input and output (`db/tasks.rs:23-24`) at turn end (`db/turns.rs:57-59`).
+  - The defaults (`tasks.rs:188`) and caps (`goals.rs:459-463`) are guesses.
+- *Fix, in this order:*
+  1. Charge uncached input plus output. `UsageRow` already has `cache_read_tokens` and `cached_tokens`.
+  2. Only then set new defaults and caps, from M3.5's measured phases in the new unit.
+  3. Warn the worker and the lead at 50% and 80% of either limit, at turn end.
+  4. At the limit, give one bounded grace turn of a few minutes to commit and report. It is not charged into a
+     second stop.
+  5. Add `amend.budget` for the lead and a "Give it more" button for the person.
+- *Changed on purpose:* `worker_budget_stops_after_one_finished_turn_before_any_prod` (`:730`) and
+  `worker_budget_interrupts_an_in_flight_turn_at_the_time_limit` (`:757`).
+- *Tests:*
+  - `db::tasks::cache_reads_are_not_charged_as_input` (from recorded frames in `tests/fixtures/conformance`);
+  - `orchestra::the_lead_is_warned_at_80_percent`;
+  - `orchestra::a_worker_at_its_limit_gets_one_grace_turn`;
+  - `orchestra::amend_budget_resumes_a_stopped_task`.
+- *Follow-up, not this run:* charging mid-turn. Codex keeps running counts; no running count was found on the
+  Claude Code side.
 
-**Test.** A worker branch with 300 binary files over the old limit lands. A land refused for a conflict leaves the
-worktree in place.
+### Stage 3 · The lead stays awake, and every question can be answered (F4, F6)
 
-### F3 · Say when Baaz is waiting for the person, and ask once
+**F4 · Wake the lead when any task settles.**
+- *Cause (confirmed):* `task_settled` wakes the lead only when the task is urgent or every task has settled
+  (`reports.rs:207-208`). A wake for a lead with no runtime is dropped (`reports.rs:239`).
+- *Fix:*
+  - Add `lead_told: Option<i64>` on `Task`. A wake lists the tasks that settled after `lead_told` and names
+    what still runs.
+  - While the lead is mid-turn, queue at most one wake, and build its text when it is delivered.
+  - `task_wait` and `task_status` set `lead_told` for what they return.
+  - Persist the wake with the existing `Effect::WakeLead` (`tasks.rs:649`), and replay it on open.
+- *Changed on purpose:* `the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once`
+  (`app/sessions/tests/orchestra.rs:267`, assertion at `:351`).
+- *Tests:*
+  - `orchestra::a_review_settling_wakes_the_lead_while_a_writer_runs`;
+  - `orchestra::three_settles_mid_turn_give_one_wake`;
+  - `orchestra::a_wake_for_a_closed_lead_is_delivered_on_open`.
 
-**Happened.** The first `delegate` waited on the person agreeing to the project's setup and said only `queued`,
-which the tool calls "not a stall" (§13 item 8; L2). Later `task_land` waited 20 minutes on the project-check
-card while the lead saw only "Landing…" (§13 item 12).
+**F6 · Questions.**
+- *Cause (confirmed):*
+  - Continue sends only the ticked options (`session/questions.rs:226-247`).
+  - `skip_question` (`:372`) has no escalation branch, so Skip goes to the provider. That is where "Codex
+    couldn't do that" comes from.
+- *Cause (unverified; confirm first):* the card that would not take typing. An open escalation lives only in
+  runtime memory (`asks.escalations`, `:324`). A reopened runtime draws the card, but no answer path finds the
+  escalation.
+- *Fix:*
+  - Add `escalate(to: "lead" | "person")`, default `lead`. To the lead, it is a message and an urgent wake.
+    To the person, it is the card, and the answer is copied to the lead.
+  - `task_send` to a task with an open escalation resolves it, through `escalation_answered`
+    (`reports.rs:73-108`).
+  - Skip resolves an escalation.
+  - Continue sends typed text as `other`.
+  - The open question lives on `Task`, and the card is rebuilt on open.
+  - "Other…" becomes a real text field with a role and a label (rule 15).
+- *Tests:*
+  - `orchestra::an_escalation_to_the_lead_is_a_message_and_a_wake`;
+  - `orchestra::task_send_resolves_an_open_escalation_and_report_is_accepted`;
+  - `questions::skip_on_an_escalation_settles_it`;
+  - `questions::continue_sends_typed_text_with_nothing_ticked` (on the button path);
+  - `questions::an_escalation_survives_a_runtime_reopen`.
+  - Also extend the a11y ratchet for the card's text field.
 
-**Fix.**
-- A `waiting_for_you: <the step>` state in the results of `delegate`, `task_land` and `task_status`.
-- One card per command: a second request for a command already on a card joins it.
-- At the first `delegate` in a project, ask for the setup and the check together.
+*Replay:* R1, R2, R9, R10. *Tier V:* `workers-needs-you`, new `worker-question-typed`.
 
-**Test.** `delegate` and `task_land` with an unanswered agreement both return the waiting state. Two lands
-needing the same check show one card.
+### Stage 4a · A review means something (V1, V2, F10)
 
-### F4 · Wake the lead when any task reports, not only when all have settled
+This is the owner's first complaint: ten visual defects passed five reviews (owner-round; item 30).
 
-**Happened.** The lead slept beside finished work nine times: the A review, the B review, the D/E review, the
-D/E fix worker (32 min), the C fix worker and others. Each time the person had to prompt it (§13 items 9 and 9b).
-This was the run's biggest cost in wall-clock time.
+**V1 · A review has a result.**
+- *Cause (confirmed):* `judge` passes a reviewer that filed any report (`worker_work.rs:208-213`), so "hold, 2
+  P0" is green.
+- *Fix:*
+  - A reviewer's `report` takes `outcome: accept | hold`, plus `findings: [{severity, criterion, where,
+    evidence}]` and `not_checked`.
+  - The status move stays, so chains still release. But every surface words it from the outcome: workers row,
+    summary, wake, `task_status`. For example: "Review: hold · 2 P0 · 7 P1".
+  - A hold marks the reviewed criteria "not met", as `apply_review` (`tasks.rs:552-574`) does for unmet claims.
+  - `task_land` of a task with unjudged or reviewer-failed criteria needs `accept_unreviewed: "<reason>"`.
+    The reason is recorded and shown to the person.
 
-**Cause.** `task_settled` (`crates/baaz/src/orchestra/reports.rs:166-208`) wakes the lead only when the task is
-urgent (needs you, failed, stopped without reporting) or when *all* the lead's tasks have settled:
-`let wake = (urgent || all_settled)`. With a long writer still running, a finished review never wakes it.
+**V2 · Criteria say how they are proven.**
+- *Cause (confirmed):* the proof is guessed from the criterion's words (`proof_for`, `reports.rs:392-403`), and a
+  passing check marks every check-proven line met (`criterion_line`, `tasks.rs:528-545`).
+- *Fix:*
+  - `delegate` accepts `{text, proof: check | reviewer | screen | person}`. Plain text still falls back to the
+    guess.
+  - A `screen` criterion is met only when a reviewer session (not the writer) claims it, citing a capture from
+    the task's walk (V4) that Baaz recorded as delivered to that reviewer.
+  - A check-proven line names its command.
 
-**Fix.** Wake the lead whenever a task reports, passes or fails, with one wake per settle burst (a short debounce
-so three tasks settling together give one wake). The wake message names what settled and what is still running.
-Keep `all_settled` as the moment the wake says "nothing else is running".
+**F10 · A reviewer opens on the work and can read it.**
+- *Fix:*
+  - Add `delegate(reviews: <task id>)`, placed like `after` (`tasks.rs:399-408`).
+  - Add `delegate(proofs: [command])`. Baaz runs the commands in the reviewed worktree, under the check's
+    agreement rule, and gives the reviewer the output. Never parse commands out of prose.
+  - Scope `changes_read` (already a read tool, `mcp-bridge/src/pane.rs:49`) to a task's `base..tip`, plus the
+    base version of a file.
+  - Reclass `browser_emulate` as `read` (`classes.rs:146`). Update `mcp-bridge/tests/tool_classes.rs` and the
+    lists in `provider-claude-code/src/argv.rs:1314-1326`.
+  - `browser_run` stays `act`.
 
-**Test.** A lead with one long-running writer and one reviewer that reports: the lead is woken by the review.
-Three tasks settling within the debounce give one wake.
+*Tests:*
+- `a_review_that_holds_is_never_worded_passed`;
+- `a_hold_marks_the_reviewed_criteria_not_met`;
+- `task_land_names_criteria_nobody_judged`;
+- `a_screen_criterion_is_not_proven_by_the_writers_word`;
+- `an_explicit_proof_overrides_the_guess`;
+- `a_reviewer_with_reviews_opens_in_the_writers_worktree_with_the_diff`;
+- `browser_emulate_is_allowed_read_only`.
 
-### F5 · A worker's messages reach its lead while the lead waits on a card
+*Replay:* R14, R15, R16. *Tier V:* new `workers-review-hold`, `workers-summary`.
 
-**Happened.** Five messages from the D/E worker sat "Sent, not read yet" while the lead's turn was blocked on a
-card for the person (§13 item 18).
+### Stage 4b · Screens: Baaz looks, measures and records who looked (V3, V4)
 
-**Fix.** Messages from a lead's own workers are delivered into a turn that is waiting on a card. Otherwise, a
-lead's turn does not block on a worker's card at all: the card belongs to the worker.
+**V3 · A reviewer looks at the app in its own tab.**
+- *Unverified; confirm first:* a worker with no browser borrows its lead's page (`page_tools.rs:397-413`). If
+  so, give a review its own background tab instead.
+- Baaz serves the reviewed worktree. It starts the project's `run` there (`project_run.rs`) on its own ports,
+  and passes the URL as an input. In M3.5 the lead kept three servers running by hand.
+- Allow `browser_act` for a reviewer **only on the task's own preview origin**. If the origin is not known
+  where `answer_call` runs, stop and ask (a stop condition).
+- New tool `browser_measure`, class `read`. It runs fixed scripts written by Baaz, never agent code, and returns
+  facts with selectors and rectangles, never a verdict. It reports four facts, each traced to the owner round:
+  - horizontal overflow;
+  - a word broken across lines (item 8);
+  - a bordered box directly inside a bordered box, or two parallel borders within 2 px (items 1, 2, 6);
+  - the count of filled buttons in view (item 4).
 
-**Test.** A lead turn waiting on a worker's question card receives a later `task_send` from another worker.
+**V4 · Walks: named screens, captured by Baaz, attached to the task.**
+- A walk lists screens: name, path, widths, and optional steps to reach a state (click by accessible name, wait
+  for text). Declare it in `.baaz/project.toml` as `[[walk.screen]]`, or pass it to `delegate` as `walk`.
+- Baaz runs it with no model:
+  - "before", on the lead's folder, when the task is cut;
+  - "after", on the worktree, when the task reports.
+- A manifest of URL, width, commit, page errors and V3's facts sits with the captures under the task in the
+  state directory.
+- The verdict lists the screens declared, captured, and delivered to a reviewer. "Desktop English: never opened"
+  becomes a line the lead and the person see.
+- The wake, the card and the land step carry the contact sheet. The Workers summary gets a "Screens" row that
+  opens before/after pairs in the right pane.
+- A lead tool, `screens_walk`, walks the lead folder after lands, so the merged result is seen too.
+- Add a static fixture site with the four planted defects, `fixtures/walk-site/`, so the owner's first live
+  check is one command.
 
-### F6 · Questions: the lead answers its own worker's question, and every card can be answered
+*Tests:*
+- `walks::tests` (matrix expansion, manifest);
+- `a_walk_captures_before_at_cut_and_after_at_report` (with the in-memory page backend);
+- `the_verdict_lists_screens_no_reviewer_opened`;
+- `browser_measure` fact tests against fixture HTML, where the page backend allows.
 
-**Happened.** Three things kept cards from being answered:
+*Tier V:* new `workers-screens`, new `pane-show-screens`.
 
-- A worker's question addressed to the lead reached the person instead. The person's answer went to the
-  worker, never to the lead, which is the one that acts on it (§13 item 1; L8).
-- On a Codex worker, once the lead had answered with `task_send`, Skip on the card gave "Codex couldn't do
-  that". The task stayed needs_you, and the worker could not call `report` (§13 item 19).
-- Continue drops typed text (§13 item 5). The "Other…" answer is an `AXButton`, not a text field, so neither a
-  screen reader nor automation can type an answer (§13 item 16).
+*Deliberately not in it:* no pass/fail visual rules, and no pixel diffing of a project's pages. Baaz supplies
+the screens, the measurements and the record of who looked. The judgement stays with the reviewer, the lead and
+the person.
 
-**Fix.**
-- A question that asks for an amend, a scope change or anything the lead decides goes to the lead as a message.
-  A question that needs the person reaches the lead with the person's answer attached.
-- A lead's `task_send` that answers an open escalation resolves it. Skip always resolves the card. An open card
-  never bars `report`.
-- Continue sends the typed text as `other` whether or not an option is ticked (`session/questions.rs:226-247`).
-  Check `answer_provider_question` for the same gap.
-- "Other…" becomes a real text field with an accessibility role and label (rule 15).
+### Stage 5 · Scope and worktree contents (F9, F11)
 
-**Test.**
-- A worker's amend question becomes a message to the lead.
-- `task_send` clears the open escalation, and `report` succeeds after Skip.
-- Continue with typed text and no ticked option delivers the text, on the button's path.
-- An accessibility test finds a text field in the card.
-- Tier V: `workers-needs-you` and a new `worker-question-typed` entry.
+**F9 · Scope.**
+- A verdict that fails only on scope becomes its own state: `out_of_scope: [files]`, with the criteria lines
+  left as the check left them.
+- `task_send(amend.scope)` re-judges the task with no worker turn.
+- `own_changes` (`worker_work.rs:163-193`) also discounts the branches of the task's `after` writers, which are
+  already resolved at `reports.rs:187-190`. No parsing of the brief.
+- *Tests:*
+  - `a_scope_only_failure_keeps_the_check_lines`;
+  - `amend_scope_rejudges_without_a_turn`;
+  - `merging_an_after_branch_passes_scope`.
 
-### F7 · Budgets that fit a phase, that warn, and that keep the work
-
-**Happened.**
-- Tokens: A ran to 8.9M against 2M, and B4 to 47.5M against a 5M cap, overshooting ninefold before the stop.
-  Phase C and the C fix hit the 180-minute ceiling with good work uncommitted (§13 items 3, 3b, 13; L7, L13).
-- The C reviewer used 11.7M and was stopped before reporting, losing its findings (§13 item 27; L15).
-- The lead cut B4 at 141 of 180 minutes to save the by-eye round, which is scope shaped by a cap (§13 item 13).
-
-**Cause.** Both providers' `tokens_in` include cached input (Codex `fold.rs:2450`, Claude Code `fold.rs:1295-1297`),
-and `charge_turn` (`baaz-core/src/db/tasks.rs:23`) sums it. The charge lands only at turn end, and `stall_tick`
-(`orchestra/stalls.rs:40-44`) compares after the fact. The default and cap (`tasks.rs:188`, `goals.rs:459-463`)
-are guesses.
-
-**Fix.**
-- Budget on uncached input plus output, or weight cache reads at their price.
-- Charge from the provider's running counts during the turn.
-- At 50% and 80% of either limit, tell the worker and the lead: the worker can commit what it has, and the lead
-  can raise the limit.
-- At the limit, ask the worker for its report before stopping, with a short grace window. A reviewer's stop
-  captures its last assistant turn as the report.
-- Let the lead and the person raise a task's limits (`amend.budget`). Set the default and cap from what M3.5
-  measured: a phase used 3–10M uncached tokens and 2–4 hours. Allow up to 6 hours on a subscription.
-
-**Test.**
-- A turn with 90% cache reads is charged mostly as cache.
-- The 80% warning fires mid-turn.
-- A worker at its limit commits and reports in the grace window.
-- A stopped reviewer's last turn becomes its report.
-- `amend.budget` raises a stopped task's limit and resumes it.
-
-### F8 · A stopped task's work stays reachable; a task merged outside Baaz can be closed
-
-**Happened.**
-- A writer stopped at its budget, with its check green, could never pass, land or release its `after` chain
-  (§13 item 6; L5).
-- Five tasks were merged by hand. Each then stayed "Needs you" for good, its worktree locked, with nothing to
-  dismiss it (§13 item 10).
-- The summary read "13 of 41 criteria met" because every review criterion counts as "Not proven, nothing checks
-  it" (§13 item 26).
-
-**Cause.** The stall verdict replaces the judged verdict (`stalls.rs:40-44`). `task_land_unproven` needs commits
-in the verdict (`orchestra/landing.rs:80-84`), and `task_land` needs `Passed` (`worker_work.rs:406`).
-
-**Fix.**
-- A budget or time stop keeps the judged verdict beside the stop reason.
-- The card offers "Take the work as it is" (the person's yes, as an unproven land; it counts as passed for the
-  `after` chain) and "Give it more" (F7).
-- A third action, "Merged outside Baaz", is for the lead (a tool) and the person (the card). It checks that the
-  branch tip is an ancestor of the root's `HEAD`, then closes the task and releases its worktree.
-- Review criteria get their own state: judged by the reviewer, accepted by the lead. Closed tasks drop out of
-  the tally.
-
-**Test.**
-- A budget-stopped task with commits can be landed unproven and releases its chain.
-- "Merged outside Baaz" refuses when the tip is not merged, and closes the task when it is.
-- The tally counts a passed review as met.
-- Tier V: `workers-block`, `workers-summary` and a new `worker-stopped-budget` entry.
-
-### F9 · Scope that follows the person's approvals and the plan
-
-**Happened.** Scope rules blocked finished, green work four times:
-
-- Files the person approved were still out of scope. The card then showed every criterion as "Not met by the
-  check" although the check had passed (§13 item 2; L3).
-- Scope lists were narrower than the plan row they encoded (L9, twice).
-- A worker told to build on another task's branch merged it and was refused, because the merged files fall
-  outside its scope (§13 item 29).
-
-**Fix.**
-- When the person's answer approves named files, add them to the scope (`amend.scope`), and say so.
-- A scope-only refusal shows as just that, with the criteria left as the check left them.
-- The scope diff runs from the task's starting point, plus any branch the brief names as a base. Files whose
-  content equals a named base branch are not counted.
-- `delegate` warns when a scope list omits a path that the brief's own plan row names.
-
-**Test.**
-- An approval adds the files to scope.
-- A scope-only refusal keeps "Met by the check" on the criteria.
-- A worker that merges its declared base branch passes scope.
-
-### F10 · Reviewers can see, run and measure what they review
-
-**Happened.** Every review needed a workaround (§13 items 4 and 25; L4, L11):
-
-- The A reviewer opened in the project folder, which still held the pre-change code. It could not diff the
-  work.
-- A reviewer can't run the proofs the writer claims.
-- The C reviewer's `browser_emulate` and `browser_run` were refused: "approval policy is never".
-- `session_read` returns a stranded reviewer's brief, not its findings (L15).
-
-**Cause.** `place_for` (`baaz-core/src/tasks.rs:399-408`) puts a reviewer in the writer's worktree only when it is
-chained `after` it. Reviewers run Read-only with Bash and the terminal denied, and browser scripts count as
-writes.
-
-**Fix.**
-- A reviewer opens on the reviewed branch whenever its brief names a writer's task or branch.
-- Baaz puts the base-to-tip diff, the commit list and the changed files' base versions in front of the reviewer
-  as inputs.
-- Baaz runs the task's check, plus any commands the brief names as proofs, in the reviewed worktree, and gives
-  the reviewer the output.
-- `browser_emulate` and read-only page scripts join the reviewer's set: they change nothing on disk.
-- `session_read` returns the last assistant turns, not the brief.
-
-**Test.**
-- A reviewer delegated without `after`, but naming a writer's task, opens in that worktree with the diff as an
-  input.
-- A proof command's output reaches the reviewer.
-- A reviewer's `browser_emulate` is allowed.
-- `session_read` on a stopped session returns its last turn.
-
-### F11 · Worktrees carry what the brief needs
-
-**Happened.**
-- Acme's approved reference screens are git-ignored JPGs, so no worker had them (§13 item 7; L1). The skip
-  list named all 49 among 13,224 skipped paths.
-- Workers in separate worktrees each took the "next free" owner-question number from their own copy, so two
-  workers both used 34 (§13 item 23).
-
-**Fix.**
+**F11 · Worktree contents.**
 - Summarise skipped files by reason, and warn when a skipped path is named in the brief or the project's docs.
-- Let `.baaz` mark ignored paths that every worktree needs: `copy` or `link`, plan 100 §4.
-- At land time, flag a new heading or table row number that two branches both add to the same file.
+- Add a `.baaz` `link`/`copy` for ignored paths that every worktree needs (plan 100 §4).
+- *Tests:*
+  - `a_brief_naming_an_ignored_file_gets_a_warning`;
+  - `a_baaz_link_reaches_the_worktree`.
 
-**Test.**
-- A brief that names an ignored file gets a warning.
-- A `.baaz` `link` puts the file in the worktree.
-- Two branches adding row 34 to one file are flagged at land.
+*Replay:* R11, R12.
 
-### F12 · The composer and the sidebar stay where the person expects
+### Stage 6 · Baaz's own screens (F12)
 
-**Happened.**
-- The Send button becomes Stop in the same place once a turn starts. Twice the person pressed Send just as the
-  lead started a turn, and stopped it (§13 items 15 and 15b).
-- The workers list cut off its newest row at 13 or more workers (§13 item 20).
-- The sidebar reordered under the pointer and opened the wrong session (§13 item 21).
-- The question card moved while the person answered it, so one click ticked the wrong option (§13 items 17 and
-  28).
-- The "waiting for you" banner and five "Sent, not read yet" rows covered the card (§13 item 17).
-- A failure notice ("Claude Code couldn't do that") said neither what was tried nor why (§13 item 24).
-- A goal offer misread a plain statement ("has passed") as a condition (§13 item 11).
+None of these causes has been read in code yet. **Each item starts by finding its cause, and stops if it
+cannot.**
 
-**Fix.**
-- Send stays Send and queues while the session is busy, as Enter already does. Stop is its own button, and on a
-  lead with running workers it asks first.
-- The workers list scrolls to its last row.
-- The sidebar holds its order while the pointer is over it.
-- The waiting banner opens the card, or a sheet with it. Queued rows collapse into one count. "Needs you" lists
-  the questions themselves.
-- A failure notice names the action and the cause.
-- The goal offer does not fire on a past-tense statement.
+- **Send turns into Stop in place.**
+  - Send stays Send and queues while busy, as Enter already does. Stop is its own control.
+  - On a lead with running workers, Stop asks first.
+- **A card buried under banners and queued rows.**
+  - The waiting banner opens the card.
+  - Queued rows collapse into one count.
+  - "Needs you" lists the questions themselves.
+  - The card keeps its place while it is answered.
+- **The workers list cuts off its last row** at 13 or more workers.
+- **A failure notice names neither the action nor the cause**, e.g. "Claude Code couldn't do that".
 
-**Test.** Tier V before and after on:
+*Tier V:*
+- `workers-sidebar`, `workers-pane`, `workers-needs-you` and `steer-mid-turn`;
+- new `composer-busy-send`, `workers-many` (14 rows) and `card-under-banner`.
 
-- `workers-sidebar`, `workers-pane` and `workers-needs-you`;
-- new entries `composer-busy-send`, `workers-many` (14 rows) and `card-under-banner`;
-- `steer-mid-turn`.
-
-Interaction tests:
-
+*Interaction tests:*
 - Send while busy queues the message.
 - Stop with running workers asks first.
 
-## 4. Project-side, not Baaz
+## 3. The end-to-end proof: an offline replay of M3.5
 
-These came up in the run but are fixed in Acme's own files, which belong to the owner. Tell the owner;
-don't change them from this run:
+`crates/baaz/src/app/sessions/tests/m35_replay.rs` builds on the harness the orchestration tests already use:
+`scripted_factory` (`tests/support.rs:11`), a temporary git repository, and the `Sent` recorder. A scripted
+lead and scripted workers; no CLI and no network (rule 4). The test drives only what a person would decide,
+and counts those decisions.
 
-- `.baaz/setup.sh` creates each worker's database but never migrates it, so 8 tests fail with 500 errors in every
-  worktree (L10). Add `php artisan migrate --env=testing --force` after creating the database.
-- After any rebuild in a worker's worktree, run `php artisan view:clear && php artisan config:clear` before
-  trusting a test result (L14).
-
-Plan 100 §4 should give a `setup` example that migrates, so other projects don't repeat this.
-
-## 5. Stages
-
-Ordered by what blocks a run, safety first. Each stage is one branch, one gate and one merge.
-
-| Stage | Items | Why this order | Tier V |
+| # | Scenario from the run | Passes when | Stage |
 |---|---|---|---|
-| 1 · Safety | F1, F2, F3 | A land must never revert work, and must never be retried blind | none (no screen) |
-| 2 · Budgets and stopped work | F7, F8 | Five hand merges; nothing finishes without this | `workers-block`, `workers-summary`, new `worker-stopped-budget` |
-| 3 · The lead stays awake and answerable | F4, F5, F6 | Nine idle waits and three unanswerable cards | `workers-needs-you`, new `worker-question-typed` |
-| 4 · Reviewers | F10 | Every review needed a workaround | none beyond the transcript entries |
-| 5 · Scope and worktree contents | F9, F11 | Wasted rounds, not blockers once Stage 2 lands | none |
-| 6 · Screens | F12 | Accidental stops and misclicks; needs the earlier states to exist | new `composer-busy-send`, `workers-many`, `card-under-banner` |
+| R1 | A review reports while a writer still runs | the lead is woken, naming the review; no prompt | 3 |
+| R2 | Three tasks settle while the lead is mid-turn | one queued wake names all three | 3 |
+| R3 | A writer stops at its budget with commits and a green check | the verdict holds both; one yes lands it; the chained review starts | 2a |
+| R4 | A writer stops at its time limit with two uncommitted files | the files are in a preserved ref the verdict names | 2a |
+| R5 | A reviewer stops at its budget | its last words are its report, and appear in the wake | 2a |
+| R6 | A change of 300 binary files | lands; a land refused for a conflict keeps the worktree | 1 |
+| R7 | `task_land` twice while the first waits | the second says already landing; tree clean; change in `HEAD` once | 1 |
+| R8 | The first `delegate` needs the setup agreed | `waiting_for_you` within seconds, and the same in `task_status` | 1 |
+| R9 | A worker escalates and the lead answers with `task_send` | the task runs; the card settles; `report` is accepted | 3 |
+| R10 | Continue with typed text and nothing ticked; Skip on an escalation | both reach the worker | 3 |
+| R11 | A scope-only failure, then `amend.scope` | passes with no worker turn; criteria lines unchanged | 5 |
+| R12 | A worker merges its `after` task's branch | passes scope | 5 |
+| R13 | A task merged by hand | closes when merged; refuses, naming paths, when not | 2a |
+| R14 | A review reports "hold, 2 P0" | never worded passed; criteria not met; the land names them | 4a |
+| R15 | A screen criterion the writer claims met | not proven until a reviewer cites a delivered capture | 4a/4b |
+| R16 | A reviewer delegated with `reviews:` and no `after` | opens in the writer's worktree with the diff | 4a |
 
-Stages 4 and 5 are independent of each other and can run side by side after Stage 3. Stage 6 waits for Stages 2
-and 3, because it draws their new states.
+**Final assertion:** across R1–R16, the person acts only on R3's yes and the one question R9 sends up, and Baaz
+(not the test) sends every wake.
 
-**Done when.** A rerun of an Acme-sized milestone with the same lead prompt needs the person only for
-decisions the lead escalates, with:
+## 4. What this run cannot prove
 
-- no hand merges;
-- no prompts to wake the lead;
-- no card that can't be answered on its own surface.
+Under rule 4 the run can test everything in `baaz-core`, the orchestration flow with scripted providers,
+token accounting from recorded frames, tool classes, and card and workers states as Tier V captures. It
+**cannot** prove the items below. The final report lists them, word for word, under "not proven":
 
-Measure it on the next milestone (M4) and record the counts against §1's table.
+1. That Codex and Claude Code, as shipped, let a Read-only reviewer call `browser_emulate` and
+   `browser_measure`.
+2. Real page rendering. Captures use an in-memory browser, so the `browser_measure` scripts and real walk
+   screenshots are unchecked. `fixtures/walk-site/` is the owner's one-command first check.
+3. Mid-turn token counts from live streams (deferred anyway).
+4. That Send/Stop mis-clicks and the moving card are gone for a real hand. A capture proves the layout only.
+5. Accessibility as a screen reader or computer use sees it, beyond the a11y ratchet.
+
+If the owner approves a few Codex turns before the run (rule 19), one live pass can retire items 1 and 2.
+
+## 5. Follow-ups, not this run
+
+- Charging tokens mid-turn on the Claude Code side.
+- The sidebar reordering under the pointer (item 21).
+- The goal offer misreading "has passed" (item 11).
+- Owner-question numbers colliding across worktrees (item 23): a project convention, not Baaz's.
+- A warning when a scope list omits a path the plan names: text matching with no ground truth.
+
+## 6. Project-side, not Baaz (tell the owner)
+
+- Acme's `.baaz/setup.sh` never migrates the worker database (L10). Add
+  `php artisan migrate --env=testing --force`.
+- Clear the view and config caches after a rebuild in a worktree, before trusting a test (L14).
+- Plan 100 §4 should show a `setup` example that migrates.
+
+## 7. Stage order
+
+```
+0 ─ 1 ─┬─ 2a ─┬─ 2b
+       │      ├─ 4a ─ 4b ─┐
+       │      └─ 5        ├─ 6
+       └─ 3 ──────────────┘
+```
+
+Run 2a before 2b: stranded work blocks a run, while budget tuning does not. 4a and 4b come before 5 and 6.
+They answer the owner's first complaint, and stage 6 draws their states.
+
+## 8. Kickoff prompt for the autonomous Opus run
+
+> Run plan 101 in `~/Projects/harness` (`docs/101-m35-fix-run.md`) from Stage 0 to the end, without stopping
+> to ask me. Read AGENTS.md, the plan, `docs/101a-fable-advice.md`, and the M3.5 evidence it lists, in that
+> order.
+>
+> - Work one stage at a time, each on its own branch in `~/Projects/c91-wt/`.
+> - Meet every point of the done-test in §0 before merging a stage to `main`. That includes the recorded
+>   fail-first proof and the independent check by a fresh session.
+> - Keep `docs/101-status.md` current as you go.
+> - When a stop condition in §0 fires, leave that stage unmerged, write the question in the status file, and
+>   carry on with the stages that do not depend on it.
+> - Never push, never run a real provider CLI, and never answer a macOS prompt.
+>
+> When you finish, put the replay table, the stages merged and left, and the not-proven list at the top of the
+> status file.

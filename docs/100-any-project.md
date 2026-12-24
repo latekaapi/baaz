@@ -775,5 +775,11 @@ and L14, which are project-side.
 29. **The scope check counts files merged in from a branch the worker was told to build on**, so finished,
     green work was refused.
 
-**The fix run is planned in [docs/101-m35-fix-run.md](101-m35-fix-run.md):** twelve fixes (F1–F12) in six
-stages, safety first.
+30. **Reviews passed a visibly broken milestone.** The owner found ten obvious visual defects minutes after
+    five reviews had passed M3.5 (`acme-10x/…/m3.5/owner-round/`). A reviewer's task passes on any
+    report (`judge`, `worker_work.rs:208-213`), so a hold shows as Passed. Visual criteria count as proven with
+    nobody looking. A reviewer cannot resize, click or measure. Nobody recorded which screens were opened.
+
+**The improvement run is planned in [docs/101-m35-fix-run.md](101-m35-fix-run.md)**, written for an autonomous
+Opus run and reviewed by Fable ([101a](101a-fable-advice.md)). It has nine stages, and its end-to-end proof is an
+offline replay of the M3.5 failures.
