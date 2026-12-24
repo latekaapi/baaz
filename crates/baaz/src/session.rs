@@ -526,7 +526,7 @@ pub enum SessionEvent {
     OpenWorker { worker: String },
     /// the person answered an escalation card (Baaz's own
     /// question, put up for a worker's `escalate`).
-    EscalationAnswered { task_id: String, card_id: String, answer: String },
+    EscalationAnswered { task_id: String, card_id: String, answer: Option<String> },
     /// Plan mode went on or off, or a mode just picked was refused: what the
     /// session reopens in is what it stands in now.
     StandingChanged,
@@ -880,6 +880,8 @@ pub enum SessionEvent {
     /// The backfill's first page applied: the application pins the tail while
     /// later pages land. The view is already on screen; this swaps nothing.
     HistoryReady,
+    /// The backfill's last page applied, when it was not also the first.
+    HistoryRead,
     /// The transcript came to rest at its end in a drawn frame — the
     /// person has read this session to the end, so the application clears
     /// its `DoneUnread` (task 3.1). Emitted on the frame the list arrives at
@@ -916,7 +918,6 @@ pub enum SessionEvent {
     /// D6: an image (a sent tile, a Markdown image) for the image view.
     OpenImage(PathBuf),
 }
-
 
 /// The one billing hold over the composer: the send the
 /// rule held back, and its question ([`baaz_core::billing::Hold::question`]),
@@ -1098,7 +1099,8 @@ pub struct SessionView {
     feedback_open: Option<(String, String)>,
     /// The feedback field itself. The card never owns text; this does.
     feedback: Entity<TextareaState>,
-    /// Which question block has its "Explain instead" field open.
+    /// The question block the field below is held to: its "Explain instead"
+    /// was pressed, or the person types there.
     clarify_open: Option<String>,
     /// That field.
     pub(crate) clarify: Entity<TextareaState>,
@@ -1212,15 +1214,7 @@ impl SessionView {
                 this.on_draft_changed(cx);
             }
         });
-        // The feedback fields name the same provider: whoever reads the
-        // answer is whoever the session runs on.
-        let provider_label = provider.label();
-        let feedback = cx.new(|cx| {
-            composer_state_rows(format!("Why not? {provider_label} reads this."), 2, 4, window, cx)
-        });
-        let clarify = cx.new(|cx| {
-            composer_state_rows("Answer in your own words".to_owned(), 2, 4, window, cx)
-        });
+        let (feedback, clarify, typed) = Self::card_fields(provider.label(), window, cx);
         // B12 "Fold finished turns" (Settings → General) is read from the
         // layout global, never copied in: a flip re-folds this view, shown
         // or parked, when its rows were built under the other value.
@@ -1268,48 +1262,12 @@ impl SessionView {
             focus: cx.focus_handle(),
             tasks: Vec::new(),
             terminal_tick: None,
-            _subscriptions: vec![subscription, layout_watch, redraw, events],
+            _subscriptions: vec![subscription, typed, layout_watch, redraw, events],
         };
         if let Some(drafts) = parked {
             view.restore_card_drafts(*drafts, window, cx);
         }
         view
-    }
-
-    /// Give the waiting session its unfinished answers before the registry
-    /// drops this view. Widget entities, focus and subscriptions stay here.
-    pub(crate) fn park_card_drafts(&mut self, cx: &mut Context<Self>) {
-        let clarification = self.open_clarify(cx).map(|id| (id, self.clarify.read(cx).value().to_string()));
-        if self.feedback_open.is_none() && clarification.is_none() && self.selections.is_empty() && self.previews.is_empty() {
-            return;
-        }
-        let drafts = ParkedCardDrafts {
-            feedback: self.feedback_open.take().map(|choice| (choice, self.feedback.read(cx).value().to_string())),
-            clarify_open: self.clarify_open.take(),
-            clarification,
-            selections: std::mem::take(&mut self.selections),
-            previews: std::mem::take(&mut self.previews),
-        };
-        self.runtime.as_mut(cx).asks.parked_card_drafts = Some(Box::new(drafts));
-    }
-
-    fn restore_card_drafts(&mut self, drafts: ParkedCardDrafts, window: &mut Window, cx: &mut Context<Self>) {
-        let (feedback_open, feedback_text) = drafts.feedback.unzip();
-        self.feedback_open = feedback_open;
-        self.clarify_open = drafts.clarify_open;
-        self.selections = drafts.selections;
-        self.previews = drafts.previews;
-        // The provider could have settled a card while nobody drew it. Use
-        // the fresh card list before seeding either text field.
-        self.refresh_render_cache(cx);
-        if let Some(text) = feedback_text.filter(|_| self.feedback_open.is_some()) {
-            self.feedback.update(cx, |field, cx| field.set_value(text, window, cx));
-        }
-        if let Some((id, text)) = drafts.clarification {
-            if self.open_clarify(cx).as_ref() == Some(&id) {
-                self.clarify.update(cx, |field, cx| field.set_value(text, window, cx));
-            }
-        }
     }
 
     /// The runtime this view draws.
@@ -2042,8 +2000,8 @@ impl SessionRuntime {
     }
 
     /// Whether shutting this session down would lose work: a turn in
-    /// flight, a refused draft awaiting its composer, a pending card, or a
-    /// start still on the wire. Eviction never shuts such a runtime down — it
+    /// flight, a refused draft awaiting its composer, a pending card, a
+    /// start still on the wire, or workers it is to be woken for. Eviction never shuts such a runtime down — it
     /// may drop the view, never the runtime.
     pub(crate) fn must_stay_alive(&self) -> bool {
         self.turn.busy()
@@ -2053,6 +2011,7 @@ impl SessionRuntime {
             || !self.asks.external_approvals.pending().is_empty()
             || !self.asks.external_questions.is_empty()
             || self.newest_pending_question().is_some()
+            || self.delegation.workers.iter().any(|row| !row.state.settled())
     }
 
     /// The sends waiting on the start, in order (tests read what an ask
@@ -2357,7 +2316,6 @@ pub(crate) const FOLDER_MISSING_TEXT: &str = "This session's folder was moved or
 /// after its branch landed.
 pub(crate) const LANDED_TEXT: &str = "This session's worktree was removed after landing. It now belongs to the project folder.";
 pub(crate) const SHARED_FOLDER_TEXT: &str = "Another session is working in this folder. Edits from both will mix.";
-
 
 /// The pending question a block id names, resolved once so the callers do not
 /// each re-walk the fold.

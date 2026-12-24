@@ -340,6 +340,7 @@ impl SessionView {
             aui_motion::request_frame(window);
         }
         self.sync_render_cache(cx);
+        self.drop_orphaned_words(window, cx);
         #[cfg(feature = "probe")]
         if let Some(sent_at) = self.runtime.read(cx).probe.send_trace_turns {
             let replied = self.list.cached_turns.len() >= sent_at + 2
@@ -1386,14 +1387,14 @@ impl SessionView {
         let feedback_toggle = cx.listener(|this: &mut Self, (approval, choice): &(String, Option<String>), window, cx| {
             this.toggle_feedback(approval.clone(), choice.clone(), window, cx);
         });
-        let select = cx.listener(|this: &mut Self, (id, index): &(String, usize), _, cx| {
-            this.select_option(id.clone(), *index, cx);
+        let select = cx.listener(|this: &mut Self, (id, index): &(String, usize), window, cx| {
+            this.select_option(id.clone(), *index, window, cx);
         });
         let toggle_preview = cx.listener(|this: &mut Self, (id, index): &(String, usize), _, cx| {
             this.toggle_preview(id.clone(), *index, cx);
         });
-        let answer = cx.listener(|this: &mut Self, id: &String, _, cx| this.answer_question(id.clone(), cx));
-        let skip = cx.listener(|this: &mut Self, id: &String, _, cx| this.runtime.update(cx, |rt, cx| rt.skip_question(id.clone(), cx)));
+        let answer = cx.listener(|this: &mut Self, id: &String, window, cx| this.answer_question(id.clone(), window, cx));
+        let skip = cx.listener(|this: &mut Self, id: &String, window, cx| this.skip_question(id.clone(), window, cx));
         let clarify = cx.listener(|this: &mut Self, id: &String, window, cx| {
             this.clarify_question(id.clone(), window, cx);
         });

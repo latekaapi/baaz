@@ -2590,13 +2590,13 @@ fn a_pick_all_card_keeps_every_pick(cx: &mut gpui::TestAppContext) {
         tx.unbounded_send(provider::ProviderEvent::Deltas { session_id: Some("s-1".to_owned()), deltas }).expect("the lane channel is open");
     });
     vc.run_until_parked();
-    vc.update(|_, cx| {
+    vc.update(|window, cx| {
         view.update(cx, |view, cx| {
-            view.select_option("ask-req-0".to_owned(), 0, cx);
-            view.select_option("ask-req-0".to_owned(), 2, cx);
-            view.select_option("ask-req-0".to_owned(), 1, cx);
-            view.select_option("ask-req-0".to_owned(), 1, cx);
-            view.answer_question("ask-req-0".to_owned(), cx);
+            view.select_option("ask-req-0".to_owned(), 0, window, cx);
+            view.select_option("ask-req-0".to_owned(), 2, window, cx);
+            view.select_option("ask-req-0".to_owned(), 1, window, cx);
+            view.select_option("ask-req-0".to_owned(), 1, window, cx);
+            view.answer_question("ask-req-0".to_owned(), window, cx);
         });
     });
     vc.run_until_parked();
@@ -2677,12 +2677,12 @@ fn several_question_cards_are_one_card_a_step_at_a_time(cx: &mut gpui::TestAppCo
     };
     assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).waiting_on_you()), Some((0, 1)), "one prompt waits");
     assert_eq!(showing(vc).as_deref(), Some("ask-req-0"));
-    vc.update(|_, cx| view.update(cx, |view, cx| view.select_option("ask-req-0".to_owned(), 1, cx)));
+    vc.update(|window, cx| view.update(cx, |view, cx| view.select_option("ask-req-0".to_owned(), 1, window, cx)));
     assert_eq!(showing(vc).as_deref(), Some("ask-req-1"), "a pick goes on to the next");
     vc.update(|_, cx| view.update(cx, |view, cx| view.wizard_back("ask-req-1".to_owned(), cx)));
     assert_eq!(showing(vc).as_deref(), Some("ask-req-0"), "Back shows the one before");
-    vc.update(|_, cx| view.update(cx, |view, cx| view.select_option("ask-req-0".to_owned(), 0, cx)));
-    vc.update(|_, cx| view.update(cx, |view, cx| view.select_option("ask-req-1".to_owned(), 1, cx)));
+    vc.update(|window, cx| view.update(cx, |view, cx| view.select_option("ask-req-0".to_owned(), 0, window, cx)));
+    vc.update(|window, cx| view.update(cx, |view, cx| view.select_option("ask-req-1".to_owned(), 1, window, cx)));
     assert!(handle.question_commands().is_empty(), "nothing leaves before the last answer");
     vc.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -2713,9 +2713,9 @@ fn questions_answer_dismiss_and_clarify_through_the_lane(cx: &mut gpui::TestAppC
         .expect("the lane channel is open");
     });
     vc.run_until_parked();
-    vc.update(|_, cx| {
-        view.update(cx, |view, cx| view.select_option("q-1".to_owned(), 1, cx));
-        view.update(cx, |view, cx| view.answer_question("q-1".to_owned(), cx));
+    vc.update(|window, cx| {
+        view.update(cx, |view, cx| view.select_option("q-1".to_owned(), 1, window, cx));
+        view.update(cx, |view, cx| view.answer_question("q-1".to_owned(), window, cx));
     });
     vc.run_until_parked();
     let answers = handle.question_commands();
@@ -2770,9 +2770,9 @@ fn claude_code_question_cards_answer_on_the_lane(cx: &mut gpui::TestAppContext) 
         .expect("the lane channel is open");
     });
     vc.run_until_parked();
-    vc.update(|_, cx| {
-        view.update(cx, |view, cx| view.select_option("q-1".to_owned(), 0, cx));
-        view.update(cx, |view, cx| view.answer_question("q-1".to_owned(), cx));
+    vc.update(|window, cx| {
+        view.update(cx, |view, cx| view.select_option("q-1".to_owned(), 0, window, cx));
+        view.update(cx, |view, cx| view.answer_question("q-1".to_owned(), window, cx));
     });
     vc.run_until_parked();
     vc.update(|_, cx| {
@@ -2797,10 +2797,10 @@ fn a_question_answers_through_the_runtime_alone(cx: &mut gpui::TestAppContext) {
     let runtime = vc.update(|_, cx| view.read(cx).runtime().clone());
     drop(view);
     vc.run_until_parked();
-    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.answer_question("q-1", Vec::new(), cx)));
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.answer_question("q-1", Vec::new(), None, cx)));
     vc.run_until_parked();
     assert!(handle.question_commands().is_empty(), "nothing picked, nothing sent");
-    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.answer_question("q-1", vec![1], cx)));
+    vc.update(|_, cx| runtime.update(cx, |rt, cx| rt.answer_question("q-1", vec![1], None, cx)));
     vc.run_until_parked();
     let sent = handle.question_commands();
     let [provider::Command::AnswerQuestion { question, answers, .. }] = &sent[..] else { panic!("one answer, drew {sent:?}") };
@@ -6868,8 +6868,8 @@ fn evicted_view_reopens_with_card_text_and_ticked_answers(cx: &mut gpui::TestApp
     vc.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.refresh_render_cache(cx);
-            v.select_option("q-1".into(), 0, cx);
-            v.select_option("q-1".into(), 1, cx);
+            v.select_option("q-1".into(), 0, window, cx);
+            v.select_option("q-1".into(), 1, window, cx);
             v.clarify_question("q-1".into(), window, cx);
             v.step_feedback("Either region works.", window, cx).unwrap();
             v.toggle_feedback("ap-1".into(), Some("decline".into()), window, cx);

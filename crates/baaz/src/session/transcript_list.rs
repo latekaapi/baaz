@@ -831,8 +831,10 @@ impl TranscriptList {
                     feedback_live |= feedback_open.as_ref().is_some_and(|(open, _)| open == id);
                 }
             }
-            if !site.questions.is_empty() && (!over || rt.ended_on_questions(&self.cached_turns[site.turn_ix])) {
-                for id in &site.questions {
+            if !site.questions.is_empty() {
+                let turn_waits = !over || rt.ended_on_questions(&self.cached_turns[site.turn_ix]);
+                // A worker's question waits however its turn stands.
+                for id in site.questions.iter().filter(|id| turn_waits || rt.asks.escalation_of(id).is_some()) {
                     if keep_picks {
                         live_questions.insert(id.as_str());
                     }

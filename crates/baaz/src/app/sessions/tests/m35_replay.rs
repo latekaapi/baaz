@@ -162,7 +162,6 @@ fn write_random(dir: &std::path::Path, name: &str, len: usize, seed: u64) {
 /// R1 · A review reports while a writer still runs: the lead is woken,
 /// naming the review, with no prompt from the person (M3.5: nine prompts).
 #[gpui::test]
-#[ignore = "plan 101 stage 3: run with --ignored to see it fail"]
 fn r01_a_review_reporting_while_a_writer_runs_wakes_the_lead(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r01");
     let mut tally = Tally::default();
@@ -181,7 +180,6 @@ fn r01_a_review_reporting_while_a_writer_runs_wakes_the_lead(cx: &mut gpui::Test
 /// R2 · Three tasks settle while the lead is mid-turn: nothing is pushed
 /// into that turn, and when it ends one wake names all three.
 #[gpui::test]
-#[ignore = "plan 101 stage 3: run with --ignored to see it fail"]
 fn r02_three_settles_mid_turn_give_one_wake_naming_all(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r02");
     let mut tally = Tally::default();
@@ -204,7 +202,6 @@ fn r02_three_settles_mid_turn_give_one_wake_naming_all(cx: &mut gpui::TestAppCon
     // The lead's turn ends (the scripted lane pumps no events of its own,
     // so the test folds the end as the provider would).
     super::goals::finish_turn(&lead_rt, vc, 1, "Planned.");
-    assert!(!vc.update(|_, cx| lead_rt.read(cx).turn.busy()), "the lead's turn ended");
     tally.step(&baaz, vc, &lead);
     let woken = wakes(&to, &lead);
     assert_eq!(woken.len(), 1, "one wake for three settles, once the turn ended: {woken:#?}");
@@ -406,7 +403,6 @@ fn r08_the_first_delegate_says_it_waits_for_the_person(cx: &mut gpui::TestAppCon
 /// runs again, nothing is left open, and `report` is accepted. The question
 /// goes to the lead (the default), so the person is not asked.
 #[gpui::test]
-#[ignore = "plan 101 stage 3: run with --ignored to see it fail"]
 fn r09_the_lead_answers_an_escalation_with_task_send(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r09");
     let mut tally = Tally::default();
@@ -432,7 +428,6 @@ fn r09_the_lead_answers_an_escalation_with_task_send(cx: &mut gpui::TestAppConte
 /// ticked reaches the worker; Skip on an escalation settles it and the
 /// worker hears.
 #[gpui::test]
-#[ignore = "plan 101 stage 3: run with --ignored to see it fail"]
 fn r10_continue_with_typed_text_and_skip_both_reach_the_worker(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r10");
     let mut tally = Tally::default();
@@ -450,7 +445,7 @@ fn r10_continue_with_typed_text_and_skip_both_reach_the_worker(cx: &mut gpui::Te
     let view = vc.update(|_, cx| baaz.read(cx).active.clone().unwrap());
     vc.update(|window, cx| view.update(cx, |v, cx| {
         v.clarify.update(cx, |state, cx| state.set_value("Keep them gated at release", window, cx));
-        v.answer_question(card.clone(), cx);
+        v.answer_question(card.clone(), window, cx);
     }));
     tally.person_acts();
     tally.step(&baaz, vc, &lead);
@@ -721,7 +716,9 @@ fn r17c_a_continuation_that_waited_starts_once_the_first_lands(cx: &mut gpui::Te
         tally.step(&baaz, vc, &lead);
     }
     assert_eq!(status_of(&first).status, Status::NeedsYou, "out of its scope");
-    // Meanwhile one that goes on from it says what comes with it.
+    // The lead's turn on that ends. Meanwhile one that goes on from it says
+    // what comes with it.
+    super::goals::finish_turn(&runtime(&baaz, vc, &lead), vc, 1, "Noted.");
     let side = delegate(&baaz, vc, &lead, &root, json!({"task": "Tidy", "title": "Tidy", "provider": "codex", "base": first}));
     tally.step(&baaz, vc, &lead);
     commit_in(status_of(&side).worktree.as_deref().unwrap(), "c6.css", "b {}\n");

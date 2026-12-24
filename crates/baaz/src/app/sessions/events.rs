@@ -93,6 +93,7 @@ impl Harness {
                     }
                 }
                 if failed {
+                    self.lead_turn_failed(&session_id, cx);
                     self.goal_turn_failed(runtime.clone(), error.as_deref(), cx);
                     // A turn that failed on a missing
                     // path reads as the folder's, never a crash.
@@ -111,11 +112,18 @@ impl Harness {
             // pages land. Anything but the open view is a parked chain
             // warming the cache, and its own completion already pinned it.
             SessionEvent::HistoryReady => {
+                let opened = runtime.read(cx).session_id.clone();
+                self.catch_up_session(&opened, cx);
                 if let Some(view) = self.active.clone().filter(|active| *active.read(cx).runtime() == runtime) {
                     view.update(cx, |view, cx| view.follow_tail(cx));
                     let session_id = runtime.read(cx).session_id.clone();
                     self.mark_read(&session_id, cx);
                 }
+            }
+            // A question put up while its pages came in may have been missed.
+            SessionEvent::HistoryRead => {
+                let opened = runtime.read(cx).session_id.clone();
+                self.catch_up_session(&opened, cx);
             }
             // The open session was read to its end. While another
             // app is in front it only followed its own tail: coming back
@@ -493,13 +501,16 @@ impl Harness {
             SessionEvent::OpenWorker { worker } => {
                 self.open_worker_beside(worker, cx);
             }
-            // the person answered a worker's escalation.
+            // the person answered a worker's question, or skipped it.
             SessionEvent::EscalationAnswered { task_id, card_id, answer } => {
-                self.escalation_answered(task_id, card_id, answer, cx);
+                self.escalation_answered(task_id, card_id, answer.as_deref(), cx);
             }
             SessionEvent::DraftChanged => self.draft_changed(cx),
             // A person's Stop in a worker stops its task.
-            SessionEvent::PersonStopped { session_id } => self.worker_stopped_by_person(session_id, cx),
+            SessionEvent::PersonStopped { session_id } => {
+                self.lead_stopped(session_id);
+                self.worker_stopped_by_person(session_id, cx);
+            }
             // Baaz judges the goal turn; 15.5: keep-awake
             // follows every goal change.
             SessionEvent::GoalTurnEnded => self.goal_turn_ended(runtime.clone(), cx),
@@ -580,8 +591,14 @@ impl Harness {
         // comment on its diff, a correction) is working on its task again,
         // also one opened by hand after a restart.
         if self.registry.orchestra.workers.contains_key(&session_id) || self.session_list.read(cx).worker_leads.contains_key(&session_id) {
-            self.reopen_for_fix(&session_id, cx);
+            // Not Baaz's own words: a wake for the tasks it leads itself is
+            // no fix, and what Baaz sends a worker has moved its task on.
+            match baaz_core::origin::parse(&prompt) {
+                Some((baaz_core::origin::Origin::Baaz, _)) => {}
+                from => self.reopen_for_fix(&session_id, matches!(from, Some((baaz_core::origin::Origin::Session { .. }, _))), cx),
+            }
         }
+        self.lead_turn_began(&session_id, &prompt, cx);
         let handoff_dest =
             sidebar::is_handoff_dest(&session_id, &self.session_list.read(cx).overrides);
         // A handoff destination's first words are the pack, then the

@@ -77,6 +77,7 @@
 //! | `choose:<n>` | the n-th choice of the newest pending approval |
 //! | `feedback:<text>` | type into the open session's approval feedback or question clarify field, without sending, free |
 //! | `answer:<label>` | pick one option on the newest question and send |
+//! | `answer-draft:<text>` | type into the newest question's text field, sending nothing |
 //! | `answers:<a\|b>` | pick several options on the newest question and send |
 //! | `clarify:<text>` | "Explain instead"; with no text, only opens the field |
 //! | `preview:<n>` | open the n-th option's preview (0-based) |
@@ -171,7 +172,7 @@
 //! | `pane-show:view=<v>[,path=<p>][,line=<n>][,scope=<s>]` | the open session's `pane_show` through the bridge call's own handler: `files`, `file`, `changes`, `diff`, `browser`, `terminal`, `tasks`, `pr`; a capture loads the fixture checkpoint index for a scoped view; a refusal (no session, no such file, a scope with no checkpoints) fails the step, free |
 //! | `pane-comment:path=<p>,line=<n>,text=<words>` | the open session's `changes_comment` through the tool's own handler: the comment kept for Changes and, the session being on screen, Changes open on that file; no session, no line or no text fails the step, free |
 //! | `pane-push-ask:<branch>` | the approval an agent's `changes_commit {push: true}` raises, with no ask behind it: its Push pushes nothing; no session or no branch fails the step, free |
-//! | `workers-fixture:<running\|settled\|unchecked\|needs-you\|cost\|stopped>` | Show worker rows under the open session and the Workers block. Settled shows mixed evidence, stopped a writer Baaz stopped at its budget with its commits judged, unchecked shows four unverified criteria. Free, local only. Requires an open session. |
+//! | `workers-fixture:<running\|settled\|unchecked\|needs-you\|question\|cost\|stopped>` | Show worker rows under the open session and the Workers block. Settled shows mixed evidence, stopped a writer Baaz stopped at its budget with its commits judged, question a worker's question to the person on its card, unchecked shows four unverified criteria. Free, local only. Requires an open session. |
 //! | `workers-pane` | a stand-in worker (the window's scripted lane, Read-only) opened beside the open session as the block's ↗ opens one — captures only (fails the step otherwise), free |
 //! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches": no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
 //! | `skills-folders-fixture` | the shared skill folders read three fixture skills for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
@@ -1282,11 +1283,12 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     SessionVerb { verb: "setmode", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_setmode(rest, cx)) },
     SessionVerb { verb: "choose", run: |v, rest, window, cx| v.step_choose(rest, window, cx) },
     SessionVerb { verb: "feedback", run: |v, rest, window, cx| v.step_feedback(rest, window, cx) },
-    SessionVerb { verb: "answer", run: |v, rest, _, cx| v.step_answer(rest, cx) },
-    SessionVerb { verb: "answers", run: |v, rest, _, cx| v.step_answer(rest, cx) },
+    SessionVerb { verb: "answer", run: |v, rest, window, cx| v.step_answer(rest, window, cx) },
+    SessionVerb { verb: "answers", run: |v, rest, window, cx| v.step_answer(rest, window, cx) },
+    SessionVerb { verb: "answer-draft", run: |v, rest, window, cx| v.step_answer_draft(rest, window, cx) },
     SessionVerb { verb: "clarify", run: |v, rest, window, cx| v.step_clarify(rest, window, cx) },
     SessionVerb { verb: "preview", run: |v, rest, _, cx| v.step_preview(rest, cx) },
-    SessionVerb { verb: "select", run: |v, rest, _, cx| v.step_select(rest, cx) },
+    SessionVerb { verb: "select", run: |v, rest, window, cx| v.step_select(rest, window, cx) },
     SessionVerb { verb: "skip", run: |v, _, _, cx| v.step_skip(cx) },
     // Transcript inspection: jump without touching the pointer, hold a
     // selection, and open every tool group for its screenshot.

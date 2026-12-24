@@ -603,6 +603,8 @@ impl Harness {
                             answer["status"] = json!(Status::NeedsYou.as_str());
                             answer["note"] = json!(reason);
                             asker.answer(Ok(answer), &this, cx);
+                            // The answer said so: it is not news to the lead.
+                            cx.background_spawn(async move { super::reports::note_heard(saved.into_iter().collect()) }).await;
                         } else {
                             asker.answer(Err(refuse(Refusal::new(Code::WrongState, format!("{reason} The task status could not be saved.")))), &this, cx);
                         }
@@ -694,13 +696,17 @@ impl Harness {
                         crate::baaz_log!("orchestra: worker for {} did not open ({why})", current.id);
                         let _ = current.move_to(Status::NeedsYou, now());
                         current.verdict = Some(json!({"needs_you": format!("the worker did not start: {why}")}));
-                        Some(Effect::WakeLead { lead_session: current.lead_session.clone() })
+                        // Its lead is told below, and after a restart too.
+                        Some(Effect::Check)
                     }
                 })
             }).await;
             let _ = this.update(cx, |this, cx| match (current, opened) {
                 (Some(task), Ok(session)) => this.send_worker_brief(task, session, cx),
-                (Some(task), Err(_)) => this.refresh_workers(&task.lead_session, cx),
+                (Some(task), Err(_)) => {
+                    this.refresh_workers(&task.lead_session, cx);
+                    this.settle_stop(task, cx);
+                }
                 (None, Ok(session)) if !this.registry.orchestra.workers.contains_key(&session) => {
                     // The opener already parked a lane. A cancelled start
                     // must not leave that process waiting for its first turn.
@@ -772,6 +778,7 @@ impl Harness {
             call.answer(Ok(json!({"tasks": rows})));
             // docs/90 1.8: the lead has read what ended; those workers let go.
             let _ = this.update(cx, |this, cx| this.release_ended_workers(&tasks, cx));
+            cx.background_spawn(async move { super::reports::note_heard(tasks) }).await;
         })
         .detach();
     }
@@ -815,6 +822,7 @@ impl Harness {
                             return Err(Refusal::new(Code::NotYours, format!("task {id} is another session's")));
                         }
                         task.move_to(Status::Stopped, now())?;
+                        task.lead_told = Some(task.updated_at);
                         crate::db::tasks::save_with(conn, &task, Some(&Effect::Stop)).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
                         Ok(task)
                     })

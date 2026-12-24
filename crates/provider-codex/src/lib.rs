@@ -1599,6 +1599,12 @@ impl ProviderAdapter for CodexAdapter {
                     .map(|answer| {
                         let card = if answer.question_id.is_empty() { question.clone() } else { answer.question_id };
                         let words = answer.free_text.or(answer.selected_label).or_else(|| answer.selected_labels.map(|labels| labels.join(", "))).unwrap_or_default();
+                        // What the person typed beside a pick goes with it.
+                        let words = match answer.note {
+                            Some(note) if !words.is_empty() => format!("{words}. {note}"),
+                            Some(note) => note,
+                            None => words,
+                        };
                         (card, words)
                     })
                     .collect();

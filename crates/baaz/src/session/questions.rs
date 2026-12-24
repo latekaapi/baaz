@@ -9,6 +9,66 @@
 use super::*;
 
 impl SessionView {
+    /// The text fields a card can carry: why not, on an approval, and the
+    /// person's own words on a question, held to its card as they type. The
+    /// feedback field names whoever the session runs on: they read it.
+    pub(super) fn card_fields(provider: &str, window: &mut Window, cx: &mut Context<Self>) -> (Entity<TextareaState>, Entity<TextareaState>, gpui::Subscription) {
+        let mut field = |hint: String, rows: usize, label: &'static str| {
+            cx.new(|cx| {
+                let mut state = composer_state_rows(hint, rows, 4, window, cx);
+                state.set_accessibility(gpui_kit::base::input::InputAccessibility::new(Some(gpui::Role::MultilineTextInput)).with_label(Some(label.into())));
+                state
+            })
+        };
+        let feedback = field(format!("Why not? {provider} reads this."), 2, "Why not");
+        let clarify = field("Other: answer in your own words".to_owned(), 1, "Other, type your own answer");
+        let typed = cx.subscribe(&clarify, |this: &mut Self, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.hold_clarify(cx);
+            }
+        });
+        (feedback, clarify, typed)
+    }
+
+    /// Give the waiting session its unfinished answers before the registry
+    /// drops this view. Widget entities, focus and subscriptions stay here.
+    pub(crate) fn park_card_drafts(&mut self, cx: &mut Context<Self>) {
+        let clarification = self.open_clarify(cx).map(|id| (id, self.clarify.read(cx).value().to_string()));
+        if self.feedback_open.is_none() && clarification.is_none() && self.selections.is_empty() && self.previews.is_empty() {
+            return;
+        }
+        let drafts = ParkedCardDrafts {
+            feedback: self.feedback_open.take().map(|choice| (choice, self.feedback.read(cx).value().to_string())),
+            clarify_open: self.clarify_open.take(),
+            clarification,
+            selections: std::mem::take(&mut self.selections),
+            previews: std::mem::take(&mut self.previews),
+        };
+        self.runtime.as_mut(cx).asks.parked_card_drafts = Some(Box::new(drafts));
+    }
+
+    pub(super) fn restore_card_drafts(&mut self, drafts: ParkedCardDrafts, window: &mut Window, cx: &mut Context<Self>) {
+        let (feedback_open, feedback_text) = drafts.feedback.unzip();
+        self.feedback_open = feedback_open;
+        self.clarify_open = drafts.clarify_open;
+        self.selections = drafts.selections;
+        self.previews = drafts.previews;
+        // The provider could have settled a card while nobody drew it. Use
+        // the fresh card list before seeding either text field.
+        self.refresh_render_cache(cx);
+        if let Some(text) = feedback_text.filter(|_| self.feedback_open.is_some()) {
+            self.feedback.update(cx, |field, cx| field.set_value(text, window, cx));
+        }
+        if let Some((id, text)) = drafts.clarification {
+            if self.open_clarify(cx).as_ref() == Some(&id) {
+                self.clarify.update(cx, |field, cx| field.set_value(text, window, cx));
+                self.hold_clarify(cx);
+            }
+        }
+    }
+}
+
+impl SessionView {
     // ------------------------------------------------------------- questions
 
     /// A radio or checkbox on a pending question. In a wizard (several
@@ -20,7 +80,7 @@ impl SessionView {
     /// prompt, else the folded card). A Claude or Codex card is no Muse
     /// prompt, so the Muse-only lookup read every pick-all as single and
     /// each click replaced the last: one label was sent.
-    pub fn select_option(&mut self, block_id: String, index: usize, cx: &mut Context<Self>) {
+    pub fn select_option(&mut self, block_id: String, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let pending = self.runtime.read(cx).provider_question(&block_id);
         let multi = pending.as_ref().is_some_and(|q| q.multi);
         let selected = self.selections.entry(block_id.clone()).or_default();
@@ -32,7 +92,7 @@ impl SessionView {
             (false, _) => *selected = vec![index],
         }
         if !multi && pending.is_some_and(|q| q.questions > 1) {
-            self.answer_question(block_id, cx);
+            self.answer_question(block_id, window, cx);
             return;
         }
         cx.notify();
@@ -106,12 +166,23 @@ impl SessionRuntime {
         found
     }
 
-    /// The question showing, when only words answer it: its card carries the
-    /// text field from the start.
-    fn typed_question(&self) -> Option<String> {
+    /// The question whose card carries the text field from the start: the
+    /// one showing that takes the person's own words, else the first
+    /// worker's question.
+    pub(super) fn typed_question(&self) -> Option<String> {
+        let blocks = || self.session().into_iter().flat_map(|session| session.turns.iter()).filter_map(|turn| match turn {
+            Turn::Assistant { blocks, .. } => Some(blocks),
+            Turn::User { .. } => None,
+        }).flatten();
         let cards = self.carded_questions();
-        let (current, _) = cards.iter().find(|(id, _)| !self.asks.answers.values().any(|gathered| gathered.contains_key(*id)))?;
-        self.provider_question(current).filter(|pending| pending.labels.is_empty()).map(|_| (*current).to_owned())
+        let current = cards.iter().find(|(id, _)| !self.asks.answers.values().any(|gathered| gathered.contains_key(*id))).map(|(id, _)| *id);
+        blocks().find_map(|block| match block {
+            Block::Question { id, options, allow_other, answer: None, .. } if Some(id.as_str()) == current && (*allow_other || options.is_empty()) => Some(id.clone()),
+            _ => None,
+        }).or_else(|| blocks().find_map(|block| match block {
+            Block::Question { id, answer: None, .. } if self.asks.escalation_of(id).is_some() => Some(id.clone()),
+            _ => None,
+        }))
     }
 
     /// The prompt `block_id` belongs to: the key its answers gather under,
@@ -221,38 +292,84 @@ impl SessionRuntime {
 }
 
 impl SessionView {
-    /// "Continue" on a question: the options picked on its card go to
-    /// [`SessionRuntime::answer_question`].
-    pub fn answer_question(&mut self, block_id: String, cx: &mut Context<Self>) {
+    /// "Continue" on a question: the options picked on its card and the
+    /// words typed in its field go to [`SessionRuntime::answer_question`].
+    /// Words alone on a provider's question go the way it takes them
+    /// ([`Self::send_clarification`]).
+    pub fn answer_question(&mut self, block_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        // A refused answer leaves the words in the field.
+        if self.runtime.read(cx).asks.escalation_of(&block_id).is_none() && !self.runtime.update(cx, |rt, cx| rt.check_questions_gate(cx)) {
+            return;
+        }
         let selected = self.selections.get(&block_id).cloned().unwrap_or_default();
-        self.runtime.update(cx, |rt, cx| rt.answer_question(&block_id, selected, cx));
+        let typed = self.take_typed(&block_id, window, cx);
+        let (Some(words), true, None) = (&typed, selected.is_empty(), self.runtime.read(cx).asks.escalation_of(&block_id)) else {
+            self.runtime.update(cx, |rt, cx| rt.answer_question(&block_id, selected, typed, cx));
+            return;
+        };
+        self.send_words(&block_id, words.clone(), cx);
+    }
+
+    /// "Skip": what was typed goes with it.
+    pub fn skip_question(&mut self, block_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_typed(&block_id, window, cx);
+        self.runtime.update(cx, |rt, cx| rt.skip_question(block_id, cx));
+    }
+
+    /// The person typed in the question field: it stays on the card they
+    /// type on, whatever is asked next.
+    pub(super) fn hold_clarify(&mut self, cx: &gpui::App) {
+        if self.clarify_open.is_none() && !self.clarify.read(cx).value().is_empty() {
+            self.clarify_open = self.open_clarify(cx);
+        }
+    }
+
+    /// Words whose card was settled elsewhere go with it, not to the next
+    /// one: typing holds the field to its card ([`Self::hold_clarify`]), and
+    /// only the card's end lets go of it. Run before each draw.
+    pub(super) fn drop_orphaned_words(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.clarify_open.is_none() && !self.clarify.read(cx).value().is_empty() {
+            self.clarify.update(cx, |state, cx| state.set_value("", window, cx));
+        }
+    }
+
+    /// The words in `block_id`'s field, taken out of it; `None` when it has
+    /// no field or nothing is typed.
+    fn take_typed(&mut self, block_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<String> {
+        if self.open_clarify(cx).as_deref() != Some(block_id) {
+            return None;
+        }
+        let words = self.clarify.read(cx).value().trim().to_string();
+        self.clarify_open = None;
+        self.clarify.update(cx, |state, cx| state.set_value("", window, cx));
+        Some(words).filter(|words| !words.is_empty())
     }
 }
 
 impl SessionRuntime {
     /// Answer a question card with the options picked (indexes into its
-    /// options), with or without a view (a phone answers through this too).
-    /// An escalation's answer goes to its worker; a provider's question is
-    /// gathered with its prompt's others.
+    /// options) and what the person typed beside them, with or without a
+    /// view (a phone answers through this too). A worker's question goes to
+    /// its worker; a provider's question is gathered with its prompt's
+    /// others.
     ///
     /// MSP settles the whole prompt at once and keys answers on option
     /// **labels**, so a request with several questions gathers its answers here
     /// and sends one `userInput/answer` when the last one is answered.
-    pub(crate) fn answer_question(&mut self, block_id: &str, selected: Vec<usize>, cx: &mut Context<Self>) {
+    pub(crate) fn answer_question(&mut self, block_id: &str, selected: Vec<usize>, typed: Option<String>, cx: &mut Context<Self>) {
         if self.asks.escalation_of(block_id).is_some() {
-            if selected.is_empty() {
-                return;
+            if !selected.is_empty() || typed.is_some() {
+                self.answer_escalation(block_id, aui_protocol::Answer { selected, other: typed }, cx);
             }
-            self.answer_escalation(block_id, aui_protocol::Answer { selected, other: None }, cx);
             return;
         }
-        self.answer_provider_question(block_id, selected, cx);
+        self.answer_provider_question(block_id, selected, typed, cx);
     }
 
     /// A provider-lane question: one `AnswerQuestion` per answered card,
     /// keyed on the options' labels. The card settles only when the
     /// provider's delta answers it back — never on this call.
-    fn answer_provider_question(&mut self, block_id: &str, selected: Vec<usize>, cx: &mut Context<Self>) {
+    fn answer_provider_question(&mut self, block_id: &str, selected: Vec<usize>, note: Option<String>, cx: &mut Context<Self>) {
         if !self.check_questions_gate(cx) {
             return;
         }
@@ -266,7 +383,7 @@ impl SessionRuntime {
             selected_label: (!pending.multi).then(|| chosen.first().cloned()).flatten(),
             selected_labels: pending.multi.then(|| chosen.clone()),
             free_text: None,
-            note: None,
+            note,
         };
         let (input_id, questions) = (pending.input_id.clone(), pending.questions);
         self.gather_answer(input_id, questions, answer, cx);
@@ -308,7 +425,13 @@ impl SessionRuntime {
     /// put an escalation card up — the worker's question to
     /// the person, as a question card of Baaz's own (its answer goes to the
     /// task, never to this session's provider).
+    ///
+    /// One the transcript already shows (this session opened again) only
+    /// learns whose it is, so it can be answered.
     pub(crate) fn post_escalation(&mut self, card_id: &str, task_id: &str, header: &str, question: &str, options: Vec<String>, cx: &mut Context<Self>) {
+        if self.asks.escalation_of(card_id).is_some() {
+            return;
+        }
         let block = Block::Question {
             id: card_id.to_owned(),
             header: header.to_owned(),
@@ -321,7 +444,11 @@ impl SessionRuntime {
             timeout_ms: None,
         };
         self.asks.escalations.insert(card_id.to_owned(), (task_id.to_owned(), options));
-        self.append_client_block(card_id, block);
+        if self.client_block(card_id).is_some() {
+            self.replace_client_block(card_id, block);
+        } else {
+            self.append_client_block(card_id, block);
+        }
         cx.emit(RuntimeEvent::EntriesAppended);
         // docs/90 6.9: the row stands on the card while it waits.
         cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
@@ -331,27 +458,35 @@ impl SessionRuntime {
     /// window hears it ([`SessionEvent::EscalationAnswered`]).
     pub(crate) fn answer_escalation(&mut self, card_id: &str, answer: aui_protocol::Answer, cx: &mut Context<Self>) {
         let Some((task_id, options)) = self.asks.escalations.remove(card_id) else { return };
-        let words = match (&answer.other, answer.selected.first()) {
-            (Some(text), _) => text.clone(),
-            (None, Some(i)) => options.get(*i).cloned().unwrap_or_default(),
+        let picked = answer.selected.first().and_then(|i| options.get(*i));
+        let words = match (picked, &answer.other) {
+            (Some(label), Some(text)) => format!("{label}. {text}"),
+            (Some(words), None) | (None, Some(words)) => words.clone(),
             (None, None) => return,
         };
-        self.settle_escalation_card(card_id, answer);
-        cx.emit(RuntimeEvent::Changed);
+        self.settle_escalation_card(card_id, answer, cx);
         cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
-        cx.emit(SessionEvent::EscalationAnswered { task_id, card_id: card_id.to_owned(), answer: words });
+        cx.emit(SessionEvent::EscalationAnswered { task_id, card_id: card_id.to_owned(), answer: Some(words) });
     }
 
-    /// docs/90 5.5 (residue): the task `task_id` stopped, so its
-    /// escalation cards here wait for nothing: each settles as not needed.
-    /// How many there were.
-    pub(crate) fn withdraw_escalations_of(&mut self, task_id: &str, cx: &mut Context<Self>) -> usize {
+    /// The person skipped the worker's question on `card_id`: it settles,
+    /// and the worker hears that it decides.
+    fn skip_escalation(&mut self, card_id: &str, cx: &mut Context<Self>) {
+        let Some((task_id, _)) = self.asks.escalations.remove(card_id) else { return };
+        self.settle_escalation_card(card_id, aui_protocol::Answer { selected: Vec::new(), other: Some("Skipped.".to_owned()) }, cx);
+        cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
+        cx.emit(SessionEvent::EscalationAnswered { task_id, card_id: card_id.to_owned(), answer: None });
+    }
+
+    /// docs/90 5.5 (residue): the task `task_id` stopped, or its question was
+    /// answered elsewhere, so its escalation cards here wait for nothing:
+    /// each settles saying `why`. How many there were.
+    pub(crate) fn withdraw_escalations_of(&mut self, task_id: &str, why: &str, cx: &mut Context<Self>) -> usize {
         let cards: Vec<String> = self.asks.escalations.iter().filter(|(_, (task, _))| task == task_id).map(|(card, _)| card.clone()).collect();
         for card in &cards {
-            self.settle_escalation_card(card, aui_protocol::Answer { selected: Vec::new(), other: Some("Not needed: the task was stopped.".to_owned()) });
+            self.settle_escalation_card(card, aui_protocol::Answer { selected: Vec::new(), other: Some(why.to_owned()) }, cx);
         }
         if !cards.is_empty() {
-            cx.emit(RuntimeEvent::Changed);
             cx.emit(SessionEvent::ProviderApprovalsChanged { session_id: self.session_id.clone() });
         }
         cards.len()
@@ -359,17 +494,23 @@ impl SessionRuntime {
 
     /// Show the escalation card `card_id` answered (here, or in the other
     /// transcript that carries the same card).
-    pub(crate) fn settle_escalation_card(&mut self, card_id: &str, answer: aui_protocol::Answer) {
+    pub(crate) fn settle_escalation_card(&mut self, card_id: &str, answer: aui_protocol::Answer, cx: &mut Context<Self>) {
         self.asks.escalations.remove(card_id);
         let Some(Block::Question { header, prompt, subtitle, options, multi, allow_other, .. }) = self.client_block(card_id) else { return };
         let block = Block::Question { id: card_id.to_owned(), header, prompt, subtitle, options, multi, allow_other, answer: Some(answer), timeout_ms: None };
         self.replace_client_block(card_id, block);
+        // The view draws cards from its cache: a plain redraw shows it open.
+        cx.emit(RuntimeEvent::CardsChanged);
     }
 }
 
 impl SessionRuntime {
-    /// "Skip": `userInput/cancel`.
+    /// "Skip": a worker's question is Baaz's own; a provider's is cancelled
+    /// (`userInput/cancel`).
     pub fn skip_question(&mut self, block_id: String, cx: &mut Context<Self>) {
+        if self.asks.escalation_of(&block_id).is_some() {
+            return self.skip_escalation(&block_id, cx);
+        }
         if !self.check_questions_gate(cx) {
             return;
         }
@@ -394,36 +535,36 @@ impl SessionRuntime {
 
 impl SessionView {
     /// The question whose text field shows: the one the person opened, else
-    /// the one showing that has nothing to pick.
+    /// the one that carries it from the start.
     pub(crate) fn open_clarify(&self, cx: &gpui::App) -> Option<String> {
         self.clarify_open.clone().or_else(|| self.runtime.read(cx).typed_question())
     }
 
-    /// "Explain instead": open the field, or send what is in it.
+    /// "Explain instead": send what is in the card's field, or go to it.
     pub fn clarify_question(&mut self, block_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open_clarify(cx).as_deref() == Some(block_id.as_str()) {
-            self.send_clarification(&block_id, window, cx);
-            return;
+        if self.open_clarify(cx).as_deref() != Some(block_id.as_str()) {
+            self.clarify_open = Some(block_id);
+            self.clarify.update(cx, |state, cx| state.set_value("", window, cx));
+        } else if !self.clarify.read(cx).value().trim().is_empty() {
+            return self.send_clarification(&block_id, window, cx);
         }
-        self.clarify_open = Some(block_id);
-        self.clarify.update(cx, |state, cx| state.set_value("", window, cx));
         window.focus(&self.clarify.focus_handle(cx), cx);
         cx.notify();
     }
 
+    /// The words in `block_id`'s field are its answer.
     pub(super) fn send_clarification(&mut self, block_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // An escalation's typed answer is the answer.
+        let Some(words) = self.take_typed(block_id, window, cx) else { return };
         if self.runtime.read(cx).asks.escalation_of(block_id).is_some() {
-            let content = self.clarify.read(cx).value().trim().to_string();
-            if content.is_empty() {
-                return;
-            }
-            self.clarify_open = None;
-            self.clarify.update(cx, |state, cx| state.set_value("", window, cx));
             // The answer's `Changed` redraws the view.
-            self.runtime.update(cx, |rt, cx| rt.answer_escalation(block_id, aui_protocol::Answer { selected: Vec::new(), other: Some(content) }, cx));
+            self.runtime.update(cx, |rt, cx| rt.answer_question(block_id, Vec::new(), Some(words), cx));
             return;
         }
+        self.send_words(block_id, words, cx);
+    }
+
+    /// Answer a provider's question with the person's own words.
+    fn send_words(&mut self, block_id: &str, content: String, cx: &mut Context<Self>) {
         // The provider lane clarifies with free text instead of the offered
         // options — the "let me explain" path — gated like every question
         // command.
@@ -431,12 +572,6 @@ impl SessionView {
             return;
         }
         let Some(pending) = self.runtime.read(cx).provider_question(block_id) else { return };
-        let content = self.clarify.read(cx).value().to_string();
-        if content.trim().is_empty() {
-            return;
-        }
-        self.clarify_open = None;
-        self.clarify.update(cx, |state, cx| state.set_value("", window, cx));
         // One of several cards: the person's own words are its answer, and
         // the next question shows.
         if pending.questions > 1 && self.runtime.read(cx).question(block_id).is_none() {
@@ -600,6 +735,13 @@ impl super::runtime_parts::Asks {
     #[cfg(test)]
     pub(crate) fn escalation_of_any(&self) -> Option<String> {
         self.escalations.keys().next().cloned()
+    }
+
+    /// Forget them, as a runtime opened again knows none (tests).
+    #[cfg(feature = "probe")]
+    #[cfg(test)]
+    pub(crate) fn forget_escalations(&mut self) {
+        self.escalations.clear();
     }
 
     /// Every escalation card still waiting here (tests).

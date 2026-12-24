@@ -126,3 +126,18 @@ fn unlabeled_clickables_only_ever_go_down() {
         hits.join("\n  "),
     );
 }
+
+/// Plan 101 F6: the text fields a card carries (a question's own words, an
+/// approval's reason) are built in one place and handed to it, so each says
+/// its role and its name there.
+#[test]
+fn a_cards_text_fields_are_named() {
+    let text = fs::read_to_string(source_root().join("session/questions.rs")).expect("questions.rs reads");
+    let start = text.find("fn card_fields(").expect("the fields are built in questions.rs");
+    let built = &text[start..start + text[start..].find("\n    }\n").expect("it ends")];
+    assert!(built.contains("Role::MultilineTextInput") && built.contains(".with_label(Some(label"), "a field has no role or no name:\n{built}");
+    for (field, name) in [("feedback", "\"Why not\")"), ("clarify", "\"Other, type your own answer\")")] {
+        let call = built.lines().find(|line| line.contains(&format!("let {field} = field("))).unwrap_or_else(|| panic!("{field} is built there"));
+        assert!(call.contains(name), "{field} has no name: {call}");
+    }
+}

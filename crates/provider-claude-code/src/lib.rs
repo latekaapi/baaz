@@ -1973,11 +1973,17 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 let mut replies = Vec::new();
                 for answer in answers {
                     let card = if answer.question_id.is_empty() { question.clone() } else { answer.question_id };
+                    let note = answer.note.filter(|note| !note.trim().is_empty());
                     let reply = match (answer.selected_labels, answer.selected_label, answer.free_text) {
                         (Some(labels), _, _) if !labels.is_empty() => fold::AskReply::Picked(labels),
                         (_, Some(label), _) => fold::AskReply::Picked(vec![label]),
                         (_, _, Some(text)) if !text.trim().is_empty() => fold::AskReply::Text(text),
                         _ => return Err(ProviderError::Rejected { reason: format!("an empty answer for {card}") }),
+                    };
+                    // What the person typed beside a pick goes with it.
+                    let reply = match (reply, note) {
+                        (fold::AskReply::Picked(labels), Some(note)) => fold::AskReply::Text(format!("{}. {note}", labels.join(", "))),
+                        (reply, _) => reply,
                     };
                     replies.push((card, reply));
                 }

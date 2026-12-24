@@ -261,10 +261,10 @@ pub(super) fn commit_in(folder: &str, file: &str, text: &str) {
 /// A false "done" from the scripted provider is caught
 /// and gets one fix-up; a report cannot amend the criteria; a three-step
 /// pipeline (write → review → import) runs its next steps without the lead
-/// and wakes the lead exactly once, at the end, per criterion; an
+/// and wakes the lead once for each that settles, per criterion; an
 /// escalation pauses its task and the person's answer resumes it.
 #[gpui::test]
-fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut gpui::TestAppContext) {
+fn the_verdict_catches_a_false_done_and_each_step_wakes_the_lead_once(cx: &mut gpui::TestAppContext) {
     let state = hermetic_state("orchestra-verdict");
     let root = folder(&state.2, true);
     // The project's own check: always passes once there is a commit.
@@ -312,11 +312,14 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     let r = status_of(&review);
     assert_eq!(r.status, baaz_core::tasks::Status::Running, "released without the lead");
     assert!(r.inputs.iter().any(|i| i.contains("15 questions in questions.md")), "{:?}", r.inputs);
-    assert_eq!(wakes(&sent), 0);
+    assert_eq!(wakes(&sent), 1, "a settled task is told while the review runs");
+    let wake = sent.lock().unwrap().iter().find(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")).unwrap().0.clone();
+    assert!(wake.contains("Write 15 questions") && wake.contains("15 questions written — not proven") && wake.contains("the tests pass — met"), "{wake}");
+    assert!(wake.contains("Still going: Review them"), "it names what still runs: {wake}");
 
-    // An escalation pauses the review; the person's answer resumes it.
+    // A question for the person pauses the review; the answer resumes it.
     let reviewer = worker_of(&baaz, vc, &review);
-    let out = reply(&pane_call(&baaz, vc, &reviewer, &root, "escalate", serde_json::json!({"question": "Keep question 7?", "options": ["Keep", "Drop"]})));
+    let out = reply(&pane_call(&baaz, vc, &reviewer, &root, "escalate", serde_json::json!({"question": "Keep question 7?", "options": ["Keep", "Drop"], "to": "person"})));
     assert_eq!(out["ok"], true, "{out}");
     settle(vc);
     assert_eq!(status_of(&review).status, baaz_core::tasks::Status::NeedsYou);
@@ -329,11 +332,14 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     let worker_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &reviewer, cx).unwrap());
     assert!(vc.update(|_, cx| worker_rt.read(cx).asks.escalation_of_any()).is_none(), "the worker's card settled too");
 
-    // The review reports; the import runs and passes; one wake.
+    // The review reports; the import runs and passes; a wake each, once the
+    // lead's turn on the one before has ended.
+    super::goals::finish_turn(&lead_rt, vc, 1, "Noted.");
     let out = reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "14 approved", "criteria": [{"criterion": "1", "met": true}]})));
     assert_eq!(out["ok"], true, "{out}");
     settle(vc);
     assert_eq!(status_of(&review).status, baaz_core::tasks::Status::Passed);
+    super::goals::finish_turn(&lead_rt, vc, 2, "Noted.");
     let importer = worker_of(&baaz, vc, &import);
     let i = status_of(&import);
     commit_in(i.worktree.as_deref().expect("its own worktree"), "import.log", "14 imported\n");
@@ -348,10 +354,10 @@ fn the_verdict_catches_a_false_done_and_a_pipeline_wakes_the_lead_once(cx: &mut 
     assert_eq!(out["ok"], true, "{out}");
     settle(vc);
     assert_eq!(status_of(&import).status, baaz_core::tasks::Status::Passed);
-    assert_eq!(wakes(&sent), 1, "the lead wakes once, when every task has settled");
-    let wake = sent.lock().unwrap().iter().find(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")).unwrap().0.clone();
-    assert!(wake.contains("Write 15 questions") && wake.contains("15 questions written — not proven") && wake.contains("the tests pass — met"), "{wake}");
-    // The wake carried every result, so the ended
+    assert_eq!(wakes(&sent), 3, "the lead wakes once for each that settled");
+    let wake = sent.lock().unwrap().iter().rev().find(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")).unwrap().0.clone();
+    assert!(wake.contains("Import the approved ones") && !wake.contains("Write 15 questions") && !wake.contains("Still going"), "only what is new: {wake}");
+    // The wakes carried every result, so the ended
     // workers let go of their CLIs — none is live in the window any more.
     // Their scripted turns never end: each is held its minute.
     for _ in 0..62 {
@@ -510,7 +516,7 @@ fn delegation_takes_the_asked_effort_and_a_reviewers_files(cx: &mut gpui::TestAp
 /// worker stops its task the way task_stop does — Stopped, its escalation
 /// card withdrawn from the lead and the worker, its parked approval gone
 /// (the worker's row and its lead's Workers row no longer read Needs you),
-/// the lead woken once every task settled — and the lead's Workers row
+/// the lead woken as for any task that settles — and the lead's Workers row
 /// reads Stopped. Stop on a session that is no worker does nothing.
 /// `task_stop` clears a worker's parked approval the same way.
 #[gpui::test]
@@ -523,7 +529,7 @@ fn the_persons_stop_in_a_worker_stops_its_task_and_settles_the_lead(cx: &mut gpu
     let task = out["result"]["task"].as_str().unwrap().to_owned();
     settle(vc);
     let worker = worker_of(&baaz, vc, &task);
-    let out = reply(&pane_call(&baaz, vc, &worker, &root, "escalate", serde_json::json!({"question": "Keep JSON?", "options": ["Yes", "No"]})));
+    let out = reply(&pane_call(&baaz, vc, &worker, &root, "escalate", serde_json::json!({"question": "Keep JSON?", "options": ["Yes", "No"], "to": "person"})));
     assert_eq!(out["ok"], true, "{out}");
     settle(vc);
     let runtime_of = |vc: &mut gpui::VisualTestContext, id: &str| vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), id, cx).unwrap());
@@ -1042,6 +1048,9 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
     let woken = wakes(&sent);
     assert_eq!(woken.len(), 1, "the lead is woken");
     assert!(woken[0].0.contains("its last reply was taken as its report"), "{}", woken[0].0);
+    // The lead's turn on it ends: the next wake need not wait.
+    let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
+    super::goals::finish_turn(&lead_rt, vc, 1, "Noted.");
     tick(vc);
     assert_eq!(prods(&sent), 1, "never prodded again");
 
@@ -1084,7 +1093,7 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
 }
 
 /// As after a restart: `worker` is open nowhere, and nobody watches it.
-fn forget_worker(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, worker: &str) {
+pub(super) fn forget_worker(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, worker: &str) {
     vc.update(|_, cx| baaz.update(cx, |h, _| {
         h.registry.forget_where(|id| id == worker);
         h.registry.orchestra.workers.clear();
@@ -2336,5 +2345,320 @@ fn opening_a_lead_brings_its_workers_block_back(cx: &mut gpui::TestAppContext) {
     vc.update(|window, cx| baaz.update(cx, |h, cx| h.activate(view.clone(), false, window, cx)));
     settle(vc);
     assert_eq!(rows(vc), 1, "opening the lead reads its tasks again");
+    cleanup(&root, state);
+}
+
+/// How often `lead` was told its tasks settled, by whom each went to.
+fn wakes_of(to: &std::sync::Mutex<Vec<(String, String)>>, lead: &str) -> Vec<String> {
+    to.lock().unwrap().iter().filter(|s| s.0 == lead && s.1.starts_with("From Baaz (not the user): your delegated tasks settled")).map(|s| s.1.clone()).collect()
+}
+
+/// Plan 101 F4: a review that settles is told at once, though a writer runs.
+#[gpui::test]
+fn a_review_settling_wakes_the_lead_while_a_writer_runs(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-wake-running");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let delegate = |vc: &mut gpui::VisualTestContext, body: serde_json::Value| reply(&pane_call(&baaz, vc, &lead, &root, "delegate", body))["result"]["task"].as_str().unwrap().to_owned();
+    let writer = delegate(vc, serde_json::json!({"task": "[hold 1200000] Phase B", "title": "Phase B", "provider": "codex"}));
+    let review = delegate(vc, serde_json::json!({"task": "Review Phase A", "title": "Review Phase A", "provider": "codex", "role": "reviewer"}));
+    settle(vc);
+    let reviewer = worker_of(&baaz, vc, &review);
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    settle(vc);
+    let woken = wakes_of(&to, &lead);
+    assert_eq!(woken.len(), 1, "{woken:#?}");
+    assert!(woken[0].contains("- Review Phase A (codex, reviewer)") && woken[0].contains("Still going: Phase B (running)"), "{}", woken[0]);
+    assert_eq!(status_of(&writer).status, baaz_core::tasks::Status::Running);
+    // Told once: what settles next is all the next one says.
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.wake_lead(&lead, cx)));
+    settle(vc);
+    assert_eq!(wakes_of(&to, &lead).len(), 1, "nothing new, nothing said");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F4: what settles while the lead's turn runs waits for its end,
+/// is told in one message, and not at all when `task_status` told it first.
+#[gpui::test]
+fn three_settles_mid_turn_give_one_wake(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-wake-mid-turn");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
+    let settle_three = |vc: &mut gpui::VisualTestContext, names: [&str; 3]| {
+        let ids: Vec<String> = names.iter().map(|name| reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": name, "title": name, "provider": "codex", "role": "helper"})))["result"]["task"].as_str().unwrap().to_owned()).collect();
+        settle(vc);
+        vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.send_or_queue("plan the next phase".into(), cx)));
+        vc.run_until_parked();
+        assert!(vc.update(|_, cx| lead_rt.read(cx).turn.busy()), "mid-turn");
+        for id in &ids {
+            let worker = worker_of(&baaz, vc, id);
+            reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "read"})));
+            settle(vc);
+        }
+    };
+    settle_three(vc, ["One", "Two", "Three"]);
+    assert_eq!(wakes_of(&to, &lead).len(), 0, "nothing goes into its running turn");
+    super::goals::finish_turn(&lead_rt, vc, 1, "Planned.");
+    settle(vc);
+    let woken = wakes_of(&to, &lead);
+    assert_eq!(woken.len(), 1, "{woken:#?}");
+    assert!(["One", "Two", "Three"].iter().all(|name| woken[0].contains(&format!("- {name} ("))), "{}", woken[0]);
+    super::goals::finish_turn(&lead_rt, vc, 1, "Read them.");
+    settle(vc);
+    // It asks before its turn ends: it knows, so it is not told again.
+    settle_three(vc, ["Four", "Five", "Six"]);
+    reply(&pane_call(&baaz, vc, &lead, &root, "task_status", serde_json::json!({})));
+    settle(vc);
+    super::goals::finish_turn(&lead_rt, vc, 1, "All read.");
+    settle(vc);
+    assert_eq!(wakes_of(&to, &lead).len(), 1, "{:#?}", wakes_of(&to, &lead));
+    cleanup(&root, state);
+}
+
+/// Plan 101 F4: a wake for a lead that is closed waits for it to open.
+#[gpui::test]
+fn a_wake_for_a_closed_lead_is_delivered_on_open(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-wake-closed");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let review = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Review", "title": "Review A", "provider": "codex", "role": "reviewer"})))["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let reviewer = worker_of(&baaz, vc, &review);
+    let view = vc.update(|_, cx| baaz.update(cx, |h, _| h.active.take())).expect("the lead's view");
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    settle(vc);
+    assert_eq!(status_of(&review).status, baaz_core::tasks::Status::Passed);
+    assert_eq!(wakes_of(&to, &lead).len(), 0, "nobody to tell");
+    vc.update(|window, cx| baaz.update(cx, |h, cx| {
+        h.registry.park(lead.clone(), view, cx);
+        h.resume(lead.clone(), window, cx);
+    }));
+    settle(vc);
+    let woken = wakes_of(&to, &lead);
+    assert_eq!(woken.len(), 1, "{woken:#?}");
+    assert!(woken[0].contains("Review A"), "{}", woken[0]);
+    cleanup(&root, state);
+}
+
+/// Plan 101 F4: a wake the lead's session refused (here: another window
+/// holds it) was not heard, and is told once it can be.
+#[gpui::test]
+fn a_refused_wake_is_told_again(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-wake-refused");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
+    let review = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Review", "title": "Review A", "provider": "codex", "role": "reviewer"})))["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let reviewer = worker_of(&baaz, vc, &review);
+    vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.set_lease_lost("Open in another window", cx)));
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    settle(vc);
+    assert_eq!((wakes_of(&to, &lead).len(), status_of(&review).unheard()), (0, true), "it did not leave, so it was not heard");
+    // Nobody says a word there: it is tried again by itself.
+    vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.note_resumed(cx)));
+    tick_at(&baaz, vc, crate::orchestra::now());
+    assert_eq!(wakes_of(&to, &lead).len(), 0, "its turn may still start");
+    tick_at(&baaz, vc, crate::orchestra::now() + 61_000);
+    assert_eq!((wakes_of(&to, &lead).len(), status_of(&review).unheard()), (1, false), "{:#?}", to.lock().unwrap());
+    cleanup(&root, state);
+}
+
+/// Plan 101 F4: a wake whose turn failed (a usage limit) told the lead
+/// nothing. It is sent again later, not at once and not only when the person
+/// writes; the next turn that goes through has told it.
+#[gpui::test]
+fn a_wake_whose_turn_failed_is_told_again(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-wake-failed");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
+    let review = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Review", "title": "Review A", "provider": "codex", "role": "reviewer"})))["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let reviewer = worker_of(&baaz, vc, &review);
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    settle(vc);
+    assert_eq!((wakes_of(&to, &lead).len(), status_of(&review).unheard()), (1, false));
+    super::goals::finish_turn(&lead_rt, vc, 1, "");
+    let failed = provider::ProviderEvent::TurnSettled {
+        session_id: lead.clone(),
+        turn_id: "goal-turn-1".into(),
+        outcome: provider::facts::TurnOutcome::Failed { message: Some("You've hit your usage limit".into()), signed_out: false },
+    };
+    vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.fold_provider_events(vec![failed], cx)));
+    settle(vc);
+    tick_at(&baaz, vc, crate::orchestra::now() + 61_000);
+    assert_eq!((wakes_of(&to, &lead).len(), status_of(&review).unheard()), (1, true), "not heard, and not sent again at once");
+    tick_at(&baaz, vc, crate::orchestra::now() + 16 * 60_000);
+    assert_eq!((wakes_of(&to, &lead).len(), status_of(&review).unheard()), (2, false));
+    super::goals::finish_turn(&lead_rt, vc, 2, "The review accepts it.");
+    settle(vc);
+    tick_at(&baaz, vc, crate::orchestra::now() + 40 * 60_000);
+    assert_eq!(wakes_of(&to, &lead).len(), 2, "told once it went through");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F4: more settled while the wake's turn ran, and then that turn
+/// failed: one wake later has both, never one at once that fails the same
+/// way, over and over.
+#[gpui::test]
+fn a_failed_wake_waits_though_more_settled(cx: &mut gpui::TestAppContext) {
+    use aui_protocol::{Block, Turn, TurnMeta};
+    use provider::Delta;
+    let state = hermetic_state("orchestra-wake-failed-due");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
+    let reviews = ["Review A", "Review B"].map(|title| {
+        let id = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": title, "title": title, "provider": "codex", "role": "reviewer"})))["result"]["task"].as_str().unwrap().to_owned();
+        settle(vc);
+        id
+    });
+    for review in &reviews {
+        let reviewer = worker_of(&baaz, vc, review);
+        reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+        settle(vc);
+    }
+    assert_eq!(wakes_of(&to, &lead).len(), 1, "the second waits for the turn");
+    let id = "goal-turn-1".to_owned();
+    let ended = provider::ProviderEvent::Deltas { session_id: Some(lead.clone()), deltas: vec![
+        Delta::TurnStarted { turn: Turn::Assistant { id: id.clone(), blocks: Vec::new(), meta: TurnMeta::default(), timestamp: None } },
+        Delta::BlockAdded { turn_id: id.clone(), block: Block::Text { text: String::new(), streaming: false } },
+        Delta::TurnFinished { turn_id: id.clone(), meta: TurnMeta::default() },
+    ] };
+    let failed = provider::ProviderEvent::TurnSettled { session_id: lead.clone(), turn_id: id, outcome: provider::facts::TurnOutcome::Failed { message: Some("You've hit your usage limit".into()), signed_out: false } };
+    vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.fold_provider_events(vec![ended, failed], cx)));
+    settle(vc);
+    assert_eq!(wakes_of(&to, &lead).len(), 1, "not at once");
+    assert!(reviews.iter().all(|id| status_of(id).unheard()));
+    tick_at(&baaz, vc, crate::orchestra::now() + 16 * 60_000);
+    let wakes = wakes_of(&to, &lead);
+    assert!(wakes.len() == 2 && wakes[1].contains("Review A") && wakes[1].contains("Review B"), "{wakes:#?}");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F4: the person's Stop holds a wake that was due when the turn
+/// ended (A-051). Their next message lets it go, after its turn.
+#[gpui::test]
+fn a_stop_holds_a_due_wake(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-wake-stopped");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
+    let review = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Review", "provider": "codex", "role": "reviewer"})))["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let reviewer = worker_of(&baaz, vc, &review);
+    let say = |vc: &mut gpui::VisualTestContext, words: &str| {
+        vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.send_or_queue(words.into(), cx)));
+        vc.run_until_parked();
+    };
+    say(vc, "plan the next phase");
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    settle(vc);
+    vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.person_interrupt(cx)));
+    super::goals::finish_turn(&lead_rt, vc, 1, "Half a plan.");
+    settle(vc);
+    tick_at(&baaz, vc, crate::orchestra::now());
+    assert_eq!(wakes_of(&to, &lead).len(), 0, "nothing starts by itself after a Stop");
+    say(vc, "go on");
+    super::goals::finish_turn(&lead_rt, vc, 2, "Planned.");
+    settle(vc);
+    assert_eq!(wakes_of(&to, &lead).len(), 1, "{:#?}", to.lock().unwrap());
+    cleanup(&root, state);
+}
+
+/// Plan 101 F6: a question outlives its worker's session: after a restart
+/// the lead's answer opens it again, and a peer's message is no answer.
+#[gpui::test]
+fn a_lead_answers_a_worker_nobody_has_open(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-answer-closed");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let id = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "D and E", "provider": "codex", "role": "helper"})))["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &id);
+    reply(&pane_call(&baaz, vc, &worker, &root, "escalate", serde_json::json!({"question": "In scope?"})));
+    settle(vc);
+    let worker_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &worker, cx).unwrap());
+    for from_another in [baaz_core::origin::from_session("Other", "s-other", "How is it going?"), baaz_core::origin::from_baaz("a task you gave has settled")] {
+        vc.update(|_, cx| worker_rt.update(cx, |rt, cx| rt.send_or_queue(from_another, cx)));
+        settle(vc);
+        assert!(status_of(&id).question.is_some(), "nobody answered it");
+    }
+    drop(worker_rt);
+    forget_worker(&baaz, vc, &worker);
+    let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": id, "text": "Yes, it is."})));
+    assert_eq!(out["ok"], true, "{out}");
+    settle(vc);
+    assert_eq!(status_of(&id).status, baaz_core::tasks::Status::Running);
+    assert!(to.lock().unwrap().iter().any(|s| s.0 == worker && s.1.ends_with("Yes, it is.")));
+    let out = reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "done"})));
+    assert_eq!(out["ok"], true, "{out}");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F6: a worker's question goes to its lead by default: a message
+/// that wakes it, no card for the person, and no "Needs you" on its row.
+#[gpui::test]
+fn an_escalation_to_the_lead_is_a_message_and_a_wake(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-ask-lead");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let id = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "D and E", "title": "D and E", "provider": "codex", "role": "helper"})))["result"]["task"].as_str().unwrap().to_owned();
+    settle(vc);
+    let worker = worker_of(&baaz, vc, &id);
+    let bad = reply(&pane_call(&baaz, vc, &worker, &root, "escalate", serde_json::json!({"question": "x", "to": "anyone"})));
+    assert!(error_text(&bad).starts_with("[bad_argument]"), "{bad}");
+    let out = reply(&pane_call(&baaz, vc, &worker, &root, "escalate", serde_json::json!({"question": "Is schedule.php in scope?", "options": ["Yes", "No"]})));
+    assert!(out["result"]["note"].as_str().unwrap().contains("your lead is asked"), "{out}");
+    settle(vc);
+    let asked: Vec<String> = to.lock().unwrap().iter().filter(|s| s.0 == lead && s.1.starts_with("From Baaz (not the user): a worker needs your answer")).map(|s| s.1.clone()).collect();
+    assert_eq!(asked.len(), 1, "{:#?}", to.lock().unwrap());
+    assert!(asked[0].contains("D and E (codex, helper) asks: Is schedule.php in scope?") && asked[0].contains("Yes / No") && asked[0].contains(&id) && !asked[0].contains("Summarise"), "{}", asked[0]);
+    let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
+    assert!(vc.update(|_, cx| lead_rt.read(cx).asks.escalation_of_any()).is_none(), "the person has no card");
+    let row = vc.update(|_, cx| lead_rt.read(cx).delegation.workers.first().cloned()).expect("the Workers block");
+    assert_eq!((row.state, row.elapsed.as_ref()), (aui::transcript::WorkerState::Waiting, "for its lead's answer"));
+    cleanup(&root, state);
+}
+
+/// Plan 101 F6: `task_send` answers the question a task waits on, the
+/// lead's or the person's: it runs again, no card is left, and its report
+/// is accepted.
+#[gpui::test]
+fn task_send_resolves_an_open_escalation_and_report_is_accepted(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-answer-by-lead");
+    let root = folder(&state.2, true);
+    let (factory, _sent, to) = super::undo::recording_factory_to(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
+    for whom in ["lead", "person"] {
+        let id = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": whom, "provider": "codex", "role": "helper"})))["result"]["task"].as_str().unwrap().to_owned();
+        settle(vc);
+        let worker = worker_of(&baaz, vc, &id);
+        reply(&pane_call(&baaz, vc, &worker, &root, "escalate", serde_json::json!({"question": "In scope?", "to": whom})));
+        settle(vc);
+        assert_eq!(status_of(&id).status, baaz_core::tasks::Status::NeedsYou);
+        let out = reply(&pane_call(&baaz, vc, &lead, &root, "task_send", serde_json::json!({"task": id, "text": "Yes, it is."})));
+        assert_eq!(out["ok"], true, "{out}");
+        settle(vc);
+        let task = status_of(&id);
+        assert_eq!((task.status, task.question.is_none()), (baaz_core::tasks::Status::Running, true), "{whom}");
+        assert!(vc.update(|_, cx| lead_rt.read(cx).asks.escalation_cards()).is_empty(), "{whom}: no card is left");
+        assert!(to.lock().unwrap().iter().any(|s| s.0 == worker && s.1.contains("Yes, it is.")), "{whom}");
+        let out = reply(&pane_call(&baaz, vc, &worker, &root, "report", serde_json::json!({"result": "done"})));
+        assert_eq!(out["ok"], true, "{whom}: {out}");
+        settle(vc);
+    }
     cleanup(&root, state);
 }

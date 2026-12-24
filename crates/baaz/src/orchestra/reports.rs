@@ -31,11 +31,17 @@ impl Harness {
         .detach();
     }
 
-    /// `escalate`: the task pauses for the person; the question shows as a
-    /// card in the lead's transcript and the worker's.
+    /// `escalate`: the task pauses on its worker's question. By default the
+    /// lead hears it and answers with `task_send`; `to: "person"` puts it on
+    /// a card in the lead's transcript and the worker's.
     pub(super) fn escalate_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let Some(question) = text(&call.params, "question") else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "ask a question"))));
+        };
+        let to = match text(&call.params, "to").as_deref() {
+            None | Some("lead") => Asked::Lead,
+            Some("person") => Asked::Person,
+            Some(other) => return call.answer(Err(refuse(Refusal::new(Code::BadArgument, format!("to is lead or person, not {other}"))))),
         };
         let options = texts(&call.params, "options");
         let caller = call.session.clone();
@@ -43,7 +49,8 @@ impl Harness {
             let paused = cx
                 .background_spawn(async move {
                     let mut task = worker_task(caller)?;
-                    task.move_to(Status::NeedsYou, now())?;
+                    let at = now();
+                    task.ask(Question { text: question, options, to, card: format!("escalation-{}-{at}", task.id) }, at)?;
                     let saved = task.clone();
                     with_db(move |conn| save_task(conn, &saved));
                     Ok::<Task, Refusal>(task)
@@ -51,17 +58,12 @@ impl Harness {
                 .await;
             match paused {
                 Ok(task) => {
-                    call.answer(Ok(json!({"escalated": task.id, "note": "the person is asked; stop here and wait for their answer"})));
+                    let whom = if to == Asked::Person { "the person" } else { "your lead" };
+                    call.answer(Ok(json!({"escalated": task.id, "note": format!("{whom} is asked; stop here and wait for the answer")})));
                     let _ = this.update(cx, |this, cx| {
                         this.refresh_workers(&task.lead_session, cx);
-                        let card = format!("escalation-{}-{}", task.id, task.updated_at);
-                        let header = format!("{} asks", task.title);
-                        for session in [Some(task.lead_session.clone()), task.worker_session.clone()].into_iter().flatten() {
-                            if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &session, cx) {
-                                let (card, id, header, question, options) = (card.clone(), task.id.clone(), header.clone(), question.clone(), options.clone());
-                                runtime.update(cx, |rt, cx| rt.post_escalation(&card, &id, &header, &question, options, cx));
-                            }
-                        }
+                        this.show_question(&task, cx);
+                        this.wake_lead(&task.lead_session, cx);
                     });
                 }
                 Err(refusal) => call.answer(Err(refuse(refusal))),
@@ -70,39 +72,117 @@ impl Harness {
         .detach();
     }
 
-    /// The person answered an escalation: both cards settle, the worker
-    /// hears the answer, the task runs again.
-    pub(crate) fn escalation_answered(&mut self, task_id: &str, card_id: &str, answer: &str, cx: &mut Context<Self>) {
-        let id = task_id.to_owned();
-        let (card, words) = (card_id.to_owned(), answer.to_owned());
+    /// The card of the question `task` asks the person, in its lead's
+    /// transcript and its worker's, each where it is open. One already up
+    /// can be answered there again (a reopened session draws it, and knows
+    /// nothing of it).
+    fn show_question(&mut self, task: &Task, cx: &mut Context<Self>) {
+        let Some(question) = task.question.as_ref().filter(|q| q.to == Asked::Person) else { return };
+        for session in [Some(task.lead_session.clone()), task.worker_session.clone()].into_iter().flatten() {
+            if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
+                if runtime.read(cx).history_loading() {
+                    continue;
+                }
+                runtime.update(cx, |rt, cx| rt.post_escalation(&question.card, &task.id, &format!("{} asks", task.title), &question.text, question.options.clone(), cx));
+            }
+        }
+    }
+
+    /// `session` opened, or its history arrived: the questions waiting on
+    /// the person show in it again, and a lead hears what settled while it
+    /// was closed.
+    pub(crate) fn catch_up_session(&mut self, session: &str, cx: &mut Context<Self>) {
+        if crate::runtime::captures() {
+            return;
+        }
+        let session = session.to_owned();
         cx.spawn(async move |this, cx| {
-            let task = cx
+            let key = session.clone();
+            let tasks = cx
+                .background_spawn(async move {
+                    with_db(move |conn| {
+                        let mut tasks = crate::db::tasks::for_lead(conn, &key).unwrap_or_default();
+                        tasks.extend(crate::db::tasks::for_worker(conn, &key).ok().flatten());
+                        tasks
+                    })
+                    .unwrap_or_default()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                for task in &tasks {
+                    this.show_question(task, cx);
+                }
+                let stopped = this.registry.orchestra.waking.get(&session) == Some(&Waking::Stopped);
+                if !stopped && tasks.iter().any(|task| task.lead_session == session && task.unheard()) {
+                    this.wake_lead(&session, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The person answered a worker's question, or skipped it (`None`): the
+    /// worker is brought to where it hears, both cards settle, it hears the
+    /// answer, the task runs again, and the lead is told what was said. A
+    /// worker that cannot be opened leaves the question as it stood.
+    pub(crate) fn escalation_answered(&mut self, task_id: &str, card_id: &str, answer: Option<&str>, cx: &mut Context<Self>) {
+        let id = task_id.to_owned();
+        let (card, words) = (card_id.to_owned(), answer.map(str::to_owned));
+        cx.spawn(async move |this, cx| {
+            let key = id.clone();
+            let asked = cx.background_spawn(async move { with_db(move |conn| crate::db::tasks::load(conn, &key).ok().flatten()).flatten() }).await;
+            let not_sent = |this: &mut Self, why: String, cx: &mut Context<Self>| {
+                this.overlays.update(cx, |overlays, cx| overlays.toast("Your answer was not sent", why, cx));
+            };
+            let Some(task) = asked.filter(|task| task.status == Status::NeedsYou && task.question.is_some()) else {
+                let _ = this.update(cx, |this, cx| not_sent(this, "The question was answered already.".to_owned(), cx));
+                return;
+            };
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let _ = this.update(cx, |this, cx| this.reach_worker(&task, move |_, opened, _| drop(tx.send(opened)), cx));
+            if let Ok(Err(why)) = rx.await {
+                let _ = this.update(cx, |this, cx| {
+                    not_sent(this, format!("The worker's session could not be opened: {why}"), cx);
+                    this.show_question(&task, cx);
+                });
+                return;
+            }
+            let answered = cx
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let mut task = crate::db::tasks::load(conn, &id).ok().flatten()?;
-                        task.run_again(now()).ok()?;
+                        let question = task.answered(now())?;
                         // A failed save still goes on: the person's answer
                         // or the fix-up reaches the worker, and the block
                         // says the status was not saved (N-02).
                         save_task(conn, &task);
-                        Some(task)
+                        Some((task, question))
                     })
                     .flatten()
                 })
                 .await;
-            let Some(task) = task else { return };
+            let Some((task, question)) = answered else { return };
             let _ = this.update(cx, |this, cx| {
                 this.refresh_workers(&task.lead_session, cx);
+                let shown = words.clone().unwrap_or_else(|| "Skipped.".to_owned());
                 for session in [Some(task.lead_session.clone()), task.worker_session.clone()].into_iter().flatten() {
                     if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &session, cx) {
-                        runtime.update(cx, |rt, _| rt.settle_escalation_card(&card, aui_protocol::Answer { selected: Vec::new(), other: Some(words.clone()) }));
+                        runtime.update(cx, |rt, cx| rt.settle_escalation_card(&card, aui_protocol::Answer { selected: Vec::new(), other: Some(shown.clone()) }, cx));
                     }
                     // docs/90 6.9: both rows stand down off the answered card.
                     this.sync_row_live(&session, false, cx);
                 }
+                let (told, copied) = match &words {
+                    Some(words) => (format!("The person answered your question: {words}"), format!("the person answered it: {words}")),
+                    None => (
+                        "The person skipped your question. Do what you think is best, and say in your report what you chose.".to_owned(),
+                        "the person skipped it, so the worker decides".to_owned(),
+                    ),
+                };
                 if let Some(runtime) = task.worker_session.as_deref().and_then(|w| this.registry.find_runtime(this.active.as_ref(), w, cx)) {
-                    runtime.update(cx, |rt, cx| rt.send_or_queue(baaz_core::origin::from_baaz(&format!("The person answered your question: {words}")), cx));
+                    runtime.update(cx, |rt, cx| rt.send_or_queue(baaz_core::origin::from_baaz(&told), cx));
                 }
+                this.tell_lead(&task.lead_session, format!("\"{}\" ({}) asked \"{}\", and {copied}. Nothing is needed from you.", task.title, task.id, question.text), cx);
             });
         })
         .detach();
@@ -247,18 +327,15 @@ impl Harness {
     }
 
     /// A task settled: tasks waiting on it start without the
-    /// lead, carrying its report and branch; the lead is woken once — when
-    /// all its tasks have settled, or now when this one needs the person or
-    /// failed.
+    /// lead, carrying its report and branch, and the lead is woken for it.
     pub(crate) fn task_settled(&mut self, task: Task, cx: &mut Context<Self>) {
         let lead = task.lead_session.clone();
-        let urgent = matches!(task.status, Status::NeedsYou | Status::Failed) || stopped_without_reporting(&task);
         if matches!(task.status, Status::Stopped | Status::Failed) {
             let ended = task.clone();
             cx.background_spawn(async move { release_task_worktree(&crate::store::support_dir(), &ended) }).detach();
         }
         cx.spawn(async move |this, cx| {
-            let (released, wake) = cx
+            let released = cx
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let mut all = crate::db::tasks::load_all(conn).unwrap_or_default();
@@ -268,34 +345,138 @@ impl Harness {
                                 save_task(conn, t);
                             }
                         }
-                        let released = queue_ready(conn, &all, |waiting| waiting.after.contains(&task.id));
-                        let mine = crate::db::tasks::for_lead(conn, &lead).unwrap_or_default();
-                        let all_settled = !mine.is_empty() && mine.iter().all(|t| t.status.settled());
-                        let wake = (urgent || all_settled).then(|| (lead.clone(), mine));
-                        (released, wake)
+                        queue_ready(conn, &all, |waiting| waiting.after.contains(&task.id))
                     })
                     .unwrap_or_default()
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if let Some((lead, _)) = wake.as_ref() {
-                    this.refresh_workers(lead, cx);
-                }
+                this.refresh_workers(&lead, cx);
                 this.start_released(released, cx);
-                if let Some((lead, tasks)) = wake {
-                    this.wake_lead(&lead, &tasks, cx);
-                }
+                this.wake_lead(&lead, cx);
             });
         })
         .detach();
     }
 
-    /// One message to the lead: each task's state, per criterion.
-    pub(super) fn wake_lead(&mut self, lead: &str, tasks: &[Task], cx: &mut Context<Self>) {
+    /// Tell the lead what it has not heard of its tasks, in one message
+    /// written as it goes out, and heard once a turn starts on it. Mid-turn it waits for the turn to end
+    /// ([`Self::lead_turn_ended`]), and takes what settles meanwhile along;
+    /// a closed lead hears it when it opens ([`Self::catch_up_session`]).
+    pub(crate) fn wake_lead(&mut self, lead: &str, cx: &mut Context<Self>) {
         let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), lead, cx) else { return };
-        runtime.update(cx, |rt, cx| rt.send_or_queue(wake_text(tasks), cx));
-        // docs/90 1.8: the wake carries every ended task's result.
-        self.release_ended_workers(tasks, cx);
+        let (busy, starting) = (runtime.read(cx).turn.busy(), runtime.read(cx).is_starting());
+        let waking = &mut self.registry.orchestra.waking;
+        let mut tries = 0;
+        match waking.get_mut(lead) {
+            Some(Waking::Writing { again, .. }) => return *again = true,
+            Some(Waking::Sent { again, .. }) if busy || starting => return *again = true,
+            Some(Waking::Stopped) if busy => return,
+            _ if busy => return drop(waking.insert(lead.to_owned(), Waking::Due)),
+            // What was sent was refused.
+            Some(Waking::Sent { tries: before, .. }) => tries = *before + 1,
+            _ => {}
+        }
+        waking.insert(lead.to_owned(), Waking::Writing { again: false, tries });
+        let lead = lead.to_owned();
+        cx.spawn(async move |this, cx| {
+            let key = lead.clone();
+            let mine = cx.background_spawn(async move { with_db(move |conn| crate::db::tasks::for_lead(conn, &key).unwrap_or_default()).unwrap_or_default() }).await;
+            let _ = this.update(cx, |this, cx| {
+                // The turn it follows failed meanwhile: it waits, too.
+                let Some(Waking::Writing { again, tries }) = this.registry.orchestra.waking.get(&lead).cloned() else { return };
+                this.registry.orchestra.waking.remove(&lead);
+                let news: Vec<Task> = mine.iter().filter(|t| t.unheard()).cloned().collect();
+                if news.is_empty() {
+                    if again {
+                        this.wake_lead(&lead, cx);
+                    }
+                    return;
+                }
+                let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) else { return };
+                // A turn started while this was written: after it, then.
+                if runtime.read(cx).turn.busy() {
+                    this.registry.orchestra.waking.insert(lead, Waking::Due);
+                    return;
+                }
+                let words = wake_text(&news, &mine);
+                this.registry.orchestra.waking.insert(lead.clone(), Waking::Sent { news: news.clone(), again, at: now(), tries });
+                runtime.update(cx, |rt, cx| rt.send_or_queue(words, cx));
+                // docs/90 1.8: the wake carries every ended task's result.
+                this.release_ended_workers(&news, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A turn of `session` started on `prompt`. On the wake that was sent,
+    /// its lead has heard, unless the turn fails ([`Self::lead_turn_failed`]);
+    /// on the person's own words after they stopped it, or after such a
+    /// failure, what was due is told once this turn ends.
+    pub(crate) fn lead_turn_began(&mut self, session: &str, prompt: &str, cx: &mut Context<Self>) {
+        let orchestra = &mut self.registry.orchestra;
+        orchestra.told.remove(session);
+        let is_wake = prompt.is_empty() || WAKES.iter().any(|head| prompt.contains(head));
+        let (news, again) = match orchestra.waking.remove(session) {
+            Some(Waking::Sent { news, again, .. }) if is_wake => (news, again),
+            // The person had the failed one sent again.
+            Some(Waking::Failed { news, .. }) if is_wake && !prompt.is_empty() => (news, false),
+            Some(Waking::Stopped | Waking::Failed { .. }) => return drop(orchestra.waking.insert(session.to_owned(), Waking::Due)),
+            Some(other) => return drop(orchestra.waking.insert(session.to_owned(), other)),
+            None => return,
+        };
+        if again {
+            orchestra.waking.insert(session.to_owned(), Waking::Due);
+        }
+        orchestra.told.insert(session.to_owned(), news.clone());
+        cx.background_spawn(async move { note_heard(news) }).detach();
+    }
+
+    /// The turn of `session` ended: what settled during it is told now, and
+    /// what was sent and refused is told again.
+    pub(crate) fn lead_turn_ended(&mut self, session: &str, cx: &mut Context<Self>) {
+        if matches!(self.registry.orchestra.waking.get(session), Some(Waking::Due | Waking::Sent { .. })) {
+            self.wake_lead(session, cx);
+        }
+    }
+
+    /// The latest turn of `session` failed. A wake it started on was not
+    /// heard, and is told again after a while, with whatever settled since:
+    /// what is being written already would only fail the same way.
+    pub(crate) fn lead_turn_failed(&mut self, session: &str, cx: &mut Context<Self>) {
+        let orchestra = &mut self.registry.orchestra;
+        let told = orchestra.told.remove(session);
+        let failed = |news: &Vec<Task>| Waking::Failed { news: news.clone(), at: now() };
+        match (orchestra.waking.get_mut(session), &told) {
+            // The next one left already: this is told after it.
+            (Some(Waking::Sent { again, .. }), Some(_)) => *again = true,
+            (Some(waking), _) if matches!(waking, Waking::Sent { .. }) => {
+                if let Waking::Sent { news, .. } = &*waking {
+                    *waking = failed(news);
+                }
+            }
+            (Some(Waking::Stopped), _) | (_, None) => {}
+            (_, Some(news)) => drop(orchestra.waking.insert(session.to_owned(), failed(news))),
+        }
+        if let Some(told) = told {
+            crate::baaz_log!("orchestra: the turn that told {session} of {} task(s) failed; it is told again", told.len());
+            cx.background_spawn(async move {
+                with_db(move |conn| {
+                    if let Err(why) = crate::db::tasks::unheard(conn, &told) {
+                        crate::baaz_log!("orchestra: what a lead did not hear was not saved ({why})");
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// The person stopped the turn of `session`: a wake due when it ends is
+    /// held (A-051: Stop stops what waits, too).
+    pub(crate) fn lead_stopped(&mut self, session: &str) {
+        if let Some(waking @ Waking::Due) = self.registry.orchestra.waking.get_mut(session) {
+            *waking = Waking::Stopped;
+        }
     }
 
     /// docs/90 1.8: a worker whose task ended — passed, failed,
@@ -456,10 +637,32 @@ fn capped(text: &str, most: usize) -> String {
     }
 }
 
-/// The lead's wake-up: its tasks, each with its state and criteria.
-pub(crate) fn wake_text(tasks: &[Task]) -> String {
-    let mut out = String::from("From Baaz (not the user): your delegated tasks settled.\n");
-    for task in tasks {
+/// Their lead has heard how `tasks` stand. Blocking.
+pub(super) fn note_heard(tasks: Vec<Task>) {
+    with_db(move |conn| {
+        if let Err(why) = crate::db::tasks::heard(conn, &tasks) {
+            crate::baaz_log!("orchestra: what a lead heard was not saved ({why}); it may hear it again");
+        }
+    });
+}
+
+/// How a wake starts: with an answer to give only, and with work to read.
+const WAKES: [&str; 2] = ["From Baaz (not the user): a worker needs your answer.", "From Baaz (not the user): your delegated tasks settled."];
+
+/// The lead's wake-up: what is new (`news`), each with its state and
+/// criteria, and which of all its tasks still go on.
+pub(crate) fn wake_text(news: &[Task], all: &[Task]) -> String {
+    let (asking, settled): (Vec<&Task>, Vec<&Task>) = news.iter().partition(|t| t.question.is_some());
+    let mut out = format!("{}\n", WAKES[usize::from(!settled.is_empty())]);
+    for task in &asking {
+        let Some(question) = &task.question else { continue };
+        out.push_str(&format!("\n- {} ({}, {}) asks: {}", task.title, task.provider, task.role.as_str(), question.text));
+        if !question.options.is_empty() {
+            out.push_str(&format!("\n    it offers: {}", question.options.join(" / ")));
+        }
+        out.push_str(&format!("\n    it waits until you answer with task_send (task {}); ask the person first when it is theirs to decide", task.id));
+    }
+    for task in settled.iter().copied() {
         // The words the Workers block uses (A-066): "passed" only with a
         // criterion proven met.
         let status = if task.status == Status::Passed && !some_criterion_proven(task) { "finished, not checked" } else { task.status.as_str() };
@@ -507,6 +710,13 @@ pub(crate) fn wake_text(tasks: &[Task]) -> String {
                 out.push_str(&format!(":\n{}", capped(said, LAST_WORDS)));
             }
         }
+    }
+    let names: Vec<String> = all.iter().filter_map(|t| Some(format!("{} ({})", t.title, t.still_going()?))).collect();
+    if !names.is_empty() {
+        out.push_str(&format!("\n\nStill going: {}. You are woken again when one settles.", names.join(", ")));
+    }
+    if settled.is_empty() {
+        return out;
     }
     out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work (including work marked finished, not checked) with task_land if they asked for it (never by hand). If they want work that did not pass, or that Baaz stopped before it reported, task_land asks them on Baaz's card; delegate with base goes on from it instead, and one stopped at its budget goes on itself with task_send and amend.budget (its new total). Work you merged yourself closes with task_merged. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
     out

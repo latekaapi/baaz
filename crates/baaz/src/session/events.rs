@@ -234,6 +234,9 @@ impl SessionRuntime {
             None => {
                 let turns = self.session().map_or(0, |session| session.turns.len());
                 crate::baaz_log!("history paged in: session={} turns={turns}", self.session_id);
+                if !first {
+                    cx.emit(SessionEvent::HistoryRead);
+                }
             }
         }
         cx.emit(RuntimeEvent::Changed);

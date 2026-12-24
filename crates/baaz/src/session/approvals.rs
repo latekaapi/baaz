@@ -46,9 +46,11 @@ impl SessionView {
         false
     }
 
-    /// Escape: close an open card field, and say whether it closed one.
+    /// Escape: close an open card field, and say whether it closed one. A
+    /// field its card always shows does not close.
     pub fn close_card_field(&mut self, cx: &mut Context<Self>) -> bool {
-        let closed = self.feedback_open.take().is_some() || self.clarify_open.take().is_some();
+        let always = self.runtime.read(cx).typed_question();
+        let closed = self.feedback_open.take().is_some() || self.clarify_open.take_if(|open| Some(&*open) != always.as_ref()).is_some();
         if closed {
             cx.notify();
         }
@@ -686,7 +688,7 @@ impl SessionView {
             if n > labels.len() {
                 return Err(format!("the pending question has {} options, not {n}", labels.len()));
             }
-            self.select_option(block_id, n - 1, cx);
+            self.select_option(block_id, n - 1, window, cx);
             return Ok(());
         };
         let option = tap.options.get(n - 1)

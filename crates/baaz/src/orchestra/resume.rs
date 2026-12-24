@@ -75,8 +75,7 @@ impl Harness {
                     // One sent back to work since is judged when it reports.
                     Effect::Check => {}
                     Effect::WakeLead { lead_session } => {
-                        let mine: Vec<Task> = tasks.iter().filter(|t| t.lead_session == lead_session).cloned().collect();
-                        self.wake_lead(&lead_session, &mine, cx);
+                        self.wake_lead(&lead_session, cx);
                     }
                     Effect::Send { text } => {
                         if let Some(worker) = task.worker_session.clone() {

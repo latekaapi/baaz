@@ -71,13 +71,15 @@ pub fn update_queued(
 
 fn write(tx: &rusqlite::Transaction<'_>, task: &Task, effect: Option<&Effect>) -> rusqlite::Result<Option<i64>> {
     // A caller can hold an older snapshot while the ledger advances.
-    // The task's total is cumulative across attempts and never goes back.
+    // The task's total is cumulative across attempts and never goes back,
+    // and neither does what its lead has heard.
     tx.execute(
         "INSERT INTO task(id, lead_session, worker_session, record, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
          ON CONFLICT(id) DO UPDATE SET worker_session = ?3, updated_at = ?6,
-             record = json_set(?4, '$.used_tokens', MAX(?7, COALESCE(json_extract(task.record, '$.used_tokens'), 0)))",
-        params![task.id, task.lead_session, task.worker_session, record_json(task), task.created_at, task.updated_at, task.used_tokens],
+             record = json_set(?4, '$.used_tokens', MAX(?7, COALESCE(json_extract(task.record, '$.used_tokens'), 0)),
+                 '$.lead_told', NULLIF(MAX(COALESCE(?8, -1), COALESCE(json_extract(task.record, '$.lead_told'), -1)), -1))",
+        params![task.id, task.lead_session, task.worker_session, record_json(task), task.created_at, task.updated_at, task.used_tokens, task.lead_told],
     )?;
     let queued = match effect {
         Some(effect) => {
@@ -114,6 +116,33 @@ pub fn load_all(conn: &Connection) -> rusqlite::Result<Vec<Task>> {
     let mut rows = conn.prepare_cached("SELECT record FROM task ORDER BY created_at, id")?;
     let records = rows.query_map([], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(records.into_iter().filter_map(parse).collect())
+}
+
+/// The lead of `tasks` has heard how each stands here ([`Task::unheard`]);
+/// what one did since is still news, and so is the judgement of one Baaz
+/// is still judging.
+pub fn heard(conn: &Connection, tasks: &[Task]) -> rusqlite::Result<()> {
+    super::check_writer("lead told");
+    for task in tasks.iter().filter(|task| task.status.settled() && !task.judging()) {
+        super::exec(conn,
+            "UPDATE task SET record = json_set(record, '$.lead_told', MAX(?2, COALESCE(json_extract(record, '$.lead_told'), 0))) WHERE id = ?1",
+            params![task.id, task.updated_at],
+        )?;
+    }
+    Ok(())
+}
+
+/// The turn that told their lead of `tasks` failed: it has yet to hear them,
+/// but for one it heard of again since.
+pub fn unheard(conn: &Connection, tasks: &[Task]) -> rusqlite::Result<()> {
+    super::check_writer("lead not told");
+    for task in tasks {
+        super::exec(conn,
+            "UPDATE task SET record = json_set(record, '$.lead_told', 0) WHERE id = ?1 AND json_extract(record, '$.lead_told') = ?2",
+            params![task.id, task.updated_at],
+        )?;
+    }
+    Ok(())
 }
 
 /// A lead's tasks, oldest first.
@@ -316,6 +345,31 @@ mod tests {
             crate::usage::record_turn(&conn, &crate::usage::row_from_finished(provider, "v", "one", 1, &meta).with_provider(provider)).unwrap();
             assert_eq!(load(&conn, provider).unwrap().unwrap().used_tokens, new, "{provider}");
         }
+    }
+
+    /// Plan 101 F4: a write from an older snapshot does not make a task news
+    /// to its lead again, and a later settling is.
+    #[test]
+    fn what_the_lead_heard_survives_a_stale_save() {
+        let mut conn = super::super::open_memory();
+        let mut task = sample("t", Status::Checking);
+        task.move_to(Status::Failed, 5).unwrap();
+        save(&mut conn, &task).unwrap();
+        // Read while Baaz judges what it had: the judgement is still news.
+        let judging = Task { worktree: Some("/tree".into()), verdict: Some(serde_json::json!({"needs_you": "spent"})), status: Status::NeedsYou, ..task.clone() };
+        heard(&conn, &[judging]).unwrap();
+        assert!(load(&conn, "t").unwrap().unwrap().unheard());
+        heard(&conn, &[task.clone()]).unwrap();
+        save(&mut conn, &task).unwrap();
+        assert!(!load(&conn, "t").unwrap().unwrap().unheard());
+        // The turn that told it failed.
+        unheard(&conn, &[task.clone()]).unwrap();
+        assert!(load(&conn, "t").unwrap().unwrap().unheard());
+        heard(&conn, &[task.clone()]).unwrap();
+        task.move_to(Status::Running, 6).unwrap();
+        task.move_to(Status::NeedsYou, 7).unwrap();
+        save(&mut conn, &task).unwrap();
+        assert!(load(&conn, "t").unwrap().unwrap().unheard());
     }
 
     /// A task and its start are one write; the start stays pending until

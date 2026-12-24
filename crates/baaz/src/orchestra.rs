@@ -16,7 +16,7 @@
 use mcp_bridge::names;
 use std::collections::HashMap;
 
-use baaz_core::tasks::{self as core, Budget, Code, Criterion, Effect, Proof, Refusal, Role, Status, Task};
+use baaz_core::tasks::{self as core, Asked, Budget, Code, Criterion, Effect, Proof, Question, Refusal, Role, Status, Task};
 use gpui::{AppContext as _, Context};
 use serde_json::{json, Value};
 
@@ -98,6 +98,27 @@ fn push_unguarded(provider: ProviderId) -> Refusal {
     )
 }
 
+/// A wake of a lead that is not finished ([`Harness::wake_lead`]).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Waking {
+    /// Its turn runs: it is told once that ends.
+    Due,
+    /// It was due, and the person stopped that turn: nothing starts by
+    /// itself until they send something, or something else settles.
+    Stopped,
+    /// Its message is being written; `again` when more settled since.
+    /// `tries`: how often the same news was sent and started no turn.
+    Writing { again: bool, tries: u32 },
+    /// Its message left. The lead has heard `news` once a turn starts on it
+    /// ([`Harness::lead_turn_began`]); a send that was refused (a billing
+    /// question, a missing folder, a hand-off) never starts one.
+    Sent { news: Vec<Task>, again: bool, at: i64, tries: u32 },
+    /// The turn it started failed (a usage limit, the service down), so it
+    /// was not heard. It is told again after a while, after the person's
+    /// next turn there, or when something else settles.
+    Failed { news: Vec<Task>, at: i64 },
+}
+
 /// What the person can do for a worker's task from its session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WorkerOffer {
@@ -125,6 +146,12 @@ pub(crate) struct Orchestra {
     /// Workers block ([`Harness::refresh_workers`]) and when Baaz opens;
     /// goes with the session ([`Harness::forget_session_messages`]).
     pub(crate) worker_offers: HashMap<String, WorkerOffer>,
+    /// Plan 101 F4: the wakes not finished, by lead session.
+    pub(crate) waking: HashMap<String, Waking>,
+    /// What the wake a lead's latest turn started on told it, by lead
+    /// session: not heard after all if that turn fails, which is known only
+    /// after it ended.
+    pub(crate) told: HashMap<String, Vec<Task>>,
     /// docs/90 6.2: what sessions sent each other and their receivers have
     /// not settled yet (the throttle).
     pub inbox: Inbox,
@@ -535,6 +562,9 @@ pub(crate) fn task_summary(task: &Task, live: Option<&str>) -> Value {
         }
         v["now"] = json!(line);
     }
+    if let Some(question) = &task.question {
+        v["question"] = json!({"asks": question.text, "options": question.options, "of": question.to});
+    }
     if let Some(report) = &task.report {
         v["report"] = report.clone();
     }
@@ -760,10 +790,10 @@ mod needs_you_tests {
         unproven.verdict = Some(json!({"passed": true, "by": "the report", "criteria": [line("not proven"), line("not proven")]}));
         let mut proven = unproven.clone();
         proven.verdict = Some(json!({"passed": true, "by": "the check", "criteria": [line("met"), line("not proven")]}));
-        let text = wake_text(&[unproven]);
+        let text = wake_text(&[unproven], &[]);
         assert!(text.contains("): finished, not checked"), "{text}");
         assert!(!text.contains("): passed"), "{text}");
-        assert!(wake_text(&[proven]).contains("): passed"));
+        assert!(wake_text(&[proven], &[]).contains("): passed"));
     }
 
     /// docs/90 5.5: on a frozen clock, a running

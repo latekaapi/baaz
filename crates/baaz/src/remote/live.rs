@@ -111,7 +111,7 @@ pub(crate) fn run(runtime: &Entity<SessionRuntime>, op: &Op, cx: &mut App) -> Re
     match op {
         Op::Send { text, .. } => runtime.update(cx, |rt, cx| rt.send_or_queue(text.clone(), cx)),
         Op::Decide { ask_id, choice, .. } => runtime.update(cx, |rt, cx| rt.decide(ask_id.clone(), choice.clone(), None, cx)),
-        Op::Answer { ask_id, selected, .. } => runtime.update(cx, |rt, cx| rt.answer_question(ask_id, selected.clone(), cx)),
+        Op::Answer { ask_id, selected, .. } => runtime.update(cx, |rt, cx| rt.answer_question(ask_id, selected.clone(), None, cx)),
         Op::Plan { ask_id, action, .. } => {
             // Refine is the phone's reply box, not a plan action.
             let action = match action {

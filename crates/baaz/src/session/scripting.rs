@@ -736,7 +736,7 @@ impl SessionView {
     /// label given, or a label the question does not offer; fails after the
     /// attempt when the answer is refused (no questions capability, no
     /// lane).
-    pub(crate) fn step_answer(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
+    pub(crate) fn step_answer(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
         let (block_id, labels) = self.runtime.read(cx).newest_pending_question().ok_or("no question is pending")?;
         let wanted: Vec<&str> = rest.split('|').map(str::trim).filter(|s| !s.is_empty()).collect();
         if wanted.is_empty() {
@@ -752,10 +752,23 @@ impl SessionView {
         }
         let refusal = self.runtime.read(cx).step_questions_refusal();
         for index in indices {
-            self.select_option(block_id.clone(), index, cx);
+            self.select_option(block_id.clone(), index, window, cx);
         }
-        self.answer_question(block_id, cx);
+        self.answer_question(block_id, window, cx);
         refusal.map_or(Ok(()), Err)
+    }
+
+    /// `answer-draft:<text>`: type into the field the newest question's card
+    /// carries, sending nothing. Fails with no question pending, or when the
+    /// field is on no card or another one.
+    pub(crate) fn step_answer_draft(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
+        let (block_id, _) = self.runtime.read(cx).newest_pending_question().ok_or("no question is pending")?;
+        if self.open_clarify(cx).as_ref() != Some(&block_id) {
+            return Err("the newest question's card has no text field".into());
+        }
+        self.clarify.update(cx, |state, cx| state.set_value(rest.to_owned(), window, cx));
+        self.hold_clarify(cx);
+        Ok(())
     }
 
     /// `clarify:<text>`: with no text this only opens the field, which is what
@@ -791,13 +804,13 @@ impl SessionView {
 
     /// `select:<label>`: pick without sending, for a capture of a half-answered
     /// card. Fails with no question pending or a label it does not offer.
-    pub(crate) fn step_select(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
+    pub(crate) fn step_select(&mut self, rest: &str, window: &mut Window, cx: &mut Context<Self>) -> StepResult {
         let (block_id, labels) = self.runtime.read(cx).newest_pending_question().ok_or("no question is pending")?;
         let index = labels
             .iter()
             .position(|l| l == rest)
             .ok_or_else(|| format!("no option labelled `{rest}`; the options are {}", labels.join(", ")))?;
-        self.select_option(block_id, index, cx);
+        self.select_option(block_id, index, window, cx);
         Ok(())
     }
 

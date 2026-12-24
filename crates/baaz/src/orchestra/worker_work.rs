@@ -1073,7 +1073,7 @@ mod writer_base_tests {
         let verdict = judged.verdict.clone().unwrap();
         assert_eq!(verdict["failures"], json!([]), "no failure is the worker's: {verdict}");
         assert!(verdict["environment"].as_str().is_some_and(|e| e.contains("not found") && e.contains("Baaz's")), "{verdict}");
-        let wake = wake_text(&[judged]);
+        let wake = wake_text(&[judged], &[]);
         assert!(wake.contains("not checked: Baaz could not run"), "{wake}");
         // A real failing test is still the worker's to fix.
         let mut task = queued_writer();

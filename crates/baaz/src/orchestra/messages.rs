@@ -230,6 +230,11 @@ impl Harness {
     pub(crate) fn session_turn_settled(&mut self, session: &str, cx: &mut Context<Self>) {
         self.registry.orchestra.inbox.settled(session);
         self.notify_watchers(session, "finished", cx);
+        // Once this turn's own state has settled.
+        let (this, session) = (cx.weak_entity(), session.to_owned());
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |this, cx| this.lead_turn_ended(&session, cx));
+        });
     }
 
     /// docs/90 6.3: `session_watch` with `notify` — `caller` is told once
@@ -317,6 +322,8 @@ impl Harness {
                 self.registry.orchestra.agent_opened.remove(id);
                 self.registry.orchestra.ending.remove(id);
                 self.registry.orchestra.worker_offers.remove(id);
+                self.registry.orchestra.waking.remove(id);
+                self.registry.orchestra.told.remove(id);
             }
         }
         self.registry.orchestra.watches.forget_watchers(sessions);
@@ -385,6 +392,7 @@ impl Harness {
         let lead = call.session.clone();
         let root = call.root.clone();
         let amended = amendment.is_some();
+        let answer = words.clone();
         let billing: HashMap<String, provider::BillingMode> = self.provider_statuses(cx).iter().map(|s| (s.provider.as_str().to_owned(), baaz_core::billing::mode_from_status(s.provider, Some(s)).unwrap_or_default())).collect();
         cx.spawn(async move |this, cx| {
             // A worker nobody has open hears nothing: it is opened first. A
@@ -413,6 +421,8 @@ impl Harness {
                         }
                         let mut words = words;
                         let before = task.clone();
+                        // What it says answers the question the task waits on.
+                        let answered = task.answered(now()).is_some();
                         if let Some((mut amendment, budget)) = amendment {
                             let most = Budget::most(billing.get(&task.provider).copied().unwrap_or_default());
                             let minutes = |m: u64| u32::try_from(m).unwrap_or(u32::MAX);
@@ -430,8 +440,10 @@ impl Harness {
                                 ),
                                 _ => refusal,
                             })?;
-                            crate::db::tasks::save(conn, &task).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
                             words.push_str(&amendment.told(&task));
+                        }
+                        if amended || answered {
+                            crate::db::tasks::save(conn, &task).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
                         }
                         Ok((task, before, words))
                     })
@@ -453,8 +465,12 @@ impl Harness {
                             this.deliver_from(&task.lead_session, &worker, &words, cx)
                         })
                         .unwrap_or_else(|_| Err("the window closed".into()));
-                    // Started again, and its worker was not reached: it
-                    // stands stopped, as it did.
+                    // Its question is answered: the person is not asked.
+                    if let Some(question) = before.question.as_ref().filter(|_| delivered.is_ok()) {
+                        let said = format!("Its lead answered: {answer}");
+                        let _ = this.update(cx, |this, cx| this.settle_question_cards(&task, &question.card, &said, cx));
+                    }
+                    // Its worker was not reached: it stands as it did.
                     if delivered.is_err() && task.status != before.status {
                         cx.background_spawn(async move { with_db(move |conn| save_task(conn, &before)) }).await;
                     }
@@ -574,7 +590,7 @@ impl Harness {
     }
 
     /// `task_wait`: up to 60 seconds for a task to settle (short only: a
-    /// lead is woken when its tasks settle, 14.6).
+    /// lead is woken when a task settles, 14.6).
     pub(super) fn task_wait_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         let Some(id) = text(&call.params, "task") else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the task"))));
@@ -596,9 +612,7 @@ impl Harness {
                             Some(task) if task.status.settled() || std::time::Instant::now() >= deadline => {
                                 let mut v = task_summary(&task, None);
                                 if !task.status.settled() {
-                                    // Plan 101 F3: no promise of a wake here until F4 (stage 3)
-                                    // makes every settle reach the lead.
-                                    v["note"] = json!("not settled yet; end your turn, and call task_status when you next run to see where it stands");
+                                    v["note"] = json!("not settled yet; end your turn: you are woken when it settles");
                                 }
                                 break (call.answer(Ok(v)), Some(task));
                             }
@@ -610,6 +624,7 @@ impl Harness {
             // docs/90 1.8: the lead has read the ended task; its worker lets go.
             if let (_, Some(task)) = read {
                 let _ = this.update(cx, |this, cx| this.release_ended_workers(std::slice::from_ref(&task), cx));
+                cx.background_spawn(async move { super::reports::note_heard(vec![task]) }).await;
             }
         })
         .detach();

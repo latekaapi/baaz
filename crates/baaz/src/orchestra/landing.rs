@@ -110,6 +110,9 @@ impl Harness {
                 for id in &ids {
                     this.registry.orchestra.landing.remove(&(lead.clone(), id.clone()));
                 }
+                if let Ok(answer) = &answer {
+                    this.settle_closed_questions(answer, cx);
+                }
                 // The Workers block says landed once the tasks do, and what
                 // was chained after them starts: a yes counts as passed.
                 this.refresh_workers(&lead, cx);
@@ -203,7 +206,8 @@ impl Harness {
         cx.spawn(async move |this, cx| {
             let outcome = cx.background_spawn(async move { worker_work::mark_merged(&id, by_lead.then_some(mine.as_str()), &root) }).await;
             let _ = this.update(cx, |this, cx| {
-                if outcome.is_ok() {
+                if let Ok(answer) = &outcome {
+                    this.settle_closed_questions(answer, cx);
                     this.refresh_workers(&lead, cx);
                     this.release_waiting(lead, cx);
                 }

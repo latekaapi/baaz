@@ -304,6 +304,15 @@ pub struct Task {
     /// reporting. A fix-up or more budget clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grace: Option<i64>,
+    /// The question its worker waits on (`escalate`): there while the task
+    /// needs an answer, gone once it runs again or ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<Question>,
+    /// The `updated_at` its lead has last heard, by a wake, `task_status` or
+    /// `task_wait`; 0 when it has heard of none. `None` is a task that ended
+    /// before Baaz kept this, which is never news ([`Self::unheard`]).
+    #[serde(default)]
+    pub lead_told: Option<i64>,
     /// docs/90 5.7: the reasoning effort the lead asked for
     /// (`"xhigh"`), applied to the worker before its first send. `None` is
     /// the provider's default.
@@ -352,6 +361,8 @@ impl Task {
             setup_problem: None,
             warned: 0,
             grace: None,
+            question: None,
+            lead_told: Some(0),
             effort: None,
             created_at: 0,
             updated_at: 0,
@@ -395,7 +406,10 @@ impl Task {
         verdict["merged_outside"] = serde_json::json!(true);
         self.verdict = Some(verdict);
         self.status = Status::Landed;
+        self.question = None;
         self.updated_at = now;
+        // The lead merged it, or the person did and the task is over.
+        self.lead_told = Some(now);
         Ok(())
     }
 
@@ -409,7 +423,61 @@ impl Task {
         }
         self.status = to;
         self.updated_at = now;
+        if to != Status::NeedsYou {
+            self.question = None;
+        }
+        // The lead lands its work itself, so it knows.
+        if to == Status::Landed {
+            self.lead_told = Some(now);
+        } else if to.settled() && self.lead_told.is_none() {
+            self.lead_told = Some(0);
+        }
         Ok(())
+    }
+
+    /// Whether its lead has yet to hear how it stands: it settled since the
+    /// lead last heard, Baaz is not still judging what a stopped worker
+    /// left, and the question it waits on, if any, is the lead's to answer.
+    pub fn unheard(&self) -> bool {
+        self.status.settled() && !self.judging() && !self.asks_the_person() && self.lead_told.is_some_and(|heard| heard < self.updated_at)
+    }
+
+    /// Whether Baaz still judges what the worker it stopped had committed.
+    pub fn judging(&self) -> bool {
+        self.status == Status::NeedsYou && self.role.writes() && self.worktree.is_some() && self.stop_reason().is_some() && self.verdict.as_ref().is_some_and(|v| v.get("judged").is_none())
+    }
+
+    /// Whether it waits on the person's answer.
+    pub fn asks_the_person(&self) -> bool {
+        self.question.as_ref().is_some_and(|q| q.to == Asked::Person)
+    }
+
+    /// How it stands for a lead that is told of others, or `None` once it
+    /// settled: "running", "waiting for the person's answer".
+    pub fn still_going(&self) -> Option<&'static str> {
+        if self.asks_the_person() {
+            Some("waiting for the person's answer")
+        } else if self.judging() {
+            Some("stopped, its work being judged")
+        } else {
+            (!self.status.settled()).then(|| self.status.as_str())
+        }
+    }
+
+    /// Its worker asks `question` and waits.
+    pub fn ask(&mut self, question: Question, now: i64) -> Result<(), Refusal> {
+        self.move_to(Status::NeedsYou, now)?;
+        self.verdict = None;
+        self.question = Some(question);
+        Ok(())
+    }
+
+    /// The question it waits on is answered: it runs again. The question,
+    /// or `None` when it waits on none.
+    pub fn answered(&mut self, now: i64) -> Option<Question> {
+        let question = self.question.clone().filter(|_| self.status == Status::NeedsYou)?;
+        self.run_again(now).ok()?;
+        Some(question)
     }
 
     /// A new attempt: the generation rises, the last attempt's report,
@@ -535,6 +603,29 @@ pub fn over_budget(task: &Task, now: i64) -> Option<String> {
     }
     let minutes = task.started_at.map(|at| (now - at).max(0) / 60_000).unwrap_or(0);
     (minutes >= i64::from(task.budget.minutes)).then(|| format!("ran {minutes} minutes of its {}", task.budget.minutes))
+}
+
+/// Who a worker's question is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Asked {
+    /// Its lead, which answers with `task_send`.
+    #[default]
+    Lead,
+    /// The person, on a card in the lead's transcript and the worker's.
+    Person,
+}
+
+/// A question a worker waits on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub text: String,
+    #[serde(default)]
+    pub options: Vec<String>,
+    pub to: Asked,
+    /// The id of the person's card, which is put back when a session that
+    /// shows it opens again.
+    pub card: String,
 }
 
 /// The shares of a budget, in percent, the worker and its lead are told of.
@@ -720,7 +811,7 @@ impl Task {
             self.give(budget, at)?;
         }
         self.stand_until(at);
-        self.updated_at = at;
+        self.note_changed(at);
         Ok(())
     }
 
@@ -755,12 +846,21 @@ impl Task {
         }
     }
 
+    /// The row changed at `at`, not how it stands: a lead that heard how it
+    /// stands is not told again.
+    fn note_changed(&mut self, at: i64) {
+        if self.lead_told.is_some_and(|heard| heard >= self.updated_at) {
+            self.lead_told = Some(at);
+        }
+        self.updated_at = at;
+    }
+
     /// The time a task that needs somebody has stood until `at` is not
     /// charged to it.
     fn stand_until(&mut self, at: i64) {
         if self.status == Status::NeedsYou {
             self.uncharge(at - self.updated_at);
-            self.updated_at = self.updated_at.max(at);
+            self.note_changed(self.updated_at.max(at));
         }
     }
 }
@@ -913,7 +1013,8 @@ pub enum Effect {
     Stop,
     /// Run the check (14.5).
     Check,
-    /// Wake the lead once: its tasks settled, or one needs the person.
+    /// Wake the lead. Older builds queued it; the task's own row says now
+    /// what its lead has not heard ([`Task::unheard`]).
     WakeLead { lead_session: String },
 }
 
@@ -1355,5 +1456,59 @@ mod tests {
         judged.budget = had;
         judged.keep_given(had, &Task { budget: more, warned: 50, ..judged.clone() });
         assert_eq!((judged.budget, judged.warned), (more, 50));
+    }
+
+    /// Plan 101 F4: a settled task is news until its lead heard of it, once
+    /// per settling; one that ended before Baaz kept this never is.
+    #[test]
+    fn a_settled_task_is_news_until_its_lead_heard() {
+        let mut t = sample("t", Status::Checking);
+        assert!(!t.unheard());
+        t.move_to(Status::Failed, 5).unwrap();
+        assert!(t.unheard());
+        t.lead_told = Some(t.updated_at);
+        assert!(!t.unheard());
+        t.move_to(Status::Running, 6).unwrap();
+        t.move_to(Status::NeedsYou, 7).unwrap();
+        assert!(t.unheard(), "it settled again");
+        t.verdict = Some(serde_json::json!({"needs_you": "spent 2 of 1 tokens"}));
+        t.worktree = Some("/tree".into());
+        assert!(!t.unheard(), "its work is still being judged");
+        t.verdict = Some(serde_json::json!({"needs_you": "spent 2 of 1 tokens", "judged": {}}));
+        assert!(t.unheard());
+        let mut record = serde_json::to_value(sample("old", Status::Passed)).unwrap();
+        record.as_object_mut().unwrap().remove("lead_told");
+        let old: Task = serde_json::from_value(record).unwrap();
+        assert!(!old.unheard(), "it ended before Baaz kept this");
+        let mut landed = sample("l", Status::Passed);
+        landed.move_to(Status::Landed, 9).unwrap();
+        assert!(!landed.unheard(), "its lead landed it");
+        let mut merged = Task { lead_told: Some(0), ..sample("m", Status::Passed) };
+        merged.close_merged(9).unwrap();
+        assert!(!merged.unheard(), "it was merged by hand, and is over");
+        // What the lead itself changes is no news to it.
+        let mut stands = Task { lead_told: Some(5), updated_at: 5, started_at: Some(0), ..sample("s", Status::NeedsYou) };
+        stands.amend(&Amendment { scope: Some(vec!["src".into()]), ..Amendment::default() }, |_| Proof::Check, 9).unwrap();
+        assert!(!stands.unheard());
+    }
+
+    /// Plan 101 F6: a question goes to whom it is for, and is gone once it
+    /// is answered or the task ends.
+    #[test]
+    fn a_question_waits_for_the_one_it_is_for() {
+        let ask = |to| Question { text: "In scope?".into(), options: vec![], to, card: "c".into() };
+        let mut t = sample("t", Status::Running);
+        t.ask(ask(Asked::Person), 3).unwrap();
+        assert_eq!((t.status, t.unheard()), (Status::NeedsYou, false), "the person has the card");
+        assert_eq!(t.answered(4).unwrap().text, "In scope?");
+        assert_eq!((t.status, t.question.is_none(), t.answered(5).is_none()), (Status::Running, true, true));
+        t.ask(ask(Asked::Lead), 6).unwrap();
+        assert!(t.unheard());
+        t.move_to(Status::Stopped, 7).unwrap();
+        assert!(t.question.is_none());
+        // Its work merged by hand while the question stood.
+        let mut merged = Task { question: Some(ask(Asked::Person)), ..sample("m", Status::NeedsYou) };
+        merged.close_merged(8).unwrap();
+        assert_eq!((merged.asks_the_person(), merged.still_going()), (false, None));
     }
 }

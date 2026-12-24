@@ -135,8 +135,8 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             names::ESCALATE,
-            "Ask for a decision you cannot make on the task you were given: it shows as a question to the person and your lead, and your task pauses until answered.",
-            json!({"type": "object", "required": ["question"], "properties": {"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}}}),
+            "Ask for a decision you cannot make on the task you were given: your lead answers it (or passes it to the person), and your task pauses until then. Use to: \"person\" only for what is the person's alone to decide.",
+            json!({"type": "object", "required": ["question"], "properties": {"question": {"type": "string"}, "options": {"type": "array", "items": {"type": "string"}}, "to": {"type": "string", "enum": ["lead", "person"], "description": "Who decides; your lead when omitted."}}}),
         ),
     ]
 }

@@ -1,6 +1,12 @@
 //! The quiet-worker rules: the stall tick, its nudge, and a worker that stopped without reporting.
 use super::*;
 
+/// How long a wake may take to start a turn before it counts as refused.
+const REFUSED_WAIT_MS: i64 = 60_000;
+/// How long after a wake's turn failed, or it was refused a second time, it
+/// is sent again.
+const FAILED_WAIT_MS: i64 = 15 * 60_000;
+
 impl Harness {
     /// At `now` (ms), tell workers (and their lead) as their task's budget
     /// runs down, give one that spent it a few minutes to finish up, then
@@ -11,6 +17,20 @@ impl Harness {
     /// and stops again its last reply is its report ([`core::idle_step`],
     /// [`settle_unreported`]). Run once a minute while the window lives.
     pub(crate) fn stall_tick(&mut self, now: i64, cx: &mut Context<Self>) {
+        // A wake whose lead's turn ended in a way nothing said, one that was
+        // refused (a billing question, a missing folder), and one whose turn
+        // failed a while ago.
+        let due = self.registry.orchestra.waking.iter().filter(|(_, wake)| match wake {
+            Waking::Due => true,
+            Waking::Sent { at, tries, .. } => now - at >= if *tries == 0 { REFUSED_WAIT_MS } else { FAILED_WAIT_MS },
+            Waking::Failed { at, .. } => now - at >= FAILED_WAIT_MS,
+            Waking::Stopped | Waking::Writing { .. } => false,
+        });
+        for lead in due.map(|(lead, _)| lead.clone()).collect::<Vec<_>>() {
+            if !self.worker_in_turn(&lead, cx) {
+                self.wake_lead(&lead, cx);
+            }
+        }
         let workers: Vec<(String, String)> = self.registry.orchestra.workers.iter().map(|(w, t)| (w.clone(), t.clone())).collect();
         if workers.is_empty() {
             return;

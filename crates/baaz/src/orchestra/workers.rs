@@ -215,11 +215,39 @@ impl Harness {
     pub(super) fn withdraw_task_cards(&mut self, task: &Task, cx: &mut Context<Self>) {
         for session in [Some(task.lead_session.clone()), task.worker_session.clone()].into_iter().flatten() {
             if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
-                runtime.update(cx, |rt, cx| rt.withdraw_escalations_of(&task.id, cx));
+                runtime.update(cx, |rt, cx| rt.withdraw_escalations_of(&task.id, "Not needed: the task was stopped.", cx));
             }
         }
         if let Some(runtime) = task.worker_session.as_deref().and_then(|worker| self.registry.find_runtime(self.active.as_ref(), worker, cx)) {
             runtime.update(cx, |rt, cx| rt.withdraw_taps_of_stopped_task(cx));
+        }
+    }
+
+    /// The question on `card` was answered elsewhere, as `said` tells: the
+    /// card settles in the lead's transcript and the worker's.
+    pub(super) fn settle_question_cards(&mut self, task: &Task, card: &str, said: &str, cx: &mut Context<Self>) {
+        for session in [Some(task.lead_session.clone()), task.worker_session.clone()].into_iter().flatten() {
+            if let Some(runtime) = self.registry.find_runtime(self.active.as_ref(), &session, cx) {
+                if runtime.update(cx, |rt, cx| rt.withdraw_escalations_of(&task.id, said, cx)) > 0 {
+                    crate::baaz_log!("orchestra: {card} settled in {session}: answered elsewhere");
+                }
+            }
+            self.sync_row_live(&session, false, cx);
+        }
+    }
+
+    /// The tasks a land (or a merge by hand) closed, as `answer` lists them,
+    /// ask nothing any more: their question cards settle wherever they are.
+    pub(super) fn settle_closed_questions(&mut self, answer: &Value, cx: &mut Context<Self>) {
+        let closed = |row: &&Value| ["landed", "landed_with", "already_merged"].iter().any(|key| !row[*key].is_null()) || row["status"] == Status::Landed.as_str();
+        let rows = [&answer["steps"], &answer["closed_with_it"]].into_iter().filter_map(Value::as_array).flatten().chain([answer]);
+        let ids: Vec<String> = rows.filter(closed).filter_map(|row| row["task"].as_str()).map(str::to_owned).collect();
+        for runtime in self.registry.runtimes(self.active.as_ref(), cx) {
+            let settled = runtime.update(cx, |rt, cx| ids.iter().map(|id| rt.withdraw_escalations_of(id, "Its work is in the project already.", cx)).sum::<usize>());
+            if settled > 0 {
+                let session = runtime.read(cx).session_id.clone();
+                self.sync_row_live(&session, false, cx);
+            }
         }
     }
 
@@ -245,17 +273,20 @@ impl Harness {
     /// a worker whose task settled was sent a new message by
     /// the person — a comment on its diff becomes a fix: the task runs
     /// again (its fix-up count and verdict start over), and Baaz checks it
-    /// again when it reports. A running task is left as it is.
-    pub(crate) fn reopen_for_fix(&mut self, worker: &str, cx: &mut Context<Self>) {
+    /// again when it reports. A running task is left as it is, and so is
+    /// one that waits on an answer when another session wrote (`peer`):
+    /// that is not the answer.
+    pub(crate) fn reopen_for_fix(&mut self, worker: &str, peer: bool, cx: &mut Context<Self>) {
         let worker = worker.to_owned();
         cx.spawn(async move |this, cx| {
             let reopened = cx
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let mut task = crate::db::tasks::for_worker(conn, &worker).ok().flatten()?;
-                        if !matches!(task.status, Status::Passed | Status::Failed | Status::NeedsYou) {
+                        if !matches!(task.status, Status::Passed | Status::Failed | Status::NeedsYou) || (peer && task.question.is_some()) {
                             return None;
                         }
+                        let question = task.question.clone();
                         task.run_again(now()).ok()?;
                         task.fixups = 0;
                         task.verdict = None;
@@ -264,17 +295,21 @@ impl Harness {
                         // or the fix-up reaches the worker, and the block
                         // says the status was not saved (N-02).
                         save_task(conn, &task);
-                        Some(task)
+                        Some((task, question))
                     })
                     .flatten()
                 })
                 .await;
-            if let Some(task) = reopened {
+            if let Some((task, question)) = reopened {
                 crate::baaz_log!("orchestra: {} reopened for a fix", task.id);
                 let _ = this.update(cx, |this, cx| {
                     // One opened by hand after a restart was not watched.
                     this.reach_worker(&task, |_, _, _| {}, cx);
                     this.refresh_workers(&task.lead_session, cx);
+                    if let Some(question) = question {
+                        this.settle_question_cards(&task, &question.card, "Answered in the worker's own chat.", cx);
+                        this.tell_lead(&task.lead_session, format!("\"{}\" ({}) asked \"{}\", and it was answered in the worker's own chat. Nothing is needed from you.", task.title, task.id, question.text), cx);
+                    }
                 });
             }
         })
@@ -294,11 +329,14 @@ impl Harness {
         // `stopped` (plan 101 F8): the running fixture with its writer
         // stopped by its budget, its commits judged.
         let stopped = rest.trim() == "stopped";
+        // `question` (plan 101 F6): the running fixture with the reviewer's
+        // question to the person on its card in the lead.
+        let question = rest.trim() == "question";
         let (settled, asking) = match rest.trim() {
-            "" | "running" => (false, false),
+            "" | "running" | "question" => (false, false),
             "settled" | "settled-folded" | "unchecked" => (true, false),
             "needs-you" | "cost" | "stopped" => (false, rest.trim() == "needs-you"),
-            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you, cost or stopped")),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you, question, cost or stopped")),
         };
         // `cost` (docs/95 8.2): the running fixture with what its workers
         // spent, as the ledger would add it up — nothing is read or written.
@@ -384,6 +422,9 @@ impl Harness {
             rt.set_workers_cost(spent.as_ref().and_then(cost_words), cx);
             rt.delegation.workers_open = Some(true);
             rt.delegation.summary_folded = folded;
+            if question {
+                rt.post_escalation("escalation-fixture", "task-fixture-worker-review", "Review them asks", "Question 34 has two right answers. Keep it?", vec!["Keep it".into(), "Drop it".into()], cx);
+            }
         });
         Ok(())
     }
@@ -483,6 +524,11 @@ pub(super) fn minutes_words(start: i64, now: i64) -> String {
     }
 }
 
+/// Whether the question it waits on is for its lead to answer.
+fn asks_its_lead(task: &Task) -> bool {
+    task.question.as_ref().is_some_and(|question| question.to == Asked::Lead)
+}
+
 /// "spent 2.1M of 2M tokens · 3 commits, the check passes": a task Baaz
 /// stopped before it reported, once its work is judged.
 fn stop_words(task: &Task) -> Option<String> {
@@ -521,6 +567,8 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
         Status::Passed if !some_criterion_proven(t) => WorkerState::Unchecked,
         Status::Passed => WorkerState::Passed,
         Status::Failed => WorkerState::Failed,
+        // Its lead has it; nothing is the person's to do.
+        Status::NeedsYou if asks_its_lead(t) => WorkerState::Waiting,
         Status::NeedsYou => WorkerState::NeedsYou,
         Status::Stopped => WorkerState::Stopped,
         Status::Landed => WorkerState::Landed,
@@ -537,6 +585,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
             Some(what) => (WorkerState::NeedsYou, if elapsed.is_empty() { what.clone() } else { format!("{what} · {elapsed}") }),
             // docs/90 2.7: never read as a report it did not make.
             None if stopped_without_reporting(t) => (state, "without reporting".to_owned()),
+            None if asks_its_lead(t) => (state, "for its lead's answer".to_owned()),
             // Plan 101 F8: why Baaz stopped it, and what there is to take.
             None if stop_words(t).is_some() => (state, stop_words(t).unwrap_or_default()),
             None => match worker.and_then(|worker| live.get(worker)).filter(|_| t.status == Status::Running) {

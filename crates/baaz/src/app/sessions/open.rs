@@ -1303,6 +1303,7 @@ impl Harness {
         // task changes; a reopened lead (after a relaunch) reads them here
         // or shows no block until one does (seen 11 Dec).
         self.refresh_workers(&opened, cx);
+        self.catch_up_session(&opened, cx);
         // Reopening a session that stands at its end reads it;
         // one still loading reads on its `HistoryReady`.
         if view.read(cx).at_transcript_end() && !view.read(cx).rt(cx).history_loading() {
