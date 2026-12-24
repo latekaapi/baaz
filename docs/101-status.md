@@ -197,7 +197,11 @@ charged. The default is 2M tokens and 120 minutes. A lead may name up to a goal'
   unheard. Time a running worker waits on the person's approval is charged. A task from before this stage keeps the
   tokens it was charged in the old unit, and only the person can give it more than 5M.
 
-## Stage 4b · Screens (V3, V4) — STOPPED, question for the owner
+## Stage 4b · Screens (V3, V4) — ANSWERED, being built
+
+**The owner's decision, 25 Dec 2026: reviewers never click** (choice 2 below). A reviewer gets `browser_emulate` and
+`browser_measure`; `browser_act` stays refused for it, and a walk's own steps, run by Baaz, reach the states that need
+a click. It is built last, on top of Stage 7. What follows is the question as it was asked.
 
 The plan's stop condition fired before any code was written: `browser_act` for a reviewer is to be allowed **only
 on the task's own preview origin**, "if the origin is not known where `answer_call` runs, stop and ask". It is
