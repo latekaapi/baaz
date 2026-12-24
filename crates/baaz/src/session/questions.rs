@@ -601,4 +601,11 @@ impl super::runtime_parts::Asks {
     pub(crate) fn escalation_of_any(&self) -> Option<String> {
         self.escalations.keys().next().cloned()
     }
+
+    /// Every escalation card still waiting here (tests).
+    #[cfg(feature = "probe")]
+    #[cfg(test)]
+    pub(crate) fn escalation_cards(&self) -> Vec<String> {
+        self.escalations.keys().cloned().collect()
+    }
 }

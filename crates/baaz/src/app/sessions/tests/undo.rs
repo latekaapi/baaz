@@ -21,10 +21,19 @@ pub(super) fn recording_factory() -> (crate::providers::Registry, Sent) {
 /// session id (`s-scripted-2`, …): a lead and its workers are distinct
 /// sessions.
 pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::Registry, Sent) {
+    let (factory, sent, _) = recording_factory_to(numbered);
+    (factory, sent)
+}
+
+/// [`recording_factory_numbered`], also recording which session each
+/// submitted or steered text went to: `(session id, text)` (plan 101's
+/// replay tells a wake to the lead from a message to a worker).
+pub(super) fn recording_factory_to(numbered: bool) -> (crate::providers::Registry, Sent, Sent) {
     use provider::ProviderAdapter as _;
     struct Recording {
         inner: provider::scripted::ScriptedProvider,
         sent: Sent,
+        to: Sent,
         /// Claude Code's and Codex's lanes answer a fork as `PreparedFork`.
         prepares_forks: bool,
     }
@@ -61,6 +70,9 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
                     provider::SubmissionPart::Text(text) => Some(text.clone()),
                     provider::SubmissionPart::Image { .. } => None,
                 }).collect();
+                if let provider::Command::SteerInput { session_id, .. } = &command {
+                    self.to.lock().expect("to").push((session_id.clone(), format!("(steered) {text}")));
+                }
                 self.sent.lock().expect("sent").push((text, "(steered)".into()));
             }
             // A fork is recorded as `fork:<through turn>`,
@@ -112,7 +124,7 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
             if let provider::Command::SubmitInput { effort: Some(effort), .. } = &command {
                 self.sent.lock().expect("sent").push((format!("effort:{effort}"), String::new()));
             }
-            if let provider::Command::SubmitInput { parts, display_text, .. } = &command {
+            if let provider::Command::SubmitInput { parts, display_text, session_id, .. } = &command {
                 let text: String = parts
                     .iter()
                     .filter_map(|part| match part {
@@ -120,6 +132,7 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
                         provider::SubmissionPart::Image { .. } => None,
                     })
                     .collect();
+                self.to.lock().expect("to").push((session_id.clone(), text.clone()));
                 self.sent.lock().expect("sent").push((text, display_text.clone().unwrap_or_default()));
             }
             // Claude Code and Codex answer a fork with the work the branch's
@@ -143,16 +156,17 @@ pub(super) fn recording_factory_numbered(numbered: bool) -> (crate::providers::R
         }
     }
     let sent: Sent = std::sync::Arc::default();
-    let factory_sent = sent.clone();
+    let to: Sent = std::sync::Arc::default();
+    let (factory_sent, factory_to) = (sent.clone(), to.clone());
     let opened = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let factory = crate::providers::Registry::test(move |id: ProviderId| {
         let n = opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         let inner = if numbered && n > 1 { provider::scripted::ScriptedProvider::with_session_id(format!("s-scripted-{n}")) } else { provider::scripted::ScriptedProvider::new() };
-        let mut adapter = Recording { inner, sent: factory_sent.clone(), prepares_forks: matches!(id, ProviderId::ClaudeCode | ProviderId::Codex) };
+        let mut adapter = Recording { inner, sent: factory_sent.clone(), to: factory_to.clone(), prepares_forks: matches!(id, ProviderId::ClaudeCode | ProviderId::Codex) };
         adapter.connect(&conn::connect_info())?;
         Ok(provider::Provider::new(adapter))
     });
-    (factory, sent)
+    (factory, sent, to)
 }
 
 /// The dialog up now: title, body, primary label, action, target.
