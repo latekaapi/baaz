@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Baaz improvement plan</title>
-<meta name="claude:search" content="An explainer for a staged plan to improve an agent orchestration harness after a real multi-agent run. It shows what the person had to do by hand as a large bar chart, the causes found in code, nine stages as a dependency line, sixteen offline replay scenarios, and the rules an unattended run follows. Dark plum page with rose accents, like a project briefing or engineering plan summary.">
+<meta name="claude:search" content="An explainer for a staged plan to improve an agent orchestration harness after a real multi-agent run. It shows what the person had to do by hand as a large bar chart, the causes found in code, ten stages including a UI audit, sixteen offline replay scenarios, and the rules an unattended run follows. Dark plum page with rose accents, like a project briefing or engineering plan summary.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
@@ -88,7 +88,7 @@ footer{color:var(--dusk);font-size:14px}
 </div></section>
 
 <section class="band" id="stages"><div class="wrap">
-<h2>Nine stages, safety first</h2>
+<h2>Ten stages, safety first</h2>
 <p class="lede">One branch per stage, merged only after its done-test. Stages that don't depend on a blocked stage keep going.</p>
 <div class="line" id="line"></div>
 </div></section>
@@ -176,7 +176,8 @@ const stages=[
 ["4a","A review means something","2a",["V1: accept or hold, with findings; a hold is never shown as passed","V2: criteria say their proof: check, reviewer, screen or person","F10: delegate(reviews:, proofs:), a scoped diff, and browser_emulate becomes a read tool"]],
 ["4b","Screens","4a",["V3: a reviewer gets its own tab on a preview Baaz serves, plus a fixed browser_measure tool (overflow, broken words, nested borders, primary buttons)","V4: walks of named screens at named widths, captured before and after by Baaz, recording who looked"]],
 ["5","Scope and worktree contents","2a",["Re-judge a scope-only failure on amend, with no new worker turn","Merged after-branches pass scope; skipped files summarised; .baaz link"]],
-["6","Baaz's own screens","3, 4a",["Send stays Send; Stop is separate and asks first on a busy lead","Buried cards, the cut-off workers list, failure notices that name a cause"]]
+["6","Baaz's own screens","3, 4a",["Send stays Send; Stop is separate and asks first on a busy lead","Buried cards, the cut-off workers list, failure notices that name a cause","File links written relative to another folder resolve instead of saying 'No such file'"]],
+["7","The UI audit (25 problems)","6",["From a live walk with 24 workers plus a design review of 45 captures (docs/101b)","The banner band lets the conversation show through and covers cards; the two approval footers order their buttons in reverse","The workers block takes over the conversation; counts disagree across four places; 'Needs you' never clears","Sidebar workers show no state; a worker's own screen shows nothing about its task"]]
 ];
 document.getElementById('line').innerHTML=stages.map(([n,t,d,items])=>`<div class="stage"><div><div class="n">${esc(n)}</div><div class="dep">after ${esc(d)}</div></div><div><h3>${esc(t)}</h3><ul>${items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul></div></div>`).join('');
 const R=[
