@@ -35,7 +35,9 @@ struct Tally {
     /// Card ids Baaz showed in the lead (approvals, escalation cards),
     /// each counted once.
     cards: std::collections::BTreeSet<String>,
-    /// Answers and clicks the test made as the person.
+    /// Answers and clicks the test made as the person. This half is the
+    /// test's own count, so it records the scenario's design rather than
+    /// testing Baaz; the cards half is what can fail.
     acts: usize,
 }
 
@@ -181,7 +183,7 @@ fn r02_three_settles_mid_turn_give_one_wake_naming_all(cx: &mut gpui::TestAppCon
     let ids: Vec<String> = titles.iter().map(|t| delegate(&baaz, vc, &lead, &root, json!({"task": t, "title": t, "provider": "codex", "role": "helper"}))).collect();
     tally.step(&baaz, vc, &lead);
     let lead_rt = runtime(&baaz, vc, &lead);
-    vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.send_or_queue("[hold 1200000] planning the next phase".into(), cx)));
+    vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.send_or_queue("planning the next phase".into(), cx)));
     vc.run_until_parked();
     assert!(vc.update(|_, cx| lead_rt.read(cx).turn.busy()), "the lead is mid-turn");
     assert!(sent_to(&to, &lead).iter().any(|t| t.contains("planning the next phase")), "the record sees the lead's own turn");
@@ -190,9 +192,12 @@ fn r02_three_settles_mid_turn_give_one_wake_naming_all(cx: &mut gpui::TestAppCon
         report(&baaz, vc, id, &root, json!({"result": "read"}));
         tally.step(&baaz, vc, &lead);
     }
+    assert!(vc.update(|_, cx| lead_rt.read(cx).turn.busy()), "the three settled while the lead's turn still ran");
     assert_eq!(sent_to(&to, &lead).len(), before, "nothing is submitted or steered into the lead's running turn: {:#?}", sent_to(&to, &lead));
-    // The lead's turn ends.
-    vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.interrupt(cx)));
+    // The lead's turn ends (the scripted lane pumps no events of its own,
+    // so the test folds the end as the provider would).
+    super::goals::finish_turn(&lead_rt, vc, 1, "Planned.");
+    assert!(!vc.update(|_, cx| lead_rt.read(cx).turn.busy()), "the lead's turn ended");
     tally.step(&baaz, vc, &lead);
     let woken = wakes(&to, &lead);
     assert_eq!(woken.len(), 1, "one wake for three settles, once the turn ended: {woken:#?}");
@@ -408,8 +413,8 @@ fn r09_the_lead_answers_an_escalation_with_task_send(cx: &mut gpui::TestAppConte
     tally.step(&baaz, vc, &lead);
     assert_eq!(status_of(&de).status, Status::Running, "the answer resolves the escalation");
     assert!(sent_to(&to, &worker).iter().any(|t| t.contains("the row wins")), "the worker hears the answer");
-    let worker_rt = runtime(&baaz, vc, &worker);
-    assert!(vc.update(|_, cx| worker_rt.read(cx).asks.escalation_cards()).is_empty(), "nothing is left open in the worker");
+    let lead_rt = runtime(&baaz, vc, &lead);
+    assert!(vc.update(|_, cx| lead_rt.read(cx).asks.escalation_cards()).is_empty(), "no escalation is left open in the lead");
     report(&baaz, vc, &de, &root, json!({"result": "D and E done"}));
     tally.assert(0, 0, "R9");
     cleanup(&root, state);
@@ -519,7 +524,8 @@ fn r12_merging_an_after_branch_passes_scope(cx: &mut gpui::TestAppContext) {
     };
     let (status, verdict) = on_b(vc, &mut tally, false);
     assert_eq!(status, Status::Passed, "{verdict}");
-    let (_, verdict) = on_b(vc, &mut tally, true);
+    let (status, verdict) = on_b(vc, &mut tally, true);
+    assert_ne!(status, Status::Passed, "its own stray file still fails it: {verdict}");
     let said = verdict.to_string();
     assert!(said.contains("d.txt") && !said.contains("b/one.css"), "only its own stray file fails it: {verdict}");
     tally.assert(0, 0, "R12");
@@ -593,9 +599,9 @@ fn r14_a_review_that_holds_is_never_worded_passed(cx: &mut gpui::TestAppContext)
     tally.step(&baaz, vc, &lead);
     let status = ok(&baaz, vc, &lead, &root, "task_status", json!({"task": review}));
     let row = status["result"]["tasks"][0].to_string();
-    assert!(row.contains("hold") && row.contains("2 P0"), "{row}");
+    assert!(row.contains("hold") && row.contains("2 P0") && !row.contains("passed"), "{row}");
     let about: Vec<String> = wakes(&to, &lead).iter().flat_map(|w| w.lines().filter(|l| l.contains("Review Phase C")).map(str::to_owned).collect::<Vec<_>>()).collect();
-    assert!(!about.is_empty() && about.iter().all(|l| !l.contains("passed")) && about.iter().any(|l| l.contains("hold")), "{about:#?}");
+    assert!(!about.is_empty() && about.iter().all(|l| !l.contains("passed")) && about.iter().any(|l| l.to_lowercase().contains("hold")), "{about:#?}");
     assert_eq!(status_of(&write).verdict.unwrap()["criteria"][1]["state"], "not met");
     let out = call(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [write]}));
     let text = out.to_string();
