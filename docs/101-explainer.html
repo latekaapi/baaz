@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baaz improvement plan</title>
+<meta name="claude:search" content="An explainer for a staged plan to improve an agent orchestration harness after a real multi-agent run. It shows what the person had to do by hand as a large bar chart, the causes found in code, nine stages as a dependency line, sixteen offline replay scenarios, and the rules an unattended run follows. Dark plum page with rose accents, like a project briefing or engineering plan summary.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--panel:#24162b;--line:#3a2742;--ink:#f6eef8;--dim:#bfaecb;--rose:#ff8fa3;--dusk:#8f7aa8}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,64px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font:300 clamp(34px,5.4vw,58px)/1.05 "Inter Tight",Inter,sans-serif;margin:0 0 18px;max-width:20ch}
+h2{font:600 clamp(26px,3.2vw,36px)/1.1 "Inter Tight",Inter,sans-serif;margin:0 0 14px}
+h3{font:600 18px/1.3 Inter,sans-serif;margin:0 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:18px;color:var(--dim)}
+a{color:var(--rose)}
+code{font:14px/1.4 ui-monospace,Menlo,monospace;color:var(--rose);overflow-wrap:anywhere}
+nav.scroll{display:flex;gap:18px;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--line);font-size:14px;white-space:nowrap}
+nav.scroll a{flex:none;color:var(--dim);text-decoration:none}
+nav.scroll a:hover{color:var(--ink)}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(24px,4vw,56px);align-items:center}
+@media(max-width:820px){.hero{grid-template-columns:minmax(0,1fr)}}
+.bars{display:grid;gap:12px}
+.bar{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:12px;align-items:center}
+.bar span{font-size:15px;color:var(--dim)}
+.bar i{display:flex;align-items:center;justify-content:flex-end;height:38px;background:var(--dusk);color:var(--bg);font:600 18px/1 "Inter Tight",sans-serif;font-style:normal;padding-inline:10px;border-radius:3px}
+.bar.hot i{background:var(--rose)}
+@media(max-width:520px){.bar{grid-template-columns:minmax(0,1fr)}}
+.note{font-size:14px;color:var(--dim);margin-top:14px}
+.causes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:2px;background:var(--line);border:1px solid var(--line)}
+.causes div{background:var(--bg);padding:20px}
+.causes p{font-size:15px;color:var(--dim);margin:0}
+.causes b{color:var(--ink);font-weight:600}
+.line{position:relative;display:grid;gap:0}
+.stage{display:grid;grid-template-columns:72px minmax(0,1fr);gap:18px;padding:18px 0;border-top:1px solid var(--line)}
+.stage .n{font:300 40px/1 "Inter Tight",sans-serif;color:var(--rose)}
+.stage .dep{font-size:13px;color:var(--dusk);margin-top:6px}
+.stage ul{margin:8px 0 0;padding-left:18px;color:var(--dim);font-size:15px}
+.stage li{margin-bottom:4px}
+.stage .test{font-size:14px;color:var(--dim);margin-top:8px}
+.grid16{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:12px}
+.r{background:var(--panel);padding:14px 16px;border-left:3px solid var(--dusk)}
+.r b{display:block;font:600 15px/1.3 Inter,sans-serif;margin-bottom:4px}
+.r small{display:block;color:var(--dim);font-size:14px;line-height:1.45}
+.r em{font-style:normal;color:var(--rose);font-size:13px}
+.steps{counter-reset:s;display:grid;gap:10px;padding:0;margin:0;list-style:none}
+.steps li{counter-increment:s;display:grid;grid-template-columns:36px minmax(0,1fr);gap:10px;color:var(--dim)}
+.steps li::before{content:counter(s);font:600 22px/1 "Inter Tight",sans-serif;color:var(--rose)}
+.steps b{color:var(--ink)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,48px)}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+.box{background:var(--panel);padding:20px}
+.box ul{margin:0;padding-left:18px;color:var(--dim)}
+.box li{margin-bottom:6px}
+pre{background:#120a16;border:1px solid var(--line);padding:16px;overflow-x:auto;white-space:pre-wrap;font:14px/1.55 ui-monospace,Menlo,monospace;color:var(--ink);margin:0}
+button{font:600 15px Inter,sans-serif;background:var(--rose);color:var(--bg);border:0;padding:12px 18px;min-height:44px;border-radius:3px;cursor:pointer;margin-bottom:10px}
+button:focus-visible,a:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+footer{color:var(--dusk);font-size:14px}
+</style>
+</head>
+<body>
+<nav class="scroll" aria-label="Sections">
+<a href="#cost">What it cost</a><a href="#why">Why reviews passed it</a><a href="#stages">The nine stages</a><a href="#replay">The proof</a><a href="#run">How the run works</a><a href="#limits">Not provable offline</a><a href="#prompt">Kickoff prompt</a>
+</nav>
+
+<section class="band" id="cost"><div class="wrap hero">
+<div>
+<h1>M3.5 finished only because a person watched it. Plan 101 is meant to make the next run need only your decisions.</h1>
+<p class="lede">Baaz ran Acme's M3.5 Calm milestone end to end: one lead, about 20 workers, five phases, Pest 942/942. Every bar on the right is something a person had to do by hand. Then you opened the finished site and found ten visual bugs that five reviews had passed.</p>
+<p>The plan fixes the causes in Baaz, not in Acme. It is written for an unattended Opus run, and Fable reviewed it against the code.</p>
+</div>
+<div>
+<div class="bars" id="bars"></div>
+<p class="note">Counts from the run log and the owner round, 23–24 Dec 2026.</p>
+</div>
+</div></section>
+
+<section class="band" id="why" style="background:var(--panel)"><div class="wrap">
+<h2>Why the reviews passed visible bugs</h2>
+<p class="lede">Fable traced it to Baaz's own rules. None of the causes is about CSS.</p>
+<div class="causes" id="causes"></div>
+</div></section>
+
+<section class="band" id="stages"><div class="wrap">
+<h2>Nine stages, safety first</h2>
+<p class="lede">One branch per stage, merged only after its done-test. Stages that don't depend on a blocked stage keep going.</p>
+<div class="line" id="line"></div>
+</div></section>
+
+<section class="band" id="replay" style="background:var(--panel)"><div class="wrap">
+<h2>The proof: M3.5 replayed offline</h2>
+<p class="lede">Sixteen scenarios taken from the run, with a scripted lead and scripted workers, no real CLI and no network. The replay is written failing in Stage 0, and each stage turns its own scenarios green. Across all sixteen, the person acts only twice.</p>
+<div class="grid16" id="grid"></div>
+</div></section>
+
+<section class="band" id="run"><div class="wrap two">
+<div>
+<h2>How the unattended run works</h2>
+<p>Every stage passes the same seven-point done-test before it merges:</p>
+<ol class="steps">
+<li><span><b>Its tests and replay scenarios pass.</b></span></li>
+<li><span><b>Fail-first proof is recorded:</b> with the fix reverted, every new test fails, and the output goes in the status file.</span></li>
+<li><span><b>The full gate is green</b>, its log is read, and Baaz is built again.</span></li>
+<li><span><b>The Tier V captures are taken</b>, and each image is described in one line.</span></li>
+<li><span><b>A fresh session checks the stage.</b> It gets the evidence and the diff but not the builder's summary, and names any failure the stage didn't fix.</span></li>
+<li><span><b>The commit lists</b> every holder keyed by session or task id, and the comments the change made false.</span></li>
+<li><span><b>No ratchet rose</b>, and <code>Harness</code> and <code>SessionView</code> have no new field.</span></li>
+</ol>
+</div>
+<div class="box">
+<h3>It stops and leaves a question when</h3>
+<ul>
+<li>a cause the plan marks unverified isn't what the code shows;</li>
+<li>the log shows one land where the plan assumes two;</li>
+<li>a fix needs a new field on <code>Harness</code> or <code>SessionView</code>;</li>
+<li>the gate fails three times on one cause;</li>
+<li>a capture won't settle, or shows an unscripted screen;</li>
+<li>a Read-only session would gain more than the plan names;</li>
+<li>anything needs a real CLI turn, a push, a password or a macOS prompt.</li>
+</ul>
+<p class="note">It never stops for an old test that asserts behaviour the plan changes on purpose. Three are named in the plan.</p>
+</div>
+</div></section>
+
+<section class="band" id="limits" style="background:var(--panel)"><div class="wrap">
+<h2>What it cannot prove offline</h2>
+<p class="lede">Tests may never reach a real CLI, so the final report lists these under "not proven". A few approved Codex turns before the run would retire the first two.</p>
+<div class="causes" id="limitsList"></div>
+</div></section>
+
+<section class="band" id="prompt"><div class="wrap">
+<h2>Kickoff prompt</h2>
+<p>Paste this into a fresh Opus session in <code>~/Projects/harness</code>. The plan is <code>docs/101-m35-fix-run.md</code>, and Fable's review is <code>docs/101a-fable-advice.md</code>.</p>
+<button id="copy" type="button">Copy prompt</button>
+<pre id="kick">Run plan 101 in ~/Projects/harness (docs/101-m35-fix-run.md) from Stage 0 to the end, without stopping to ask me. Read AGENTS.md, the plan, docs/101a-fable-advice.md, and the M3.5 evidence it lists, in that order.
+
+- Work one stage at a time, each on its own branch in ~/Projects/c91-wt/.
+- Meet every point of the done-test in §0 before merging a stage to main. That includes the recorded fail-first proof and the independent check by a fresh session.
+- Keep docs/101-status.md current as you go.
+- When a stop condition in §0 fires, leave that stage unmerged, write the question in the status file, and carry on with the stages that do not depend on it.
+- Never push, never run a real provider CLI, and never answer a macOS prompt.
+
+When you finish, put the replay table, the stages merged and left, and the not-proven list at the top of the status file.</pre>
+<p class="note" style="margin-top:24px">Also tell the Acme side: its <code>.baaz/setup.sh</code> never migrates the worker database, which made 8 tests fail in every worker. Clear the view and config caches after any rebuild in a worktree.</p>
+</div></section>
+
+<footer class="band"><div class="wrap">Plan 101 · harness commit 9181a286 · 24 Dec 2026 · nothing pushed</div></footer>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const bars=[["Visual bugs reviews passed",10,1],["Prompts to wake an idle lead",9,1],["Finished workers merged by hand",5,0],["Cards not answerable on the card",3,0],["Accidental Stops of the lead",2,0],["Lands that reverted a fix",1,1]];
+const max=10;
+document.getElementById('bars').innerHTML=bars.map(([l,n,h])=>`<div class="bar${h?' hot':''}"><span>${esc(l)}</span><i style="width:${Math.max(12,n/max*100)}%">${n}</i></div>`).join('');
+const causes=[
+["A review passes on any report","A reviewer that wrote “hold, 2 P0” showed as Passed, because judging a reviewer only asks whether it reported."],
+["Proof is guessed from words","Whether a criterion is checked by tests, a reviewer or nobody is guessed from its wording. “No box inside a box” matched nothing, so nobody judged it."],
+["Lands ignore the reviewer","Any Passed task could land, even with criteria a reviewer failed or nobody judged."],
+["Reviewers can't resize, click or measure","A Read-only reviewer could open a page but not change its width, open the trip sheet or measure a border. Two of your bugs sat behind a click."],
+["Nobody recorded the screens looked at","Reviews walked 320 and 390 px. You opened desktop English, which nobody had walked, and nothing showed that gap."],
+["No picture reached the person","Baaz attaches no capture to a task, a wake or a land, so the first screen a person saw was the finished site."]
+];
+document.getElementById('causes').innerHTML=causes.map(([h,p])=>`<div><h3>${esc(h)}</h3><p>${esc(p)}</p></div>`).join('');
+const stages=[
+["0","Preflight","none",["Gate green on main; stale baselines regenerated on main","Find the land-revert in the log, and stop F1 if there was only one land","Write the 16-scenario replay, all failing"]],
+["1","Land safety","0",["F1: one land per folder; put_back never undoes another land; a post-land check","F2: lands of any size; the work is saved before the folder is removed","F3: no tool call waits on a person, it answers waiting_for_you"]],
+["2a","Stopped work stays reachable","1",["A budget or time stop judges the commits and runs the check","Uncommitted work goes to a preserved ref, and a stopped reviewer's last words become its report","“Take as it is” and “Merged outside Baaz”"]],
+["2b","Budgets that fit a phase","2a",["Charge uncached tokens, then set new defaults from M3.5","Warn at 50% and 80%, with one bounded grace turn","amend.budget and “Give it more”"]],
+["3","The lead stays awake","1",["Wake the lead whenever a task settles: one wake per burst, kept across restarts","escalate(to: lead | person); task_send resolves an escalation","Skip, Continue with typed text, and a real “Other…” text field"]],
+["4a","A review means something","2a",["V1: accept or hold, with findings; a hold is never shown as passed","V2: criteria say their proof: check, reviewer, screen or person","F10: delegate(reviews:, proofs:), a scoped diff, and browser_emulate becomes a read tool"]],
+["4b","Screens","4a",["V3: a reviewer gets its own tab on a preview Baaz serves, plus a fixed browser_measure tool (overflow, broken words, nested borders, primary buttons)","V4: walks of named screens at named widths, captured before and after by Baaz, recording who looked"]],
+["5","Scope and worktree contents","2a",["Re-judge a scope-only failure on amend, with no new worker turn","Merged after-branches pass scope; skipped files summarised; .baaz link"]],
+["6","Baaz's own screens","3, 4a",["Send stays Send; Stop is separate and asks first on a busy lead","Buried cards, the cut-off workers list, failure notices that name a cause"]]
+];
+document.getElementById('line').innerHTML=stages.map(([n,t,d,items])=>`<div class="stage"><div><div class="n">${esc(n)}</div><div class="dep">after ${esc(d)}</div></div><div><h3>${esc(t)}</h3><ul>${items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul></div></div>`).join('');
+const R=[
+["R1","A review reports while a writer runs","The lead is woken, with no prompt","3"],
+["R2","Three tasks settle mid-turn","One wake names all three","3"],
+["R3","A writer is stopped at its budget, green","Your one yes lands it, and the chain starts","2a"],
+["R4","A writer is stopped at its time limit, files uncommitted","The files are in a preserved ref","2a"],
+["R5","A reviewer is stopped at its budget","Its last words become its report","2a"],
+["R6","300 binary files","It lands; a refused land keeps the worktree","1"],
+["R7","task_land twice","The second call says it's already landing; the tree stays clean","1"],
+["R8","The first delegate needs your setup approval","It answers waiting_for_you within seconds","1"],
+["R9","A worker escalates; the lead answers","The task runs, and report is accepted","3"],
+["R10","Continue with typed text; Skip","Both reach the worker","3"],
+["R11","Scope-only failure, then amend","It passes with no new worker turn","5"],
+["R12","A worker merges its after-branch","It passes scope","5"],
+["R13","A task merged by hand","It closes only if truly merged","2a"],
+["R14","A review holds with two P0s","Never shown as passed; the land names the criteria","4a"],
+["R15","The writer claims a screen criterion","Not proven until a reviewer cites a capture","4a/4b"],
+["R16","A reviewer with reviews: and no after","It opens in the writer's worktree","4a"]
+];
+document.getElementById('grid').innerHTML=R.map(([id,s,p,st])=>`<div class="r"><em>${esc(id)} · stage ${esc(st)}</em><b>${esc(s)}</b><small>${esc(p)}</small></div>`).join('');
+const lim=[
+["Real CLIs honouring the new read tools","Whether Codex and Claude Code, as shipped, let a Read-only reviewer call browser_emulate and browser_measure."],
+["Real page rendering","Captures use an in-memory browser. A small fixture site with four planted bugs makes your first live check one command."],
+["Mid-turn token counts","Deferred anyway: no running count was found on the Claude Code side."],
+["Send and Stop under a real hand","A capture proves the layout, not that the mis-click is gone."],
+["Screen-reader access","Only what the accessibility ratchet checks in source."]
+];
+document.getElementById('limitsList').innerHTML=lim.map(([h,p])=>`<div><h3>${esc(h)}</h3><p>${esc(p)}</p></div>`).join('');
+document.getElementById('copy').addEventListener('click',async e=>{try{await navigator.clipboard.writeText(document.getElementById('kick').textContent);e.target.textContent='Copied'}catch{e.target.textContent='Select the text to copy'}});
+}
+</script>
+</body>
+</html>
