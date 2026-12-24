@@ -26,6 +26,7 @@ mod branches;
 mod goals;
 mod usage;
 mod orchestra;
+mod m35_replay;
 mod own_session;
 mod needs_you;
 mod session_links;
