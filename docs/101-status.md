@@ -169,6 +169,34 @@ only when all of it is there; `delegate(base:)` goes on from a stopped worker's 
   made in those seconds is not in the verdict, though the land reads the branch again. A check the person has not
   agreed to is not run for stopped work; the verdict says so.
 
+## Stage 2b · Budgets that fit a phase (F7) — MERGED (`141b949f`)
+
+A worker is charged for input its provider had not read before, and for output; cached input it re-reads is not
+charged. The default is 2M tokens and 120 minutes. A lead may name up to a goal's own tokens and twice its minutes:
+5M and six hours on a subscription, 500k and one hour where each token is paid for. The worker and its lead hear at
+50 % and 80 %. At the limit the worker gets five minutes to commit and report, once. `amend.budget` for the lead, and
+"Give it more time and tokens" in the worker's menu for the person, set a stopped task going again.
+
+- **Fail-first** (`~/Projects/c91-wt/p101/s2b-failfirst.txt`): 17 fixes switched off one at a time, tests kept.
+  Each fails its own tests; with none off all pass. For example: recorded frames charged "left: 29680, right: 8232";
+  no warning "left: Within, right: Warn(50)"; no grace turn "left: (0, NeedsYou), right: (1, Running)". One, the
+  ceiling a lead may name, failed nothing at first: the old test took its number from the function it tested. A new
+  one has the numbers written out.
+- **Tier V.** `worker-stopped-budget`, two identical shots, opened: the stopped row says "Needs you", "spent 2.1M of 2M tokens ·
+  3 commits, the check passes", with nothing cut. The sidebar still shows a ring on a stopped worker (Stage 7, item 6).
+- **Independent check.** Two fresh agents. The first found the grace turn could be missed after a restart and that an amended
+  budget did not clear the warnings; both fixed. The second found nothing that blocks; what it noted is fixed or is a
+  limit below.
+- **Gate.** `docs/99-build/gate.sh cu post`: 11 commands pass, exit 0 (`~/Projects/c91-wt/p101/gates/s2b1/`). Logs read: 4,211
+  tests ok, none failed, store budgets 0 missed.
+- **Not proven: the token numbers**, 2M by default and 5M at most (500k where each token is paid for). The plan asks
+  for defaults from M3.5's phases measured in the new unit; the evidence has totals in the old unit only. The minutes
+  do come from M3.5.
+- **Known limits.** Tokens are counted when a turn ends, so a worker that spends its budget in one turn hears no token
+  warning, only its last five minutes. An ACP agent hears a warning when its turn ends, so those minutes may pass
+  unheard. Time a running worker waits on the person's approval is charged. A task from before this stage keeps the
+  tokens it was charged in the old unit, and only the person can give it more than 5M.
+
 ## Stage 4b · Screens (V3, V4) — STOPPED, question for the owner
 
 The plan's stop condition fired before any code was written: `browser_act` for a reviewer is to be allowed **only
