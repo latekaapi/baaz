@@ -1101,7 +1101,7 @@ pub struct SessionView {
     /// Which question block has its "Explain instead" field open.
     clarify_open: Option<String>,
     /// That field.
-    clarify: Entity<TextareaState>,
+    pub(crate) clarify: Entity<TextareaState>,
     /// What is selected on each pending question, keyed by the question block's
     /// id. The card is stateless, so the selection lives here until it is sent.
     selections: HashMap<String, Vec<usize>>,
