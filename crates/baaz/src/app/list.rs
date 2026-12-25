@@ -41,6 +41,7 @@ impl Harness {
             tasks: self.terminal_dock.read(cx).host().read(cx).tasks.running_counts(),
             pages: self.session_page_counts(cx),
             using: self.terminal_service.desktop_using(),
+            filling: self.right_pane.read(cx).worker.as_ref().filter(|_| crate::layout::Layout::get(cx).right_fills()).map(|(view, _)| view.read(cx).rt(cx).session_id.clone()),
         }
     }
 
@@ -305,7 +306,8 @@ impl Harness {
     /// archive and hide ("Clear empty") all come here, and so does a
     /// provider draft that never landed. Everything the window holds live
     /// for `sessions` goes: the parked views (dropping one hangs its child
-    /// up), the session a relaunch resumes, the jobs their agents started
+    /// up), the session a relaunch resumes, whether a lead stands folded
+    /// (kept when it is only put away), the jobs their agents started
     /// in the terminal ([`Self::stop_agent_jobs`]) and their
     /// finished tasks — what still runs (a stopped job winding down, the
     /// person's own) stays listed until it ends — their
@@ -346,6 +348,13 @@ impl Harness {
         self.registry.forget_where(named);
         self.remote_forget(sessions, cx);
         self.forget_last_session_if(named, cx);
+        let layout = crate::layout::Layout::get(cx);
+        if delete && layout.folded_leads.iter().chain(&layout.opened_leads).any(|id| named(id)) {
+            crate::layout::Layout::update(cx, |layout| {
+                layout.folded_leads.retain(|id| !named(id));
+                layout.opened_leads.retain(|id| !named(id));
+            });
+        }
         self.stop_agent_jobs(sessions, "it left the list", cx);
         self.forget_session_messages(sessions, delete, cx);
         self.right_pane.update(cx, |pane, _| pane.forget_sessions(sessions));
@@ -905,6 +914,22 @@ impl Harness {
                 layout.closed_groups.retain(|g| g != &id);
             } else {
                 layout.closed_groups.push(id);
+            }
+        });
+        self.invalidate_list(cx);
+    }
+
+    /// Show a lead's workers or fold them away, and remember it: a fold
+    /// holds while they work, an opening once they have settled, and
+    /// neither outlives that ([`crate::sidebar::fold_leads`]).
+    pub(crate) fn fold_lead(&mut self, id: String, open: bool, cx: &mut Context<Self>) {
+        let settled = self.session_list.read(cx).workers_settled(&id, &self.list_facts(cx), cx);
+        crate::layout::Layout::update(cx, |layout| {
+            for (list, on) in [(&mut layout.folded_leads, !open && !settled), (&mut layout.opened_leads, open && settled)] {
+                list.retain(|one| *one != id);
+                if on {
+                    list.push(id.clone());
+                }
             }
         });
         self.invalidate_list(cx);

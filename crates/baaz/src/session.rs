@@ -1532,14 +1532,14 @@ impl SessionRuntime {
 
 impl SessionView {
     /// ⏎ on an empty composer with an approval pending (D4, the card's
-    /// `⏎ allow` hint): the approving choice — the server's first Once /
+    /// `↩ allow` hint): the approving choice — the server's first Once /
     /// for-the-session choice, or a provider's Accept. Returns whether it
     /// answered one.
     pub fn allow_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.answer_pending(true, window, cx)
     }
 
-    /// ⎋ with an approval pending (the card's `⎋ deny` hint): the refusing
+    /// ⎋ with an approval pending (the card's `esc deny` hint): the refusing
     /// choice — the server's first Deny, or a provider's Decline.
     pub fn deny_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.answer_pending(false, window, cx)

@@ -1857,7 +1857,7 @@ fn a_run_through_the_tools_is_a_task_with_its_command_and_exit(cx: &mut gpui::Te
     assert!(polled_rows(cx, &fx, "someone-else").is_empty(), "tasks are the session's own");
 }
 
-/// A run still going counts toward the row's "N running".
+/// A run still going counts toward the row's "N commands".
 #[gpui::test]
 fn a_run_left_running_counts_for_its_session(cx: &mut gpui::TestAppContext) {
     use super::super::tasks::TaskState;

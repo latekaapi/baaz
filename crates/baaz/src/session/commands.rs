@@ -587,8 +587,8 @@ impl SessionRuntime {
             return None;
         }
         match crate::providers::capability_state(self.provider_kind(), provider::Capability::SteerTurn) {
-            provider::CapabilityState::Native if !self.asks_for_a_plan() => Some("\u{23ce} adds to this turn"),
-            provider::CapabilityState::Native | provider::CapabilityState::Emulated { .. } => Some("\u{23ce} queues for the next turn"),
+            provider::CapabilityState::Native if !self.asks_for_a_plan() => Some("Add to this turn"),
+            provider::CapabilityState::Native | provider::CapabilityState::Emulated { .. } => Some("Write the next message: it goes when this turn ends"),
             _ => None,
         }
     }

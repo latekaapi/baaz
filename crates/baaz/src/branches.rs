@@ -154,18 +154,18 @@ impl Harness {
                         let opened_rows = baaz_core::db::opened::all(&opened.conn).unwrap_or_default();
                         // docs/90 12.3: the workers of every task, ended too,
                         // each with its lead and whether an agent opened it.
-                        let workers: Vec<(String, String, bool)> = crate::db::tasks::load_all(&opened.conn)
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter_map(|task| Some((task.worker_session?, task.lead_session, !task.watched)))
+                        let tasks = crate::db::tasks::load_all(&opened.conn).unwrap_or_default();
+                        let workers: Vec<(String, String, bool)> = tasks
+                            .iter()
+                            .filter_map(|task| Some((task.worker_session.clone()?, task.lead_session.clone(), !task.watched)))
                             .collect();
-                        (all, counts, opened_rows, workers)
+                        (all, counts, opened_rows, workers, crate::orchestra::marks_by_lead(tasks))
                     })
                     .unwrap_or_default()
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                let (all, counts, opened_rows, workers) = rows;
+                let (all, counts, opened_rows, workers, marks) = rows;
                 this.registry.orchestra.agent_opened.extend(opened_rows.iter().map(|(session, _)| session.clone()).chain(workers.iter().filter(|(_, _, made)| *made).map(|(worker, ..)| worker.clone())));
                 this.session_list.update(cx, |list, cx| {
                     for (source, per) in counts {
@@ -174,7 +174,12 @@ impl Harness {
                     for (branch, source) in all.into_iter().chain(opened_rows).chain(workers.into_iter().map(|(worker, lead, _)| (worker, lead))) {
                         list.set_worker_lead(&branch, &source, cx);
                     }
+                    for (lead, marks) in marks {
+                        list.set_task_marks(&lead, marks, cx);
+                    }
                 });
+                // What the last run left waiting is no news (101b item 4).
+                crate::attention::Notifier::learn_again(cx);
                 this.push_branch_counts(cx);
             });
         })

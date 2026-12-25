@@ -641,15 +641,15 @@ fn automatic_naming_discloses_the_limit_and_each_provider_model() {
     assert!(!detail.contains("cheapest"), "prices are not available for every model");
     assert_eq!(crate::utility::CLAUDE_UTILITY_MODEL, "haiku");
     assert_eq!(provider_muse::oneshot::UTILITY_MODEL_ID, "muse-spark-1.3");
-    assert!(detail.contains("Spark 1.3"));
+    // Each on its own page only (rule 14).
     for (provider, words) in [
         (ProviderId::ClaudeCode, "Haiku"),
-        (ProviderId::Codex, "session model at low effort"),
-        (ProviderId::Muse, "default"),
-        (ProviderId::Acp, "skip automatic naming"),
+        (ProviderId::Codex, "at low effort"),
+        (ProviderId::Muse, "Spark 1.3"),
+        (ProviderId::Acp, "Not written"),
     ] {
-        assert!(detail.lines().any(|line| line.starts_with(provider.label()) && line.contains(words)),
-            "missing {} model policy in {detail}", provider.label());
+        assert!(!detail.contains(provider.label()), "General names {}: {detail}", provider.label());
+        assert!(general::naming_model(provider).contains(words), "{}", general::naming_model(provider));
     }
 }
 

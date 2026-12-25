@@ -257,6 +257,8 @@ shell-populated
 shell-populated-light
 sidebar-delete-confirm
 sidebar-deleted
+sidebar-lead-expanded
+sidebar-lead-folded
 sidebar-needs-you
 sidebar-page-count
 sidebar-peek
@@ -267,6 +269,7 @@ sidebar-projects-compact
 sidebar-projects-light
 sidebar-row-menu
 sidebar-tasks-running
+sidebar-workers-nested
 sidebar-desktop-using
 signed-in
 signed-out-banner
@@ -313,6 +316,8 @@ workers-needs-you
 workers-pane
 workers-review-hold
 workers-sidebar
+worker-own-task
+worker-own-task-folded
 worker-question-typed
 worker-stopped-budget
 workers-summary

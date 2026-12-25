@@ -163,7 +163,7 @@ pub struct SessionEntry {
     /// still run. Stamped by the window from the terminal
     /// host's task book on every list build — never stored, never on the
     /// wire — and read by the app's `SessionEntry::summary` for the row's
-    /// "N running".
+    /// "N commands".
     pub tasks_running: u32,
     /// The other Mac app this session's agent is using through Baaz's
     /// desktop tools, from its first act until its turn ends. Stamped by

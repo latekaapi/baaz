@@ -633,6 +633,15 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::Changed);
     }
 
+    /// The task this session works on, and its lead.
+    pub(crate) fn set_own_task(&mut self, lead: String, task: aui::transcript::OwnTask, cx: &mut Context<Self>) {
+        let own = Some((lead, task));
+        if self.delegation.own_task != own {
+            self.delegation.own_task = own;
+            cx.emit(RuntimeEvent::Changed);
+        }
+    }
+
     /// The workers' combined spend, re-read after each finished worker turn
     /// ([`crate::orchestra`]'s `refresh_workers`).
     pub(crate) fn set_workers_cost(&mut self, cost: Option<String>, cx: &mut Context<Self>) {
@@ -656,6 +665,9 @@ impl SessionRuntime {
 /// How much of the window the Workers block and the delegated work's summary
 /// may take over the composer: the transcript above stays readable.
 const WORKERS_MAX_SHARE: f32 = 0.4;
+/// Or, while a card waits for the person, this many rows: what is opened
+/// there scrolls, and the card keeps the room.
+const FOOT_ROWS_WAITING: f32 = 6.0;
 
 /// How many worker rows a window `height` tall shows at once: its share,
 /// less the block's own header, in whole rows and never fewer than three.
@@ -664,18 +676,40 @@ fn workers_shown(height: f32) -> usize {
 }
 
 impl SessionView {
+    /// The task this session works on: at the foot of its own screen with
+    /// the way back to its lead (`to_lead`), and over it beside its lead.
+    pub(crate) fn own_task_card(&self, to_lead: bool, cx: &Context<Self>) -> Option<aui::transcript::OwnTaskCard> {
+        let delegation = &self.runtime.read(cx).delegation;
+        let (lead, task) = delegation.own_task.clone()?;
+        let (runtime, open, view) = (self.runtime.clone(), delegation.own_task_open, cx.entity().downgrade());
+        let card = aui::transcript::own_task_card("own-task", task, open).on_toggle(move |_, cx| {
+            runtime.update(cx, |rt, cx| {
+                rt.delegation.own_task_open = !open;
+                cx.emit(RuntimeEvent::Changed);
+            })
+        });
+        Some(match to_lead {
+            true => card.on_lead(move |_, cx| {
+                let _ = view.update(cx, |_, cx| cx.emit(SessionEvent::HandoffOpenSession { destination: lead.clone() }));
+            }),
+            false => card,
+        })
+    }
+
     /// the Workers block pinned at the foot of the transcript
     /// (on the composer band), with the per-criterion summary above it once
     /// every worker has settled (the rows fold then; the summary stays until
     /// the next message).
-    /// `None` with nothing delegated. Past [`WORKERS_MAX_SHARE`] of the
+    /// A worker's session has its own task's card there instead (or too,
+    /// when it delegates in turn). `None` with neither. Past [`WORKERS_MAX_SHARE`] of the
     /// window's height the list scrolls under its header, a whole number of
     /// rows at a time, so no row is ever cut.
     pub(crate) fn render_workers_block(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rt = self.runtime.read(cx);
-        if rt.delegation.workers.is_empty() {
+        if rt.delegation.workers.is_empty() && rt.delegation.own_task.is_none() {
             return None;
         }
+        let own = self.own_task_card(true, cx);
         let settled = rt.delegation.workers.iter().all(|w| w.state.settled());
         // A card that waits for the person needs the room: the block is its
         // one line then, or opened by hand its fewest rows.
@@ -687,13 +721,13 @@ impl SessionView {
         if let Some(cost) = rt.delegation.workers_cost.clone() {
             block = block.cost(cost);
         }
-        let block = block.on_action(move |action, _, cx| match action {
+        let block = (!rt.delegation.workers.is_empty()).then(|| block.on_action(move |action, _, cx| match action {
             aui::transcript::WorkersAction::Toggle => runtime.update(cx, |rt, cx| {
                 rt.delegation.workers_open = Some(!open);
                 cx.emit(RuntimeEvent::Changed);
             }),
             aui::transcript::WorkersAction::OpenBeside(worker) => runtime.update(cx, |_, cx| cx.emit(SessionEvent::OpenWorker { worker: worker.to_string() })),
-        });
+        }));
         // At the end the summary shows by itself, until the person folds the
         // block or moves on ([`SessionRuntime::fold_settled_workers`]).
         // Its header folds it to the one line that keeps the count of
@@ -715,7 +749,7 @@ impl SessionView {
                 .debug_selector(|| "workers-foot".into())
                 .w_full()
                 .min_h_0()
-                .max_h(window.viewport_size().height * WORKERS_MAX_SHARE)
+                .max_h(if card_waits { gpui::px(FOOT_ROWS_WAITING * aui_tokens::scale::H_MD) } else { window.viewport_size().height * WORKERS_MAX_SHARE })
                 .overflow_y_scroll()
                 .px(gpui::px(TRANSCRIPT_PAD_X))
                 .pb(gpui::px(aui_tokens::scale::SP_2))
@@ -725,8 +759,9 @@ impl SessionView {
                         .max_w(gpui::px(TRANSCRIPT_MEASURE))
                         .mx_auto()
                         .gap(gpui::px(aui_tokens::scale::SP_2))
+                        .children(own)
                         .children(summary)
-                        .child(block),
+                        .children(block),
                 )
                 .into_any_element(),
         )

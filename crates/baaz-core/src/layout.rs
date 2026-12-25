@@ -469,6 +469,14 @@ pub struct Layout {
     /// `closed_groups`, and empty by default so old files read unchanged.
     #[serde(rename = "expandedGroups", default, skip_serializing_if = "Vec::is_empty")]
     pub expanded_groups: Vec<String>,
+    /// Leads the person folded while their workers worked. Once every one
+    /// of a lead's workers has settled it folds by itself, unless it is in
+    /// [`Self::opened_leads`]: each list speaks for its own half.
+    #[serde(rename = "foldedLeads", default, skip_serializing_if = "Vec::is_empty")]
+    pub folded_leads: Vec<String>,
+    /// Leads the person opened after their workers had settled.
+    #[serde(rename = "openedLeads", default, skip_serializing_if = "Vec::is_empty")]
+    pub opened_leads: Vec<String>,
     /// Whether the search palette looks across every project (`true`) or
     /// only the current one. Stored here from
     /// the start so the toggle has somewhere to land.
@@ -1010,6 +1018,8 @@ impl Default for Layout {
             group_by: None,
             closed_groups: Vec::new(),
             expanded_groups: Vec::new(),
+            folded_leads: Vec::new(),
+            opened_leads: Vec::new(),
             search_all_projects: true,
             sort_by: SortBy::Created,
             group_bar: false,

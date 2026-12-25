@@ -1471,12 +1471,18 @@ impl RightPane {
             .child(maximise)
             .child(close);
         let band = worker.update(cx, |view, cx| view.render_composer_band(window, cx));
+        // What it was asked, over its transcript (101b item 7); opened, it
+        // scrolls in its share of the pane.
+        let own = worker.update(cx, |view, cx| view.own_task_card(false, cx)).map(|card| {
+            gpui::div().id("right-worker-task").debug_selector(|| "right-worker-task".into()).flex_none().w_full().max_h(gpui::relative(0.4)).overflow_y_scroll().p(px(scale::SP_2)).child(card)
+        });
         gpui_kit::base::v_flex()
             .id("right-worker")
             .size_full()
             .role(gpui::Role::Complementary)
             .aria_label("Right pane: worker")
             .child(header)
+            .children(own)
             .child(gpui::div().flex_1().min_h(px(0.0)).relative().child(worker.into_any_element()))
             .child(gpui::div().flex_none().w_full().bg(p.surface_1).child(band))
             .into_any_element()

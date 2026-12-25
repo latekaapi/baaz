@@ -104,9 +104,10 @@ pub fn lead_brief(lead: &str, brief: &str) -> String {
     format!("{LEAD}; session {lead}). Your task:\n\n{brief}")
 }
 
-/// The first line of a message's words, for its one-line row.
-pub fn first_line(words: &str) -> &str {
-    words.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default()
+/// The first line of a message's words, for its one-line row: without the
+/// markdown the opened message draws (`# Fold the trip plan`, `**More**`).
+pub fn first_line(words: &str) -> String {
+    words.lines().map(crate::byline::strip_markdown).find(|line| !line.is_empty()).unwrap_or_default()
 }
 
 /// How Baaz links to one of its own sessions (docs/90 6.10): what
@@ -250,6 +251,7 @@ mod tests {
         let (origin, body) = parse(&peer).unwrap();
         assert_eq!(origin, Origin::Session { title: "Deploy 'prod'".into(), session: Some("s-peer".into()) });
         assert_eq!(first_line(body), "The go-ahead.");
+        assert_eq!(first_line("\n# Fold the **trip** plan's `days`\nmore"), "Fold the trip plan's days");
         assert_eq!(origin.label(), "Message from Deploy 'prod'");
 
         let brief = lead_brief("s-lead", "Write hello.txt");

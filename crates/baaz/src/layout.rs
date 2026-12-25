@@ -253,6 +253,8 @@ mod tests {
             group_by: Some(GroupBy::Project),
             closed_groups: vec!["other".into()],
             expanded_groups: vec!["p-baaz".into()],
+            folded_leads: vec!["s-lead".into()],
+            opened_leads: vec!["s-done".into()],
             search_all_projects: false,
             sort_by: SortBy::Recent,
             group_bar: true,

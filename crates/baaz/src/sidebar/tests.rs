@@ -21,6 +21,103 @@ fn workers_nest_under_their_lead() {
     assert_eq!(children, ["w1", "w2", "w3"]);
 }
 
+/// A lead with `w1` working, `w2` waiting on the person and `w3` finished.
+fn led(states: [AgentState; 3]) -> Grouping {
+    let row = |id: &str, state| SessionSummary::new(id, id, state, "1m");
+    let mut lead = row("lead", AgentState::Idle);
+    lead.children = ["w1", "w2", "w3"].iter().zip(states).map(|(id, state)| row(id, state)).collect();
+    Grouping::Date(vec![DateGroup::new("Today", vec![lead, row("alone", AgentState::Idle)])])
+}
+
+/// The lead's row after [`fold_leads`]: its fold and the workers it lists.
+/// Each worker has a task that stands as its session does, but for `tasks`.
+fn folded_lead(grouping: Grouping, folded: &[&str], opened: &[&str], keep: Option<&str>, tasks: &HashMap<String, TaskMark>) -> (aui::nav::LeadFold, Vec<String>) {
+    let owned = |list: &[&str]| list.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    let (folded, opened) = (owned(folded), owned(opened));
+    let Grouping::Date(groups) = &grouping else { panic!() };
+    let goes = |state| matches!(state, AgentState::Running | AgentState::Waiting);
+    let mut marks: HashMap<String, TaskMark> =
+        groups[0].sessions[0].children.iter().map(|c| (c.id.to_string(), TaskMark { live: goes(c.state), working: c.state == AgentState::Running, needs: None })).collect();
+    marks.extend(tasks.clone());
+    let (Grouping::Date(groups), _) = fold_leads(grouping, &LeadFolds { folded: &folded, opened: &opened, keep: [keep, None, None] }, &marks) else { panic!() };
+    let rows = &groups[0].sessions;
+    assert_eq!(rows[1].fold, None, "a row with no workers has nothing to fold");
+    (rows[0].fold.expect("the lead's disclosure"), rows[0].children.iter().map(|c| c.id.to_string()).collect())
+}
+
+/// 101b item 26: one lead with 24 workers pushed every other session off
+/// the sidebar. Folded, its row stands for them and counts them.
+#[test]
+fn a_lead_folds_its_workers() {
+    let states = [AgentState::Running, AgentState::Idle, AgentState::Done];
+    let none = HashMap::new();
+    let (fold, shown) = folded_lead(led(states), &[], &[], None, &none);
+    assert!(fold.open, "a lead with a worker going stands open");
+    assert_eq!(shown, ["w1", "w2", "w3"]);
+    let (fold, shown) = folded_lead(led(states), &["lead"], &[], None, &none);
+    assert_eq!((fold.open, fold.running, fold.needs_you), (false, 1, 0));
+    assert!(shown.is_empty());
+    let (_, shown) = folded_lead(led(states), &["lead"], &[], Some("w3"), &none);
+    assert_eq!(shown, ["w3"], "the open session keeps its row");
+}
+
+#[test]
+fn a_needs_you_worker_shows_while_its_lead_is_folded() {
+    let states = [AgentState::Running, AgentState::Waiting, AgentState::Done];
+    let (fold, shown) = folded_lead(led(states), &["lead"], &[], None, &HashMap::new());
+    assert_eq!((fold.open, fold.running, fold.needs_you), (false, 1, 1));
+    assert_eq!(shown, ["w2"]);
+}
+
+/// Once every worker has settled the lead folds by itself, whatever it did
+/// while they worked, and stays open when the person opens it then. A
+/// worker between two turns has not settled: its task goes on.
+#[test]
+fn a_settled_lead_folds_itself() {
+    let quiet = [AgentState::Idle, AgentState::Done, AgentState::Failed];
+    let none = HashMap::new();
+    assert!(!folded_lead(led(quiet), &[], &[], None, &none).0.open);
+    assert!(folded_lead(led(quiet), &[], &["lead"], None, &none).0.open, "the person opened it");
+    let live = HashMap::from([("w1".to_owned(), TaskMark { live: true, working: true, needs: None })]);
+    let (fold, shown) = folded_lead(led(quiet), &[], &[], None, &live);
+    assert_eq!((fold.open, fold.running), (true, 1));
+    assert_eq!(shown.len(), 3);
+    // Its check runs, or it waits on its lead: it goes on, and nobody works.
+    let checked = HashMap::from([("w1".to_owned(), TaskMark { live: true, working: false, needs: None })]);
+    let (fold, _) = folded_lead(led(quiet), &[], &[], None, &checked);
+    assert_eq!((fold.open, fold.running), (true, 0), "the Workers block says \u{201c}checking\u{201d}, not \u{201c}working\u{201d}");
+}
+
+/// A session's branches nest under it as its workers do, and no task names
+/// them: nothing folds them away, alone or beside a settled worker.
+#[test]
+fn a_branch_never_folds() {
+    let folds = LeadFolds { folded: &["lead".to_owned()], opened: &[], keep: [None; 3] };
+    let shown = |marks: &HashMap<String, TaskMark>| {
+        let (Grouping::Date(groups), settled) = fold_leads(led([AgentState::Idle; 3]), &folds, marks) else { panic!() };
+        (groups[0].sessions[0].children.iter().map(|c| c.id.to_string()).collect::<Vec<_>>(), groups[0].sessions[0].fold.is_some(), settled)
+    };
+    let names = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    assert_eq!(shown(&HashMap::new()), (names(&["w1", "w2", "w3"]), false, Vec::new()));
+    let one = HashMap::from([("w2".to_owned(), TaskMark::default())]);
+    assert_eq!(shown(&one), (names(&["w1", "w3"]), true, names(&["lead"])));
+}
+
+/// A worker's own screen reads its tasks too, and it leads none: that takes
+/// nothing its lead said of it.
+#[test]
+fn a_leads_word_on_its_worker_outlives_the_workers_own() {
+    let needs = |words: &str| TaskMark { live: true, working: false, needs: Some(words.to_owned()) };
+    let mut marks = TaskMarks::default();
+    assert!(marks.set("lead", HashMap::from([("w1".to_owned(), needs("Which font?"))])));
+    assert!(!marks.set("w1", HashMap::new()), "nothing changed");
+    assert_eq!(marks.all().get("w1"), Some(&needs("Which font?")));
+    assert!(marks.set("lead", HashMap::from([("w1".to_owned(), TaskMark::default())])));
+    assert_eq!(marks.all().get("w1").and_then(|mark| mark.needs.clone()), None, "its lead's newest word stands");
+    marks.forget(&["w1".to_owned()]);
+    assert!(marks.all().is_empty());
+}
+
 /// every row wears its provider's badge —
 /// Muse's too, where "no badge" used to mean Muse — and the wire id's
 /// mark is the registry's.
@@ -600,7 +697,7 @@ pub fn entry(id: &str) -> SessionEntry {
 }
 
 /// The row carries its running tasks for the trailing slot's
-/// "N running"; nothing rides the meta line any more.
+/// "N commands"; nothing rides the meta line any more.
 #[test]
 fn running_tasks_ride_the_row_not_the_meta_line() {
     let now = Local::now();

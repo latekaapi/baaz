@@ -413,7 +413,7 @@ pub(crate) fn general_settings_rows(layout: &Layout) -> Vec<SettingsRow> {
         SettingsRow::Switch {
             id: SharedString::from("auto_title"),
             label: SharedString::from("Name sessions automatically"),
-            detail: Some(general::naming_detail().into()),
+            detail: Some(general::NAMING_DETAIL.into()),
             on: layout.auto_title,
         },
         SettingsRow::Switch {

@@ -656,7 +656,7 @@ fn a_message_the_person_did_not_write_draws_as_one_row_without_edit_or_branch(cx
     ] {
         let labels = draw(user("u-1", text.clone()), None);
         assert!(!labels.iter().any(|l| l == "Edit and resend from here" || l == "Branch from here" || l == "Copy message"), "{who}: no bubble actions: {labels:?}");
-        let first = baaz_core::origin::first_line(baaz_core::origin::words(&text)).to_owned();
+        let first = baaz_core::origin::first_line(baaz_core::origin::words(&text));
         assert!(labels.contains(&format!("{who}: {first}. Show the whole message.")), "{who}: one row naming its sender: {labels:?}");
     }
     // Opened, the row links to the session that sent it.
@@ -1072,6 +1072,25 @@ fn a_workers_report_stands_as_its_words() {
     let wrote_it = vec![read_call("a.rs"), report("report", direct(), ok), words(answer)];
     assert_eq!(fold_plan(&assistant(wrote_it, 0)).expect("folds").folded, vec![0, 1]);
     assert_eq!(shown_report(&[report("report", direct(), aui_protocol::ToolStatus::Running)], 0), None, "not while it is sent");
+    // 101b item 31: a command that failed on the way to it is work, not how
+    // the run ended; one that failed after it is.
+    let mut failed = shell_call("Ran", "npm run build");
+    failed.status = aui_protocol::ToolStatus::Error;
+    let failed = || Block::tool_call(failed.clone());
+    let plan = fold_plan(&assistant(vec![failed(), report("report", direct(), ok), failed(), words(answer)], 0)).expect("folds");
+    assert_eq!((plan.folded, plan.visible), (vec![0, 1], vec![2]));
+    // The same in a group with one that went well.
+    let mut lint = shell_call("Ran", "npm run lint");
+    lint.status = aui_protocol::ToolStatus::Error;
+    let group = || Block::ToolGroup { calls: vec![shell_call("Ran", "ls"), lint.clone()], summary: "Ran 2 commands".into(), state: aui_protocol::ActivityState::Done };
+    let plan = fold_plan(&assistant(vec![group(), report("report", direct(), ok), group(), words(answer)], 0)).expect("folds");
+    assert_eq!((plan.folded, plan.visible), (vec![0, 1], vec![2]));
+    // The same command run again in the same group went well.
+    let (mut first, mut again) = (lint.clone(), lint.clone());
+    (first.id, again.id, again.status) = ("lint-1".into(), "lint-2".into(), aui_protocol::ToolStatus::Success);
+    let group = Block::ToolGroup { calls: vec![first, again], summary: "Ran 2 commands".into(), state: aui_protocol::ActivityState::Done };
+    let plan = fold_plan(&assistant(vec![group, words(answer)], 0)).expect("folds");
+    assert_eq!(plan.folded, vec![0]);
 }
 
 /// B12: a turn with no tool activity gets no fold row — a fold must

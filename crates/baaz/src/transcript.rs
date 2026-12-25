@@ -1063,13 +1063,25 @@ fn tool_identity(call: &ToolCall) -> (std::mem::Discriminant<ToolKind>, &str, &s
 /// turn: a successful call with the same tool identity sits past it.
 /// Recovered failures fold; unrecovered ones stay visible. A page that would
 /// not be read is no failure of the work once another is (docs/90
-/// five refused fetches stood over a finished answer).
+/// five refused fetches stood over a finished answer), nor is a command that
+/// failed on a worker's way to its report: Baaz's check judges the work
+/// (101b item 31: a run that passed read as failing).
 fn recovered_failure(blocks: &[Block], index: usize, call: &ToolCall) -> bool {
-    let identity = tool_identity(call);
-    let (reading, looking) = (reads_a_page(call), looks_around(call));
-    blocks.iter().skip(index + 1).filter_map(|block| block.as_tool_call()).any(|later| {
-        later.status == ToolStatus::Success && (tool_identity(&later) == identity || looking || (reading && reads_a_page(&later)))
-    })
+    let within = match blocks.get(index) {
+        Some(Block::ToolGroup { calls, .. }) => calls.iter().skip_while(|one| one.id != call.id).skip(1).any(|later| recovers(call, later)),
+        _ => false,
+    };
+    within || blocks.iter().skip(index + 1).filter_map(|block| block.as_tool_call()).any(|later| recovers(call, &later))
+}
+
+/// Whether `later` shows that the turn got past the failed `call`.
+fn recovers(call: &ToolCall, later: &ToolCall) -> bool {
+    let command = matches!(call.body, ToolBody::Shell { .. });
+    later.status == ToolStatus::Success
+        && (tool_identity(later) == tool_identity(call)
+            || looks_around(call)
+            || (reads_a_page(call) && reads_a_page(later))
+            || (command && crate::tool_words::reported_result(later).is_some()))
 }
 
 /// Whether `call` is a command that only looks (`cat brief.md; ls AGENTS.md`):
@@ -1239,8 +1251,9 @@ pub fn fold_plan(turn: &Turn) -> Option<FoldPlan> {
                 }
                 // A group with a failed call stays visible (collapsed, so
                 // its header and preview name the failure): the fold row
-                // counts reads/edits/commands only and would hide it.
-                if calls.iter().any(call_failed) {
+                // counts reads/edits/commands only and would hide it. One
+                // the turn got past folds, as a single call does.
+                if calls.iter().any(|call| call_failed(call) && !recovered_failure(blocks, index, call)) {
                     plan.visible.push(index);
                 } else {
                     plan.folded.push(index);
@@ -2377,7 +2390,7 @@ fn origin_row(id: &str, origin: &baaz_core::origin::Origin, body: &str, folds: &
     let key = format!("{id}:origin");
     let open = folds.toggled.contains(&key);
     let who = origin.label();
-    let first = baaz_core::origin::first_line(body).to_owned();
+    let first = baaz_core::origin::first_line(body);
     let mut words = v_flex().w_full().gap(px(aui_tokens::scale::SP_2)).pb(px(aui_tokens::scale::SP_2)).text_color(p.fg_muted).child(div().w_full().whitespace_normal().child(body.to_owned()));
     if let (Some(sender), Some(handoff)) = (origin.session().map(str::to_owned), &folds.handoff) {
         let open_sender = handoff.open.clone();

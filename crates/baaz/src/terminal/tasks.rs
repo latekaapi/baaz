@@ -1,6 +1,6 @@
 //! The task book: what each session's agent started through
 //! Baaz's terminal tools, for the right pane's Tasks view and the sidebar
-//! row's "N running".
+//! row's "N commands".
 //!
 //! A task is one command the agent ran: every `terminal_run`, and every
 //! command line it typed with `terminal_send` into an idle tab it opened
@@ -366,7 +366,7 @@ impl TaskBook {
     }
 
     /// How many tasks run, per session, sorted by session id: what the
-    /// sidebar's "N running" reads. Sessions with none are absent.
+    /// sidebar's "N commands" reads. Sessions with none are absent.
     pub fn running_counts(&self) -> Vec<(String, u32)> {
         let mut counts: HashMap<&str, u32> = HashMap::new();
         for task in self.tasks.iter().filter(|task| task.state.running()) {

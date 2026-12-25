@@ -54,7 +54,7 @@ impl RightPane {
 
 impl Harness {
     /// Open `session_id` (unless it is open already) with the right pane on
-    /// its Tasks: the sidebar row's "N running", and its probe verb.
+    /// its Tasks: the sidebar row's "N commands", and its probe verb.
     ///
     /// The session's stored pane state says Tasks first: a switch restores
     /// the pane from it when the session lands, which for a session that
@@ -92,7 +92,7 @@ impl Harness {
     }
 
     #[cfg(feature = "probe")]
-    /// `tasks-row:<session id>`: the sidebar row's "N running" click — the
+    /// `tasks-row:<session id>`: the sidebar row's "N commands" click — the
     /// session opens with the pane on its Tasks. A session with nothing
     /// running has no such button, so that is an `Err`.
     pub(crate) fn step_tasks_row(&mut self, rest: &str, window: &mut gpui::Window, cx: &mut Context<Self>) -> crate::steps::StepResult {
@@ -147,13 +147,29 @@ pub(crate) fn tasks_body(rows: &[TaskRow], cx: &mut Context<RightPane>) -> AnyEl
         .into_any_element()
 }
 
-/// One row (rows 32): the command (one line, truncated, whole
-/// on hover), its state, its port, its duration, and Stop while it runs.
+/// A command as its row shows it: without the `cd <folder> &&` agents start
+/// theirs with, which filled the row and cut off what ran, and with the name
+/// of that folder.
+fn command_and_folder(command: &str) -> (&str, Option<&str>) {
+    let Some(rest) = command.trim_start().strip_prefix("cd ") else { return (command, None) };
+    // The first of either ends the `cd`.
+    let Some((folder, after)) = [rest.split_once("&&"), rest.split_once(';')].into_iter().flatten().min_by_key(|(folder, _)| folder.len()) else { return (command, None) };
+    let folder = folder.trim().trim_matches(['"', '\'']).trim_end_matches('/');
+    match (after.trim(), folder.rsplit('/').next()) {
+        ("", _) | (_, None | Some("")) => (command, None),
+        (after, name) => (after, name),
+    }
+}
+
+/// One row (rows 32): what ran (one line, truncated, the whole command
+/// on hover) and the folder it went to, its state, its port, its duration,
+/// and Stop while it runs.
 fn task_row(row: &TaskRow, cx: &mut Context<RightPane>) -> AnyElement {
     let p = cx.aui().colors;
     let metrics = cx.aui().metrics;
     let state_ink = match row.state {
-        TaskState::Exited(code) if code != 0 => p.danger,
+        // A command that ended is history: its exit code says how, and no
+        // red asks for anything (101b item 15).
         TaskState::Running => p.fg,
         _ => p.fg_muted,
     };
@@ -162,6 +178,7 @@ fn task_row(row: &TaskRow, cx: &mut Context<RightPane>) -> AnyElement {
         Some(_) => format!("{} · {} · open its terminal", row.command, row.state.label()).into(),
         None => format!("{} · {}", row.command, row.state.label()).into(),
     };
+    let (shown, folder) = command_and_folder(&row.command);
     let mut line = h_flex()
         .id(SharedString::from(format!("right-task-{}", row.id)))
         .w_full()
@@ -180,9 +197,11 @@ fn task_row(row: &TaskRow, cx: &mut Context<RightPane>) -> AnyElement {
                 .mono(TextRole::Mono, cx)
                 .text_color(p.fg)
                 .tooltip(aui::data::tip(command.clone()))
-                .child(command.clone()),
+                .child(shown.to_owned()),
         )
-        .child(div().flex_none().text_role(TextRole::Caption, cx).text_color(state_ink).child(row.state.label()));
+        // A long folder name gives way before the command does.
+        .children(folder.map(|name| div().flex_shrink(1.0).min_w_0().max_w(gpui::relative(0.3)).truncate().text_role(TextRole::Caption, cx).text_color(state_ink).child(format!("in {name}"))))
+        .child(div().flex_none().text_role(TextRole::Caption, cx).text_color(state_ink).child(row.state.label().to_string()));
     if let Some(port) = row.port {
         line = line.child(div().flex_none().mono(TextRole::Caption, cx).text_color(p.fg_muted).child(format!(":{port}")));
     }
@@ -208,4 +227,20 @@ fn task_row(row: &TaskRow, cx: &mut Context<RightPane>) -> AnyElement {
         );
     }
     v_flex().w_full().child(line).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::command_and_folder;
+
+    /// 101b item 15: every row read "cd /Users/…", cut before what ran.
+    #[test]
+    fn a_task_row_shows_what_ran_and_where() {
+        assert_eq!(command_and_folder("cd /Users/ada/acme && npm run dev -- --port 5173"), ("npm run dev -- --port 5173", Some("acme")));
+        assert_eq!(command_and_folder("cd '/tmp/my app/'; make"), ("make", Some("my app")));
+        assert_eq!(command_and_folder("cd /x/app; npm i && npm test"), ("npm i && npm test", Some("app")));
+        assert_eq!(command_and_folder("npm test"), ("npm test", None));
+        assert_eq!(command_and_folder("cd /tmp"), ("cd /tmp", None));
+        assert_eq!(command_and_folder("cd / && ls"), ("cd / && ls", None));
+    }
 }

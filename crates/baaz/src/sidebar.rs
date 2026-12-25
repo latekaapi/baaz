@@ -214,7 +214,7 @@ impl SessionRow for SessionEntry {
         if let Some(branch) = branch.as_deref().filter(|_| worktree_branch(self).is_some()) {
             row = row.branch(branch.to_owned());
         }
-        // Commands the session's agent started that still run: the row's trailing slot says "N running".
+        // Commands the session's agent started that still run: the row's trailing slot says "N commands".
         row = row.running_tasks(self.tasks_running);
         // The pages the session owns: "N pages" in an empty
         // slot, and beside the `⋯` on hover.
@@ -252,7 +252,7 @@ impl SessionRow for SessionEntry {
 /// `<first line>`"), never by its frame; the person's own words as they are.
 pub(crate) fn ask_line(text: &str) -> String {
     match baaz_core::origin::parse(text) {
-        Some((origin, body)) => match baaz_core::origin::first_line(body) {
+        Some((origin, body)) => match baaz_core::origin::first_line(body).as_str() {
             "" => origin.label(),
             line => format!("{} · {line}", origin.label()),
         },
@@ -553,6 +553,116 @@ pub fn nest_workers(grouping: Grouping, leads: &HashMap<String, String>, extra: 
         }
     }
     grouping
+}
+
+/// What a lead's task says of a session, beside what the session itself
+/// does: a task goes on between its worker's turns, and can need the person
+/// with its worker long finished.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TaskMark {
+    /// The task has not ended.
+    pub live: bool,
+    /// Its worker works on it now, as the Workers block says "working".
+    pub working: bool,
+    /// What it needs the person for, when it does.
+    pub needs: Option<String>,
+}
+
+/// Every lead's word on the sessions its tasks name. A session two of them
+/// speak of (a worker that delegates in turn) has both words: opening one, a
+/// lead of nothing, takes nothing its own lead said.
+#[derive(Debug, Default)]
+pub struct TaskMarks {
+    /// In order, so two leads' words on one session never swap.
+    by_lead: std::collections::BTreeMap<String, HashMap<String, TaskMark>>,
+    merged: HashMap<String, TaskMark>,
+}
+
+impl TaskMarks {
+    /// By session, all leads together.
+    pub fn all(&self) -> &HashMap<String, TaskMark> {
+        &self.merged
+    }
+
+    /// What `lead`'s tasks say now, in place of what they said before;
+    /// whether that changed anything.
+    pub fn set(&mut self, lead: &str, marks: HashMap<String, TaskMark>) -> bool {
+        if marks.is_empty() {
+            self.by_lead.remove(lead);
+        } else {
+            self.by_lead.insert(lead.to_owned(), marks);
+        }
+        self.merge()
+    }
+
+    /// `sessions` were deleted: nothing they said, or was said of them, stays.
+    pub fn forget(&mut self, sessions: &[String]) {
+        self.by_lead.retain(|lead, _| !sessions.contains(lead));
+        self.by_lead.values_mut().for_each(|marks| marks.retain(|session, _| !sessions.contains(session)));
+        self.merge();
+    }
+
+    fn merge(&mut self) -> bool {
+        let mut merged: HashMap<String, TaskMark> = HashMap::new();
+        for (session, mark) in self.by_lead.values().flatten() {
+            let whole = merged.entry(session.clone()).or_default();
+            whole.live |= mark.live;
+            whole.working |= mark.working;
+            whole.needs = whole.needs.take().or_else(|| mark.needs.clone());
+        }
+        let changed = merged != self.merged;
+        self.merged = merged;
+        changed
+    }
+}
+
+/// How the person left the leads' folds ([`crate::layout::Layout`]), and the
+/// rows a fold never hides: the open session's, the one being opened, and
+/// the worker that fills the window.
+pub struct LeadFolds<'a> {
+    pub folded: &'a [String],
+    pub opened: &'a [String],
+    pub keep: [Option<&'a str>; 3],
+}
+
+/// Give each lead row its disclosure, and fold away the workers of those
+/// that stand folded. A lead whose workers have all settled folds by itself
+/// until the person opens it; one with a worker still going stands open
+/// until the person folds it. Folded, a worker that needs the person keeps
+/// its row, and the lead's says how many work and wait. A worker is a row a
+/// task names: a session's branches, and the sessions its agent opened, nest
+/// there too and never fold. Also the leads whose workers have all settled:
+/// what a press on the chevron means depends on it.
+pub fn fold_leads(mut grouping: Grouping, folds: &LeadFolds, tasks: &HashMap<String, TaskMark>) -> (Grouping, Vec<String>) {
+    use aui_tokens::AgentState;
+    let rows: Vec<&mut SessionSummary> = match &mut grouping {
+        Grouping::Project(groups) => groups.iter_mut().flat_map(|g| g.sessions.iter_mut()).collect(),
+        Grouping::Date(groups) => groups.iter_mut().flat_map(|g| g.sessions.iter_mut()).collect(),
+        Grouping::Status(groups) => groups.iter_mut().flat_map(|g| g.sessions.iter_mut()).collect(),
+    };
+    let named = |list: &[String], id: &str| list.iter().any(|one| one == id);
+    let mut settled_leads = Vec::new();
+    for row in rows {
+        let worker = |child: &SessionSummary| tasks.contains_key(child.id.as_ref());
+        if !row.children.iter().any(worker) {
+            continue;
+        }
+        let waits = |child: &SessionSummary| child.state == AgentState::Waiting;
+        // A task's word counts, not its session's turn.
+        let works = |child: &SessionSummary| tasks.get(child.id.as_ref()).is_some_and(|task| task.working);
+        let needs_you = row.children.iter().filter(|child| worker(child) && waits(child)).count();
+        let running = row.children.iter().filter(|child| !waits(child) && works(child)).count();
+        let settled = !row.children.iter().any(|child| tasks.get(child.id.as_ref()).is_some_and(|task| task.live || matches!(child.state, AgentState::Running | AgentState::Waiting)));
+        if settled {
+            settled_leads.push(row.id.to_string());
+        }
+        let open = if settled { named(folds.opened, &row.id) } else { !named(folds.folded, &row.id) };
+        if !open {
+            row.children.retain(|child| !worker(child) || waits(child) || folds.keep.contains(&Some(child.id.as_ref())));
+        }
+        row.fold = Some(aui::nav::LeadFold { open, running, needs_you });
+    }
+    (grouping, settled_leads)
 }
 
 /// Lift the pinned sessions out of a project or date grouping: the v2

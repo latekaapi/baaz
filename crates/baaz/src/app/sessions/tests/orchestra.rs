@@ -1066,7 +1066,7 @@ fn a_worker_that_stops_without_reporting_is_prodded_once_then_settled(cx: &mut g
     assert!(crate::orchestra::stopped_without_reporting(&w));
     assert_eq!(wakes(&sent).len(), 2, "the lead is woken for it");
     let (rows, _) = crate::orchestra::workers_view(&[w], 0, &std::collections::HashMap::new(), &std::collections::HashMap::new());
-    assert_eq!((rows[0].state, rows[0].elapsed.as_ref()), (aui::transcript::WorkerState::Stopped, "without reporting"));
+    assert_eq!((rows[0].state, rows[0].note.as_ref()), (aui::transcript::WorkerState::Stopped, "without reporting"));
 
     // A writer that committed: its reply is its report and its check runs.
     let build = delegate(vc, serde_json::json!({"task": "Build the page", "provider": "codex", "criteria": ["the tests pass"]}));
@@ -1861,7 +1861,7 @@ fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::Test
     vc.update(|_, cx| {
         let runtime = baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone();
         runtime.update(cx, |rt, cx| {
-            let row = WorkerRow { id: "w".into(), title: "Audit Tally".into(), provider: "Codex".into(), state: WorkerState::Passed, elapsed: "4m".into(), tasks: Vec::new() };
+            let row = WorkerRow { id: "w".into(), title: "Audit Tally".into(), provider: "Codex".into(), state: WorkerState::Passed, note: "".into(), elapsed: "4m".into(), tasks: Vec::new() };
             rt.set_workers(vec![row], vec![CriteriaTask { title: "Audit Tally".into(), provider: "Codex".into(), lines: (0..60).map(line).collect() }], cx);
         })
     });
@@ -1898,7 +1898,7 @@ fn the_delegated_summary_folds_and_opens_from_its_header(cx: &mut gpui::TestAppC
     let runtime = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone());
     vc.update(|_, cx| {
         runtime.update(cx, |rt, cx| {
-            let row = WorkerRow { id: "w".into(), title: "Audit Tally".into(), provider: "Codex".into(), state: WorkerState::Passed, elapsed: "4m".into(), tasks: Vec::new() };
+            let row = WorkerRow { id: "w".into(), title: "Audit Tally".into(), provider: "Codex".into(), state: WorkerState::Passed, note: "".into(), elapsed: "4m".into(), tasks: Vec::new() };
             rt.set_workers(vec![row], vec![CriteriaTask { title: "Audit Tally".into(), provider: "Codex".into(), lines: (0..4).map(line).collect() }], cx);
         })
     });
@@ -2628,7 +2628,7 @@ fn an_escalation_to_the_lead_is_a_message_and_a_wake(cx: &mut gpui::TestAppConte
     let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
     assert!(vc.update(|_, cx| lead_rt.read(cx).asks.escalation_of_any()).is_none(), "the person has no card");
     let row = vc.update(|_, cx| lead_rt.read(cx).delegation.workers.first().cloned()).expect("the Workers block");
-    assert_eq!((row.state, row.elapsed.as_ref()), (aui::transcript::WorkerState::Waiting, "for its lead's answer"));
+    assert_eq!((row.state, row.note.as_ref()), (aui::transcript::WorkerState::Waiting, "for its lead's answer"));
     cleanup(&root, state);
 }
 

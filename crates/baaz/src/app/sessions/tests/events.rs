@@ -2004,7 +2004,7 @@ fn a_streamed_entry_redraws_its_view_and_never_the_root(cx: &mut gpui::TestAppCo
 }
 
 /// a session whose agent's terminal task still runs carries
-/// the count on its row, and the row's "N running" opens that session with
+/// the count on its row, and the row's "N commands" opens that session with
 /// the right pane on its Tasks.
 #[gpui::test]
 fn a_rows_running_tasks_open_that_session_on_its_tasks(cx: &mut gpui::TestAppContext) {

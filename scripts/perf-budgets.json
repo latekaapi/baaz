@@ -59,6 +59,11 @@
           "budget": 2,
           "measured": 0.045
         },
+        "spin.longest_gap_ms": {
+          "budget": 50,
+          "unit": "ms",
+          "measured": 41
+        },
         "idle.cpu_pct": {
           "budget": 0.5,
           "unit": "%",
@@ -189,6 +194,11 @@
         "stream.fold_apply_p99_ms": {
           "budget": 2,
           "measured": 0.024
+        },
+        "spin.longest_gap_ms": {
+          "budget": 50,
+          "unit": "ms",
+          "measured": null
         },
         "idle.cpu_pct": {
           "budget": 0.5,

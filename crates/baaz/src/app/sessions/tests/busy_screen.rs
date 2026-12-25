@@ -185,7 +185,7 @@ fn a_workers_question_out_of_view_has_a_banner(cx: &mut gpui::TestAppContext) {
     let rt = runtime(&baaz, vc);
     running_turn(&rt, vc, &id);
     let view = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open"));
-    let rows = (0..6).map(|n| WorkerRow { id: format!("w{n}").into(), title: "Audit".into(), provider: "Codex".into(), state: WorkerState::Running, elapsed: "4m".into(), tasks: Vec::new() }).collect();
+    let rows = (0..6).map(|n| WorkerRow { id: format!("w{n}").into(), title: "Audit".into(), provider: "Codex".into(), state: WorkerState::Running, note: "".into(), elapsed: "4m".into(), tasks: Vec::new() }).collect();
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.set_workers(rows, Vec::new(), cx)));
     fold(&rt, vc, &id, vec![]);
     let foot = |vc: &mut gpui::VisualTestContext| f32::from(vc.debug_bounds("workers-foot").expect("the workers").size.height);
@@ -239,7 +239,7 @@ fn stop_with_running_workers_asks_first(cx: &mut gpui::TestAppContext) {
     vc.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
     let rt = runtime(&baaz, vc);
     running_turn(&rt, vc, &id);
-    let worker = |n: usize, state| WorkerRow { id: format!("w{n}").into(), title: "Audit".into(), provider: "Codex".into(), state, elapsed: "4m".into(), tasks: Vec::new() };
+    let worker = |n: usize, state| WorkerRow { id: format!("w{n}").into(), title: "Audit".into(), provider: "Codex".into(), state, note: "".into(), elapsed: "4m".into(), tasks: Vec::new() };
     let rows = vec![worker(0, WorkerState::Running), worker(1, WorkerState::Passed), worker(2, WorkerState::Waiting)];
     vc.update(|_, cx| rt.update(cx, |rt, cx| rt.set_workers(rows, Vec::new(), cx)));
     vc.run_until_parked();
@@ -309,4 +309,185 @@ fn a_relative_link_resolves_against_a_folder_the_session_touched() {
     assert_eq!(find("gone.md"), None);
     assert_eq!(find_named(&dir, std::path::Path::new("/elsewhere/notes.md"), &touched, &listed), None, "an outside path is its own");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 101b item 4: "9 needs you" in the block, 3 on the sidebar's Needs you.
+/// The Workers block, the sidebar's rows and its Needs you, the folded
+/// lead's own words and the Dock badge read one state of each task.
+#[gpui::test]
+fn every_surface_shows_the_same_counts(cx: &mut gpui::TestAppContext) {
+    use baaz_core::tasks::{Status, Task};
+    let state = hermetic_state("one-count");
+    let root = folder(&state.2, true);
+    let (baaz, vc, lead) = session_with(cx, &root, scripted_factory());
+    let task = |n: usize, status: Status| Task {
+        id: format!("t{n}"),
+        lead_session: lead.clone(),
+        worker_session: Some(format!("w{n}")),
+        title: format!("Task {n}"),
+        status,
+        verdict: match status {
+            Status::NeedsYou => Some(serde_json::json!({"needs_you": "the worker went quiet"})),
+            Status::Passed => Some(serde_json::json!({"passed": true, "criteria": []})),
+            _ => None,
+        },
+        ..Task::blank()
+    };
+    let tasks: Vec<Task> = [Status::NeedsYou, Status::NeedsYou, Status::Running, Status::Passed].into_iter().enumerate().map(|(n, s)| task(n, s)).collect();
+    let (rows, _) = crate::orchestra::workers_view(&tasks, 0, &Default::default(), &Default::default());
+    assert_eq!(aui::transcript::workers_headline(&rows), "2 needs you · 1 working · 1 finished, not checked");
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            h.session_list.update(cx, |list, cx| {
+                // One nobody wrote in is not listed yet.
+                list.sessions.retain(|row| row.id != lead);
+                let mut row = crate::sidebar::local_started_row(&lead, "The lead".into(), None, None, crate::clock::now_local());
+                (row.running, row.turns) = (false, 1);
+                list.sessions.push(row);
+                for task in &tasks {
+                    let id = task.worker_session.clone().unwrap();
+                    let mut row = crate::sidebar::local_started_row(&id, task.title.clone(), None, None, crate::clock::now_local());
+                    // Every worker's own turn is over: only its task speaks.
+                    row.running = false;
+                    row.turns = 1;
+                    list.sessions.push(row);
+                    list.set_worker_lead(&id, &lead, cx);
+                }
+                list.set_task_marks(&lead, crate::orchestra::task_marks(&tasks), cx);
+            });
+            h.check_attention(cx);
+        });
+        assert_eq!(crate::attention::Notifier::badge(cx), Some(2), "the Dock badge");
+        let h = baaz.read(cx);
+        let facts = h.list_facts(cx);
+        let list = h.session_list.read(cx);
+        let visible = list.visible(&facts, cx);
+        assert_eq!(crate::attention::waiting(visible.iter()).len(), 2, "the sidebar's Needs you");
+        let grouping = list.grouping(&facts, cx);
+        let rows: Vec<&aui::nav::SessionSummary> = match grouping.as_ref() {
+            crate::sidebar::Grouping::Project(groups) => groups.iter().flat_map(|g| &g.sessions).collect(),
+            crate::sidebar::Grouping::Date(groups) => groups.iter().flat_map(|g| &g.sessions).collect(),
+            crate::sidebar::Grouping::Status(groups) => groups.iter().flat_map(|g| &g.sessions).collect(),
+        };
+        let fold = rows.iter().find(|row| row.id.as_ref() == lead).and_then(|row| row.fold).expect("the lead's row");
+        assert_eq!((fold.needs_you, fold.running), (2, 1), "the lead's row");
+    });
+    // The person opens a worker that waits: it leads nothing itself, and
+    // the count stands.
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| {
+            h.session_list.update(cx, |list, cx| list.set_task_marks("w0", crate::orchestra::task_marks(&[]), cx));
+            h.check_attention(cx);
+        });
+        assert_eq!(crate::attention::Notifier::badge(cx), Some(2), "the Dock badge, with a worker open");
+    });
+    // 101b item 26: what the person folds or opens holds for how the
+    // workers stood then, and never outlives it.
+    let mut press = |open: bool| {
+        vc.update(|_, cx| {
+            baaz.update(cx, |h, cx| h.fold_lead(lead.clone(), open, cx));
+            let layout = crate::layout::Layout::get(cx);
+            (layout.folded_leads.len(), layout.opened_leads.len())
+        })
+    };
+    assert_eq!((press(false), press(true), press(false)), ((1, 0), (0, 0), (1, 0)), "while they work: folded, as it was, folded");
+    vc.update(|_, cx| {
+        let done: Vec<Task> = tasks.iter().map(|one| Task { status: Status::Passed, verdict: None, ..one.clone() }).collect();
+        baaz.update(cx, |h, cx| h.session_list.update(cx, |list, cx| list.set_task_marks(&lead, crate::orchestra::task_marks(&done), cx)));
+    });
+    let mut press = |open: bool| {
+        vc.update(|_, cx| {
+            baaz.update(cx, |h, cx| h.fold_lead(lead.clone(), open, cx));
+            let layout = crate::layout::Layout::get(cx);
+            (layout.folded_leads.len(), layout.opened_leads.len())
+        })
+    };
+    assert_eq!((press(true), press(false), press(true)), ((0, 1), (0, 0), (0, 1)), "once they settled the fold is over: opened, as it was, opened");
+    vc.update(|_, cx| {
+        baaz.update(cx, |h, cx| h.session_list.update(cx, |list, cx| list.set_task_marks(&lead, crate::orchestra::task_marks(&tasks), cx)));
+        let layout = crate::layout::Layout::get(cx);
+        assert_eq!((layout.folded_leads.len(), layout.opened_leads.len()), (0, 0), "a second batch starts afresh");
+    });
+    cleanup(&root, state);
+}
+
+/// 101b item 7, drawn: the card stands on the worker's own screen, its
+/// link goes to the lead, and a question that waits keeps the room.
+#[gpui::test]
+fn the_own_task_card_is_drawn_and_leads_back(cx: &mut gpui::TestAppContext) {
+    use baaz_core::tasks::{Status, Task};
+    let state = hermetic_state("busy-own-task");
+    let root = folder(&state.2, true);
+    let (baaz, vc, id) = session_with(cx, &root, scripted_factory());
+    vc.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    // The card's motion runs on the wall clock: reduced motion lands it at once.
+    vc.update(|_, cx| cx.set_reduce_motion(true));
+    let rt = runtime(&baaz, vc);
+    running_turn(&rt, vc, &id);
+    assert!(vc.debug_bounds("workers-foot").is_none(), "no task, no card");
+    let went = std::rc::Rc::new(std::cell::RefCell::new(None));
+    vc.update(|_, cx| {
+        let view = baaz.read(cx).active.clone().expect("the open session");
+        let went = went.clone();
+        cx.subscribe(&view, move |_, event: &crate::session::SessionEvent, _| {
+            if let crate::session::SessionEvent::HandoffOpenSession { destination } = event {
+                *went.borrow_mut() = Some(destination.clone());
+            }
+        })
+        .detach();
+        let task = Task { prompt: "Fold the trip commands. ".repeat(60), status: Status::Running, started_at: Some(0), ..Task::blank() };
+        rt.update(cx, |rt, cx| {
+            rt.delegation.own_task_open = true;
+            rt.set_own_task("the-lead".into(), crate::orchestra::own_task(&task, "its lead".into(), 60_000), cx);
+        });
+    });
+    vc.run_until_parked();
+    let foot = |vc: &mut gpui::VisualTestContext| f32::from(vc.debug_bounds("workers-foot").expect("the card").size.height);
+    assert!(foot(vc) > 200.0, "opened, it shows what was asked: {}", foot(vc));
+    let give = |vc: &mut gpui::VisualTestContext, prompt: String| {
+        let task = Task { prompt, ..Task::blank() };
+        vc.update(|_, cx| rt.update(cx, |rt, cx| rt.set_own_task("the-lead".into(), crate::orchestra::own_task(&task, "its lead".into(), 0), cx)));
+        vc.run_until_parked();
+    };
+    fold(&rt, vc, &id, vec![question()]);
+    assert!(foot(vc) <= 200.0, "a question waits: {}", foot(vc));
+    // Short, all of it fits there still.
+    give(vc, "Fold them.".into());
+    // The shorter card stands in its place a frame later.
+    fold(&rt, vc, &id, vec![]);
+    let link = centre(vc, "own-task-lead");
+    vc.simulate_click(link, gpui::Modifiers::none());
+    vc.run_until_parked();
+    assert_eq!(went.borrow().as_deref(), Some("the-lead"));
+    cleanup(&root, state);
+}
+
+/// 101b item 7: a worker's own screen showed its title and branch only. It
+/// says who asked for what, how much of the budget is used, what decides
+/// whether it passes, and why it stands still.
+#[test]
+fn a_workers_own_screen_shows_its_task() {
+    use baaz_core::tasks::{Budget, Criterion, Proof, Status, Task};
+    let mut task = Task {
+        prompt: "Fold the trip commands.".into(),
+        criteria: vec![Criterion { text: "The tests pass".into(), proof: Proof::NotProven }],
+        scope: vec!["src/trip".into()],
+        status: Status::Running,
+        budget: Budget { tokens: 2_000_000, minutes: 120 },
+        used_tokens: 340_000,
+        started_at: Some(0),
+        ..Task::blank()
+    };
+    let notes = |own: &aui::transcript::OwnTask| own.notes.iter().map(|(name, words)| format!("{name}: {words}")).collect::<Vec<_>>();
+    let own = crate::orchestra::own_task(&task, "\u{201c}Calm\u{201d}".into(), 31 * 60_000);
+    assert_eq!(own.used, "340k of 2M tokens, 31 of 120 minutes");
+    assert_eq!(notes(&own), ["What it was asked: Fold the trip commands.", "What done looks like: The tests pass", "The files it may change: src/trip"]);
+    // Baaz stopped it: that comes first, and its clock stands.
+    task.status = Status::NeedsYou;
+    task.updated_at = 40 * 60_000;
+    task.verdict = Some(serde_json::json!({"needs_you": "the worker went quiet", "judged": {"commits": 1, "criteria": [{"criterion": "The tests pass", "state": "met", "by": "the check"}]}}));
+    let own = crate::orchestra::own_task(&task, "its lead".into(), 900 * 60_000);
+    assert_eq!(own.used, "340k of 2M tokens, 40 of 120 minutes");
+    assert_eq!(notes(&own)[0], "Why it stands still: the worker went quiet \u{b7} 1 commit");
+    assert_eq!((own.lines.len(), own.lines[0].state), (1, aui::transcript::CriterionState::Met));
 }

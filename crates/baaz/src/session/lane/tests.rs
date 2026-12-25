@@ -1884,7 +1884,7 @@ fn a_message_during_a_turn_steers_where_native_and_queues_where_emulated(cx: &mu
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("work".to_owned(), cx))));
         vc.run_until_parked();
         drain_recording(&view, &tx, vc);
-        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).enter_hint(), Some("\u{23ce} adds to this turn"), "{provider_id}"));
+        vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).enter_hint(), Some("Add to this turn"), "{provider_id}"));
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text("also the tests".to_owned(), cx))));
         vc.run_until_parked();
         assert_eq!(handle.commands_of("steer-input").len(), 1, "{provider_id}: Enter steers");
@@ -1907,7 +1907,7 @@ fn a_message_during_a_turn_steers_where_native_and_queues_where_emulated(cx: &mu
     vc.run_until_parked();
     drain_recording(&view, &tx, vc);
     let running = vc.update(|_, cx| view.read(cx).rt(cx).turn.running.as_ref().map(|r| r.turn_id.clone())).expect("a running turn");
-    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).enter_hint(), Some("\u{23ce} queues for the next turn")));
+    vc.update(|_, cx| assert_eq!(view.read(cx).rt(cx).enter_hint(), Some("Write the next message: it goes when this turn ends")));
     let send = |vc: &mut gpui::VisualTestContext, text: &str| {
         let text = text.to_owned();
         vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.send_text(text, cx))));
@@ -7466,7 +7466,7 @@ fn a_plan_asked_for_before_the_last_turn_ended_is_still_a_plan(cx: &mut gpui::Te
     };
     muse_reply_whole(vc, &view, &tx);
     vc.update(|_, cx| view.update(cx, |view, cx| view.runtime().as_mut(cx).plan_mode.plan = true));
-    assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).enter_hint()), Some("\u{23ce} queues for the next turn"));
+    assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).enter_hint()), Some("Write the next message: it goes when this turn ends"));
     ask(vc, "plan one");
     assert!(handle.commands_of("steer-input").is_empty(), "a plan is not added to the running turn");
     assert_eq!(vc.update(|_, cx| view.read(cx).rt(cx).turn.held.len()), 1, "it waits in the strip");

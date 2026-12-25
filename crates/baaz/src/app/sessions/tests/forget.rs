@@ -174,6 +174,9 @@ fn live_holders(harness: &Harness, id: &str, token: &str, cx: &gpui::App) -> Vec
     if list.worker_leads.iter().any(|(worker, lead)| worker == id || lead == id) {
         held.push("worker lead".into());
     }
+    if list.task_marks.all().contains_key(id) {
+        held.push("task marks".into());
+    }
     if list.provider_sessions.contains_key(id) || list.overrides.contains_key(id) || list.sessions.iter().any(|entry| entry.id == id) {
         held.push("session list".into());
     }
@@ -215,10 +218,14 @@ fn deleting_a_session_leaves_nothing_keyed_by_its_id(cx: &mut gpui::TestAppConte
             h.persist_provider_sessions(cx);
             h.terminal_service.alias_session("req-forget", &id, cx);
             h.terminal_service.page_tools.set_worker_lead(&id, Some("other-lead"));
-            h.session_list.update(cx, |list, cx| list.set_worker_lead("other-worker", &id, cx));
+            h.session_list.update(cx, |list, cx| {
+                list.set_worker_lead("other-worker", &id, cx);
+                list.set_task_marks("other-lead", [(id.clone(), crate::sidebar::TaskMark::default())].into(), cx);
+            });
             h.registry.orchestra.workers.insert(id.clone(), "t-work".into());
             h.registry.orchestra.agent_opened.insert(id.clone());
             h.registry.orchestra.ending.insert(id.clone());
+            h.fold_lead(id.clone(), false, cx);
             h.browser.update(cx, |b, _| b.agent.agent_window.browser_handoffs.insert("chat".into(), (id.clone(), "session".into(), String::new())));
         })
     });
@@ -232,7 +239,9 @@ fn deleting_a_session_leaves_nothing_keyed_by_its_id(cx: &mut gpui::TestAppConte
     });
     crate::db::flush();
     assert!(!left_on_disk(&state.2, &id).is_empty(), "planted");
-    assert!(vc.update(|_, cx| live_holders(baaz.read(cx), &id, &token, cx)).len() >= 4, "planted live");
+    let planted = vc.update(|_, cx| live_holders(baaz.read(cx), &id, &token, cx));
+    assert!(planted.len() >= 4 && planted.iter().any(|held| held == "task marks"), "planted live: {planted:?}");
+    assert!(vc.update(|_, cx| crate::layout::Layout::get(cx).folded_leads.contains(&id)), "planted: its fold");
 
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.delete_provider_session(&id, cx)));
     vc.run_until_parked();
@@ -251,6 +260,8 @@ fn deleting_a_session_leaves_nothing_keyed_by_its_id(cx: &mut gpui::TestAppConte
     vc.update(|_, cx| {
         let h = baaz.read(cx);
         assert_eq!(live_holders(h, &id, &token, cx), Vec::<String>::new(), "nothing live holds it");
+        let layout = crate::layout::Layout::get(cx);
+        assert!(!layout.folded_leads.iter().chain(&layout.opened_leads).any(|one| *one == id), "no fold is kept for it");
         assert!(!provider::bridge_token::verify("req-forget", Some(&alias_token)), "nor the request id it opened under");
         assert_eq!(h.terminal_service.holders_of("req-forget"), Vec::<&str>::new());
         assert!(!h.browser.read(cx).pages.states.contains_key(&tab), "its page is gone");

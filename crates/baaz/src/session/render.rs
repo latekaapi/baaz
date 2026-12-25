@@ -1470,6 +1470,9 @@ impl SessionView {
         // so the block scan below cannot see it — without this the status
         // read "Finishing up…" while a Codex approval waited.
         if let Some((approvals, questions)) = self.runtime.read(cx).waiting_on_you() {
+            if approvals + questions > 1 {
+                return format!("{} cards wait for you…", approvals + questions);
+            }
             if approvals > 0 {
                 return "Waiting for approval…".to_owned();
             }
@@ -1562,7 +1565,10 @@ impl SessionView {
             return Some(InlineProgress { phase, elapsed: Some(transcript::elapsed(silent_ms)), note, stop: Some(stop) });
         }
         let phase = self.status_phase(cx);
-        if phase.starts_with("Running ") || self.running_text_streams(cx) {
+        // Whatever tool runs, its live row says so: Baaz's own ("Messaging a
+        // worker") stood on both, with two clocks.
+        let tool = self.live_cached_turn(cx).and_then(|turn| turn.blocks().iter().find_map(Self::running_tool_word));
+        if tool.is_some_and(|word| phase == format!("{word}…")) || self.running_text_streams(cx) {
             return None;
         }
         {

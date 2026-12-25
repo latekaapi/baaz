@@ -312,6 +312,15 @@ impl Notifier {
         cx.try_global::<Notifier>().is_some_and(|n| n.filter)
     }
 
+    /// The next look learns every row's state and announces nothing, as the
+    /// first one does: the stored tasks' words landed on the rows.
+    pub(crate) fn learn_again(cx: &mut App) {
+        cx.default_global::<Notifier>().epoch = None;
+        if let Some(bridge) = crate::remote::bridge::RemoteBridge::global(cx) {
+            bridge.update(cx, |bridge, _| bridge.learn_again());
+        }
+    }
+
     /// The badge last set, for tests.
     #[cfg(feature = "probe")]
     #[cfg(test)]
@@ -333,7 +342,7 @@ impl Harness {
         let before = std::mem::take(&mut notifier.states);
         let front = self.active_id(cx);
         let prefs = crate::layout::Layout::get(cx).notify_prefs();
-        let look = transitions(&before, self.session_list.read(cx).sessions.iter(), front.as_deref(), app_is_active(), prefs);
+        let look = transitions(&before, self.session_list.read(cx).marked_sessions().iter(), front.as_deref(), app_is_active(), prefs);
         let badge = if prefs.badge { look.needs_you } else { 0 };
         let notifier = cx.default_global::<Notifier>();
         notifier.states = look.states;

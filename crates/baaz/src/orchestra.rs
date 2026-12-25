@@ -43,9 +43,9 @@ pub(crate) use resume::CONTINUE_TEXT;
 pub(crate) use stalls::stopped_without_reporting;
 #[cfg(test)]
 pub(crate) use stalls::NUDGE_TEXT;
-pub(crate) use workers::{WorkerLive, worker_live};
+pub(crate) use workers::{WorkerLive, marks_by_lead, worker_live};
 #[cfg(test)]
-pub(crate) use workers::workers_view;
+pub(crate) use workers::{own_task, task_marks, workers_view};
 
 use worker_work::{archive_lead_task_worktrees, commits_of, cut_writer_worktree, judge, land_tasks,
     release_task_worktree, sweep_task_worktrees, worker_task};
@@ -539,12 +539,13 @@ pub(crate) fn with_unsaved(mut tasks: Vec<Task>) -> (Vec<Task>, Vec<String>) {
 /// The words a row whose task could not be saved carries.
 pub(crate) const NOT_SAVED: &str = "status not saved";
 
-/// Mark the rows of `unsaved` tasks: "status not saved" before their time.
+/// Mark the rows of `unsaved` tasks: "status not saved" before what else
+/// they say.
 pub(crate) fn mark_unsaved(rows: &mut [aui::transcript::WorkerRow], tasks: &[Task], unsaved: &[String]) {
     for task in tasks.iter().filter(|t| unsaved.contains(&t.id)) {
         let Some(worker) = task.worker_session.as_deref() else { continue };
         if let Some(row) = rows.iter_mut().find(|row| row.id.as_ref() == worker) {
-            row.elapsed = if row.elapsed.is_empty() { NOT_SAVED.into() } else { format!("{NOT_SAVED} · {}", row.elapsed).into() };
+            row.note = if row.note.is_empty() { NOT_SAVED.into() } else { format!("{NOT_SAVED} · {}", row.note).into() };
         }
     }
 }
@@ -749,7 +750,7 @@ mod needs_you_tests {
             assert_eq!(tasks[0].status, Status::Passed, "the block reads what Baaz meant");
             let (mut rows, _) = workers_view(&tasks, 5 * 60_000, &HashMap::new(), &HashMap::new());
             mark_unsaved(&mut rows, &tasks, &unsaved);
-            assert!(rows[0].elapsed.starts_with(NOT_SAVED), "the row says so: {}", rows[0].elapsed);
+            assert!(rows[0].note.starts_with(NOT_SAVED), "the row says so: {}", rows[0].note);
 
             conn.execute_batch("PRAGMA query_only = 0").unwrap();
             assert!(save_task(&mut conn, &passed));
@@ -769,7 +770,7 @@ mod needs_you_tests {
         let waiting = HashMap::from([("w-1".to_owned(), "Use baaz/session_search?".to_owned())]);
         let (rows, _) = workers_view(&tasks, 5 * 60_000, &waiting, &HashMap::new());
         assert_eq!(rows[0].state, aui::transcript::WorkerState::NeedsYou);
-        assert_eq!(rows[0].elapsed.as_ref(), "Use baaz/session_search? · 5m");
+        assert_eq!((rows[0].note.as_ref(), rows[0].elapsed.as_ref()), ("Use baaz/session_search?", "5m"));
         assert_eq!(rows[1].state, aui::transcript::WorkerState::Running);
         let mut passed = running("w-1");
         passed.status = Status::Passed;
@@ -824,7 +825,7 @@ mod needs_you_tests {
         let review = |report: Value| Task { role: Role::Reviewer, title: "Review Phase C".into(), status: Status::Passed, started_at: Some(0), updated_at: 3 * 60_000, report: Some(report), verdict: Some(json!({"by": "the report", "criteria": []})), ..running("w-1") };
         let hold = review(json!({"result": "Hold Phase C", "outcome": "hold", "findings": [{"severity": "P0", "where": "/trip", "evidence": "two filled primaries"}, {"severity": "P1", "evidence": "a word breaks"}], "not_checked": ["390 wide"]}));
         let (rows, summary) = workers_view(std::slice::from_ref(&hold), 9 * 60_000, &HashMap::new(), &HashMap::new());
-        assert_eq!((rows[0].state, rows[0].elapsed.as_ref()), (WorkerState::Held, "1 P0 · 1 P1 · 3m"));
+        assert_eq!((rows[0].state, rows[0].note.as_ref(), rows[0].elapsed.as_ref()), (WorkerState::Held, "1 P0 · 1 P1", "3m"));
         assert_eq!(summary[0].title.as_ref(), "Review Phase C: hold · 1 P0 · 1 P1");
         let wake = wake_text(std::slice::from_ref(&hold), &[]);
         assert!(wake.contains("Review Phase C (codex, reviewer): hold · 1 P0 · 1 P1") && wake.contains("P0 · /trip: two filled primaries") && wake.contains("did not look at: 390 wide") && !wake.contains("): passed"), "{wake}");
@@ -881,7 +882,7 @@ mod needs_you_tests {
         let rows = at(4 * 60_000, &HashMap::from([("w-1".to_owned(), WorkerLive::Starting)]));
         assert_eq!(rows[0].state, WorkerState::Starting, "no output yet reads starting, never stalled");
         let rows = at(4 * 60_000, &HashMap::from([("w-1".to_owned(), WorkerLive::Idle)]));
-        assert_eq!((rows[0].state, rows[0].elapsed.as_ref()), (WorkerState::Running, "idle · 4m"));
+        assert_eq!((rows[0].state, rows[0].note.as_ref(), rows[0].elapsed.as_ref()), (WorkerState::Running, "idle", "4m"));
     }
 
     /// docs/90 5.5 (D32): a chain whose every task settled reads as one

@@ -1,20 +1,18 @@
 //! Settings › General.
 use super::*;
 
-/// One line per provider. The retry belongs to naming, not every setting on the page.
-pub(super) fn naming_detail() -> String {
-    format!(
-        "Up to two short calls after the first message may count toward your usage.\n\
-         {} uses Haiku.\n\
-         {} uses the session model at {} effort.\n\
-         {} uses Spark 1.3 when available, otherwise its default.\n\
-         {} sessions skip automatic naming.",
-        ProviderId::ClaudeCode.label(),
-        ProviderId::Codex.label(),
-        crate::utility::CODEX_UTILITY_EFFORT,
-        crate::providers::shared_label(),
-        ProviderId::Acp.label(),
-    )
+/// What naming costs, on the switch. The model is on each provider's page ([`naming_model`]).
+pub(super) const NAMING_DETAIL: &str = "Up to two short calls after the first message may count toward your usage. Each provider's page says which model it uses.";
+
+/// What names a session of `provider`: on that provider's own page.
+pub(super) fn naming_model(provider: ProviderId) -> String {
+    match provider {
+        ProviderId::ClaudeCode => "Haiku writes them.".to_owned(),
+        ProviderId::Codex => format!("The session's model writes them, at {} effort.", crate::utility::CODEX_UTILITY_EFFORT),
+        ProviderId::Acp => "Not written for these sessions: they keep their first words.".to_owned(),
+        // The one that shares its child names through a session on the side (`app/titles.rs`).
+        _ => "Spark 1.3 writes them when available, otherwise the default model.".to_owned(),
+    }
 }
 
 pub(super) const UPDATE_LABEL: &str = "Check for Baaz updates";
@@ -27,7 +25,7 @@ impl SettingsPage {
             self.settings_switch_row(
                 "auto_title",
                 "Name sessions automatically",
-                &naming_detail(),
+                NAMING_DETAIL,
                 crate::layout::Layout::get(cx).auto_title,
                 cx,
             ),

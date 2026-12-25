@@ -986,6 +986,12 @@ impl RemoteBridge {
         self.deliver(out, None);
     }
 
+    /// The next look learns every row's state and pushes nothing, as the
+    /// Mac's own does ([`crate::attention::Notifier::learn_again`]).
+    pub(crate) fn learn_again(&mut self) {
+        self.pushed.clear();
+    }
+
     /// A provisional id became `new` when the session opened.
     pub(crate) fn rekey(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
         self.runtimes.remove(old);
@@ -1049,7 +1055,7 @@ impl RemoteBridge {
         let mac_id = self.store.identity().map(|i| i.mac_id()).unwrap_or_default();
         let runtimes = &self.runtimes;
         let ask_of = |sid: &str| runtimes.get(sid).and_then(|(rt, _)| live::facts(rt.read(cx)).asks.into_iter().next());
-        let decision = push::decide(&self.pushed, list.read(cx).sessions.iter().filter(|e| baaz_remote::rows::shown(e)), at_mac, file.hide_details, &mac_id, &targets, ask_of);
+        let decision = push::decide(&self.pushed, list.read(cx).marked_sessions().iter().filter(|e| baaz_remote::rows::shown(e)), at_mac, file.hide_details, &mac_id, &targets, ask_of);
         self.pushed = decision.states;
         for out in decision.out {
             let Some(sub) = targets.iter().find(|t| t.pair_id == out.pair_id).and_then(|t| t.sub.as_ref()) else { continue };
@@ -1145,7 +1151,8 @@ impl LiveModel<'_> {
     fn rows_by(&self, pick: fn(&crate::sidebar::SessionEntry) -> Option<Row>) -> Vec<Row> {
         let Some(list) = self.list else { return Vec::new() };
         let list = list.read(self.cx);
-        list.sessions
+        // As the sidebar and the pushes have them, a worker's task included.
+        list.marked_sessions()
             .iter()
             .filter_map(|entry| {
                 let row = pick(entry)?;

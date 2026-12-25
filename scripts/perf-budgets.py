@@ -28,6 +28,9 @@ owner's state:
            renders and frames asked for (aui-motion's per-call-site
            counter) over a quiet window. At rest all must be ~zero; a miss
            on frames names the call sites that asked.
+  spin     the same shell with several workers' rows spinning in the
+           sidebar: the longest wait between two frames. Past 50 ms the
+           arc is seen to stop.
 
 Budgets live in `scripts/perf-budgets.json`, per build profile, each with
 the number measured on the reference machine beside it. A budget missed is
@@ -75,7 +78,7 @@ SIDEBAR = "fixtures/sidebar/stress.json"
 # Why a metric reads what it reads, printed beside a miss (e.g. which call
 # sites asked for frames at rest).
 NOTES = {}
-GROUPS = ("store", "turn", "boot", "open", "switch", "stream", "idle")
+GROUPS = ("store", "turn", "boot", "open", "switch", "stream", "idle", "spin")
 
 
 class Unmeasured(Exception):
@@ -241,10 +244,21 @@ def cpu_seconds(pid):
     return secs
 
 
-def measure_idle(binary, settle_s, window_s, state):
+def measure_spin(binary, settle_s, window_s, state):
+    """The longest wait between two frames while sidebar rows spin."""
+    tail, _ = watch(binary, ["--steps", "workers-fixture:many;motion"], settle_s, window_s, state)
+    gaps = [int(ms) for ms in re.findall(r"baaz-perf renders=\d+/2s gap_ms=(\d+)", tail)]
+    if len(gaps) < 3:
+        raise Unmeasured("nothing spun")
+    # The first line's window began before the watch did.
+    return {"spin.longest_gap_ms": max(gaps[1:])}
+
+
+def watch(binary, args, settle_s, window_s, state):
+    """The window on the replay, left alone: what it logged, its CPU seconds."""
     log_path = os.path.join(state, "idle.log")
     with open(log_path, "w") as log:
-        proc = subprocess.Popen([binary, "--replay", STRESS], cwd=REPO, stdout=log, stderr=log,
+        proc = subprocess.Popen([binary, "--replay", STRESS] + args, cwd=REPO, stdout=log, stderr=log,
                                 env=env_for(state))
     try:
         time.sleep(settle_s)
@@ -261,7 +275,11 @@ def measure_idle(binary, settle_s, window_s, state):
             proc.kill()
     with open(log_path) as fh:
         fh.seek(start_len)
-        tail = fh.read()
+        return fh.read(), cpu
+
+
+def measure_idle(binary, settle_s, window_s, state):
+    tail, cpu = watch(binary, [], settle_s, window_s, state)
     renders = sum(int(n) for n in re.findall(r"baaz-perf renders=(\d+)/2s", tail))
     frame_lines = re.findall(r"baaz-perf frames=(\d+) by (.*)", tail)
     if frame_lines:
@@ -317,6 +335,8 @@ def main():
                     measured.update(measure_stream_long(binary, state))
                 elif group == "idle":
                     measured.update(measure_idle(binary, a.idle_settle, a.idle_window, state))
+                elif group == "spin":
+                    measured.update(measure_spin(binary, a.idle_settle, a.idle_window, state))
             except (Unmeasured, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as error:
                 errors.append(f"{group}: {error}")
     finally:

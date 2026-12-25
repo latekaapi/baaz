@@ -26,7 +26,7 @@
 //!
 //! Every `terminal_run`, and every command line `terminal_send` types at the
 //! prompt of a tab the agent opened, is recorded on the host as the calling
-//! session's task: the Tasks view and the row's "N running".
+//! session's task: the Tasks view and the row's "N commands".
 //!
 //! Terminal output belongs in the socket replies. Diagnostics here only
 //! describe the lifecycle of the listener.

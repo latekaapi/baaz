@@ -177,6 +177,11 @@ pub(crate) struct Delegation {
     /// The person folded the delegated work's summary to its header line
     /// (owner, 20 Dec 2026). A new worker opens it again.
     pub(crate) summary_folded: bool,
+    /// The task this session works on for a lead, with the lead's id: a
+    /// worker's own screen says what it was asked and what it has used.
+    pub(crate) own_task: Option<(String, aui::transcript::OwnTask)>,
+    /// The person opened that card (it stands folded to its line).
+    pub(crate) own_task_open: bool,
     /// the session's goal, when it has one (the pill), and a
     /// possible one offered as a chip under the composer. docs/90 3.7: the
     /// goal comes back with the session (open, reopen, a cached view

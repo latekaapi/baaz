@@ -172,7 +172,7 @@ impl SettingsPage {
             }
             None => card,
         };
-        let stack = settings_sections_stack().child(card);
+        let stack = settings_sections_stack().child(card).child(section("Session names").row(settings_row("Automatic names").description(super::general::naming_model(id))));
         // docs/93: Claude Code's added accounts, under its card.
         let stack = if id == ProviderId::ClaudeCode { stack.child(self.claude_accounts_section(window, cx)) } else { stack };
         stack.into_any_element()

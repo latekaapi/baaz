@@ -166,7 +166,7 @@ fn is_code_only(text: &str) -> bool {
 /// spans. Inline content is kept — only the markers go. A leading number is
 /// a marker only with a `.` or `)` behind it, so a date like `2026-09-16`
 /// survives.
-fn strip_markdown(line: &str) -> String {
+pub(crate) fn strip_markdown(line: &str) -> String {
     let mut text = line.trim().to_owned();
     for _ in 0..4 {
         let before = text.len();

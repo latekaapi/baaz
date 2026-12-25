@@ -189,7 +189,7 @@ impl Harness {
                     self.open_right_on(crate::layout::RightKind::Browser, cx);
                 } else {
                     // The pane opens on the Page wherever the landing restores
-                    // it from (as the row's "N running" does for Tasks).
+                    // it from (as the row's "N commands" does for Tasks).
                     let mut state = self
                         .session_list
                         .read(cx)

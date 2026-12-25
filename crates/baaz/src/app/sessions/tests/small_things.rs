@@ -116,6 +116,11 @@ fn a_hover_card_never_draws_over_a_dialog(cx: &mut gpui::TestAppContext) {
     });
     assert!(!hover(vc), "nor does one that opens under it draw");
     vc.update(|_, cx| baaz.update(cx, |h, cx| h.close_dialog(cx)));
+    // 101b item 11: it stayed over the Settings page the same way.
+    assert!(hover(vc), "back in Sessions the card shows");
+    vc.update(|_, cx| baaz.update(cx, |h, cx| h.open_settings_page("general", cx)));
+    assert!(vc.update(|_, cx| !baaz.read(cx).sidebar_pane.read(cx).detail.shown), "closed with the page's opening");
+    assert!(!hover(vc), "nor does a late one draw over the page");
     cleanup(&root, state);
 }
 

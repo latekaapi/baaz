@@ -173,7 +173,10 @@
 //! | `pane-show:view=<v>[,path=<p>][,line=<n>][,scope=<s>]` | the open session's `pane_show` through the bridge call's own handler: `files`, `file`, `changes`, `diff`, `browser`, `terminal`, `tasks`, `pr`; a capture loads the fixture checkpoint index for a scoped view; a refusal (no session, no such file, a scope with no checkpoints) fails the step, free |
 //! | `pane-comment:path=<p>,line=<n>,text=<words>` | the open session's `changes_comment` through the tool's own handler: the comment kept for Changes and, the session being on screen, Changes open on that file; no session, no line or no text fails the step, free |
 //! | `pane-push-ask:<branch>` | the approval an agent's `changes_commit {push: true}` raises, with no ask behind it: its Push pushes nothing; no session or no branch fails the step, free |
-//! | `workers-fixture:<running\|settled\|unchecked\|needs-you\|question\|cost\|stopped\|review-hold\|many>` | Show worker rows under the open session and the Workers block. Settled shows mixed evidence, stopped a writer Baaz stopped at its budget with its commits judged, question a worker's question to the person on its card, review-hold a review that holds the work with its findings, many fourteen workers in mixed states, unchecked shows four unverified criteria. Free, local only. Requires an open session. |
+//! | `workers-fixture:<running\|settled\|unchecked\|needs-you\|question\|cost\|stopped\|review-hold\|many>` | Show worker rows under the open session and the Workers block. Settled shows mixed evidence, stopped a writer Baaz stopped at its budget with its commits judged, question a worker's question to the person on its card, review-hold a review that holds the work with its findings, many twenty-four workers in mixed states, unchecked shows four unverified criteria. Free, local only. Requires an open session. |
+//! | `motion` | Let every loop run: a capture holds them still. For the spinner's frame budget (`perf-budgets.py --only spin`). |
+//! | `own-task` or `own-task:open` | The open session as a worker's: its own task's card at its foot, folded or open. Free, local only. Requires an open session. |
+//! | `fold-lead:<folded\|open>` | The open session's chevron in the sidebar: its workers fold away or list. Requires workers under it. |
 //! | `workers-pane` | a stand-in worker (the window's scripted lane, Read-only) opened beside the open session as the block's ↗ opens one — captures only (fails the step otherwise), free |
 //! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches": no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
 //! | `skills-folders-fixture` | the shared skill folders read three fixture skills for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
@@ -186,7 +189,7 @@
 //! | `tasks-fixture` (or `tasks-fixture:<session_id>`) | the Tasks view's capture fixture: four tasks on that session, else the open one — running on :5173, exited 0, exited 1, stopped — with fixed durations and no process behind any; no session, or one that already has tasks, fails the step, free |
 //! | `pages-fixture` (or `pages-fixture:<session_id>[,<n>]`, `pages-fixture:,<n>`) | capture aid: `n` pages (2 by default, 1–9) owned by that sidebar row (the open session with no id), as tabs of its own on fixed `example.com` paths, no page loaded; no such row or no session open, a bad count, or a session that already owns pages fails the step, free |
 //! | `browse-footer:<needs-you\|last>` | the Browse footer's row click: "Needs you" (Sessions, its filter on, the first waiting session open) or the last session (Sessions on it); outside Browse, or a row the footer does not show, fails the step, free |
-//! | `tasks-row:<session_id>` | the sidebar row's "N running" click: that session opens with the right pane on Tasks; a session with nothing running fails the step, free |
+//! | `tasks-row:<session_id>` | the sidebar row's "N commands" click: that session opens with the right pane on Tasks; a session with nothing running fails the step, free |
 //! | `files-reveal:<path>` | reveal the project-relative file or folder in the Files pane through the link's own path (a folder selects with every ancestor expanded and no preview, a file previews banded on the payload's `#L…`/`:line` suffix); empty or project-less fails, free |
 //! | `row-detail:<session_id>` | capture aid: pin the hover card open for one row, seated at the selected row's bounds (pair with `click:` on the same id; empty clears), free |
 //! | `hover:<session_id>` | capture aid: deliver the selected row's own hover report (what its hover event sends), arming the card past the delay seated from the row's bounds at the sidebar's right edge (pair with `click:` on the same id and a `wait:` past the delay; empty means the selected row), free |
@@ -509,6 +512,11 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "pane-comment", run: |this, rest, _, cx| this.step_pane_comment(rest, cx) },
     WindowVerb { verb: "pane-push-ask", run: |this, rest, _, cx| this.step_pane_push_ask(rest, cx) },
     WindowVerb { verb: "workers-fixture", run: |this, rest, _, cx| this.step_workers_fixture(rest, cx) },
+    // 101b item 27: a capture holds every loop still; `motion` lets them
+    // run, for the spinner's frame budget (`perf-budgets.py --only spin`).
+    WindowVerb { verb: "motion", run: |_, _, _, cx| { cx.set_reduce_motion(false); Ok(()) } },
+    WindowVerb { verb: "own-task", run: |this, rest, _, cx| this.step_own_task(rest, cx) },
+    WindowVerb { verb: "fold-lead", run: |this, rest, _, cx| this.step_fold_lead(rest, cx) },
     WindowVerb { verb: "workers-pane", run: |this, _, window, cx| this.step_workers_pane(window, cx) },
     WindowVerb { verb: "goal-fixture", run: |this, rest, _, cx| this.step_goal_fixture(rest, cx) },
     WindowVerb { verb: "usage-fixture", run: |_, _, _, _| crate::usage_page::step_usage_fixture() },

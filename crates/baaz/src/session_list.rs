@@ -49,13 +49,15 @@ pub(crate) struct ListFacts {
     /// Whether that target is an unsent draft.
     pub(crate) pending_unsent: bool,
     /// Running tasks per session: what each row's
-    /// "N running" says.
+    /// "N commands" says.
     pub(crate) tasks: Vec<(String, u32)>,
     /// Pages (tabs of its own) per session: what each row's
     /// "N pages" says.
     pub(crate) pages: Vec<(String, u32)>,
     /// The app each session's agent is using: its row's `using <App>`.
     pub(crate) using: Vec<(String, String)>,
+    /// The worker whose screen fills the window, if one does.
+    pub(crate) filling: Option<String>,
 }
 
 /// What the list says changed. The sidebar pane re-renders on either; the
@@ -79,7 +81,8 @@ pub(crate) enum SessionListEvent {
 /// counts per session (a block starting or ending restamps the hint) plus
 /// the page counts per session (a tab opened, kept or closed restamps it)
 /// plus the app each session's agent is using (a first act or a turn end
-/// restamps its row).
+/// restamps its row) plus the worker that fills the window (its row stays in
+/// a folded lead).
 type ListKey = (
     u64,
     Option<String>,
@@ -90,6 +93,7 @@ type ListKey = (
     Vec<(String, u32)>,
     Vec<(String, u32)>,
     Vec<(String, String)>,
+    Option<String>,
 );
 
 /// What the sidebar and the palette read out of the session list, held from
@@ -105,6 +109,8 @@ struct ListCache {
     visible: Rc<Vec<SessionEntry>>,
     /// The grouping of those rows, and the minute its elapsed tags read.
     grouping: Option<(i64, Rc<sidebar::Grouping>, Rc<Vec<aui::nav::SessionSummary>>)>,
+    /// That grouping's leads whose workers have all settled.
+    settled_leads: Vec<String>,
 }
 
 /// The `session/list` fetch's own state.
@@ -146,6 +152,8 @@ pub(crate) struct SessionList {
     /// worker session → its lead's, so a worker's row nests
     /// under its lead (`sidebar::nest_workers`).
     pub(crate) worker_leads: std::collections::HashMap<String, String>,
+    /// session → what its task says of it ([`Self::set_task_marks`]).
+    pub(crate) task_marks: sidebar::TaskMarks,
     /// source session → its messages' branch counts.
     pub(crate) branch_counts: std::collections::HashMap<String, std::collections::HashMap<String, u32>>,
     /// One sorted visible list and one grouping per change, not per frame.
@@ -251,6 +259,7 @@ impl SessionList {
             epoch: 0,
             state_epoch: 0,
             worker_leads: Default::default(),
+            task_marks: Default::default(),
             branch_counts: Default::default(),
             cache: RefCell::new(ListCache::default()),
             chain_index: RefCell::new(None),
@@ -294,13 +303,10 @@ impl SessionList {
         }
         if delete {
             self.worker_leads.retain(|worker, lead| !sessions.contains(worker) && !sessions.contains(lead));
+            self.task_marks.forget(sessions);
         }
     }
 
-    /// Drop the cached visible list and grouping: something they are
-    /// derived from changed. Says so ([`SessionListEvent::Changed`]) and
-    /// notifies this entity — its observers (the sidebar pane) re-render;
-    /// the root is not notified.
     /// `worker` is `lead`'s worker; its row nests under the
     /// lead's from the next grouping.
     pub(crate) fn set_worker_lead(&mut self, worker: &str, lead: &str, cx: &mut Context<Self>) {
@@ -310,6 +316,54 @@ impl SessionList {
         }
     }
 
+    /// What `lead`'s tasks say of its workers' sessions, in place of what
+    /// they said before. The one source of "needs you" for a delegated
+    /// task: the sidebar's rows and counts, the Dock badge and the Workers
+    /// block all read the same task.
+    pub(crate) fn set_task_marks(&mut self, lead: &str, marks: HashMap<String, sidebar::TaskMark>, cx: &mut Context<Self>) {
+        // A fold holds while the workers go and an opening once they have
+        // settled: the other one is over, so the next batch starts afresh.
+        let settled = marks.values().all(|task| !task.live && task.needs.is_none());
+        if self.task_marks.set(lead, marks) {
+            let over = |layout: &crate::layout::Layout| if settled { &layout.folded_leads } else { &layout.opened_leads }.iter().any(|one| one == lead);
+            if over(crate::layout::Layout::get(cx)) {
+                crate::layout::Layout::update(cx, |layout| if settled { &mut layout.folded_leads } else { &mut layout.opened_leads }.retain(|one| one != lead));
+            }
+            self.invalidate(cx);
+        }
+    }
+
+    /// Whether every worker listed under `lead` has settled, as the drawn
+    /// list read it ([`sidebar::fold_leads`]).
+    pub(crate) fn workers_settled(&self, lead: &str, facts: &ListFacts, cx: &App) -> bool {
+        self.grouping(facts, cx);
+        self.cache.borrow().settled_leads.iter().any(|one| one == lead)
+    }
+
+    /// `row` with what its task needs the person for, where the session
+    /// itself asks nothing.
+    fn marked(&self, row: &mut SessionEntry) {
+        let Some(needs) = self.task_marks.all().get(&row.id).and_then(|task| task.needs.as_ref()) else { return };
+        if !matches!(row.session_state(), sidebar::SessionState::NeedsYou(_)) {
+            row.pending_question = Some(needs.clone());
+        }
+    }
+
+    /// Every row as the sidebar draws its state: what notifications and the
+    /// Dock badge count, so they never disagree with it.
+    pub(crate) fn marked_sessions(&self) -> std::borrow::Cow<'_, [SessionEntry]> {
+        if self.task_marks.all().values().all(|task| task.needs.is_none()) {
+            return std::borrow::Cow::Borrowed(&self.sessions);
+        }
+        let mut rows = self.sessions.clone();
+        rows.iter_mut().for_each(|row| self.marked(row));
+        std::borrow::Cow::Owned(rows)
+    }
+
+    /// Drop the cached visible list and grouping: something they are
+    /// derived from changed. Says so ([`SessionListEvent::Changed`]) and
+    /// notifies this entity — its observers (the sidebar pane) re-render;
+    /// the root is not notified.
     pub(crate) fn invalidate(&mut self, cx: &mut Context<Self>) {
         self.epoch = self.epoch.wrapping_add(1);
         self.state_epoch = self.state_epoch.wrapping_add(1);
@@ -383,6 +437,7 @@ impl SessionList {
                 row.pages = visible[at].pages;
                 row.pull_request = visible[at].pull_request;
                 row.message = visible[at].message.clone();
+                self.marked(&mut row);
                 if row.updated == visible[at].updated {
                     visible[at] = row;
                 } else {
@@ -439,16 +494,17 @@ impl SessionList {
         // must rebuild the grouping on its own frame.
         let pending = facts.pending.clone();
         // Whose agent's terminal tasks run: what stamps each
-        // row's "N running" below. Part of the key, so a task starting or
+        // row's "N commands" below. Part of the key, so a task starting or
         // ending rebuilds the rows without waiting for a list invalidation.
         let tasks = facts.tasks.clone();
         // Who owns pages: what stamps each row's "N pages",
         // keyed the same way.
         let pages = facts.pages.clone();
         let using = facts.using.clone();
+        let filling = facts.filling.clone();
         let mut cache = self.cache.borrow_mut();
         if cache.key.as_ref().is_some_and(
-            |(epoch, id, awaited, cached_group, cached_closed, cached_expanded, cached_tasks, cached_pages, cached_using)| {
+            |(epoch, id, awaited, cached_group, cached_closed, cached_expanded, cached_tasks, cached_pages, cached_using, cached_filling)| {
                 *epoch == self.epoch
                     && *id == active
                     && *awaited == pending
@@ -458,6 +514,7 @@ impl SessionList {
                     && *cached_tasks == tasks
                     && *cached_pages == pages
                     && *cached_using == using
+                    && *cached_filling == filling
             },
         ) {
             return Rc::clone(&cache.visible);
@@ -549,7 +606,12 @@ impl SessionList {
                 row.message = self.message_marks.get(&row.id).cloned();
             }
         }
-        cache.key = Some((self.epoch, active, pending, group_by, closed, expanded, tasks, pages, using));
+        // What its task needs the person for: a change invalidates the list
+        // ([`Self::set_task_marks`]).
+        if !self.task_marks.all().is_empty() {
+            rows.iter_mut().for_each(|row| self.marked(row));
+        }
+        cache.key = Some((self.epoch, active, pending, group_by, closed, expanded, tasks, pages, using, filling));
         cache.visible = Rc::new(rows);
         cache.grouping = None;
         Rc::clone(&cache.visible)
@@ -628,6 +690,11 @@ impl SessionList {
         // sidebar lists pinned rows in their own section (D3).
         let workers: Vec<_> = workers.into_iter().map(|e| sidebar::SessionRow::summary(e, now)).collect();
         let grouping = sidebar::nest_workers(grouping, &self.worker_leads, workers);
+        let layout = crate::layout::Layout::get(cx);
+        let keep = [facts.active.as_deref(), facts.pending.as_deref(), facts.filling.as_deref()];
+        let folds = sidebar::LeadFolds { folded: &layout.folded_leads, opened: &layout.opened_leads, keep };
+        let (grouping, settled_leads) = sidebar::fold_leads(grouping, &folds, self.task_marks.all());
+        cache.settled_leads = settled_leads;
         let (mut grouping, pinned) = sidebar::lift_pinned(grouping);
         // The "Needs you" filter lists no project with nothing in it.
         if let (true, sidebar::Grouping::Project(groups)) = (waiting_only, &mut grouping) {

@@ -61,7 +61,8 @@ impl Harness {
     pub(crate) fn sidebar_facts(&self, cx: &mut Context<Self>) -> SidebarFacts {
         let list = self.list_facts(cx);
         // One identity per chain: the selected row is the head (Y2a).
-        let selected = list.pending.clone().or_else(|| list.active.clone()).map(|id| self.chain_head(&id, cx));
+        // A worker that fills the window is the session on screen.
+        let selected = list.pending.clone().or_else(|| list.filling.clone()).or_else(|| list.active.clone()).map(|id| self.chain_head(&id, cx));
         let account_menu_open = self.overlays.read(cx).is_open(MenuKind::Account);
         let browse = (crate::layout::Layout::get(cx).mode == crate::layout::Mode::Browse).then(|| {
             // The naming draft stays out of the facts: the field draws
@@ -362,11 +363,12 @@ impl Harness {
                 tabs: in_folders.remove(&folder.id).unwrap_or_default(),
             })
             .collect();
+        let rows_now = self.session_list.read(cx).marked_sessions();
         let task_folders = self
             .browse_session_groups(cx)
             .into_iter()
             .map(|(session, label, rows)| {
-                let entry = self.session_list.read(cx).sessions.iter().find(|entry| entry.id == session);
+                let entry = rows_now.iter().find(|entry| entry.id == session);
                 let page_work = self.terminal_service.page_tools.agent_activity(&session);
                 let asking = page_work.as_ref().is_some_and(|work| work.asking.is_some());
                 let running = entry.is_some_and(|entry| entry.running) || page_work.is_some();
@@ -484,6 +486,7 @@ impl Harness {
                 self.resume_quiet(id.to_string(), window, cx);
             }
             SidebarIntent::Toggle(id) => self.toggle_group(id.to_string(), cx),
+            SidebarIntent::FoldLead(id, open) => self.fold_lead(id.to_string(), open, cx),
             // The pane flipped its own disclosure; the root only closes menus.
             SidebarIntent::TogglePinned => {}
             SidebarIntent::ViewOptions => {
@@ -536,7 +539,7 @@ impl Harness {
                     self.overlays.update(cx, |overlays, cx| overlays.close_menu(cx));
                 }
             }
-            // The row's "N running": the session opens (as a
+            // The row's "N commands": the session opens (as a
             // row click opens it) with the pane on its Tasks.
             SidebarIntent::RowAction(id, RowAction::Tasks) => {
                 self.open_session_tasks(id.to_string(), window, cx);
@@ -813,13 +816,17 @@ impl Harness {
     /// a missing card is missing: `not-shown` (still inside the delay),
     /// `no-hovered-row`, `no-trigger`, `no-sidebar-edge`, or the forced
     /// pin's own miss (`forced-not-laid-out`) and unknown rows under `unknown-row`,
-    /// or `modal`: a dialog, a palette or a sheet is up, and a card for what
-    /// is under it never draws over it.
+    /// or `modal`: a dialog, a palette or a sheet is up, or `settings`: the
+    /// page stands where the rows were. A card for what is under either
+    /// never draws over it.
     fn build_row_detail(&mut self, cx: &mut Context<Self>) -> (Option<AnyElement>, &'static str) {
         use crate::overlay_stack::LayerKind as K;
         let stack = &self.overlays.read(cx).stack;
         if [K::Dialog, K::Palette, K::MuseSheet, K::SetupSheet, K::ImportSheet, K::ChromeImport, K::AttachPicker].into_iter().any(|kind| stack.is_open(kind)) {
             return (None, "modal");
+        }
+        if self.settings_open(cx) {
+            return (None, "settings");
         }
         let detail = &self.sidebar_pane.read(cx).detail;
         let (forced, shown, hovered_row, trigger, pane_bounds) = (

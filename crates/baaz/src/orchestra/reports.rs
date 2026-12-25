@@ -554,11 +554,13 @@ impl Harness {
         // its lead's to stop from now on.
         let lead = task.lead_session.clone();
         self.terminal_host(cx).update(cx, |host, _| host.rehome_tabs(worker, &lead));
-        let Some((runtime, _view)) = self.registry.take(worker) else { return };
-        crate::baaz_log!("orchestra: {} ended ({}); releasing worker {worker}", task.id, task.status.as_str());
-        runtime.update(cx, |rt, _| rt.shutdown_lane());
-        // docs/90 5.5: a released worker sends no more
-        // events, so its row stops spinning here.
+        if let Some((runtime, _view)) = self.registry.take(worker) {
+            crate::baaz_log!("orchestra: {} ended ({}); releasing worker {worker}", task.id, task.status.as_str());
+            runtime.update(cx, |rt, _| rt.shutdown_lane());
+        }
+        // docs/90 5.5: a released worker sends no more events, so its row
+        // stops spinning here — one already gone (closed, or never open in
+        // this run) too, whose row spun on for good.
         let before = self.session_list.read(cx).sessions.iter().find(|row| row.id == worker && row.running).cloned();
         if let Some(before) = before {
             self.session_list.update(cx, |list, _| {

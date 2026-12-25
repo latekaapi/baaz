@@ -1556,6 +1556,11 @@ ENTRIES.update({
     # Workers block while work runs, the summary once settled, and a worker
     # open beside its lead.
     "workers-sidebar":         _populated("workers-fixture:running", replay=True),
+    # 101b items 6 and 26: a lead's workers listed under it, folded away with
+    # the one that needs the person left out, and twenty-four of them.
+    "sidebar-lead-expanded":   _populated("workers-fixture:needs-you", replay=True, sidebar=False),
+    "sidebar-lead-folded":     _populated("workers-fixture:needs-you;fold-lead:folded", replay=True, sidebar=False),
+    "sidebar-workers-nested":  _populated("workers-fixture:many;fold-lead:folded", replay=True, sidebar=False),
     # the goal pill above the composer, running, met and
     # paused; 15.1: the offer chip.
     "goal-running":            _populated("goal-fixture:running", replay=True, sidebar=False),
@@ -1573,7 +1578,7 @@ ENTRIES.update({
     # docs/90 1.6: a worker waiting on an approval reads Needs you on its
     # lead's Workers row.
     "workers-needs-you":       _populated("workers-fixture:needs-you", replay=True, sidebar=False),
-    # Plan 101 F12: fourteen workers: whole rows, the working ones first.
+    # Plan 101 F12: twenty-four workers: whole rows, the working ones first.
     "workers-many":            _populated("workers-fixture:many", replay=True, sidebar=False),
     # Plan 101 F8: a writer stopped at its budget says why, and what it committed.
     "worker-stopped-budget":   _populated("workers-fixture:stopped", replay=True, sidebar=False),
@@ -1584,6 +1589,9 @@ ENTRIES.update({
     "workers-summary":         _populated("workers-fixture:settled", replay=True, sidebar=False),
     # Owner 20 Dec 2026: the summary's header folds it to its one line.
     "workers-summary-folded":  _populated("workers-fixture:settled-folded", replay=True, sidebar=False),
+    # 101b item 7: a worker's own screen says what it was asked.
+    "worker-own-task":         _populated("own-task:open", replay=True, sidebar=False),
+    "worker-own-task-folded":  _populated("own-task", replay=True, sidebar=False),
     "workers-pane":            _populated("right-width:440;workers-fixture:running;workers-pane", replay=True),
     # Task 6.4's confirms, from fixture data: a capture takes no
     # checkpoints and runs in the owner's repository, so neither button can

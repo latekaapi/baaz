@@ -84,8 +84,11 @@ impl Harness {
         if self.settings_page.read(cx).state.section == "desktop" {
             self.refresh_desktop_setup(cx);
         }
-        // Settings replaces the Skills page as it does the transcript.
+        // Settings replaces the Skills page as it does the transcript, and
+        // the session list: a row that goes reports no leave, so its hover
+        // card closes here.
         self.leave_skills(cx);
+        self.sidebar_pane.update(cx, |pane, cx| pane.close_row_detail(cx));
         self.overlays.update(cx, |overlays, cx| {
             overlays.close_menu(cx);
             overlays.close_palette(cx);
