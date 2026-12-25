@@ -29,13 +29,6 @@
 
 use super::*;
 
-// Unit tests inject saved Muse wire frames into a neutral session lane.
-#[cfg(test)]
-#[cfg(feature = "probe")]
-mod test_replay {
-    pub(super) use provider_muse::replay::Folder;
-}
-
 /// One message steered into a turn, not read by the provider yet.
 pub(super) struct UnreadSteer {
     /// The command it went out on.
@@ -414,4 +407,11 @@ impl SessionRuntime {
         }
         cx.emit(RuntimeEvent::EntryUpdated);
     }
+}
+
+// Unit tests inject saved Muse wire frames into a neutral session lane.
+#[cfg(test)]
+#[cfg(feature = "probe")]
+mod test_replay {
+    pub(super) use provider_muse::replay::Folder;
 }
