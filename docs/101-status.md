@@ -253,6 +253,28 @@ worktree, on its diff, with the output of the proofs its lead names.
   commit it read. A second `task_land` made while the first is being checked is still told only "already landing" (the
   first call gets the answer). Criteria marked "for you to judge" do not stop a land.
 
+## Stage 5 · Scope and worktree contents (F9, F11) — MERGED (`39bdb6f1`)
+
+R11 and R12 pass. A new scope judges work that failed on its scope alone again at once, with no worker turn. Work a
+worker merged from the same lead's other tasks no longer counts as out of scope, whether or not `after` named it. A
+project says which ignored files its worktrees get (`copy`, `link` in `.baaz/project.toml`), and a brief or a project
+document naming a file git leaves out tells the worker where to read it and the lead which file it is.
+
+- **Fail-first** (`~/Projects/c91-wt/p101/s5-failfirst.txt`): none 0 failed; with one fix undone at
+  a time: after 1, base 1, fixup 2, found 1, inside 1, link 1, linked 1, meanwhile 2, merged 1, missing 1, narrow 1,
+  rejudge 3, said 1, sent 1, silent 1, stopped 1, told 2, tracked 1, whole 2, whose 2, words 3. Two undone failed nothing in all
+  95 orchestra tests: `unfinished` (the card's words for merged work that is not finished), whose test came with Stage 6,
+  and `paths` (a file counts as an earlier task's only when that task changed it), which no test reaches.
+- **Tier V.** None: no screen changes but the words of a row and of the land card, which the tests read.
+- **Independent check.** Three fresh agents. The second found that merged work could be credited to the wrong task (two that both
+  merged a third each counted the other's files), that a folder with only its contents ignored gave no warning, and that
+  criteria sent during a check passed unjudged. All fixed, with tests. Two more read the fixes. They found a compile error,
+  three ways a merged commit went to the wrong task, merged work that failed and was not named, and a narrower scope
+  sent during a check that nothing judged. All fixed, with tests.
+- **Gate.** `p101/gates/s5a.out`, exit 0: 139 suites, 4,262 passed, 0 failed, 6 ignored.
+- **Known limits.** A link that could not be made is in Baaz's log only. A squash or a rebase of other work is recognised
+  only for a task named in `after`. Documents are followed two links deep, 24 at most.
+
 ## Stage 4b · Screens (V3, V4) — ANSWERED, being built
 
 **The owner's decision, 25 Dec 2026: reviewers never click** (choice 2 below). A reviewer gets `browser_emulate` and
