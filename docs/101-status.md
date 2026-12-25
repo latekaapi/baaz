@@ -225,6 +225,34 @@ field (found by this stage's own test). aui is pinned at v0.7.51 (a local tag, n
 - **Known limit.** When a wake was heard and a turn the lead's agent then starts by itself fails, the same news is told
   once more.
 
+## Stage 4a · A review has an outcome (V1, V2, F10) — MERGED (`61375ece`)
+
+R14 and R16 pass, and R15's first half. A review reports accept or hold, with findings by severity and what it did not
+look at; its brief carries the work's own criteria, and only its word on a line passes that line. A hold marks what it
+read not met (or is a line of its own), is never worded passed, and survives the writer's next verdict. A criterion may name its proof (`check`,
+`reviewer`, `screen`, `person`), and a check's line names its command. `task_land` names criteria nobody passed and
+lands them, or work whose review is not over, only with `accept_unreviewed` and a reason, kept on the task. `delegate(reviews:)` opens the reviewer in that
+worktree, on its diff, with the output of the proofs its lead names.
+
+- **Fail-first** (`~/Projects/c91-wt/p101/s4a-failfirst.txt`): none 0 failed; with one fix undone
+  at a time: before 1, brief 1, diff 2, fixing 2, fold 1, going 2, hold 6, kept 1, land 4, look 1, open 2, past 1, proof 3,
+  screen 2, seen 1, tip 1, unmapped 4, unsaid 1, word 2, card 1 and told 1 (`s4t-failfirst.txt`). Two are not proven by a
+  test: `again` and `late` look a second time for a review that ends in the same moment, which no test reaches.
+- **Tier V.** `workers-review-hold` and `workers-summary`, two equal shots each, opened. The hold shows its two criteria as
+  "Not met", each with its reviewer and finding, the review as "hold · 2 P0 · 1 P1", and the block's row as "Hold" in red. The
+  summary shows "Met by the check", "Not proven", "Yours to judge" and "Review them: accepted".
+- **Independent check.** Three fresh agents. The second found two failures: a hold vanished when its reviewer was sent another
+  message, and landing a continuation brought in held work without naming it. Both are fixed, with tests, and so are the
+  four smaller things it found. Two more read the fixes. They found a land that did not
+  name a hold on earlier work sent back for a fix, an accept that hid one its reviewer was never told of, and a yes
+  thrown away because a review had moved on. All fixed, with tests.
+- **Gate.** `p101/gates/s4a2.out`, exit 0: 139 suites, 4,253 passed, 0 failed, 8 ignored. A first run failed on six linter words in
+  tests and one in code, nothing else.
+- **Known limits.** A screen criterion stays "not proven" until Stage 4b exists, so landing one takes
+  `accept_unreviewed`. A hold counts against newer commits too, until somebody reads them; an accept counts only for the
+  commit it read. A second `task_land` made while the first is being checked is still told only "already landing" (the
+  first call gets the answer). Criteria marked "for you to judge" do not stop a land.
+
 ## Stage 4b · Screens (V3, V4) — ANSWERED, being built
 
 **The owner's decision, 25 Dec 2026: reviewers never click** (choice 2 below). A reviewer gets `browser_emulate` and
