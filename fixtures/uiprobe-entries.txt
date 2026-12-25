@@ -308,6 +308,7 @@ workers-block
 workers-block-cost
 workers-needs-you
 workers-pane
+workers-review-hold
 workers-sidebar
 worker-question-typed
 worker-stopped-budget

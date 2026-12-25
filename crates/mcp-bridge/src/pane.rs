@@ -55,6 +55,8 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             json!({"type": "object", "properties": {
                 "scope": {"type": "string", "description": SCOPE},
                 "file": {"type": "string", "description": "One file: its diff instead of the stat."},
+                "task": {"type": "string", "description": "A task's own change instead (its id): yours as lead, or the one you review."},
+                "version": {"type": "string", "enum": ["base"], "description": "With task and file: the whole file as it was before that change."},
             }}),
         ),
         def(

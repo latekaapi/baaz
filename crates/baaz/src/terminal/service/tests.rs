@@ -2206,7 +2206,8 @@ fn only_the_agents_terminal_tools_check_the_refusal_list() {
     callers.sort();
     // In agent_checks: a check an agent supplies, the project's own, and
     // whether that one waits for the person (a refused one is never asked).
-    assert_eq!(callers, ["agent_checks.rs", "agent_checks.rs", "agent_checks.rs", "terminal/service.rs"], "what types, asks about or runs a check for an agent, nothing else");
+    // In start: each proof a reviewer is to be given the output of.
+    assert_eq!(callers, ["agent_checks.rs", "agent_checks.rs", "agent_checks.rs", "orchestra/start.rs", "terminal/service.rs"], "what types, asks about or runs a check for an agent, nothing else");
     let service = std::fs::read_to_string(src.join("terminal/service.rs")).expect("service reads");
     let body = &service[service.find("    fn execute(").expect("execute")..service.find("    /// What `job` would type").expect("typed_in")];
     assert!(body.contains("self.owner_config_line("), "checked before a tool runs");

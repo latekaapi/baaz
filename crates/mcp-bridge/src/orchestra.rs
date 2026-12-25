@@ -16,7 +16,7 @@ pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Son
     woken when your tasks settle; task_status shows them meanwhile, and task_wait waits for one (never poll in a loop, and never replace a worker that is still starting). If you were given a task, finish by \
     calling report, or escalate when blocked. A worker's change reaches this folder only through task_land: never \
     copy, apply or merge it by hand. When task_land stops on the person's uncommitted files, ask the person with the \
-    choices it returns; to go on from work that stopped early, delegate with base; a reviewer's findings go back to the writer with task_send (or a fix-up task), never into \
+    choices it returns; to go on from work that stopped early, delegate with base; to have work reviewed, delegate with reviews; a reviewer's findings go back to the writer with task_send (or a fix-up task), never into \
     this folder by you. Never edit a file the person has uncommitted changes in while you have tasks open: that \
     work is theirs; have the writer change it on its branch and let task_land ask. To open a session that works on its own, nested under yours \
     (\"open a new session with X and have it…\"), use session_new: it runs the prompt now (draft leaves it unsent). \
@@ -47,9 +47,11 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "model": {"type": "string", "description": "A model the provider knows; omit for its default."},
                 "effort": {"type": "string", "description": "Reasoning effort the person asked for (low, medium, high, xhigh, …; agents_available lists each provider's); omit for the provider's default."},
                 "role": {"type": "string", "enum": ["writer", "reviewer", "helper"], "description": "Default writer."},
-                "criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5, "description": "2-5 acceptance criteria; the worker meets them as given, and only you revise them (task_send with amend)."},
+                "criteria": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "proof": {"type": "string", "enum": ["check", "reviewer", "screen", "person"]}}}]}, "minItems": 1, "maxItems": 5, "description": "2-5 acceptance criteria; the worker meets them as given, and only you revise them (task_send with amend). Each is its text, or {text, proof} to say who proves it: check (the command), reviewer, screen (a reviewer looking at a capture Baaz gave it; use it for anything about how a page looks) or person. Without proof Baaz guesses from the words, and what nothing proves needs accept_unreviewed to land."},
                 "check": {"type": "string", "description": "A command that must exit 0 (default: the project's tests, found by Baaz)."},
                 "after": {"type": "array", "items": {"type": "string"}, "description": "Task ids that must pass first."},
+                "reviews": {"type": "string", "description": "A writer's task to review: the reviewer opens in that worktree with its diff in the brief, at once (add after to wait until it passes). Makes the role reviewer."},
+                "proofs": {"type": "array", "items": {"type": "string"}, "description": "With reviews: commands Baaz runs in the reviewed worktree first; the reviewer, which can run none itself, gets their output."},
                 "base": {"type": "string", "description": "Go on from earlier work instead of starting over: a task of yours that stopped or did not pass (its id), or a branch. The new writer's branch starts at that work's tip, and it is told where any uncommitted files were saved. Writers only."},
                 "inputs": {"type": "array", "items": {"type": "string"}, "description": "Files, notes or facts the worker needs."},
                 "scope": {"type": "array", "items": {"type": "string"}, "description": "A writer: the paths its change may touch. A reviewer or helper: the files to look at (it reads them and writes nothing; name only files that exist)."},
@@ -69,7 +71,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "text": {"type": "string", "description": "The message. Over ~1 KB, use brief_file instead."},
                 "brief_file": {"type": "string", "description": "A file you wrote holding the message, in this folder or /tmp; read after text when both are given."},
                 "amend": {"type": "object", "description": "Revise the task: criteria replaces its acceptance criteria (1-5), scope the paths its change may touch, budget its ceiling in all (a task that stopped at its budget goes on).", "properties": {
-                    "criteria": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 5},
+                    "criteria": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "proof": {"type": "string", "enum": ["check", "reviewer", "screen", "person"]}}}]}, "minItems": 1, "maxItems": 5, "description": "Each its text, or {text, proof} as in delegate."},
                     "scope": {"type": "array", "items": {"type": "string"}},
                     "budget": {"type": "object", "properties": {"tokens": {"type": "integer"}, "minutes": {"type": "integer"}}},
                 }},
@@ -87,6 +89,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             json!({"type": "object", "required": ["tasks"], "properties": {
                 "tasks": {"type": "array", "items": {"type": "string"}},
                 "skip_paths": {"type": "array", "items": {"type": "string"}, "description": "Only files a land stopped on because the person has uncommitted edits there, when the person chose to land without them; any other path is refused."},
+                "accept_unreviewed": {"type": "string", "description": "Why you land work with criteria nobody passed (task_land names them). Kept on the task, where the person reads it; prefer having them reviewed."},
             }}),
         ),
         def(
@@ -127,10 +130,13 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             names::REPORT,
-            "Finish the task you were given: your result and, for each acceptance criterion, how you met it. Baaz then checks the work. Only for a session that was given a task.",
+            "Finish the task you were given: your result and, for each acceptance criterion, how you met it. A reviewer also gives its outcome and findings. Baaz then checks the work. Only for a session that was given a task.",
             json!({"type": "object", "required": ["result"], "properties": {
                 "result": {"type": "string"},
                 "criteria": {"type": "array", "items": {"type": "object", "properties": {"criterion": {"type": "string"}, "met": {"type": "boolean"}, "evidence": {"type": "string"}}}},
+                "outcome": {"type": "string", "enum": ["accept", "hold"], "description": "A reviewer's: hold when the work must not land as it is."},
+                "findings": {"type": "array", "items": {"type": "object", "required": ["severity", "evidence"], "properties": {"severity": {"type": "string", "enum": ["P0", "P1", "P2", "P3"]}, "criterion": {"type": "string", "description": "The criterion it is about: its number or label in your brief (1, W2), or its text."}, "where": {"type": "string"}, "evidence": {"type": "string", "description": "What you saw."}}}, "description": "A reviewer's: one entry for each defect."},
+                "not_checked": {"type": "array", "items": {"type": "string"}, "description": "A reviewer's: what you did not look at; a criterion by its number, label or text."},
             }}),
         ),
         def(

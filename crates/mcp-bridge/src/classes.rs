@@ -143,7 +143,9 @@ tool_catalog! {
         BROWSER_CONSOLE = read("browser_console"),
         BROWSER_NETWORK = read("browser_network"),
         BROWSER_ERRORS = read("browser_errors"),
-        BROWSER_EMULATE = act("browser_emulate"),
+        // It changes how the page is drawn, or its network, for the tab the
+        // agent works in, and nothing on the site.
+        BROWSER_EMULATE = read("browser_emulate"),
         BROWSER_UPLOAD = consent("browser_upload", true),
         BROWSER_ASK = consent("browser_ask", false),
     }
@@ -351,6 +353,17 @@ mod tests {
     /// a search or a read through `tool_search` is a read in every mode
     /// (Read-only included), an act through `tool_run` follows the mode,
     /// and an act through `tool_search` is refused.
+    /// Plan 101 F10: a reviewer in Read-only looks at a page at another
+    /// size; everything that acts on it stays refused.
+    #[test]
+    fn browser_emulate_is_allowed_read_only() {
+        let read_only = |tool| answer(tool, PermissionMode::DenyUnmatched);
+        assert_eq!(read_only("browser_emulate"), Some(ToolAnswer::Allow));
+        for act in ["browser_act", "browser_run", "browser_upload"] {
+            assert_eq!(read_only(act), Some(ToolAnswer::Refuse), "{act}");
+        }
+    }
+
     #[test]
     fn a_tool_search_call_is_judged_by_the_tool_it_runs() {
         use serde_json::json;

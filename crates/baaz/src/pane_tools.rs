@@ -305,6 +305,14 @@ impl Harness {
             Err(why) => return call.answer(Err(why)),
         };
         let file = text("file").or_else(|| text("path"));
+        if let Some(task) = text("task") {
+            let (base, session) = (text("version").as_deref() == Some("base"), call.session.clone());
+            std::thread::spawn(move || {
+                let outcome = task_changes(&session, &call.root, &task, file.as_deref(), base);
+                call.answer(outcome);
+            });
+            return;
+        }
         let facts = if scope == Scope::All {
             None
         } else {
@@ -327,6 +335,44 @@ impl Harness {
             call.answer(outcome);
         });
     }
+}
+
+/// Plan 101 F10: `changes_read` of `task`'s own change, from where its
+/// writer began to the commit it stands at — the stat, `file`'s diff, or
+/// (`base`) `file` as it was before. For the task's lead, its worker and
+/// whoever reviews or follows it. A landed task's worktree is gone: its
+/// commit is read from the caller's `folder`. Blocking.
+fn task_changes(session: &str, folder: &std::path::Path, id: &str, file: Option<&str>, base: bool) -> Result<Value, String> {
+    let all = crate::orchestra::all_tasks();
+    let task = all.iter().find(|t| t.id == id).ok_or_else(|| format!("no task {id}"))?;
+    let named = |t: &baaz_core::tasks::Task| t.id == id || t.reviews.as_deref() == Some(id) || t.after.iter().any(|a| a == id);
+    if task.lead_session != session && !all.iter().any(|t| t.worker_session.as_deref() == Some(session) && named(t)) {
+        return Err(format!("task {id} is another session's"));
+    }
+    let (root, from) = task.worktree.as_deref().zip(task.own_base()).ok_or_else(|| format!("task {id} has no worktree of its own"))?;
+    let gone = !std::path::Path::new(root).is_dir();
+    let root = if gone { folder } else { std::path::Path::new(root) };
+    let git = |args: &[&str]| baaz_core::git_ops::run_git_large(root, args, std::time::Duration::from_secs(20));
+    if base {
+        let path = file.map(|f| core::normalise_path(root, f)).ok_or("name the file to read as it was (file)")?;
+        let was = git(&["show", &format!("{from}:{path}")]).map_err(|_| format!("{path} was not there before this task"))?;
+        let mut lines = was.lines();
+        let shown: Vec<&str> = lines.by_ref().take(core::DIFF_TEXT_CAP).collect();
+        let mut out = json!({"task": id, "path": path, "version": "base", "text": shown.join("\n")});
+        if let Some(more) = Some(lines.count()).filter(|n| *n > 0) {
+            out["more"] = json!(format!("{more} more lines not shown"));
+        }
+        return Ok(out);
+    }
+    let tip = match task.judged().and_then(|verdict| verdict["tip"].as_str()).filter(|_| gone) {
+        Some(tip) => tip.to_owned(),
+        None if gone => return Err(format!("the worktree of task {id} is gone, and Baaz kept no commit of it")),
+        None => git(&["rev-parse", "HEAD"])?.trim().to_owned(),
+    };
+    let ends = core::Ends { from: from.to_owned(), to: Some(tip), turn_id: None, number: None };
+    let mut out = core::read(root, &Scope::All, Some(&ends), file)?;
+    out["scope"] = json!(format!("what \"{}\" changed", task.title));
+    Ok(out)
 }
 
 impl Harness {

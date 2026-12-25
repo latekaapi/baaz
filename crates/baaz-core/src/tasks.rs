@@ -149,15 +149,30 @@ impl Status {
     }
 }
 
-/// How a criterion is proven: a command check, the
-/// reviewer's verdict, or the person. Anything else is "not proven".
+/// How a criterion is proven: a command check, the reviewer's verdict, a
+/// capture of the screen a reviewer was given, or the person. Anything else
+/// is "not proven".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Proof {
     Check,
     Reviewer,
+    Screen,
     User,
     NotProven,
+}
+
+impl Proof {
+    /// The word a lead gives with a criterion (plan 101 V2).
+    pub fn parse(word: &str) -> Result<Self, Refusal> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "check" => Ok(Self::Check),
+            "reviewer" => Ok(Self::Reviewer),
+            "screen" => Ok(Self::Screen),
+            "person" => Ok(Self::User),
+            other => Err(Refusal::new(Code::BadArgument, format!("a criterion's proof is check, reviewer, screen or person, not {other}"))),
+        }
+    }
 }
 
 /// One acceptance criterion, frozen when the task is made.
@@ -256,6 +271,22 @@ pub struct Task {
     pub generation: u32,
     /// Tasks that must pass first.
     pub after: Vec<String>,
+    /// The writer's task this reviewer reads (`delegate`'s `reviews`): it
+    /// opens in that worktree, on its change, without waiting for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviews: Option<String>,
+    /// What a reviewer (or helper) was given to read: a writer's work each,
+    /// as it stood then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reading: Vec<Reading>,
+    /// What this reviewer concluded before it was sent more: it stands until
+    /// it concludes again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filed: Option<Filed>,
+    /// Commands Baaz runs in the reviewed worktree before the reviewer
+    /// opens; it gets their output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proofs: Vec<String>,
     /// A watched session (`session_watch`): the task wraps a session the
     /// lead did not start.
     pub watched: bool,
@@ -350,6 +381,10 @@ impl Task {
             used_tokens: 0,
             generation: 0,
             after: Vec::new(),
+            reviews: None,
+            reading: Vec::new(),
+            filed: None,
+            proofs: Vec::new(),
             watched: false,
             past_workers: Vec::new(),
             base: None,
@@ -368,6 +403,56 @@ impl Task {
             updated_at: 0,
             started_at: None,
         }
+    }
+
+    /// What a reviewer concluded, once it reported an outcome: one that only
+    /// answered a question since still says that.
+    pub fn review(&self) -> Option<Review> {
+        if self.role.writes() {
+            return None;
+        }
+        let over = matches!(self.status, Status::Passed | Status::Landed);
+        self.report.as_ref().and_then(review_in).or_else(|| self.filed.as_ref().filter(|_| over).and_then(|filed| review_in(&filed.report)))
+    }
+
+    /// Its worker's report. A reviewer that concludes again replaces what it
+    /// had filed before.
+    pub fn file_report(&mut self, report: serde_json::Value) {
+        self.report = Some(report);
+        if self.review().is_some() || (self.filed.as_ref().is_some_and(|filed| review_in(&filed.report).is_none()) && !claims_of(self).is_empty()) {
+            self.filed = None;
+        }
+    }
+
+    /// The report goes: its worker goes on, or another takes over. What a
+    /// reviewer concluded in it, of the work as it then stood, is kept.
+    pub fn drop_report(&mut self) {
+        self.keep_review();
+        self.report = None;
+    }
+
+    /// Keep what this reviewer concluded with what it had read, before
+    /// either changes.
+    pub fn keep_review(&mut self) {
+        if self.filed.is_none() && !self.role.writes() && (self.review().is_some() || !claims_of(self).is_empty()) {
+            self.filed = self.report.clone().map(|report| Filed { report, reading: self.reading.clone() });
+        }
+    }
+
+    /// What this reviewer's word on the work it read is now, with the work
+    /// as it read it: what it filed, else the report of a review that is
+    /// over.
+    fn concluded(&self) -> Option<(&serde_json::Value, &[Reading])> {
+        match &self.filed {
+            Some(filed) => Some((&filed.report, &filed.reading)),
+            None => self.report.as_ref().filter(|_| matches!(self.status, Status::Passed | Status::Landed)).map(|report| (report, self.reading.as_slice())),
+        }
+    }
+
+    /// Whether this is a review (or a helper's look) of the work of `id`: of
+    /// the task it `reviews`, else of each it comes after.
+    pub fn reads(&self, id: &str) -> bool {
+        !self.role.writes() && self.reviews.as_deref().map_or_else(|| self.after.iter().any(|a| a == id), |reviews| reviews == id)
     }
 
     /// The commit this writer's own work counts from.
@@ -485,7 +570,7 @@ impl Task {
     pub fn retry(&mut self, now: i64) -> Result<(), Refusal> {
         self.move_to(Status::Queued, now)?;
         self.generation += 1;
-        self.report = None;
+        self.drop_report();
         self.verdict = None;
         if let Some(old) = self.worker_session.take() {
             self.past_workers.push(PastWorker::Scoped { provider: self.provider.clone(), session: old });
@@ -703,9 +788,8 @@ pub enum Place {
 }
 
 /// A writer works in a worktree of its own; a reviewer or helper reads
-/// the worktree of the writer it follows (its first `after` writer that has
-/// one and has not landed: a land removes the worktree and leaves the work
-/// in the root), else the project root.
+/// the worktree of the writer it reviews or follows ([`followed`]), else the
+/// project root.
 pub fn place_for(task: &Task, all: &[Task], root: &str) -> Place {
     if let Some(own) = &task.worktree {
         return Place::Folder(own.clone());
@@ -713,8 +797,17 @@ pub fn place_for(task: &Task, all: &[Task], root: &str) -> Place {
     if task.role.writes() {
         return Place::NewWorktree;
     }
-    let followed = task.after.iter().filter_map(|id| all.iter().find(|t| &t.id == id)).find(|t| t.role.writes() && t.worktree.is_some() && t.status != Status::Landed);
-    Place::Folder(followed.and_then(|t| t.worktree.clone()).unwrap_or_else(|| root.to_owned()))
+    Place::Folder(followed(task, all).and_then(|t| t.worktree.clone()).unwrap_or_else(|| root.to_owned()))
+}
+
+/// The writer whose worktree a reviewer or helper reads: the one it
+/// `reviews`, else its first `after` writer, that has a worktree and has not
+/// landed (a land removes the worktree and leaves the work in the root).
+pub fn followed<'a>(task: &Task, all: &'a [Task]) -> Option<&'a Task> {
+    if task.role.writes() {
+        return None;
+    }
+    task.reviews.iter().chain(&task.after).filter_map(|id| all.iter().find(|t| &t.id == id)).find(|t| t.role.writes() && t.worktree.is_some() && t.status != Status::Landed)
 }
 
 /// What the worker is told: the task, its inputs, its criteria and how to
@@ -736,13 +829,26 @@ pub fn worker_prompt(task: &Task) -> String {
             out.push_str(&format!("{}. {}\n", i + 1, c.text));
         }
     }
+    if task.reading.iter().any(|read| !read.criteria.is_empty()) {
+        out.push_str("\n\nThe acceptance criteria of the work you read, which only a reviewer's word passes. In your report say of each one you looked at whether it is met, by its label; name the others in not_checked:\n");
+        let several = task.reading.len() > 1;
+        for (label, read, text) in work_labels(&task.reading) {
+            let whose = if several { format!(" (of \"{}\", {})", read.title, read.task) } else { String::new() };
+            out.push_str(&format!("{label}. {text}{whose}\n"));
+        }
+    }
     if let Some(check) = &task.check {
         out.push_str(&format!("\nBaaz runs `{check}` after you report; it must pass.\n"));
     }
+    let review = if task.role == Role::Reviewer {
+        ", an outcome (accept, or hold when it must not land as it is), each finding with its severity (P0 to P3), the criterion it is about, where it is and what you saw, and what you did not check"
+    } else {
+        " and your findings"
+    };
     let finish = if task.role.writes() {
         "When you are done, commit your work, then call the `report` tool with your result and, for each criterion, how you met it. If you are blocked or need a decision, call `escalate` with your question instead of guessing."
     } else {
-        "Change nothing and write no file: your findings go in your report. You can still open and use the running app with Baaz's browser tools, so check on screen what you judge by its screen. When you are done, call the `report` tool with your findings and, for each criterion, your verdict. If you are blocked, call `escalate` with your question."
+        &format!("Change nothing and write no file: your findings go in your report. You can still open and use the running app with Baaz's browser tools, so check on screen what you judge by its screen. When you are done, call the `report` tool with your verdict on each criterion you looked at{review}. If you are blocked, call `escalate` with your question.")
     };
     out.push_str(&format!("\n{finish}"));
     out.push_str("\nYour lead (the session that gave you this task) may steer or revise it while you work: its messages begin \"From your lead\". Follow them as part of your task.");
@@ -754,7 +860,7 @@ pub fn worker_prompt(task: &Task) -> String {
 /// part as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Amendment {
-    pub criteria: Option<Vec<String>>,
+    pub criteria: Option<Vec<Criterion>>,
     pub scope: Option<Vec<String>>,
     /// Its new budget, in all; at most [`Budget::most`].
     pub budget: Option<Budget>,
@@ -792,9 +898,8 @@ impl Task {
     /// The lead revises its task (docs/90 5.3): the row's criteria and
     /// scope change, so the worker and Baaz's check judge the same thing.
     /// Refused on a task that ended (it has nothing left to revise) and for
-    /// more than five criteria. `proof` names how each new criterion is
-    /// proven.
-    pub fn amend(&mut self, amendment: &Amendment, proof: impl Fn(&str) -> Proof, at: i64) -> Result<(), Refusal> {
+    /// more than five criteria.
+    pub fn amend(&mut self, amendment: &Amendment, at: i64) -> Result<(), Refusal> {
         if matches!(self.status, Status::Passed | Status::Failed | Status::Stopped | Status::Landed) {
             return Err(Refusal::new(Code::WrongState, format!("task {} is {}; delegate a new task for more work", self.id, self.status.as_str())));
         }
@@ -802,7 +907,7 @@ impl Task {
             if criteria.is_empty() || criteria.len() > 5 {
                 return Err(Refusal::new(Code::BadArgument, "give 1-5 revised criteria"));
             }
-            self.criteria = criteria.iter().map(|text| Criterion { proof: proof(text), text: text.clone() }).collect();
+            self.criteria = criteria.clone();
         }
         if let Some(scope) = &amendment.scope {
             self.scope = scope.clone();
@@ -878,67 +983,424 @@ pub struct Claim {
 /// a claim may name a criterion by its text or its number; one that names
 /// no frozen criterion is an amendment, refused.
 pub fn match_claims(criteria: &[Criterion], claims: &[Claim]) -> Result<Vec<Option<Claim>>, Refusal> {
-    let mut out: Vec<Option<Claim>> = vec![None; criteria.len()];
-    for claim in claims {
-        let key = claim.criterion.trim();
-        let by_number = key.trim_start_matches('#').trim_end_matches('.').parse::<usize>().ok().filter(|n| *n >= 1 && *n <= criteria.len()).map(|n| n - 1);
-        let by_text = criteria.iter().position(|c| c.text.eq_ignore_ascii_case(key) || key.to_lowercase().contains(&c.text.to_lowercase()));
-        match by_number.or(by_text) {
-            Some(i) => out[i] = Some(claim.clone()),
-            None => return Err(Refusal::new(Code::CriteriaFrozen, format!("\"{key}\" is not one of this task's criteria; they are fixed (report against them as given)"))),
-        }
+    match claims.iter().find(|claim| criterion_named(&claim.criterion, criteria.iter().map(|c| c.text.as_str())).is_none()) {
+        Some(claim) => Err(Refusal::new(Code::CriteriaFrozen, format!("\"{}\" is not one of this task's criteria; they are fixed (report against them as given)", claim.criterion.trim()))),
+        None => Ok(matched_claims(criteria, claims)),
     }
-    Ok(out)
 }
 
 /// One criterion's line in the lead's summary: met and proven, met by the
-/// worker's word only (not proven), or not met.
-pub fn criterion_line(criterion: &Criterion, claim: Option<&Claim>, check_passed: Option<bool>, reviewer_ok: Option<bool>) -> serde_json::Value {
+/// worker's word only (not proven), or not met. `check`: whether the
+/// writer's check passed, and which command that was.
+pub fn criterion_line(criterion: &Criterion, claim: Option<&Claim>, check: Option<(bool, &str)>) -> serde_json::Value {
     let (state, by) = match criterion.proof {
-        Proof::Check => match check_passed {
-            Some(true) => ("met", "the check"),
-            Some(false) => ("not met", "the check"),
-            None => ("not proven", "no check ran"),
+        Proof::Check => match check {
+            Some((passed, command)) => (if passed { "met" } else { "not met" }, format!("the check, {command}")),
+            None => ("not proven", "no check ran".to_owned()),
         },
-        Proof::Reviewer => match reviewer_ok {
-            Some(true) => ("met", "the reviewer"),
-            Some(false) => ("not met", "the reviewer"),
-            None => ("not proven", "no reviewer yet"),
-        },
-        Proof::User => ("for you to judge", "you"),
-        Proof::NotProven => ("not proven", "nothing checks it"),
+        Proof::Reviewer => ("not proven", "no reviewer yet".to_owned()),
+        Proof::Screen => ("not proven", "no reviewer has judged a capture of it".to_owned()),
+        Proof::User => ("for you to judge", "you".to_owned()),
+        Proof::NotProven => ("not proven", "nothing checks it".to_owned()),
     };
-    serde_json::json!({"criterion": criterion.text, "state": state, "by": by, "worker_says": claim.map(|c| if c.met { "met" } else { "not met" }), "evidence": claim.map(|c| c.evidence.clone())})
+    serde_json::json!({"criterion": criterion.text, "state": state, "by": by, "proof": criterion.proof, "worker_says": claim.map(|c| if c.met { "met" } else { "not met" }), "evidence": claim.map(|c| c.evidence.clone())})
 }
 
-/// A passed reviewer's word on the task it reviewed (Gate 14's live run:
-/// the writer's reviewer-proven criteria still read "no reviewer yet" after
-/// Codex had approved every question). For each task in the reviewer's
-/// `after`, every line still waiting on a reviewer takes the review: met
-/// when the reviewer reported each of its own criteria met, not met when it
-/// reported any one not met. Returns the tasks it changed.
-pub fn apply_review(reviewer: &Task, reviewed: &mut [Task]) -> Vec<String> {
-    if reviewer.role.writes() || reviewer.status != Status::Passed {
-        return Vec::new();
+/// A writer's work as a reviewer was given it (plan 101 F10): the commit it
+/// stood at (none when git did not say), when, and the criteria it could
+/// judge, in the order its brief labels them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reading {
+    pub task: String,
+    /// The writer's title, for its reviewer's brief.
+    pub title: String,
+    pub tip: Option<String>,
+    pub at: i64,
+    pub criteria: Vec<String>,
+    /// What its reviewer was told stands open in the earlier work it brings
+    /// in, a line each: an accept passes these too.
+    pub before: Vec<String>,
+}
+
+impl Reading {
+    /// `writer`'s work at `tip`, for `reviewer`: every criterion but the
+    /// person's own, and those the reviewer was given as its own.
+    pub fn of(writer: &Task, tip: Option<String>, reviewer: &Task, at: i64) -> Self {
+        let own = |text: &str| reviewer.criteria.iter().any(|c| c.text.eq_ignore_ascii_case(text));
+        let criteria = writer.criteria.iter().filter(|c| c.proof != Proof::User && !own(&c.text)).map(|c| c.text.clone()).collect();
+        Self { task: writer.id.clone(), title: writer.title.clone(), tip, at, criteria, before: Vec::new() }
     }
-    let claims: Vec<Claim> = reviewer.report.as_ref().and_then(|r| r.get("criteria")).and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();
-    let approved = !claims.is_empty() && claims.iter().all(|c| c.met);
-    let by = format!("the reviewer ({})", reviewer.title);
-    let mut changed = Vec::new();
-    for task in reviewed.iter_mut().filter(|t| reviewer.after.contains(&t.id)) {
-        let id = task.id.clone();
-        let Some(lines) = task.judged_mut().and_then(|v| v.get_mut("criteria")).and_then(|c| c.as_array_mut()) else { continue };
-        let mut touched = false;
-        for line in lines.iter_mut().filter(|l| l["by"] == "no reviewer yet") {
-            line["state"] = serde_json::json!(if approved { "met" } else { "not met" });
-            line["by"] = serde_json::json!(by);
-            touched = true;
+}
+
+/// A reviewer's word as it filed it, and the work it had read for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Filed {
+    pub report: serde_json::Value,
+    pub reading: Vec<Reading>,
+}
+
+/// The criteria of the work a reviewer reads, by the label its brief gives
+/// each ("W1"): apart from its own numbers, which its lead may revise.
+fn work_labels(reading: &[Reading]) -> Vec<(String, &Reading, &str)> {
+    reading.iter().flat_map(|read| read.criteria.iter().map(move |text| (read, text))).enumerate().map(|(i, (read, text))| (format!("W{}", i + 1), read, text.as_str())).collect()
+}
+
+/// Plan 101 V1: what a reviewer concluded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Accept,
+    Hold,
+}
+
+/// One thing a reviewer found: how bad, which criterion it is about (its
+/// text or number, when one), where, and what was seen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Finding {
+    pub severity: String,
+    pub criterion: String,
+    #[serde(rename = "where")]
+    pub place: String,
+    pub evidence: String,
+}
+
+impl Finding {
+    /// "P0 · /trip: commands at the bottom as links".
+    pub fn words(&self) -> String {
+        let said = [self.place.trim(), self.evidence.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(": ");
+        [self.level(), said].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+
+    fn level(&self) -> String {
+        self.severity.trim().to_uppercase()
+    }
+}
+
+/// A reviewer's result, as its `report` gave it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    pub outcome: Outcome,
+    #[serde(default)]
+    pub findings: Vec<Finding>,
+    /// What it did not look at, in its words.
+    #[serde(default)]
+    pub not_checked: Vec<String>,
+}
+
+impl Review {
+    /// The result and its findings by severity: "hold · 2 P0 · 7 P1".
+    pub fn words(&self) -> String {
+        [if self.outcome == Outcome::Hold { "hold".to_owned() } else { "accepted".to_owned() }].into_iter().chain(self.counts()).collect::<Vec<_>>().join(" · ")
+    }
+
+    /// "2 P0", "7 P1": the worst first.
+    pub fn counts(&self) -> Vec<String> {
+        let mut levels: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for finding in &self.findings {
+            *levels.entry(Some(finding.level()).filter(|l| !l.is_empty()).unwrap_or_else(|| "finding".into())).or_default() += 1;
         }
-        if touched {
-            changed.push(id);
+        levels.into_iter().map(|(level, n)| format!("{n} {level}")).collect()
+    }
+}
+
+/// The reviewer's own lines: each of its criteria by its word on it, else by
+/// its outcome. Nothing is met because a report came (plan 101 V1).
+pub fn review_lines(task: &Task, review: Option<&Review>) -> Vec<serde_json::Value> {
+    let claims = claims_of(task);
+    let matched = matched_claims(&task.criteria, &claims);
+    task.criteria
+        .iter()
+        .zip(matched)
+        .map(|(criterion, claim)| {
+            let mut line = criterion_line(criterion, claim.as_ref(), None);
+            let said = claim.as_ref().map(|c| c.met).or_else(|| review.map(|r| r.outcome == Outcome::Accept));
+            if let Some(met) = said.filter(|_| criterion.proof != Proof::User) {
+                line["state"] = serde_json::json!(if met { "met" } else { "not met" });
+                line["by"] = serde_json::json!("the reviewer");
+            }
+            line
+        })
+        .collect()
+}
+
+/// The criteria claims in a task's report.
+fn claims_of(task: &Task) -> Vec<Claim> {
+    task.report.as_ref().map(claims_in).unwrap_or_default()
+}
+
+fn claims_in(report: &serde_json::Value) -> Vec<Claim> {
+    report.get("criteria").and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default()
+}
+
+/// What a reviewer concluded in `report`, when it said an outcome.
+fn review_in(report: &serde_json::Value) -> Option<Review> {
+    report.get("outcome")?;
+    serde_json::from_value(report.clone()).ok()
+}
+
+/// The claim about each criterion, when `claims` has one; the rest of them
+/// are about something else.
+fn matched_claims(criteria: &[Criterion], claims: &[Claim]) -> Vec<Option<Claim>> {
+    let mut out: Vec<Option<Claim>> = vec![None; criteria.len()];
+    for claim in claims {
+        if let Some(i) = criterion_named(&claim.criterion, criteria.iter().map(|c| c.text.as_str())) {
+            out[i] = Some(claim.clone());
         }
     }
-    changed
+    out
+}
+
+/// Which of `criteria` a report means by `key`: its number, or its text.
+fn criterion_named<'a>(key: &str, criteria: impl Iterator<Item = &'a str> + Clone) -> Option<usize> {
+    let key = key.trim();
+    let count = criteria.clone().count();
+    let by_number = key.trim_start_matches('#').trim_end_matches('.').parse::<usize>().ok().filter(|n| *n >= 1 && *n <= count).map(|n| n - 1);
+    by_number.or_else(|| criteria.clone().position(|text| text.eq_ignore_ascii_case(key) || (!text.is_empty() && key.to_lowercase().contains(&text.to_lowercase()))))
+}
+
+/// The criterion of `lines` (`writer`'s) that a review by `reviewer`, which
+/// had read `reading`, means by `key`: a label from its brief, a number, or
+/// the text. A label is one task's: another's criterion may read the same.
+fn line_named(reviewer: &Task, reading: &[Reading], writer: &str, key: &str, lines: &[String]) -> Option<usize> {
+    let key = key.trim().trim_end_matches('.');
+    let at = |text: &str| lines.iter().position(|line| line.eq_ignore_ascii_case(text));
+    let labels = work_labels(reading);
+    let of_label = |label: &(String, &Reading, &str)| if label.1.task == writer { at(label.2) } else { None };
+    if let Some(named) = labels.iter().find(|(label, ..)| label.eq_ignore_ascii_case(key)) {
+        return of_label(named);
+    }
+    if let Some(own) = criterion_named(key, reviewer.criteria.iter().map(|c| c.text.as_str())) {
+        return at(&reviewer.criteria[own].text);
+    }
+    // A bare number is its own criterion's; with none of its own, the
+    // work's, as its brief (or, before briefs had them, its lead) counts them.
+    if let Ok(number) = key.trim_start_matches('#').parse::<usize>() {
+        if !reviewer.criteria.is_empty() {
+            return None;
+        }
+        if !labels.is_empty() {
+            return labels.get(number.checked_sub(1)?).and_then(of_label);
+        }
+    }
+    criterion_named(key, lines.iter().map(String::as_str))
+}
+
+/// Plan 101 V1: the criteria of `task` (a writer's) as its check left them,
+/// and then as every review of it says, worked out anew each time one of
+/// them settles: a verdict made again keeps the reviews, whichever came
+/// first. Answers whether a line changed.
+///
+/// A review stands until another reads a later commit. While it stands, what
+/// it holds, says is not met, or found a P0 or P1 on reads "not met", over a
+/// check that passed and over another's accept; a hold about none of the
+/// criteria is a line of its own. A line is met only by a reviewer's word on
+/// that very line, for the commit judged here, and not where it says it did
+/// not look. A `screen` line takes a capture (plan 101 V2). A reviewer that
+/// was sent more has said what it filed until it files again.
+pub fn settle_reviews(task: &mut Task, all: &[Task]) -> bool {
+    if !task.role.writes() {
+        return false;
+    }
+    struct Said<'a> {
+        by: &'a Task,
+        reading: &'a [Reading],
+        read: Option<&'a Reading>,
+        review: Option<Review>,
+        claims: Vec<Claim>,
+        marked: bool,
+    }
+    let mut said: Vec<Said> = all
+        .iter()
+        .filter(|r| r.reads(&task.id))
+        .filter_map(|r| r.concluded().map(|(report, reading)| Said { by: r, reading, read: reading.iter().find(|read| read.task == task.id), review: review_in(report), claims: claims_in(report), marked: false }))
+        .filter(|r| r.review.is_some() || !r.claims.is_empty())
+        .collect();
+    let when = |r: &Said| r.read.map_or(0, |read| read.at);
+    let tip = |r: &Said| r.read.and_then(|read| read.tip.clone());
+    said.sort_by_key(|r| (when(r), r.by.created_at));
+    let past: Vec<bool> = said.iter().map(|r| said.iter().any(|later| later.review.is_some() && when(later) > when(r) && tip(later).is_some() && tip(later) != tip(r))).collect();
+    let mut past = past.into_iter();
+    said.retain(|_| !past.next().unwrap_or(false));
+
+    let id = task.id.clone();
+    let Some(verdict) = task.judged_mut() else { return false };
+    let judged = verdict["tip"].as_str().map(str::to_owned);
+    let Some(lines) = verdict.get_mut("criteria").and_then(|c| c.as_array_mut()) else { return false };
+    let before = lines.clone();
+    // As the check left them.
+    lines.retain(|line| line.get("review").is_none());
+    for line in lines.iter_mut() {
+        if let Some(was) = line.as_object_mut().and_then(|l| l.remove("was")) {
+            line["state"] = was["state"].clone();
+            line["by"] = was["by"].clone();
+        }
+    }
+    let texts: Vec<String> = lines.iter().map(|l| l["criterion"].as_str().unwrap_or_default().to_owned()).collect();
+    for (i, line) in lines.iter_mut().enumerate() {
+        let proof: Option<Proof> = serde_json::from_value(line["proof"].clone()).ok();
+        if proof == Some(Proof::User) || line["state"] == "for you to judge" {
+            continue;
+        }
+        let reviewers = proof == Some(Proof::Reviewer) || line["by"] == "no reviewer yet";
+        let open = reviewers || proof == Some(Proof::NotProven);
+        let (mut not_met, mut met, mut left): (Option<String>, Option<String>, Option<String>) = (None, None, None);
+        for r in &mut said {
+            let means = |key: &str| line_named(r.by, r.reading, &id, key, &texts) == Some(i);
+            let by = format!("the reviewer ({})", r.by.title);
+            let word = r.claims.iter().rev().find(|c| means(&c.criterion)).map(|c| c.met);
+            // A row from before tips were kept is taken at its word.
+            let same_work = judged.is_none() || r.read.and_then(|read| read.tip.as_ref()) == judged.as_ref();
+            let hold = r.review.as_ref().is_some_and(|review| review.outcome == Outcome::Hold);
+            let cited = r.review.as_ref().and_then(|review| review.findings.iter().find(|f| (hold || matches!(f.level().as_str(), "P0" | "P1")) && means(&f.criterion)));
+            let unseen = r.review.as_ref().is_some_and(|review| review.not_checked.iter().any(|key| means(key)));
+            if cited.is_some() || (word == Some(false) && (open || r.review.is_some())) || (hold && reviewers && word.is_none()) {
+                r.marked = true;
+                if let Some(finding) = cited {
+                    not_met = Some(format!("{by}: {}", finding.words()));
+                } else {
+                    not_met.get_or_insert(by);
+                }
+            } else if same_work && open && word == Some(true) && !unseen {
+                met = Some(by);
+            } else if same_work && reviewers && r.review.is_some() {
+                left = Some(format!("{by} did not say it is met"));
+            }
+        }
+        let Some((state, by)) = not_met.map(|by| ("not met", by)).or_else(|| met.map(|by| ("met", by))).or_else(|| left.map(|by| ("not proven", by))) else { continue };
+        line["was"] = serde_json::json!({"state": line["state"], "by": line["by"]});
+        line["state"] = serde_json::json!(state);
+        line["by"] = serde_json::json!(by);
+    }
+    for r in said.iter().filter(|r| !r.marked) {
+        let name = format!("the review \"{}\"", r.by.title);
+        // One a land took anyway keeps its line. Another review may well
+        // have the same title.
+        let shown = lines.iter().any(|line| line["criterion"] == name.as_str() && line.get("review").is_none());
+        if let Some(review) = r.review.as_ref().filter(|review| review.outcome == Outcome::Hold && !shown) {
+            let worst = review.findings.iter().min_by_key(|f| (f.level().is_empty(), f.level())).map(|f| format!(" · {}", f.words())).unwrap_or_default();
+            lines.push(serde_json::json!({"criterion": name, "state": "not met", "by": format!("the reviewer ({}): {}{worst}", r.by.title, review.words()), "proof": Proof::Reviewer, "review": r.by.id}));
+        }
+    }
+    *lines != before
+}
+
+/// How a landed task's line about a review that still went on ends.
+const NOT_OVER: &str = ", not over when this landed";
+
+/// The lead landed `task` with criteria nobody passed: its `reason` stands on
+/// each of their lines, where the person reads them, on one more for each
+/// review of it in `all` that was not over, and on one for each line of
+/// `brought`, other work that came in with it. Only on what the lead had
+/// `seen` when it said so: a review may have come since.
+pub fn take_unreviewed(task: &mut Task, all: &[Task], reason: &str, brought: &[String], seen: impl Fn(&Open) -> bool) {
+    settle_reviews(task, all);
+    let going: Vec<serde_json::Value> = not_over(task, all)
+        .filter(|r| seen(&Open::going(r)))
+        .map(|r| serde_json::json!({"criterion": format!("the review \"{}\"{NOT_OVER}", r.title), "state": "not proven", "by": format!("it was {}", r.status.as_str())}))
+        .collect();
+    if let Some(lines) = task.judged_mut().and_then(|v| v.get_mut("criteria")).and_then(|c| c.as_array_mut()) {
+        lines.extend(going);
+        lines.extend(brought.iter().map(|line| serde_json::json!({"criterion": line.trim_start_matches("- "), "state": "not proven", "by": "it came in with this"})));
+    }
+    let lines = task.judged_mut().and_then(|v| v.get_mut("criteria")).and_then(|c| c.as_array_mut());
+    for line in lines.into_iter().flatten().filter(|l| open_line(l)) {
+        let ours = line["criterion"].as_str().is_some_and(|what| what.ends_with(NOT_OVER) || brought.iter().any(|b| b.trim_start_matches("- ") == what));
+        if !ours && !seen(&Open::of(line)) {
+            continue;
+        }
+        // From here on this is how the line stands: a later review adds to
+        // it. A review's own line is no criterion that one could prove.
+        if let Some(line) = line.as_object_mut() {
+            line.remove("was");
+            if line.remove("review").is_some() {
+                line.remove("proof");
+            }
+        }
+        line["by"] = serde_json::json!(format!("{}; landed anyway, its lead says: {reason}", line["by"].as_str().unwrap_or_default()));
+    }
+}
+
+/// A criterion nobody passed, that is not the person's to judge.
+fn open_line(line: &serde_json::Value) -> bool {
+    matches!(line["state"].as_str(), Some("not proven" | "not met"))
+}
+
+/// The reviews of `task` in `all` that still go on, or have yet to start.
+fn not_over<'a>(task: &'a Task, all: &'a [Task]) -> impl Iterator<Item = &'a Task> {
+    let reading = |r: &&Task| r.role == Role::Reviewer && r.reads(&task.id) && (r.reading.is_empty() || r.reading.iter().any(|read| read.task == task.id));
+    all.iter().filter(reading).filter(|r| !matches!(r.status, Status::Passed | Status::Failed | Status::Stopped | Status::Landed))
+}
+
+/// Something of a task nobody passed: a criterion, or a review not over.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Open {
+    pub what: String,
+    /// "not proven", "not met", or "not over".
+    pub state: String,
+    pub by: String,
+}
+
+impl Open {
+    fn of(line: &serde_json::Value) -> Self {
+        let said = |key: &str| line[key].as_str().unwrap_or_default().to_owned();
+        Self { what: said("criterion"), state: said("state"), by: said("by") }
+    }
+
+    /// The review `r`, still going on.
+    fn going(r: &Task) -> Self {
+        Self { what: format!("the review \"{}\"", r.title), state: "not over".into(), by: format!("it is {}", r.status.as_str()) }
+    }
+
+    /// Whether this stands as `was` did, whoever says so now: a review not
+    /// over then may have started since, or accepted without a word on it.
+    /// Not what a review holds against it: that may be something else now.
+    pub fn stands_as(&self, was: &Self) -> bool {
+        self == was || (self.what == was.what && self.state == was.state && self.state != "not met")
+    }
+}
+
+impl std::fmt::Display for Open {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({}: {})", self.what, self.state, self.by)
+    }
+}
+
+/// Plan 101 V1: the criteria of `task` that nobody judged, or that a
+/// reviewer did not pass, and the reviews of it that are not over, as `all`
+/// stands now: a land needs the lead's reason to take them. What is the
+/// person's to judge is theirs, and is not among them.
+pub fn unreviewed(task: &Task, all: &[Task]) -> Vec<Open> {
+    // A review may be over and its word not on the row yet.
+    let mut now = task.clone();
+    settle_reviews(&mut now, all);
+    let lines = now.judged().and_then(|v| v.get("criteria")).and_then(|c| c.as_array());
+    let open = lines.into_iter().flatten().filter(|l| open_line(l)).map(Open::of);
+    let going = not_over(task, all).map(Open::going);
+    open.chain(going).collect()
+}
+
+/// What the reviews in `all` hold against `task`, whatever became of it: work
+/// sent back for a fix has no verdict, and its hold still stands.
+pub fn held_against(task: &Task, all: &[Task]) -> Vec<Open> {
+    let mut now = task.clone();
+    if now.judged().and_then(|v| v.get("criteria")).is_none() {
+        let lines: Vec<serde_json::Value> = task.criteria.iter().map(|c| criterion_line(c, None, None)).collect();
+        now.verdict = Some(serde_json::json!({"criteria": lines}));
+    }
+    settle_reviews(&mut now, all);
+    let lines = now.judged().and_then(|v| v.get("criteria")).and_then(|c| c.as_array());
+    lines.into_iter().flatten().filter(|l| l["state"] == "not met" && (l.get("was").is_some() || l.get("review").is_some())).map(Open::of).collect()
+}
+
+/// What stood open in the work `task` goes on from and a review in `all`
+/// that accepts `task` as it was judged passed with it: the lines its
+/// reviewer was told of ([`Reading::before`]), and no later one.
+pub fn passed_before(task: &Task, all: &[Task]) -> Vec<String> {
+    let judged = task.judged().and_then(|v| v["tip"].as_str());
+    let accepts = all.iter().filter(|r| r.role == Role::Reviewer && r.reads(&task.id)).filter_map(Task::concluded).filter(|(report, _)| review_in(report).is_some_and(|review| review.outcome == Outcome::Accept));
+    accepts.flat_map(|(_, reading)| reading).filter(|read| read.task == task.id && read.tip.is_some() && read.tip.as_deref() == judged).flat_map(|read| read.before.iter().cloned()).collect()
 }
 
 /// Quiet before the first nudge (Synara's rule).
@@ -1242,8 +1704,8 @@ mod tests {
         assert!(matched.iter().all(Option::is_some));
         let amended = vec![Claim { criterion: "it compiles, which is enough".into(), met: true, evidence: String::new() }];
         assert_eq!(match_claims(&criteria, &amended).unwrap_err().code, Code::CriteriaFrozen);
-        assert_eq!(criterion_line(&criteria[0], None, Some(true), None)["state"], "met");
-        assert_eq!(criterion_line(&criteria[1], matched[0].as_ref(), Some(true), None)["state"], "not proven", "a worker's word alone proves nothing");
+        assert_eq!(criterion_line(&criteria[0], None, Some((true, "`npm test` exits 0")))["by"], "the check, `npm test` exits 0", "the line names the command");
+        assert_eq!(criterion_line(&criteria[1], matched[0].as_ref(), Some((true, "`npm test` exits 0")))["state"], "not proven", "a worker's word alone proves nothing");
     }
 
     /// docs/90 5.3: the lead may revise its task — the criteria in
@@ -1257,16 +1719,16 @@ mod tests {
         let brief = worker_prompt(&task);
         assert!(brief.contains("your lead may revise them") && brief.contains("begin \"From your lead\""), "{brief}");
         assert!(!brief.contains("you cannot change them"), "{brief}");
-        let amendment = Amendment { criteria: Some(vec!["eleven tests pass".into(), "packs import from a URL".into()]), scope: Some(vec!["src/".into()]), budget: None };
-        task.amend(&amendment, |_| Proof::NotProven, 7).unwrap();
+        let amendment = Amendment { criteria: Some(["eleven tests pass", "packs import from a URL"].map(|text| Criterion { text: text.into(), proof: Proof::NotProven }).to_vec()), scope: Some(vec!["src/".into()]), budget: None };
+        task.amend(&amendment, 7).unwrap();
         assert_eq!(task.criteria.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["eleven tests pass", "packs import from a URL"]);
         assert_eq!(task.scope, ["src/"]);
         let claims = vec![Claim { criterion: "packs import from a URL".into(), met: true, evidence: String::new() }];
         assert!(match_claims(&task.criteria, &claims).unwrap()[1].is_some(), "a claim against the revised criterion counts");
         assert!(amendment.told(&task).contains("2. packs import from a URL"));
-        assert_eq!(task.amend(&Amendment { criteria: Some(Vec::new()), scope: None, budget: None }, |_| Proof::NotProven, 8).unwrap_err().code, Code::BadArgument);
+        assert_eq!(task.amend(&Amendment { criteria: Some(Vec::new()), scope: None, budget: None }, 8).unwrap_err().code, Code::BadArgument);
         task.status = Status::Passed;
-        assert_eq!(task.amend(&amendment, |_| Proof::NotProven, 9).unwrap_err().code, Code::WrongState);
+        assert_eq!(task.amend(&amendment, 9).unwrap_err().code, Code::WrongState);
     }
 
     ///  on a frozen clock.
@@ -1316,20 +1778,248 @@ mod tests {
         reviewer.role = Role::Reviewer;
         reviewer.title = "Review it".into();
         reviewer.after = vec!["w".into()];
+        // With criteria of its own, a bare number would be one of those.
+        reviewer.criteria.clear();
         reviewer.report = Some(serde_json::json!({"criteria": [{"criterion": "1", "met": true}, {"criterion": "2", "met": true}]}));
-        let mut tasks = vec![writer.clone()];
-        assert!(apply_review(&reviewer, &mut tasks).is_empty(), "only once the review passed");
+        assert!(!settle_reviews(&mut writer, &[reviewer.clone()]), "only once the review passed");
         reviewer.status = Status::Passed;
-        assert_eq!(apply_review(&reviewer, &mut tasks), vec!["w".to_owned()]);
-        let lines = &tasks[0].verdict.as_ref().unwrap()["criteria"];
+        assert!(settle_reviews(&mut writer, &[reviewer.clone()]));
+        let lines = &writer.verdict.as_ref().unwrap()["criteria"];
         assert_eq!(lines[0]["state"], "met");
         assert_eq!(lines[0]["by"], "the reviewer (Review it)");
         assert_eq!(lines[1]["by"], "the check");
         // A review with any criterion not met marks the lines not met.
-        let mut tasks = vec![writer];
         reviewer.report = Some(serde_json::json!({"criteria": [{"criterion": "1", "met": false}]}));
-        apply_review(&reviewer, &mut tasks);
-        assert_eq!(tasks[0].verdict.as_ref().unwrap()["criteria"][0]["state"], "not met");
+        settle_reviews(&mut writer, &[reviewer]);
+        assert_eq!(writer.verdict.as_ref().unwrap()["criteria"][0]["state"], "not met");
+    }
+
+    /// A writer judged with one line of each proof, at `tip`.
+    fn judged_writer(tip: &str) -> Task {
+        let line = |text: &str, proof: Proof| {
+            let criterion = Criterion { text: text.into(), proof };
+            criterion_line(&criterion, None, Some((true, "`npm test` exits 0")))
+        };
+        let criteria = [line("the tests pass", Proof::Check), line("one primary button per screen", Proof::Reviewer), line("no box inside a box", Proof::Screen), line("it reads calmly", Proof::User), line("three widths render", Proof::NotProven)];
+        Task { verdict: Some(serde_json::json!({"passed": true, "tip": tip, "criteria": criteria})), ..sample("w", Status::Passed) }
+    }
+
+    /// A review of [`judged_writer`]'s work, read at `tip` at time `at`,
+    /// with the criteria its brief gave it, and one of its own.
+    fn review_of(id: &str, tip: &str, at: i64, report: serde_json::Value) -> Task {
+        let criteria = ["the tests pass", "one primary button per screen", "no box inside a box", "three widths render"].map(str::to_owned).to_vec();
+        Task {
+            role: Role::Reviewer,
+            title: "Review it".into(),
+            criteria: vec![Criterion { text: "every screen opened".into(), proof: Proof::NotProven }],
+            reviews: Some("w".into()),
+            reading: vec![Reading { task: "w".into(), title: "Write it".into(), tip: Some(tip.into()), at, criteria, before: Vec::new() }],
+            report: Some(report),
+            ..sample(id, Status::Passed)
+        }
+    }
+
+    fn lines_of(task: &Task) -> Vec<(String, String)> {
+        task.judged().unwrap()["criteria"].as_array().unwrap().iter().map(|l| (l["state"].as_str().unwrap().to_owned(), l["by"].as_str().unwrap().to_owned())).collect()
+    }
+
+    fn reviewed(reviews: &[Task]) -> Vec<(String, String)> {
+        let mut writer = judged_writer("aaa");
+        settle_reviews(&mut writer, reviews);
+        lines_of(&writer)
+    }
+
+    fn states(lines: &[(String, String)]) -> Vec<&str> {
+        lines.iter().map(|(state, _)| state.as_str()).collect()
+    }
+
+    /// Plan 101 V1: Acme's "hold, 2 P0" left the work green.
+    #[test]
+    fn a_hold_marks_the_reviewed_criteria_not_met() {
+        let hold = |findings: serde_json::Value| review_of("r", "aaa", 1, serde_json::json!({"result": "hold", "outcome": "hold", "findings": findings}));
+        let lines = reviewed(&[hold(serde_json::json!([
+            {"severity": "p0", "criterion": "W1", "where": "/trip", "evidence": "a test is skipped"},
+            {"severity": "P1", "criterion": "three widths render", "evidence": "768 overflows"},
+        ]))]);
+        assert_eq!(states(&lines), ["not met", "not met", "not proven", "for you to judge", "not met"], "{lines:?}");
+        assert_eq!(lines[0].1, "the reviewer (Review it): P0 · /trip: a test is skipped", "a defect somebody saw outweighs the check");
+        assert_eq!(lines[1].1, "the reviewer (Review it)");
+
+        // A number is the reviewer's own criterion, not the work's.
+        let lines = reviewed(&[hold(serde_json::json!([{"severity": "P0", "criterion": "1", "evidence": "/trip never opened"}]))]);
+        assert_eq!(lines[0].0, "met", "{lines:?}");
+
+        // Work whose every line the check proves: the hold is its own line.
+        let mut writer = judged_writer("aaa");
+        writer.verdict.as_mut().unwrap()["criteria"].as_array_mut().unwrap().truncate(1);
+        let held = hold(serde_json::json!([{"severity": "P2", "evidence": "a long name"}, {"severity": "P0", "criterion": "C3", "evidence": "commands at the bottom"}]));
+        for _ in 0..2 {
+            settle_reviews(&mut writer, std::slice::from_ref(&held));
+            let lines = lines_of(&writer);
+            assert_eq!(states(&lines), ["met", "not met"], "{lines:?}");
+            assert_eq!(lines[1].1, "the reviewer (Review it): hold · 1 P0 · 1 P2 · P0 · commands at the bottom");
+            assert_eq!(unreviewed(&writer, std::slice::from_ref(&held)).len(), 1, "a land names it");
+        }
+        // Another that holds, under the same title, is a line of its own.
+        let twice = [held.clone(), Task { id: "r2".into(), ..held.clone() }];
+        assert_eq!(unreviewed(&writer, &twice).len(), 2);
+        take_unreviewed(&mut writer, std::slice::from_ref(&held), "a copy fix", &[], |_| true);
+        settle_reviews(&mut writer, &[held]);
+        assert!(lines_of(&writer).len() == 2 && lines_of(&writer)[1].1.contains("a copy fix"), "{:?}", lines_of(&writer));
+    }
+
+    /// An accept passes the lines the reviewer says it saw met, and nothing
+    /// a P0 finding is against, that it did not look at, or did not name;
+    /// how a page looks it proves only with a capture.
+    #[test]
+    fn an_accept_passes_only_what_the_reviewer_read() {
+        let accept = |report: serde_json::Value| reviewed(&[review_of("r", "aaa", 1, report)]);
+        let lines = accept(serde_json::json!({"outcome": "accept", "findings": [{"severity": "P0", "criterion": "W1", "evidence": "a test is skipped"}, {"severity": "P3", "criterion": "W2", "evidence": "a long name"}],
+            "criteria": [{"criterion": "W2", "met": true}, {"criterion": "Three widths render", "met": true, "evidence": "read the CSS"}, {"criterion": "no box inside a box", "met": true, "evidence": "looks calm"}]}));
+        assert_eq!(states(&lines), ["not met", "met", "not proven", "for you to judge", "met"], "{lines:?}");
+        assert!(lines[2].1.contains("capture"), "{lines:?}");
+
+        let lines = accept(serde_json::json!({"outcome": "accept"}));
+        assert_eq!((lines[1].0.as_str(), lines[1].1.as_str()), ("not proven", "the reviewer (Review it) did not say it is met"));
+        let lines = accept(serde_json::json!({"outcome": "accept", "criteria": [{"criterion": "W2", "met": true}, {"criterion": "W4", "met": true}], "not_checked": ["W4"]}));
+        assert_eq!((lines[1].0.as_str(), lines[4].0.as_str()), ("met", "not proven"), "{lines:?}");
+    }
+
+    /// The word of several reviews: a hold outweighs another's accept of the
+    /// same commit, and stands through a new verdict until a review reads a
+    /// later one; an accept counts for the commit it read only.
+    #[test]
+    fn a_hold_stands_until_a_later_commit_is_read() {
+        let met = serde_json::json!({"outcome": "accept", "criteria": [{"criterion": "W2", "met": true}]});
+        let hold = review_of("r1", "aaa", 1, serde_json::json!({"outcome": "hold"}));
+        let accept = review_of("r2", "aaa", 2, met.clone());
+        assert_eq!(reviewed(&[hold.clone(), accept.clone()])[1].0, "not met", "both read the same commit");
+        assert_eq!(reviewed(std::slice::from_ref(&accept))[1].0, "met");
+
+        // The writer went on and was judged again.
+        let mut again = judged_writer("bbb");
+        settle_reviews(&mut again, std::slice::from_ref(&accept));
+        assert_eq!(lines_of(&again)[1].0, "not proven", "it read an earlier commit");
+        settle_reviews(&mut again, &[hold.clone(), accept.clone()]);
+        assert_eq!(lines_of(&again)[1].0, "not met", "nobody has read the newer one");
+        settle_reviews(&mut again, &[hold, accept, review_of("r3", "bbb", 3, met)]);
+        assert_eq!(lines_of(&again)[1].0, "met");
+
+        // A helper that only came after it changes nothing; one asked to
+        // review another task says nothing of this one.
+        let helper = Task { role: Role::Helper, after: vec!["w".into()], report: Some(serde_json::json!({"result": "notes"})), ..sample("h", Status::Passed) };
+        let other = Task { reviews: Some("x".into()), after: vec!["w".into()], reading: Vec::new(), ..review_of("r4", "bbb", 4, serde_json::json!({"outcome": "hold"})) };
+        assert!(!settle_reviews(&mut again, &[helper, other, review_of("r3", "bbb", 3, serde_json::json!({"outcome": "accept", "criteria": [{"criterion": "W2", "met": true}]}))]));
+    }
+
+    /// A reviewer's brief carries the criteria of the work it reads, but the
+    /// person's own; a review that is not over is named to a land.
+    #[test]
+    fn a_reviewer_is_told_the_works_criteria() {
+        let criterion = |text: &str, proof| Criterion { text: text.into(), proof };
+        let writer = Task { criteria: vec![criterion("one primary button per screen", Proof::Reviewer), criterion("it reads calmly", Proof::User)], ..judged_writer("aaa") };
+        let mut reviewer = Task { report: None, ..review_of("r", "aaa", 1, serde_json::Value::Null) };
+        reviewer.reading = vec![Reading::of(&writer, Some("aaa".into()), &reviewer, 1)];
+        let brief = worker_prompt(&reviewer);
+        assert!(brief.contains("\n1. every screen opened") && brief.contains("\nW1. one primary button per screen") && !brief.contains("calmly"), "{brief}");
+        let open = |status| unreviewed(&writer, &[Task { status, ..reviewer.clone() }]).iter().any(|line| line.state == "not over");
+        assert!(open(Status::Running) && open(Status::NeedsYou) && !open(Status::Stopped) && !open(Status::Passed));
+        // One that has yet to start (it waits on another task too), and what
+        // a land that did not wait for it leaves for the person to read.
+        let waits = Task { reviews: None, after: vec!["w".into(), "x".into()], reading: Vec::new(), status: Status::Waiting, ..reviewer.clone() };
+        assert!(unreviewed(&writer, std::slice::from_ref(&waits)).iter().any(|line| line.state == "not over"));
+        let mut landed = writer.clone();
+        take_unreviewed(&mut landed, &[waits], "a colour token only", &[], |_| true);
+        let last = lines_of(&landed).pop().unwrap();
+        assert!(last.0 == "not proven" && last.1.contains("waiting") && last.1.contains("a colour token only"), "{last:?}");
+        // Work of two tasks whose criteria read the same: a label is one's.
+        let other = Task { id: "x".into(), title: "Other".into(), ..writer.clone() };
+        reviewer.reviews = None;
+        reviewer.after = vec!["x".into(), "w".into()];
+        reviewer.reading = vec![Reading::of(&other, Some("aaa".into()), &reviewer, 1), Reading::of(&writer, Some("aaa".into()), &reviewer, 1)];
+        assert!(worker_prompt(&reviewer).contains("\nW1. one primary button per screen (of \"Other\", x)"), "{}", worker_prompt(&reviewer));
+        reviewer.report = Some(serde_json::json!({"outcome": "accept", "criteria": [{"criterion": "W1", "met": false}, {"criterion": "W2", "met": true}]}));
+        for (mut work, state) in [(other, "not met"), (writer, "met")] {
+            settle_reviews(&mut work, std::slice::from_ref(&reviewer));
+            assert_eq!(lines_of(&work)[1].0, state, "{}", work.id);
+        }
+    }
+
+    /// A reviewer that is sent more has said what it filed, about the work
+    /// it had read, until it files again: asked "which file?", its answer in
+    /// words takes no hold back, and neither does stopping it.
+    #[test]
+    fn a_hold_stands_while_its_reviewer_is_asked_more() {
+        let mut reviewer = review_of("r", "aaa", 1, serde_json::json!({"outcome": "hold", "findings": [{"severity": "P0", "criterion": "W2"}]}));
+        let state = |reviewer: &Task| {
+            let mut writer = judged_writer("aaa");
+            settle_reviews(&mut writer, std::slice::from_ref(reviewer));
+            lines_of(&writer)[1].0.clone()
+        };
+        assert_eq!(state(&reviewer), "not met");
+        reviewer.keep_review();
+        reviewer.reading[0].tip = Some("bbb".into());
+        reviewer.reading[0].at = 5;
+        reviewer.run_again(5).unwrap();
+        reviewer.drop_report();
+        assert_eq!((state(&reviewer).as_str(), reviewer.review()), ("not met", None), "while it runs");
+        let stopped = Task { status: Status::Stopped, ..reviewer.clone() };
+        assert_eq!(state(&stopped), "not met");
+        let answered = Task { status: Status::Passed, report: Some(serde_json::json!({"result": "hero.css", "criteria": [], "taken_from_reply": true})), ..reviewer.clone() };
+        assert_eq!((state(&answered).as_str(), answered.review().map(|r| r.words())), ("not met", Some("hold · 1 P0".into())), "nor does it read as passed");
+        assert_eq!(answered.filed.as_ref().unwrap().reading[0].tip.as_deref(), Some("aaa"), "about the commit it had read");
+        // It files again.
+        reviewer.file_report(serde_json::json!({"outcome": "accept", "criteria": [{"criterion": "W2", "met": true}]}));
+        reviewer.reading[0].tip = Some("aaa".into());
+        reviewer.status = Status::Passed;
+        assert_eq!((state(&reviewer).as_str(), reviewer.filed.is_none()), ("met", true));
+        // Work sent back for a fix has no verdict; what holds it still does.
+        let sent_back = Task { verdict: None, status: Status::Running, ..judged_writer("aaa") };
+        assert!(held_against(&sent_back, std::slice::from_ref(&answered)).iter().any(|open| open.by.contains("1 P0")));
+        assert!(held_against(&sent_back, std::slice::from_ref(&reviewer)).is_empty());
+        let found = Task { report: Some(serde_json::json!({"outcome": "accept", "findings": [{"severity": "P0", "criterion": "W2", "evidence": "two primaries"}]})), ..reviewer.clone() };
+        let sent_back = Task { criteria: vec![Criterion { text: "one primary button per screen".into(), proof: Proof::Reviewer }], ..sent_back };
+        assert!(held_against(&sent_back, &[found]).iter().any(|open| open.by.contains("two primaries")), "nor is a P0 lost with an accept");
+        let open = |state: &str, by: &str| Open { what: "one primary".into(), state: state.into(), by: by.into() };
+        assert!(open("not proven", "the reviewer (R) did not say it is met").stands_as(&open("not proven", "no reviewer yet")));
+        assert!(!open("not met", "the reviewer (R): P0").stands_as(&open("not proven", "no reviewer yet")) && !open("not met", "b").stands_as(&open("not met", "a")));
+        // A land's reason goes on what its lead had seen, and on nothing later.
+        let mut landed = judged_writer("aaa");
+        take_unreviewed(&mut landed, &[answered], "a copy fix", &["- first: two primaries".into()], |_| false);
+        let said: Vec<String> = lines_of(&landed).into_iter().filter(|line| line.1.contains("a copy fix")).map(|line| line.1).collect();
+        assert_eq!(said, ["it came in with this; landed anyway, its lead says: a copy fix"]);
+        reviewer.reading[0].before = vec!["- first: the tests".into()];
+        assert_eq!((passed_before(&judged_writer("aaa"), std::slice::from_ref(&reviewer)), passed_before(&judged_writer("bbb"), &[reviewer])), (vec!["- first: the tests".to_owned()], Vec::new()));
+    }
+
+    /// Plan 101 V1: what a reviewer found is counted by severity, and its own
+    /// criteria are met by its word, not by a report having come.
+    #[test]
+    fn a_review_reads_by_its_outcome() {
+        let mut task = Task { role: Role::Reviewer, criteria: vec![Criterion { text: "every screen opened".into(), proof: Proof::NotProven }], ..sample("r", Status::Passed) };
+        task.report = Some(serde_json::json!({"outcome": "hold", "findings": [{"severity": "P1"}, {"severity": "p0"}, {"severity": "P1"}, {"severity": "P0"}]}));
+        let review = task.review().unwrap();
+        assert_eq!(review.words(), "hold · 2 P0 · 2 P1");
+        assert_eq!(review_lines(&task, Some(&review))[0]["state"], "not met");
+        task.report = Some(serde_json::json!({"outcome": "hold", "criteria": [{"criterion": "1", "met": true}]}));
+        assert_eq!(review_lines(&task, task.review().as_ref())[0]["state"], "met", "its word on that one");
+        task.report = Some(serde_json::json!({"result": "looks fine"}));
+        assert_eq!(task.review(), None);
+        assert_eq!(review_lines(&task, None)[0]["state"], "not proven", "a report alone proves nothing");
+    }
+
+    /// Plan 101 V1: a land names what nobody passed, keeps the lead's
+    /// reason on those lines, and leaves the person's own to them.
+    #[test]
+    fn criteria_nobody_passed_keep_the_leads_reason() {
+        let mut task = judged_writer("aaa");
+        let open = unreviewed(&task, &[]);
+        assert_eq!(open.len(), 3, "{open:?}");
+        assert!(open[0].to_string().starts_with("one primary button per screen (not proven") && !open.iter().any(|l| l.what.contains("calmly")), "{open:?}");
+        take_unreviewed(&mut task, &[], "a one-line copy fix", &[], |_| true);
+        let lines = task.judged().unwrap()["criteria"].as_array().unwrap().clone();
+        assert_eq!(lines.iter().filter(|l| l["by"].as_str().unwrap().contains("a one-line copy fix")).count(), 3);
+        assert_eq!(lines[1]["state"], "not proven", "a reason proves nothing");
     }
 
     /// Plan 101 F8: work merged by hand closes a settled task whatever it
@@ -1357,10 +2047,9 @@ mod tests {
     fn a_review_settles_a_stopped_tasks_judged_lines() {
         let mut writer = sample("w", Status::NeedsYou);
         writer.verdict = Some(serde_json::json!({"needs_you": "ran 60 minutes of its 60", "judged": {"criteria": [{"criterion": "answers are correct", "state": "not proven", "by": "no reviewer yet"}]}}));
-        let reviewer = Task { role: Role::Reviewer, after: vec!["w".into()], report: Some(serde_json::json!({"criteria": [{"criterion": "1", "met": true}]})), ..sample("r", Status::Passed) };
-        let mut tasks = vec![writer];
-        assert_eq!(apply_review(&reviewer, &mut tasks), ["w"]);
-        assert_eq!(tasks[0].judged().unwrap()["criteria"][0]["state"], "met");
+        let reviewer = Task { role: Role::Reviewer, criteria: Vec::new(), after: vec!["w".into()], report: Some(serde_json::json!({"criteria": [{"criterion": "1", "met": true}]})), ..sample("r", Status::Passed) };
+        assert!(settle_reviews(&mut writer, &[reviewer]));
+        assert_eq!(writer.judged().unwrap()["criteria"][0]["state"], "met");
     }
 
     /// Plan 101 F7: a warning at half and at four fifths, each once; at the
@@ -1436,7 +2125,7 @@ mod tests {
         assert!(matches!(budget_step(&t, 301 * m, None), BudgetStep::Grace(_)), "told to finish up, not stopped");
         // An answer that took hours, and a scope changed while it stood.
         let mut asked = Task { updated_at: 10 * m, used_tokens: 0, warned: 0, grace: None, ..spent.clone() };
-        asked.amend(&Amendment { scope: Some(vec!["src".into()]), ..Amendment::default() }, |_| Proof::Check, 100 * m).unwrap();
+        asked.amend(&Amendment { scope: Some(vec!["src".into()]), ..Amendment::default() }, 100 * m).unwrap();
         asked.run_again(300 * m).unwrap();
         assert_eq!(budget_step(&asked, 301 * m, None), BudgetStep::Within, "11 minutes of its 100");
         // A new attempt starts with nothing said.
@@ -1488,7 +2177,7 @@ mod tests {
         assert!(!merged.unheard(), "it was merged by hand, and is over");
         // What the lead itself changes is no news to it.
         let mut stands = Task { lead_told: Some(5), updated_at: 5, started_at: Some(0), ..sample("s", Status::NeedsYou) };
-        stands.amend(&Amendment { scope: Some(vec!["src".into()]), ..Amendment::default() }, |_| Proof::Check, 9).unwrap();
+        stands.amend(&Amendment { scope: Some(vec!["src".into()]), ..Amendment::default() }, 9).unwrap();
         assert!(!stands.unheard());
     }
 

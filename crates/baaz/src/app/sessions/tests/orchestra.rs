@@ -315,7 +315,7 @@ fn the_verdict_catches_a_false_done_and_each_step_wakes_the_lead_once(cx: &mut g
     assert_eq!(wakes(&sent), 1, "a settled task is told while the review runs");
     let wake = sent.lock().unwrap().iter().find(|s| s.0.starts_with("From Baaz (not the user): your delegated tasks settled")).unwrap().0.clone();
     assert!(wake.contains("Write 15 questions") && wake.contains("15 questions written — not proven") && wake.contains("the tests pass — met"), "{wake}");
-    assert!(wake.contains("Still going: Review them"), "it names what still runs: {wake}");
+    assert!(wake.contains("Still going: ") && wake.contains("Review them ("), "it names what still runs, in any order: {wake}");
 
     // A question for the person pauses the review; the answer resumes it.
     let reviewer = worker_of(&baaz, vc, &review);
@@ -335,7 +335,7 @@ fn the_verdict_catches_a_false_done_and_each_step_wakes_the_lead_once(cx: &mut g
     // The review reports; the import runs and passes; a wake each, once the
     // lead's turn on the one before has ended.
     super::goals::finish_turn(&lead_rt, vc, 1, "Noted.");
-    let out = reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "14 approved", "criteria": [{"criterion": "1", "met": true}]})));
+    let out = reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "14 approved", "outcome": "accept", "criteria": [{"criterion": "1", "met": true}]})));
     assert_eq!(out["ok"], true, "{out}");
     settle(vc);
     assert_eq!(status_of(&review).status, baaz_core::tasks::Status::Passed);
@@ -2365,7 +2365,7 @@ fn a_review_settling_wakes_the_lead_while_a_writer_runs(cx: &mut gpui::TestAppCo
     let review = delegate(vc, serde_json::json!({"task": "Review Phase A", "title": "Review Phase A", "provider": "codex", "role": "reviewer"}));
     settle(vc);
     let reviewer = worker_of(&baaz, vc, &review);
-    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept", "outcome": "accept"})));
     settle(vc);
     let woken = wakes_of(&to, &lead);
     assert_eq!(woken.len(), 1, "{woken:#?}");
@@ -2429,7 +2429,7 @@ fn a_wake_for_a_closed_lead_is_delivered_on_open(cx: &mut gpui::TestAppContext) 
     settle(vc);
     let reviewer = worker_of(&baaz, vc, &review);
     let view = vc.update(|_, cx| baaz.update(cx, |h, _| h.active.take())).expect("the lead's view");
-    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept", "outcome": "accept"})));
     settle(vc);
     assert_eq!(status_of(&review).status, baaz_core::tasks::Status::Passed);
     assert_eq!(wakes_of(&to, &lead).len(), 0, "nobody to tell");
@@ -2457,7 +2457,7 @@ fn a_refused_wake_is_told_again(cx: &mut gpui::TestAppContext) {
     settle(vc);
     let reviewer = worker_of(&baaz, vc, &review);
     vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.set_lease_lost("Open in another window", cx)));
-    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept", "outcome": "accept"})));
     settle(vc);
     assert_eq!((wakes_of(&to, &lead).len(), status_of(&review).unheard()), (0, true), "it did not leave, so it was not heard");
     // Nobody says a word there: it is tried again by itself.
@@ -2482,7 +2482,7 @@ fn a_wake_whose_turn_failed_is_told_again(cx: &mut gpui::TestAppContext) {
     let review = reply(&pane_call(&baaz, vc, &lead, &root, "delegate", serde_json::json!({"task": "Review", "title": "Review A", "provider": "codex", "role": "reviewer"})))["result"]["task"].as_str().unwrap().to_owned();
     settle(vc);
     let reviewer = worker_of(&baaz, vc, &review);
-    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept", "outcome": "accept"})));
     settle(vc);
     assert_eq!((wakes_of(&to, &lead).len(), status_of(&review).unheard()), (1, false));
     super::goals::finish_turn(&lead_rt, vc, 1, "");
@@ -2523,7 +2523,7 @@ fn a_failed_wake_waits_though_more_settled(cx: &mut gpui::TestAppContext) {
     });
     for review in &reviews {
         let reviewer = worker_of(&baaz, vc, review);
-        reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+        reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept", "outcome": "accept"})));
         settle(vc);
     }
     assert_eq!(wakes_of(&to, &lead).len(), 1, "the second waits for the turn");
@@ -2561,7 +2561,7 @@ fn a_stop_holds_a_due_wake(cx: &mut gpui::TestAppContext) {
         vc.run_until_parked();
     };
     say(vc, "plan the next phase");
-    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept"})));
+    reply(&pane_call(&baaz, vc, &reviewer, &root, "report", serde_json::json!({"result": "accept", "outcome": "accept"})));
     settle(vc);
     vc.update(|_, cx| lead_rt.update(cx, |rt, cx| rt.person_interrupt(cx)));
     super::goals::finish_turn(&lead_rt, vc, 1, "Half a plan.");
@@ -2660,5 +2660,246 @@ fn task_send_resolves_an_open_escalation_and_report_is_accepted(cx: &mut gpui::T
         assert_eq!(out["ok"], true, "{whom}: {out}");
         settle(vc);
     }
+    cleanup(&root, state);
+}
+
+/// A lead in a git folder whose agreed check always passes.
+fn agreed_project(state_dir: &std::path::Path) -> std::path::PathBuf {
+    let root = folder(state_dir, true);
+    std::fs::create_dir_all(root.join(".baaz")).unwrap();
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\n").unwrap();
+    std::fs::write(root.join("page.css"), "was\n").unwrap();
+    crate::project_run::Declared::Check.agree(&root, "true").unwrap();
+    super::checkpoints::git(&root, &["add", "-A"]);
+    super::checkpoints::git(&root, &["commit", "-qm", "check"]);
+    root
+}
+
+/// Plan 101 V1: passed work whose criteria nobody passed lands only with the
+/// lead's reason, which stays on the task; an accepting review needs none.
+#[gpui::test]
+fn task_land_names_criteria_nobody_judged(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-unjudged");
+    let root = agreed_project(&state.2);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let call = |vc: &mut gpui::VisualTestContext, who: &str, tool: &str, params: serde_json::Value| {
+        let out = reply(&pane_call(&baaz, vc, who, &root, tool, params));
+        settle(vc);
+        out
+    };
+    let write = |vc: &mut gpui::VisualTestContext, file: &str| {
+        let out = call(vc, &lead, "delegate", serde_json::json!({"task": file, "title": file, "provider": "codex", "criteria": ["the tests pass", {"text": "one primary button per screen", "proof": "reviewer"}, {"text": "it reads calmly", "proof": "person"}]}));
+        let task = out["result"]["task"].as_str().unwrap_or_else(|| panic!("{out}")).to_owned();
+        commit_in(status_of(&task).worktree.as_deref().unwrap(), file, "x\n");
+        let worker = worker_of(&baaz, vc, &task);
+        assert_eq!(call(vc, &worker, "report", serde_json::json!({"result": "done"}))["ok"], true);
+        assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Passed, "{:?}", status_of(&task).verdict);
+        task
+    };
+    let first = write(vc, "one.css");
+    let head = super::checkpoints::git(&root, &["rev-parse", "HEAD"]);
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [first]}));
+    let said = error_text(&out);
+    assert!(said.contains("one primary button per screen") && said.contains("accept_unreviewed"), "{out}");
+    assert!(!said.contains("the tests pass") && !said.contains("calmly"), "the check passed one, and the person judges the other: {said}");
+    assert_eq!(super::checkpoints::git(&root, &["rev-parse", "HEAD"]), head, "nothing moved");
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [first], "accept_unreviewed": "a colour token only"}));
+    assert!(out["result"]["steps"][0]["landed"].is_string(), "{out}");
+    let line = status_of(&first).verdict.unwrap()["criteria"][1].clone();
+    assert!(line["state"] == "not proven" && line["by"].as_str().unwrap().contains("a colour token only"), "{line}");
+    let lead_rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &lead, cx).unwrap());
+    let shown = vc.update(|_, cx| lead_rt.read(cx).delegation.delegated.iter().flat_map(|t| t.lines.iter().map(|l| l.by.to_string())).collect::<Vec<_>>());
+    assert!(shown.iter().any(|by| by.contains("a colour token only")), "the person reads it in the summary: {shown:?}");
+
+    let second = write(vc, "two.css");
+    let out = call(vc, &lead, "delegate", serde_json::json!({"task": "Review", "provider": "codex", "reviews": second}));
+    let review = out["result"]["task"].as_str().unwrap_or_else(|| panic!("{out}")).to_owned();
+    assert_eq!(status_of(&review).role, baaz_core::tasks::Role::Reviewer, "naming work to review makes a reviewer");
+    let reviewer = worker_of(&baaz, vc, &review);
+    let out = call(vc, &reviewer, "report", serde_json::json!({"result": "fine"}));
+    assert!(error_text(&out).contains("outcome: accept, or hold"), "a review has a result: {out}");
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [second]}));
+    assert!(error_text(&out).contains("(not over: it is running)"), "a review of it still goes on: {out}");
+    assert_eq!(call(vc, &reviewer, "report", serde_json::json!({"result": "fine", "outcome": "accept", "criteria": [{"criterion": "1", "met": true}, {"criterion": "W2", "met": true}]}))["ok"], true);
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [second]}));
+    assert!(out["result"]["steps"][0]["landed"].is_string(), "{out}");
+    cleanup(&root, state);
+}
+
+/// Plan 101 F10: a reviewer opens in the writer's worktree, on its diff and
+/// on what the commands its lead named say there, and reads the change a
+/// file at a time, before and after.
+#[gpui::test]
+fn a_reviewer_with_reviews_opens_in_the_writers_worktree_with_the_diff(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-reviews");
+    let root = agreed_project(&state.2);
+    let (factory, sent) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let call = |vc: &mut gpui::VisualTestContext, who: &str, tool: &str, params: serde_json::Value| {
+        let out = reply(&pane_call(&baaz, vc, who, &root, tool, params));
+        settle(vc);
+        out
+    };
+    let out = call(vc, &lead, "delegate", serde_json::json!({"task": "Calm the page", "title": "Calm the page", "provider": "codex"}));
+    let write = out["result"]["task"].as_str().unwrap().to_owned();
+    let folder = status_of(&write).worktree.unwrap();
+    commit_in(&folder, "page.css", "is\n");
+    // Its proofs run without a card to agree to.
+    super::agent_limits::set_mode(&baaz, vc, &lead, aui_protocol::PermissionMode::AllowAll);
+    let out = call(vc, &lead, "delegate", serde_json::json!({"task": "x", "provider": "codex", "reviews": write, "proofs": ["true"]}));
+    assert!(error_text(&out).contains("name it in after too"), "proofs do not run under a working writer: {out}");
+    let writer = worker_of(&baaz, vc, &write);
+    assert_eq!(call(vc, &writer, "report", serde_json::json!({"result": "calm"}))["ok"], true);
+    for proof in ["git push", "echo 'a; git push origin main; echo b'; git push"] {
+        let out = call(vc, &lead, "delegate", serde_json::json!({"task": "x", "provider": "codex", "reviews": write, "proofs": ["echo 'a", proof, "echo b'"]}));
+        assert!(error_text(&out).contains("is no proof"), "each is judged by itself: {out}");
+    }
+    for refused in [serde_json::json!({"task": "x", "provider": "codex", "role": "writer", "reviews": write}), serde_json::json!({"task": "x", "provider": "codex", "reviews": "task-none"}), serde_json::json!({"task": "x", "provider": "codex", "role": "reviewer", "proofs": ["true"]})] {
+        assert_eq!(call(vc, &lead, "delegate", refused.clone())["ok"], false, "{refused}");
+    }
+    let out = call(vc, &lead, "delegate", serde_json::json!({"task": "Review it", "provider": "codex", "reviews": write, "proofs": ["cat page.css", "false"]}));
+    let review = out["result"]["task"].as_str().unwrap_or_else(|| panic!("{out}")).to_owned();
+    let reviewer = worker_of(&baaz, vc, &review);
+    let rt = vc.update(|_, cx| baaz.read(cx).registry.find_runtime(baaz.read(cx).active.as_ref(), &reviewer, cx).unwrap());
+    let place = vc.update(|_, cx| rt.read(cx).workspace_path().to_owned());
+    assert_eq!(std::fs::canonicalize(&place).unwrap(), std::fs::canonicalize(&folder).unwrap());
+    let brief = sent.lock().unwrap().iter().map(|s| s.0.clone()).find(|s| s.contains("Review it")).expect("its brief");
+    assert!(brief.contains("-was") && brief.contains("+is") && brief.contains("page.css"), "the diff: {brief}");
+    let tip = super::checkpoints::git(std::path::Path::new(&folder), &["rev-parse", "--short", "HEAD"]);
+    assert!(brief.contains(&format!("Baaz ran `cat page.css` in the worktree under review at {tip}: it exits 0")) && brief.contains(&format!("Baaz ran `false` in the worktree under review at {tip}: it fails")), "{brief}");
+
+    let read = |vc: &mut gpui::VisualTestContext, who: &str, params: serde_json::Value| {
+        let out = pane_call(&baaz, vc, who, &root, "changes_read", params);
+        reply(&out)
+    };
+    let out = read(vc, &reviewer, serde_json::json!({"task": write}));
+    assert_eq!(out["result"]["files"][0]["path"], "page.css", "{out}");
+    let out = read(vc, &reviewer, serde_json::json!({"task": write, "file": "page.css"}));
+    assert!(out["result"]["diff"].as_str().unwrap().contains("+is"), "{out}");
+    let out = read(vc, &reviewer, serde_json::json!({"task": write, "file": "page.css", "version": "base"}));
+    assert_eq!(out["result"]["text"], "was", "{out}");
+    assert_eq!(read(vc, &writer, serde_json::json!({"task": review}))["ok"], false, "a review has no change of its own");
+    // Landed: its worktree is gone, and its change can still be read.
+    assert_eq!(call(vc, &reviewer, "report", serde_json::json!({"result": "fine", "outcome": "accept"}))["ok"], true);
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [write]}));
+    assert!(out["result"]["steps"][0]["landed"].is_string() && !std::path::Path::new(&folder).exists(), "{out}");
+    let out = read(vc, &reviewer, serde_json::json!({"task": write, "file": "page.css"}));
+    assert!(out["result"]["diff"].as_str().is_some_and(|diff| diff.contains("+is")), "{out}");
+    cleanup(&root, state);
+}
+
+/// Plan 101 V1: the review a lead asks for while the writer still works. Its
+/// hold stands when the writer's work is judged after it, though it names
+/// none of the writer's criteria and the check proves them all, until the
+/// reviewer reads the newer work.
+#[gpui::test]
+fn a_hold_outlasts_the_writers_next_report(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-hold-stands");
+    let root = agreed_project(&state.2);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let call = |vc: &mut gpui::VisualTestContext, who: &str, tool: &str, params: serde_json::Value| {
+        let out = reply(&pane_call(&baaz, vc, who, &root, tool, params));
+        settle(vc);
+        out
+    };
+    let out = call(vc, &lead, "delegate", serde_json::json!({"task": "Calm it", "title": "Calm it", "provider": "codex", "criteria": ["the tests pass"]}));
+    let write = out["result"]["task"].as_str().unwrap().to_owned();
+    let folder = status_of(&write).worktree.unwrap();
+    commit_in(&folder, "page.css", "is\n");
+    let out = call(vc, &lead, "delegate", serde_json::json!({"task": "Review", "title": "Review", "provider": "codex", "reviews": write}));
+    let review = out["result"]["task"].as_str().unwrap().to_owned();
+    let (writer, reviewer) = (worker_of(&baaz, vc, &write), worker_of(&baaz, vc, &review));
+    let held = serde_json::json!({"result": "no", "outcome": "hold", "findings": [{"severity": "P0", "criterion": "C3", "evidence": "commands at the bottom"}]});
+    assert_eq!(call(vc, &reviewer, "report", held)["ok"], true);
+    commit_in(&folder, "more.css", "x\n");
+    assert_eq!(call(vc, &writer, "report", serde_json::json!({"result": "done"}))["ok"], true);
+    assert_eq!(status_of(&write).status, baaz_core::tasks::Status::Passed, "its check passes");
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [write]}));
+    assert!(error_text(&out).contains("the review \"Review\"") && error_text(&out).contains("commands at the bottom"), "{out}");
+
+    assert_eq!(call(vc, &lead, "task_send", serde_json::json!({"task": review, "text": "Look again"}))["ok"], true);
+    assert_eq!(status_of(&review).status, baaz_core::tasks::Status::Running);
+    assert_eq!(status_of(&review).reading[0].tip.as_deref(), Some(super::checkpoints::git(std::path::Path::new(&folder), &["rev-parse", "HEAD"]).as_str()), "it reads the work as it is now");
+    assert_eq!(call(vc, &lead, "task_land", serde_json::json!({"tasks": [write]}))["ok"], false, "the review is not over");
+    assert_eq!(call(vc, &reviewer, "report", serde_json::json!({"result": "fine", "outcome": "accept"}))["ok"], true);
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [write]}));
+    assert!(out["result"]["steps"][0]["landed"].is_string(), "{out}");
+    cleanup(&root, state);
+}
+
+/// Plan 101 V1: work that goes on from work a review holds brings it in, so
+/// a land names it. A reason given before the hold came does not cover it,
+/// and one given after stands on both.
+#[gpui::test]
+fn a_land_names_a_hold_on_the_work_it_goes_on_from(cx: &mut gpui::TestAppContext) {
+    let state = hermetic_state("orchestra-hold-before");
+    let root = agreed_project(&state.2);
+    let (factory, _) = recording_factory_numbered(true);
+    let (baaz, vc, lead) = session_with(cx, &root, factory);
+    let call = |vc: &mut gpui::VisualTestContext, who: &str, tool: &str, params: serde_json::Value| {
+        let out = reply(&pane_call(&baaz, vc, who, &root, tool, params));
+        settle(vc);
+        out
+    };
+    let write = |vc: &mut gpui::VisualTestContext, title: &str, base: Option<&str>| {
+        let mut asked = serde_json::json!({"task": title, "title": title, "provider": "codex", "criteria": ["the tests pass"]});
+        if let Some(base) = base {
+            asked["base"] = base.into();
+        }
+        let out = call(vc, &lead, "delegate", asked);
+        let task = out["result"]["task"].as_str().unwrap_or_else(|| panic!("{out}")).to_owned();
+        commit_in(status_of(&task).worktree.as_deref().unwrap(), &format!("{title}.css"), "x\n");
+        let worker = worker_of(&baaz, vc, &task);
+        assert_eq!(call(vc, &worker, "report", serde_json::json!({"result": "done"}))["ok"], true);
+        assert_eq!(status_of(&task).status, baaz_core::tasks::Status::Passed, "{:?}", status_of(&task).verdict);
+        task
+    };
+    let first = write(vc, "first", None);
+    let review = call(vc, &lead, "delegate", serde_json::json!({"task": "Review", "title": "Review", "provider": "codex", "reviews": first}))["result"]["task"].as_str().unwrap().to_owned();
+    let next = write(vc, "next", Some(&first));
+    let accepting = |lines: &[&str]| crate::orchestra::covers("a colour only", lines, "- first: the review \"Review\" (not met: the reviewer (Review): hold)");
+    assert!(!accepting(&["- first: the review \"Review\" (not over: it is running)"]), "it had not said hold yet");
+    let reviewer = worker_of(&baaz, vc, &review);
+    assert_eq!(call(vc, &reviewer, "report", serde_json::json!({"result": "no", "outcome": "hold", "findings": [{"severity": "P0", "evidence": "commands at the bottom"}]}))["ok"], true);
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [next]}));
+    assert!(error_text(&out).contains("first: the review \"Review\"") && error_text(&out).contains("commands at the bottom"), "{out}");
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [next], "accept_unreviewed": "a colour only"}));
+    assert_eq!(out["ok"], true, "{out}");
+    let first = status_of(&first);
+    assert_eq!(first.status, baaz_core::tasks::Status::Landed, "it came in with it");
+    assert!(first.verdict.unwrap().to_string().contains("its lead says: a colour only"));
+
+    // A review of the later work opens first; then the earlier work is held
+    // and sent back for a fix. Its reviewer was told of neither, so its
+    // accept passes neither.
+    let second = write(vc, "second", None);
+    let after = write(vc, "after", Some(&second));
+    let ask = |vc: &mut gpui::VisualTestContext, title: &str, of: &str| {
+        let id = call(vc, &lead, "delegate", serde_json::json!({"task": title, "title": title, "provider": "codex", "reviews": of}))["result"]["task"].as_str().unwrap().to_owned();
+        (worker_of(&baaz, vc, &id), id)
+    };
+    let ((of_after, _), (of_second, _)) = (ask(vc, "Look at after", &after), ask(vc, "Look at second", &second));
+    let hold = serde_json::json!({"result": "no", "outcome": "hold", "findings": [{"severity": "P0", "evidence": "two primaries"}]});
+    assert_eq!(call(vc, &of_second, "report", hold)["ok"], true);
+    assert_eq!(call(vc, &lead, "task_send", serde_json::json!({"task": second, "text": "one primary only"}))["ok"], true);
+    assert_eq!(status_of(&second).status, baaz_core::tasks::Status::Running);
+    let accept = serde_json::json!({"result": "yes", "outcome": "accept", "criteria": [{"criterion": "1", "met": true, "evidence": "ran them"}]});
+    assert_eq!(call(vc, &of_after, "report", accept)["ok"], true);
+    let text = error_text(&call(vc, &lead, "task_land", serde_json::json!({"tasks": [after]})));
+    assert!(text.contains("two primaries") && text.contains("second: its work (not over: it is running)"), "{text}");
+
+    // One asked once the hold stands is told of it: its accept passes both.
+    let third = write(vc, "third", None);
+    let (of_third, _) = ask(vc, "Look at third", &third);
+    let hold = serde_json::json!({"result": "no", "outcome": "hold", "findings": [{"severity": "P1", "evidence": "a calm grey"}]});
+    assert_eq!(call(vc, &of_third, "report", hold)["ok"], true);
+    let last = write(vc, "last", Some(&third));
+    let (of_last, _) = ask(vc, "Look at last", &last);
+    let accept = serde_json::json!({"result": "yes", "outcome": "accept", "criteria": [{"criterion": "1", "met": true, "evidence": "ran them"}]});
+    assert_eq!(call(vc, &of_last, "report", accept)["ok"], true);
+    let out = call(vc, &lead, "task_land", serde_json::json!({"tasks": [last]}));
+    assert_eq!(out["ok"], true, "{out}");
     cleanup(&root, state);
 }

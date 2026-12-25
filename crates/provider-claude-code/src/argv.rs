@@ -1311,11 +1311,11 @@ mod tests {
             for tool in ["Bash", "Edit", "MultiEdit", "Write", "NotebookEdit", "PowerShell"] {
                 assert!(deny.contains(&tool), "{tool} denied: {deny:?}");
             }
-            for tool in ["terminal_run", "terminal_send", "terminal_open", "terminal_close", "browser_act", "browser_run", "browser_emulate", "browser_upload", "browser_ask"] {
+            for tool in ["terminal_run", "terminal_send", "terminal_open", "terminal_close", "browser_act", "browser_run", "browser_upload", "browser_ask"] {
                 assert!(deny.contains(&format!("mcp__baaz__{tool}").as_str()), "{tool} denied: {deny:?}");
             }
             // The reading bridge tools stay usable.
-            for tool in ["terminal_list", "terminal_read", "terminal_screen", "browser_read", "browser_screenshot"] {
+            for tool in ["terminal_list", "terminal_read", "terminal_screen", "browser_read", "browser_screenshot", "browser_emulate"] {
                 assert!(!deny.contains(&format!("mcp__baaz__{tool}").as_str()), "{tool} stays allowed");
             }
             assert_eq!(settings["disableSkillShellExecution"], true);

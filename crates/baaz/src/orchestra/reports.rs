@@ -12,8 +12,21 @@ impl Harness {
                     let mut task = worker_task(caller)?;
                     task.accepts_report(task.generation)?;
                     let claims: Vec<core::Claim> = params.get("criteria").and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();
-                    core::match_claims(&task.criteria, &claims)?;
-                    task.report = Some(json!({"result": params.get("result").cloned().unwrap_or(Value::Null), "criteria": claims}));
+                    let mut report = json!({"result": params.get("result").cloned().unwrap_or(Value::Null), "criteria": claims});
+                    if task.role.writes() {
+                        core::match_claims(&task.criteria, &claims)?;
+                    } else if task.role == core::Role::Reviewer || params.get("outcome").is_some_and(|o| !o.is_null()) {
+                        // Plan 101 V1: a review has a result, not only a
+                        // report. Its claims may name its own criteria or
+                        // those of the work it read.
+                        let said = json!({"outcome": params.get("outcome"), "findings": params.get("findings").filter(|f| !f.is_null()).cloned().unwrap_or(json!([])), "not_checked": texts(&params, "not_checked")});
+                        let review: core::Review = serde_json::from_value(said)
+                            .map_err(|_| Refusal::new(Code::BadArgument, "say outcome: accept, or hold when the work must not land as it is; findings is a list of {severity, criterion, where, evidence}"))?;
+                        if let (Some(report), Ok(Value::Object(review))) = (report.as_object_mut(), serde_json::to_value(&review)) {
+                            report.extend(review);
+                        }
+                    }
+                    task.file_report(report);
                     task.move_to(Status::Reported, now())?;
                     let saved = task.clone();
                     with_db(move |conn| crate::db::tasks::save_with(conn, &saved, Some(&Effect::Check)).ok());
@@ -339,10 +352,16 @@ impl Harness {
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let mut all = crate::db::tasks::load_all(conn).unwrap_or_default();
-                        // A passed review settles the reviewed tasks' reviewer-proven lines.
-                        for id in core::apply_review(&task, &mut all) {
-                            if let Some(t) = all.iter().find(|t| t.id == id) {
-                                save_task(conn, t);
+                        // A review settles the lines of the work it read,
+                        // and work judged again keeps its reviews.
+                        for at in 0..all.len() {
+                            if all[at].id != task.id && !task.reads(&all[at].id) {
+                                continue;
+                            }
+                            let mut read = all[at].clone();
+                            if core::settle_reviews(&mut read, &all) {
+                                save_task(conn, &read);
+                                all[at] = read;
                             }
                         }
                         queue_ready(conn, &all, |waiting| waiting.after.contains(&task.id))
@@ -576,6 +595,9 @@ fn queue_ready(conn: &mut crate::db::Connection, all: &[Task], of: impl Fn(&Task
             if let Some(result) = prev.report.as_ref().and_then(|r| r.get("result")).and_then(Value::as_str) {
                 t.inputs.push(format!("Result of \"{}\": {result}", prev.title));
             }
+            if let Some(review) = prev.review() {
+                t.inputs.push(format!("\"{}\" said: {}{}", prev.title, review.words(), findings_text(&review, "\n  - ")));
+            }
             match &prev.worktree {
                 // Its worktree went with the land.
                 Some(_) if prev.status == Status::Landed => t.inputs.push(format!("The work of \"{}\" is in this project's branch now", prev.title)),
@@ -646,6 +668,30 @@ pub(super) fn note_heard(tasks: Vec<Task>) {
     });
 }
 
+/// How a settled task ended, in the words every surface uses: a review by
+/// its outcome (plan 101 V1), and "passed" only with a criterion proven met
+/// (A-066) — of a reviewer, never without the outcome it left out.
+pub(super) fn ended_word(task: &Task) -> String {
+    match (task.status, task.review()) {
+        (Status::Passed | Status::Landed, Some(review)) => review.words(),
+        (Status::Passed, None) if task.role == core::Role::Reviewer || !some_criterion_proven(task) => "finished, not checked".to_owned(),
+        _ => task.status.as_str().to_owned(),
+    }
+}
+
+/// A review's findings, one a line behind `lead`, capped.
+fn findings_text(review: &core::Review, lead: &str) -> String {
+    let mut out: String = review.findings.iter().take(MOST_FINDINGS).map(|finding| format!("{lead}{}", capped(&finding.words(), FINDING_WORDS))).collect();
+    if review.findings.len() > MOST_FINDINGS {
+        out.push_str(&format!("{lead}and {} more (task_status has them all)", review.findings.len() - MOST_FINDINGS));
+    }
+    out
+}
+
+/// How many findings a wake lists, and how much of each.
+const MOST_FINDINGS: usize = 20;
+const FINDING_WORDS: usize = 400;
+
 /// How a wake starts: with an answer to give only, and with work to read.
 const WAKES: [&str; 2] = ["From Baaz (not the user): a worker needs your answer.", "From Baaz (not the user): your delegated tasks settled."];
 
@@ -663,10 +709,13 @@ pub(crate) fn wake_text(news: &[Task], all: &[Task]) -> String {
         out.push_str(&format!("\n    it waits until you answer with task_send (task {}); ask the person first when it is theirs to decide", task.id));
     }
     for task in settled.iter().copied() {
-        // The words the Workers block uses (A-066): "passed" only with a
-        // criterion proven met.
-        let status = if task.status == Status::Passed && !some_criterion_proven(task) { "finished, not checked" } else { task.status.as_str() };
-        out.push_str(&format!("\n- {} ({}, {}): {}", task.title, task.provider, task.role.as_str(), status));
+        out.push_str(&format!("\n- {} ({}, {}): {}", task.title, task.provider, task.role.as_str(), ended_word(task)));
+        if let Some(review) = task.review() {
+            out.push_str(&findings_text(&review, "\n    · "));
+            if !review.not_checked.is_empty() {
+                out.push_str(&format!("\n    did not look at: {}", review.not_checked.join("; ")));
+            }
+        }
         // Why Baaz stopped it, before what it found.
         if let Some(reason) = task.stop_reason() {
             out.push_str(&format!("\n    stopped before it reported: {reason}"));
@@ -718,7 +767,7 @@ pub(crate) fn wake_text(news: &[Task], all: &[Task]) -> String {
     if settled.is_empty() {
         return out;
     }
-    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work (including work marked finished, not checked) with task_land if they asked for it (never by hand). If they want work that did not pass, or that Baaz stopped before it reported, task_land asks them on Baaz's card; delegate with base goes on from it instead, and one stopped at its budget goes on itself with task_send and amend.budget (its new total). Work you merged yourself closes with task_merged. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
+    out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it (never by hand). Work with criteria nobody passed, or marked finished, not checked, is reviewed first (delegate with reviews), or lands on your own reason (accept_unreviewed). Do not land work a reviewer holds: have it fixed, and reviewed again. If they want work that did not pass, or that Baaz stopped before it reported, task_land asks them on Baaz's card; delegate with base goes on from it instead, and one stopped at its budget goes on itself with task_send and amend.budget (its new total). Work you merged yourself closes with task_merged. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
     out
 }
 
@@ -729,10 +778,27 @@ fn judged_once(conn: &mut crate::db::Connection, task: &str) {
     }
 }
 
+/// The criteria under `key`: each its text, or `{text, proof}` where the lead
+/// says how it is proven (plan 101 V2); without it, by its words.
+pub(super) fn criteria_of(params: &Value, key: &str) -> Result<Vec<Criterion>, Refusal> {
+    let Some(Value::Array(items)) = params.get(key) else {
+        return Ok(texts(params, key).into_iter().map(|text| Criterion { proof: proof_for(&text), text }).collect());
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(said) = item.as_str().map(str::to_owned).or_else(|| text(item, "text")).map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) else {
+            return Err(Refusal::new(Code::BadArgument, "each criterion is its text, or {text, proof}"));
+        };
+        let proof = text(item, "proof").map_or_else(|| Ok(proof_for(&said)), |word| Proof::parse(&word))?;
+        out.push(Criterion { text: said, proof });
+    }
+    Ok(out)
+}
+
 /// How a criterion will be proven, from its words: a
 /// command or test is the check's, a review the reviewer's, a taste the
 /// person's; anything else is not proven.
-pub(crate) fn proof_for(text: &str) -> Proof {
+fn proof_for(text: &str) -> Proof {
     let t = text.to_lowercase();
     if ["test", "build", "compile", "lint", "pass", "exit", "runs", "check"].iter().any(|w| t.contains(w)) {
         Proof::Check

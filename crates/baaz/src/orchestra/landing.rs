@@ -17,13 +17,14 @@ impl Harness {
                 // A task Baaz stopped may well have passed its check.
                 let state = if task.stop_reason().is_some() { "which stopped before it reported" } else { "which did not pass its check" };
                 let headline = format!("Bring in “{}”, {state}?", task.title);
+                let agreed = Took { tip, why: why.clone() };
                 let _ = this.update(cx, |this, cx| {
                     if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &lead, cx) {
-                        runtime.update(cx, |rt, cx| rt.ask_unproven(&task.title, headline, why, Box::new(move |answer| drop(tx.send(answer))), cx));
+                        runtime.update(cx, |rt, cx| rt.ask_unproven(&task.title, headline, why.words(), Box::new(move |answer| drop(tx.send(answer))), cx));
                     }
                 });
                 match rx.await {
-                    Ok(Ok(())) => drop(taken.insert(task.id, tip)),
+                    Ok(Ok(())) => drop(taken.insert(task.id, agreed)),
                     Ok(Err(no)) => return Err(no),
                     Err(_) => return Err("the session that asked is closed".to_owned()),
                 }
@@ -55,6 +56,29 @@ impl Harness {
         }
         let lead = call.session.clone();
         set_landing(self, &lead, &ids, "the land is starting");
+        // Plan 101 V1: passed work with criteria nobody judged, or that a
+        // reviewer did not pass, lands only with the lead's reason.
+        let reason = text(&call.params, "accept_unreviewed");
+        let (mine, asked, root) = (lead.clone(), ids.clone(), self.session_workspace(&lead, cx));
+        cx.spawn(async move |this, cx| {
+            let open = cx.background_spawn(async move { unreviewed_of(&mine, asked, std::path::Path::new(&root)) }).await;
+            let _ = this.update(cx, |this, cx| {
+                if open.is_empty() || reason.is_some() {
+                    return this.land_now(call, ids, skip, Accepting { reason, open }, cx);
+                }
+                for id in &ids {
+                    this.registry.orchestra.landing.remove(&(lead.clone(), id.clone()));
+                }
+                call.answer(Err(refuse(nobody_passed(&open))));
+            });
+        })
+        .detach();
+    }
+
+    /// The land itself, once its criteria are accounted for: `accepting` has
+    /// those nobody passed and why the lead takes them.
+    fn land_now(&mut self, call: PaneCall, ids: Vec<String>, skip: Vec<String>, accepting: Accepting, cx: &mut Context<Self>) {
+        let lead = call.session.clone();
         let root = self.session_workspace(&lead, cx);
         let agreed = self.project_check(lead.clone(), std::path::PathBuf::from(&root), cx);
         let taken = self.ask_unproven(lead.clone(), std::path::PathBuf::from(&root), ids.clone(), cx);
@@ -98,7 +122,7 @@ impl Harness {
                     let (ids, lead, root, skip) = (ids.clone(), lead.clone(), root.clone(), skip.clone());
                     // A panic in the land must still end it here, so `landing` clears.
                     cx.background_spawn(async move {
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| land_tasks(ids, &lead, std::path::Path::new(&root), &skip, check, taken)))
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| land_tasks(ids, &lead, std::path::Path::new(&root), &skip, check, taken, accepting)))
                             .unwrap_or_else(|_| Err(Refusal::new(Code::WrongState, "the land stopped on an internal error; check the folder with git status before trying again")))
                             .map_err(refuse)
                     })
@@ -221,23 +245,118 @@ impl Harness {
 /// The tasks of `ids`, `lead`'s own, that land only on the person's yes:
 /// each with the commit it stands at and why it did not pass. One whose
 /// work is in `root`'s branch already needs none. Blocking.
-fn unproven_of(lead: &str, ids: Vec<String>, root: &std::path::Path) -> Vec<(Option<String>, Task, String)> {
-    let state = crate::store::support_dir();
+fn unproven_of(lead: &str, ids: Vec<String>, root: &std::path::Path) -> Vec<(Option<String>, Task, Unproven)> {
+    let (state, all) = (crate::store::support_dir(), all_tasks());
     with_db(move |conn| ids.iter().filter_map(|id| crate::db::tasks::load(conn, id).ok().flatten()).collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()
         .filter(|task| task.lead_session == lead)
         .filter_map(|task| {
-            let why = unproven_why(&task)?;
-            let merged = matches!(worker_work::merged_already(&state, root, &task), Ok(baaz_core::land::Merged::Yes));
-            (!merged).then(|| (worker_work::tip_of(&task), task, why))
+            let why = unproven(&task, &all, &state, root)?;
+            (!worker_work::is_in(&state, root, &task)).then(|| (worker_work::tip_of(&task), task, why))
         })
         .collect()
 }
 
-/// The work the person said yes to: task id → the commit it stood at.
-/// `None` when git could not name it, which lands nothing.
-pub(super) type Taken = HashMap<String, Option<String>>;
+/// What nobody passed of `lead`'s passed tasks in `ids`
+/// ([`open_at_land`]), a line each under its task's title. Work that is
+/// in `root`'s branch already only closes. Blocking.
+fn unreviewed_of(lead: &str, ids: Vec<String>, root: &std::path::Path) -> Vec<String> {
+    let (state, all) = (crate::store::support_dir(), all_tasks());
+    let mut open = Vec::new();
+    for task in ids.iter().filter_map(|id| all.iter().find(|task| &task.id == id)) {
+        if task.lead_session == lead && task.status == Status::Passed && !worker_work::is_in(&state, root, task) {
+            open.extend(open_at_land(task, &all, &state, root).into_iter().filter(|line| !open.contains(line)).collect::<Vec<_>>());
+        }
+    }
+    open
+}
+
+/// What nobody passed of `task` and of the earlier work it brings into
+/// `root`'s branch, a line each. Blocking.
+pub(super) fn open_at_land(task: &Task, all: &[Task], state: &std::path::Path, root: &std::path::Path) -> Vec<String> {
+    let mut open = not_passed(task, all);
+    open.extend(worker_work::open_before(task, all, |from| worker_work::is_in(state, root, from)));
+    open
+}
+
+/// What of `task` nobody passed ([`core::unreviewed`]), a line each.
+pub(super) fn not_passed(task: &Task, all: &[Task]) -> Vec<String> {
+    core::unreviewed(task, all).into_iter().map(|line| format!("- {}: {line}", task.title)).collect()
+}
+
+/// A land's refusal of work with `open` lines.
+pub(super) fn nobody_passed(open: &[String]) -> Refusal {
+    Refusal::new(
+        Code::WrongState,
+        format!("nothing was landed. Nobody has passed these:\n{}\nHave them reviewed (delegate with reviews), or land again with accept_unreviewed and your reason: it is kept on the task and the person sees it", open.join("\n")),
+    )
+}
+
+/// The work the person said yes to, by task id.
+pub(super) type Taken = HashMap<String, Took>;
+
+/// What a yes on the card was to.
+pub(super) struct Took {
+    /// The commit the work stood at; `None` when git could not name it,
+    /// which lands nothing.
+    pub tip: Option<String>,
+    /// What the card said of it.
+    pub why: Unproven,
+}
+
+/// Why work that came back without passing needs the person, as the card
+/// says it.
+#[derive(Clone)]
+pub(super) struct Unproven {
+    why: String,
+    /// What of it nobody passed, but for its check's own lines.
+    open: Vec<core::Open>,
+    /// What nobody passed of other work it brings in, a line each.
+    before: Vec<String>,
+}
+
+impl Unproven {
+    pub fn words(&self) -> String {
+        let mut out = self.why.clone();
+        let mut also = |text: String| out = format!("{}. {text}.", out.trim_end_matches('.'));
+        if !self.open.is_empty() {
+            also(format!("Nobody has passed: {}", self.open.iter().map(|open| format!("{} ({})", open.what, open.by)).collect::<Vec<_>>().join("; ")));
+        }
+        if !self.before.is_empty() {
+            also(format!("It brings in work nobody has passed in full: {}", self.before.iter().map(|line| line.trim_start_matches("- ")).collect::<Vec<_>>().join("; ")));
+        }
+        out
+    }
+
+    /// Whether a yes to `was` covers this: nothing new is said against it.
+    /// A review that started or accepted meanwhile takes nothing back.
+    pub fn stands_as(&self, was: &Self) -> bool {
+        self.why == was.why && self.open.iter().all(|now| was.open.iter().any(|then| now.stands_as(then))) && self.before.iter().all(|now| was.before.iter().any(|then| same_line(then, now)))
+    }
+}
+
+/// Whether two lines of what is open are the same one. What was not over
+/// then may stand elsewhere now, and is the same until it says something.
+pub(super) fn same_line(a: &str, b: &str) -> bool {
+    let of = |line: &str| line.split(" (not over: ").next().map(str::to_owned);
+    a == b || (a.contains(" (not over: ") && b.contains(" (not over: ") && of(a) == of(b))
+}
+
+/// What a land takes though nobody passed it.
+pub(super) struct Accepting {
+    /// Why, in the lead's words.
+    pub reason: Option<String>,
+    /// The lines that were open when it said so.
+    pub open: Vec<String>,
+}
+
+impl Accepting {
+    /// Whether the reason was given with `line` open ([`same_line`]).
+    pub fn covers(&self, line: &str) -> bool {
+        self.reason.is_some() && self.open.iter().any(|was| same_line(was, line))
+    }
+}
 
 /// Record what `lead`'s land of `ids` waits for now.
 fn set_landing(this: &mut Harness, lead: &str, ids: &[String], waits: &str) {
@@ -257,8 +376,8 @@ pub(super) fn land_told(ids: &[String], answer: &Result<Value, String>) -> Strin
 
 /// Why `task` came back with work that did not pass, when it did: a judged
 /// change on a branch of its own, waiting on the person; then what a yes
-/// leaves out, and what else it brings in.
-pub(super) fn unproven_why(task: &core::Task) -> Option<String> {
+/// leaves out, and what else it brings into `root`'s branch. Blocking.
+pub(super) fn unproven(task: &core::Task, all: &[Task], state: &std::path::Path, root: &std::path::Path) -> Option<Unproven> {
     let mut why = came_back(task)?;
     let verdict = task.verdict.as_ref();
     let mut also = |text: String| {
@@ -276,7 +395,11 @@ pub(super) fn unproven_why(task: &core::Task) -> Option<String> {
     for brought in task.judged().and_then(|v| v["brings_in"].as_array()).into_iter().flatten().filter_map(Value::as_str) {
         also(format!("It brings in {brought}"));
     }
-    Some(why)
+    // What a reviewer holds against it, and what nobody judged; a check's
+    // own lines are said above.
+    let open = core::unreviewed(task, all).into_iter().filter(|open| !open.by.starts_with("the check") && open.by != "no check ran").collect();
+    let before = worker_work::open_before(task, all, |from| worker_work::is_in(state, root, from));
+    Some(Unproven { why, open, before })
 }
 
 /// Why `task` needs the person, when it has work they could still take.

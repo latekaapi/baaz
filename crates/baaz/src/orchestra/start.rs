@@ -14,6 +14,100 @@ fn update_queued(task: &Task, apply: impl FnOnce(&mut Task) -> Option<Effect> + 
     }).flatten()
 }
 
+/// How a reviewer's inputs that Baaz made begin: a retry replaces them.
+const UNDER_REVIEW: &str = "The change under review: ";
+const BAAZ_RAN: &str = "Baaz ran ";
+
+/// How much of a diff a reviewer opens with; `changes_read` has the rest.
+const DIFF_GIVEN: usize = 24_000;
+
+/// The change `writer` made, for its reviewer: the commit it stands at, and
+/// its files and diff in words. `None` when git does not say. Blocking.
+fn change_under_review(writer: &Task) -> Option<(String, String)> {
+    let dir = std::path::PathBuf::from(writer.worktree.as_deref()?);
+    let (from, tip) = (writer.own_base()?.to_owned(), worker_work::tip_of(writer)?);
+    let read = |args: &[&str]| baaz_core::git_ops::run_git_large(&dir, args, std::time::Duration::from_secs(20)).ok();
+    let range = format!("{from}..{tip}");
+    let (stat, diff) = (read(&["diff", "--stat=160", &range])?, read(&["diff", "--no-color", "--no-ext-diff", &range])?);
+    let id = &writer.id;
+    let shown = match diff.char_indices().nth(DIFF_GIVEN) {
+        Some((at, _)) => format!("{}\n(cut here: read the rest a file at a time with changes_read, task {id})", &diff[..at]),
+        None => diff,
+    };
+    Some((tip.clone(), format!("{UNDER_REVIEW}\"{}\", {from}..{tip}. changes_read with task {id} reads it again, and with version base a file as it was before.\n{stat}\n{shown}", writer.title)))
+}
+
+/// What `reviewer` reads, each writer's work at the commit it stands at now,
+/// and in words the change of the one whose worktree it opens in. Blocking.
+fn given_to_read(reviewer: &Task, all: &[Task]) -> (Vec<core::Reading>, Option<String>) {
+    let opens_in = core::followed(reviewer, all);
+    let change = opens_in.map(|writer| (&writer.id, change_under_review(writer), writer));
+    let mut reading: Vec<core::Reading> = all
+        .iter()
+        .filter(|writer| writer.role.writes() && reviewer.reads(&writer.id))
+        .map(|writer| {
+            // The one it opens in: the very commit its diff is of, if any.
+            let tip = match &change {
+                Some((id, given, _)) if **id == writer.id => given.as_ref().map(|(tip, _)| tip.clone()),
+                _ => stands_at(writer),
+            };
+            core::Reading::of(writer, tip, reviewer, now())
+        })
+        .collect();
+    let words = change.map(|(id, given, writer)| {
+        let mut words = match given {
+            Some((_, words)) => words,
+            None => format!("{UNDER_REVIEW}Baaz could not read what \"{}\" changed. Read it with changes_read, task {id}, and name in not_checked what you could not see.", writer.title),
+        };
+        let before = worker_work::open_before(writer, all, |from| from.status == Status::Landed);
+        if !before.is_empty() {
+            words.push_str(&format!("\nIt goes on from earlier work, which lands with it and which nobody has passed in full:\n{}\nYour accept passes these too: hold if one of them still stands.", before.join("\n")));
+        }
+        // An accept passes what its reviewer was told of, and no more.
+        if let Some(read) = reading.iter_mut().find(|read| read.task == *id) {
+            read.before = before;
+        }
+        words
+    });
+    (reading, words)
+}
+
+/// The commit `writer`'s work stands at: its worktree's, else the one it was
+/// judged at (the worktree goes with a land). Blocking.
+fn stands_at(writer: &Task) -> Option<String> {
+    worker_work::tip_of(writer).or_else(|| writer.judged().and_then(|verdict| verdict["tip"].as_str()).map(str::to_owned))
+}
+
+/// `worker`, a reviewer, was sent more: it reads the work as it stands now,
+/// and its next word is about that. Blocking.
+pub(super) fn reads_again(worker: &str) {
+    let all = all_tasks();
+    let Some(reviewer) = all.iter().find(|t| t.worker_session.as_deref() == Some(worker) && !t.reading.is_empty()) else { return };
+    let tips: Vec<Option<String>> = reviewer.reading.iter().map(|read| all.iter().find(|t| t.id == read.task).and_then(stands_at)).collect();
+    let id = reviewer.id.clone();
+    with_db(move |conn| {
+        let Some(mut task) = crate::db::tasks::load(conn, &id).ok().flatten() else { return };
+        task.keep_review();
+        for (read, tip) in task.reading.iter_mut().zip(tips) {
+            (read.tip, read.at) = (tip, now());
+        }
+        save_task(conn, &task);
+    });
+}
+
+/// Plan 101 F10: what `command` says in the worktree under review, for its
+/// reviewer. Blocking.
+fn proof_run(dir: &std::path::Path, lead: &std::path::Path, command: &str) -> String {
+    let at = baaz_core::git_ops::run_git_large(dir, &["rev-parse", "--short", "HEAD"], std::time::Duration::from_secs(20)).map(|tip| format!(" at {}", tip.trim())).unwrap_or_default();
+    let (passed, tail, environment) = worker_work::run_task_check(dir, command, Some(lead));
+    let ended = match environment {
+        Some(cause) => format!("it could not run ({cause})"),
+        None if passed => "it exits 0".to_owned(),
+        None => "it fails".to_owned(),
+    };
+    format!("{BAAZ_RAN}`{command}` in the worktree under review{at}: {ended}. The end of its output:\n{tail}")
+}
+
 impl Harness {
     pub(super) fn caller_facts(&self, session: &str, cx: &gpui::App) -> Option<CallerFacts> {
         let runtime = self.registry.find_runtime(self.active.as_ref(), session, cx)?;
@@ -349,10 +443,24 @@ impl Harness {
         let Some(prompt) = prompt else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "say what the worker should do (task, or brief_file for a long brief)"))));
         };
-        let role = match Role::parse(text(&params, "role").as_deref()) {
+        // Plan 101 F10: naming work to review makes a reviewer.
+        let reviews = text(&params, "reviews");
+        let role = match Role::parse(text(&params, "role").as_deref().or(reviews.as_ref().map(|_| "reviewer"))) {
             Ok(role) => role,
             Err(r) => return call.answer(Err(refuse(r))),
         };
+        let proofs = texts(&params, "proofs");
+        if role.writes() && (reviews.is_some() || !proofs.is_empty()) {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "reviews and proofs are for a reviewer (or helper); a writer goes on from work with base"))));
+        }
+        // Each runs by itself, so each is judged by itself too.
+        let unfit = |line: &&String| provider::shell_guard::refuses_owner_config(line) || provider::shell_guard::push_in(line, &|name| provider::shell_guard::git_alias(&call.root, name)).is_some();
+        if let Some(line) = proofs.iter().find(unfit) {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, format!("`{line}` is no proof: a proof reads the work and says something, and changes nothing outside it")))));
+        }
+        if !proofs.is_empty() && reviews.is_none() {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "proofs run in the worktree under review: name its task in reviews"))));
+        }
         let provider = text(&params, "provider").unwrap_or_else(|| "claude-code".into());
         let Some(provider_id) = crate::providers::ProviderId::parse_known(&provider) else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, format!("unknown provider `{provider}` (agents_available lists them)")))));
@@ -400,7 +508,10 @@ impl Harness {
             return call.answer(Err(refuse(Refusal::new(Code::NotFound, "this session is not open in Baaz"))));
         };
         let lead_provider = lead_provider.as_str().to_owned();
-        let criteria: Vec<Criterion> = texts(&params, "criteria").into_iter().map(|text| Criterion { proof: proof_for(&text), text }).collect();
+        let criteria = match criteria_of(&params, "criteria") {
+            Ok(criteria) => criteria,
+            Err(refusal) => return call.answer(Err(refuse(refusal))),
+        };
         let asked = Budget {
             tokens: params.pointer("/budget/tokens").and_then(Value::as_u64).unwrap_or(Budget::default().tokens),
             minutes: params.pointer("/budget/minutes").and_then(Value::as_u64).map(|m| u32::try_from(m).unwrap_or(u32::MAX)).unwrap_or(Budget::default().minutes),
@@ -429,6 +540,8 @@ impl Harness {
             scope,
             budget,
             after: texts(&params, "after"),
+            reviews,
+            proofs,
             continues,
             effort: effort.clone(),
             created_at: now(),
@@ -438,8 +551,10 @@ impl Harness {
         if worker_mode(&task, lead_mode).is_none() {
             return call.answer(Err(refuse(push_unguarded(provider_id))));
         }
-        // docs/90 12.9: Baaz runs a writer's check itself.
-        let agreed = self.agree_check(&call.session, &call.root, task.check.clone().filter(|_| role.writes()), cx);
+        // docs/90 12.9: Baaz runs a writer's check itself, and the commands a
+        // reviewer is given the output of: the person agrees to them as one.
+        let runs = if role.writes() { task.check.clone() } else { Some(task.proofs.join("; ")).filter(|line| !line.is_empty()) };
+        let agreed = self.agree_check(&call.session, &call.root, runs, cx);
         cx.spawn(async move |this, cx| {
             let Some(asker) = Asker::agreed(call, agreed, &this, cx).await else { return };
             // The person may have answered much later: never wider than the
@@ -460,6 +575,27 @@ impl Harness {
                         task.parent = parent.map(|p| p.id.clone());
                         if let Some(missing) = task.after.iter().find(|id| !all.iter().any(|t| &t.id == *id)) {
                             return Err(Refusal::new(Code::NotFound, format!("no task {missing} to wait for")));
+                        }
+                        if let Some(id) = &task.reviews {
+                            let read = all.iter().find(|t| &t.id == id).ok_or_else(|| Refusal::new(Code::NotFound, format!("no task {id} to review")))?;
+                            if read.lead_session != task.lead_session {
+                                return Err(Refusal::new(Code::NotYours, format!("task {id} is another session's")));
+                            }
+                            let waits = task.after.contains(id);
+                            let why = if !read.role.writes() {
+                                Some(format!("task {id} is a {}'s, and changed nothing to review", read.role.as_str()))
+                            } else if read.status == Status::Landed {
+                                Some(format!("task {id} has landed: its work is in this folder, so say what to look at in the task"))
+                            } else if read.worktree.is_none() && !waits {
+                                Some(format!("task {id} has no worktree yet ({}): name it in after too, and the review starts when it passes", read.status.as_str()))
+                            } else if !task.proofs.is_empty() && !waits && !read.status.settled() {
+                                Some(format!("task {id} is {}, and proofs would run under its worker: name it in after too, and the review starts when it passes", read.status.as_str()))
+                            } else {
+                                None
+                            };
+                            if let Some(why) = why {
+                                return Err(Refusal::new(Code::WrongState, why));
+                            }
                         }
                         if let Some(from) = task.continues.as_ref().and_then(|from| all.iter().find(|t| &t.id == from)) {
                             if from.lead_session != task.lead_session {
@@ -542,7 +678,20 @@ impl Harness {
                     let all = with_db(|conn| crate::db::tasks::load_all(conn).unwrap_or_default()).unwrap_or_default();
                     let mut task = task;
                     let placed = match core::place_for(&task, &all, &root_bg) {
-                        core::Place::Folder(folder) => (task, folder, None, None),
+                        core::Place::Folder(folder) => {
+                            // Plan 101 F10: a reviewer opens on the change itself,
+                            // and knows what is asked of it.
+                            let opened = (task.role == Role::Reviewer || task.reviews.is_some()).then(|| {
+                                let (reading, change) = given_to_read(&task, &all);
+                                update_queued(&task, move |current| {
+                                    current.inputs.retain(|input| !input.starts_with(UNDER_REVIEW));
+                                    current.inputs.extend(change);
+                                    current.reading = reading;
+                                    None
+                                })
+                            }).flatten();
+                            (opened.unwrap_or(task), folder, None, None)
+                        }
                         core::Place::NewWorktree if isolated || !baaz_core::worktrees::in_git_repository(std::path::Path::new(&root_bg)) => {
                             // No git (or a capture): the writer shares the
                             // root, and its verdict will say so.
@@ -658,6 +807,26 @@ impl Harness {
                             let _ = this.update(cx, |this, cx| this.refresh_workers(&lead, cx));
                             return;
                         }
+                    }
+                }
+            }
+            if !task.proofs.is_empty() {
+                let held = task.clone();
+                let (folder, lead_root) = (workspace.clone(), this.update(cx, |this, cx| this.session_workspace(&task.lead_session, cx)).unwrap_or_default());
+                let run = cx.background_spawn(async move {
+                    let given: Vec<String> = held.proofs.iter().map(|command| proof_run(std::path::Path::new(&folder), std::path::Path::new(&lead_root), command)).collect();
+                    update_queued(&held, move |current| {
+                        current.inputs.retain(|input| !input.starts_with(BAAZ_RAN));
+                        current.inputs.extend(given);
+                        None
+                    })
+                });
+                match run.await {
+                    Some(current) => task = current,
+                    None => {
+                        crate::baaz_log!("orchestra: {} is no longer queued after its proofs; its reviewer does not open", task.id);
+                        let _ = this.update(cx, |this, cx| this.refresh_workers(&task.lead_session, cx));
+                        return;
                     }
                 }
             }

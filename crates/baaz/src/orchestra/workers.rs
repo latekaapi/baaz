@@ -281,6 +281,7 @@ impl Harness {
         cx.spawn(async move |this, cx| {
             let reopened = cx
                 .background_spawn(async move {
+                    start::reads_again(&worker);
                     with_db(move |conn| {
                         let mut task = crate::db::tasks::for_worker(conn, &worker).ok().flatten()?;
                         if !matches!(task.status, Status::Passed | Status::Failed | Status::NeedsYou) || (peer && task.question.is_some()) {
@@ -290,7 +291,7 @@ impl Harness {
                         task.run_again(now()).ok()?;
                         task.fixups = 0;
                         task.verdict = None;
-                        task.report = None;
+                        task.drop_report();
                         // A failed save still goes on: the person's answer
                         // or the fix-up reaches the worker, and the block
                         // says the status was not saved (N-02).
@@ -332,11 +333,13 @@ impl Harness {
         // `question` (plan 101 F6): the running fixture with the reviewer's
         // question to the person on its card in the lead.
         let question = rest.trim() == "question";
+        // `review-hold` (plan 101 V1): a finished writer its reviewer holds.
+        let held = rest.trim() == "review-hold";
         let (settled, asking) = match rest.trim() {
             "" | "running" | "question" => (false, false),
-            "settled" | "settled-folded" | "unchecked" => (true, false),
+            "settled" | "settled-folded" | "unchecked" | "review-hold" => (true, false),
             "needs-you" | "cost" | "stopped" => (false, rest.trim() == "needs-you"),
-            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you, question, cost or stopped")),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you, question, cost, stopped or review-hold")),
         };
         // `cost` (docs/95 8.2): the running fixture with what its workers
         // spent, as the ledger would add it up — nothing is read or written.
@@ -381,14 +384,32 @@ impl Harness {
             t
         };
         let line = |c: &str, state: &str, by: &str| json!({"criterion": c, "state": state, "by": by});
-        let tasks = if unchecked {
+        let tasks = if held {
+            // Plan 101 V1: Acme's review of Phase C, by its outcome.
+            let by = |finding: &str| format!("the reviewer (Review them): {finding}");
+            let findings = json!([
+                {"severity": "P0", "criterion": "2", "where": "/packs hero", "evidence": "two filled primary buttons"},
+                {"severity": "P0", "criterion": "3", "where": "/packs/fractions at 390", "evidence": "a box inside a box"},
+                {"severity": "P1", "criterion": "", "where": "/packs at 390", "evidence": "\"Mathematics\" breaks across two lines"},
+            ]);
+            let mut review = task(workers[1].0, workers[1].1, "codex", Role::Reviewer, Status::Passed, 12, Some(json!({"by": "the report", "criteria": []})));
+            review.report = Some(json!({"result": "Hold", "outcome": "hold", "findings": findings}));
+            vec![
+                task(workers[0].0, workers[0].1, "claude-code", Role::Writer, Status::Passed, 42, Some(json!({"passed": true, "criteria": [
+                    line("The tests pass", "met", "the check, `npm test` exits 0"),
+                    line("One primary button per screen", "not met", &by("P0 · /packs hero: two filled primary buttons")),
+                    line("No box inside a box", "not met", &by("P0 · /packs/fractions at 390: a box inside a box")),
+                ]}))),
+                review,
+            ]
+        } else if unchecked {
             let criteria = ["List uncovered paths", "Check empty input", "Review error handling", "Report missing tests"]
                 .map(|text| line(text, "not proven", "no check ran"));
             vec![task(workers[0].0, workers[0].1, "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": criteria})))]
         } else if settled {
             vec![
                 task("fixture-worker-write", "Write 15 questions", "claude-code", Role::Writer, Status::Passed, 6, Some(json!({"criteria": [line("15 questions on fractions", "not proven", "nothing checks it"), line("The tests pass", "met", "the check")]}))),
-                task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": [line("Each question reviewed as correct", "met", "the reviewer")]}))),
+                baaz_core::tasks::Task { report: Some(json!({"outcome": "accept"})), ..task("fixture-worker-review", "Review them", "codex", Role::Reviewer, Status::Passed, 3, Some(json!({"criteria": [line("Each question reviewed as correct", "met", "the reviewer")]}))) },
                 task("fixture-worker-import", "Import the approved ones", "muse", Role::Writer, Status::Passed, 1, Some(json!({"criteria": [line("14 rows in the questions table", "met", "the check"), line("The wording suits Quiz", "for you to judge", "you")]}))),
             ]
         } else if stopped {
@@ -564,7 +585,10 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
         Status::Reported | Status::Checking => WorkerState::Checking,
         // A-066: "passed" only with a criterion proven met; a task that
         // finished with none proven never reads as a verdict it did not get.
-        Status::Passed if !some_criterion_proven(t) => WorkerState::Unchecked,
+        // Plan 101 V1: a review reads by its outcome.
+        Status::Passed | Status::Landed if t.review().is_some_and(|r| r.outcome == core::Outcome::Hold) => WorkerState::Held,
+        Status::Passed if t.review().is_some() => WorkerState::Accepted,
+        Status::Passed if t.role == core::Role::Reviewer || !some_criterion_proven(t) => WorkerState::Unchecked,
         Status::Passed => WorkerState::Passed,
         Status::Failed => WorkerState::Failed,
         // Its lead has it; nothing is the person's to do.
@@ -586,6 +610,9 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
             // docs/90 2.7: never read as a report it did not make.
             None if stopped_without_reporting(t) => (state, "without reporting".to_owned()),
             None if asks_its_lead(t) => (state, "for its lead's answer".to_owned()),
+            None if t.status == Status::Passed && t.review().is_some_and(|r| !r.findings.is_empty()) => {
+                (state, t.review().into_iter().flat_map(|r| r.counts()).chain(Some(elapsed).filter(|e| !e.is_empty())).collect::<Vec<_>>().join(" · "))
+            }
             // Plan 101 F8: why Baaz stopped it, and what there is to take.
             None if stop_words(t).is_some() => (state, stop_words(t).unwrap_or_default()),
             None => match worker.and_then(|worker| live.get(worker)).filter(|_| t.status == Status::Running) {
@@ -644,7 +671,13 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
         let members = if ran.is_empty() { members } else { ran };
         let last = members.last().expect("a chain has a task");
         let worst = [Status::Failed, Status::Stopped].into_iter().find(|s| members.iter().any(|t| t.status == *s));
-        let state = worst.map_or_else(|| state_of(last), |s| state_of(&Task { status: s, ..(*last).clone() }));
+        // Nor does a review that held the work read as its last step's end.
+        let held = members.iter().any(|t| state_of(t) == WorkerState::Held);
+        let state = match worst {
+            Some(s) => state_of(&Task { status: s, ..(*last).clone() }),
+            None if held => WorkerState::Held,
+            None => state_of(last),
+        };
         let mut providers: Vec<String> = Vec::new();
         for t in &members {
             let name = label(&t.provider);
@@ -680,7 +713,9 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
                     by: l["by"].as_str().unwrap_or_default().to_owned().into(),
                 })
                 .collect();
-            Some(CriteriaTask { title: t.title.clone().into(), provider: label(&t.provider).into(), lines })
+            // Its result heads a review's lines, findings and all.
+            let title = t.review().map_or_else(|| t.title.clone(), |review| format!("{}: {}", t.title, review.words()));
+            Some(CriteriaTask { title: title.into(), provider: label(&t.provider).into(), lines })
         })
         .collect();
     (rows, summary)

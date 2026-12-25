@@ -375,8 +375,12 @@ impl Harness {
         let amendment = match call.params.get("amend") {
             None | Some(Value::Null) => None,
             Some(amend) => {
+                let criteria = match amend.get("criteria").map(|_| criteria_of(amend, "criteria")).transpose() {
+                    Ok(criteria) => criteria,
+                    Err(refusal) => return call.answer(Err(refuse(refusal))),
+                };
                 let amendment = core::Amendment {
-                    criteria: amend.get("criteria").map(|_| texts(amend, "criteria")),
+                    criteria,
                     scope: amend.get("scope").map(|_| texts(amend, "scope")),
                     budget: None,
                 };
@@ -433,7 +437,7 @@ impl Harness {
                                 minutes: mins.map_or(task.budget.minutes, |m| minutes(m).min(most.minutes.max(task.budget.minutes))),
                             });
                             let past_the_ceiling = budget.is_some_and(|(tokens, mins)| tokens.is_some_and(|t| t > most.tokens) || mins.is_some_and(|m| minutes(m) > most.minutes));
-                            task.amend(&amendment, proof_for, now()).map_err(|refusal| match refusal.code {
+                            task.amend(&amendment, now()).map_err(|refusal| match refusal.code {
                                 Code::OverBudget if past_the_ceiling => Refusal::new(
                                     Code::OverBudget,
                                     format!("{}. You may give a task at most {} tokens and {} minutes in all; the person can give it more, from the \u{22ef} menu of its session", refusal.message, core::token_words(most.tokens), most.minutes),

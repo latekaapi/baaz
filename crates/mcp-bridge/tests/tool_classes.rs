@@ -63,7 +63,7 @@ fn tools_list_advertises_the_tables_annotations() {
         ("browser_console", &read),
         ("browser_network", &read),
         ("browser_errors", &read),
-        ("browser_emulate", &act),
+        ("browser_emulate", &read),
         ("browser_upload", &destroys),
         ("browser_ask", &act),
         ("session_search", &read),

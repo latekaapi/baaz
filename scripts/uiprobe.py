@@ -1563,6 +1563,8 @@ ENTRIES.update({
     "workers-needs-you":       _populated("workers-fixture:needs-you", replay=True, sidebar=False),
     # Plan 101 F8: a writer stopped at its budget says why, and what it committed.
     "worker-stopped-budget":   _populated("workers-fixture:stopped", replay=True, sidebar=False),
+    # Plan 101 V1: a review that holds the work never reads as passed.
+    "workers-review-hold":     _populated("workers-fixture:review-hold", replay=True, sidebar=False),
     # Plan 101 F6: a worker's question to the person, words typed on its card.
     "worker-question-typed":   _populated("workers-fixture:question;answer-draft:Keep it, but gate it at release.", replay=True, sidebar=False),
     "workers-summary":         _populated("workers-fixture:settled", replay=True, sidebar=False),

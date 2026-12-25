@@ -1,10 +1,12 @@
 //! Blocking worktree, verdict and landing operations for worker tasks.
 
+use std::collections::HashMap;
+
 use baaz_core::tasks::{self as core, Code, Refusal, Status, Task};
 use mcp_bridge::names;
 use serde_json::{json, Value};
 
-use super::{now, with_db};
+use super::{all_tasks, now, with_db};
 
 /// How long one git read about a task's work may take. Longer than the
 /// header's: a read that is given up on is never taken as "no commit".
@@ -225,6 +227,39 @@ fn land_base(task: &Task, earlier: &[Task], landed: impl Fn(&Task) -> bool) -> O
     task.base.clone()
 }
 
+/// What nobody passed of the work `task` went on from, which a land of it
+/// brings in, up to what `is_in` the project already: a line each under that
+/// work's title. Not what an accept of later work passed with it
+/// ([`core::passed_before`]). Blocking.
+pub(super) fn open_before(task: &Task, all: &[Task], is_in: impl Fn(&Task) -> bool) -> Vec<String> {
+    let (mut open, mut passed) = (Vec::new(), core::passed_before(task, all));
+    for from in earlier_work(task).iter().take_while(|from| !is_in(from)) {
+        open.extend(open_in(from, all).into_iter().filter(|line| !passed.iter().any(|told| super::landing::same_line(told, line))));
+        passed.extend(core::passed_before(from, all));
+    }
+    open
+}
+
+/// What is open in `from`, work another task brings in: of work that passed
+/// what nobody passed ([`core::unreviewed`]); of any other what a review
+/// holds against it, and that it still runs or waits for an answer. That it did not pass its check
+/// is in the later task's verdict, whose own check ran over it.
+fn open_in(from: &Task, all: &[Task]) -> Vec<String> {
+    let line = |open: core::Open| format!("- {}: {open}", from.title);
+    if from.judged().is_some_and(|judged| judged["passed"] == true) {
+        return core::unreviewed(from, all).into_iter().map(line).collect();
+    }
+    let going = if from.question.is_some() { Some("waiting for an answer") } else { (!from.status.settled()).then_some(from.status.as_str()) };
+    let runs = going.map(|how| core::Open { what: "its work".into(), state: "not over".into(), by: format!("it is {how}") });
+    core::held_against(from, all).into_iter().chain(runs).map(line).collect()
+}
+
+/// Whether `task`'s work is in `root`'s branch, landed or merged by hand.
+/// Blocking.
+pub(super) fn is_in(state_dir: &std::path::Path, root: &std::path::Path, task: &Task) -> bool {
+    task.status == Status::Landed || matches!(merged_already(state_dir, root, task), Ok(baaz_core::land::Merged::Yes))
+}
+
 /// The earlier work a land of `task` would bring in that did not pass, in
 /// words: the task itself is judged on what it adds. Blocking.
 fn brings_unproven(task: &Task) -> Vec<String> {
@@ -411,10 +446,11 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
     let (at, reported) = (now(), task.updated_at);
     let _ = task.move_to(Status::Checking, at);
     if !task.role.writes() {
-        let reviewer_ok = task.report.is_some();
-        let lines: Vec<Value> = task.criteria.iter().map(|c| core::criterion_line(c, None, None, Some(reviewer_ok))).collect();
-        task.verdict = Some(json!({"passed": reviewer_ok, "by": "the report", "criteria": lines}));
-        let _ = task.move_to(if reviewer_ok { Status::Passed } else { Status::Failed }, at);
+        // Plan 101 V1: finished, so what waits on it starts; what it found
+        // is its outcome, which says "passed" of nothing.
+        let review = task.review();
+        task.verdict = Some(json!({"by": "the report", "criteria": core::review_lines(&task, review.as_ref())}));
+        let _ = task.move_to(if task.report.is_some() { Status::Passed } else { Status::Failed }, at);
         return (task, None);
     }
     let Found { verdict, ok, failures, tail } = look_at(&task, lead, check);
@@ -469,7 +505,7 @@ fn look_at(task: &Task, lead: Option<&std::path::Path>, check: Result<baaz_core:
         Ok(read) => read,
         // Nothing is known of its commits: Baaz's, and said as that.
         Err(cause) => {
-            let lines: Vec<Value> = task.criteria.iter().map(|c| core::criterion_line(c, None, None, None)).collect();
+            let lines: Vec<Value> = task.criteria.iter().map(|c| core::criterion_line(c, None, None)).collect();
             let environment = format!("{cause}, so it does not know what the worker committed. This is Baaz's, not the worker's work.");
             return Found { verdict: json!({"passed": false, "failures": [], "criteria": lines, "cause": cause, "environment": environment}), ok: false, failures: Vec::new(), tail: String::new() };
         }
@@ -516,11 +552,13 @@ fn look_at(task: &Task, lead: Option<&std::path::Path>, check: Result<baaz_core:
     let matched = core::match_claims(&task.criteria, &claims).unwrap_or_else(|_| vec![None; task.criteria.len()]);
     let ok = failures.is_empty() && environment.is_none();
     // A check that could not run proves nothing either way.
-    let lines: Vec<Value> = task.criteria.iter().zip(&matched).map(|(c, claim)| core::criterion_line(c, claim.as_ref(), environment.is_none().then_some(ok), None)).collect();
+    let command = check.describe();
+    let lines: Vec<Value> = task.criteria.iter().zip(&matched).map(|(c, claim)| core::criterion_line(c, claim.as_ref(), environment.is_none().then_some((ok, command.as_str())))).collect();
     let mut verdict = json!({
         "passed": ok,
         "check": check.describe(),
         "commits": commits,
+        "tip": tip_of(task),
         "failures": failures,
         "check_files_touched": check_files,
         "tail": if ok { Value::Null } else { json!(short_tail) },
@@ -637,7 +675,7 @@ pub(crate) fn settle_unreported(mut task: Task, ended: Ended, at: i64) -> Task {
     }
     let nothing = if task.role.writes() { (commits == Ok(0)).then_some("it stopped without calling report, and made no commit") } else { reply.trim().is_empty().then_some("it stopped without calling report, and said nothing") };
     if let Some(why) = nothing {
-        let lines: Vec<Value> = task.criteria.iter().map(|c| core::criterion_line(c, None, None, None)).collect();
+        let lines: Vec<Value> = task.criteria.iter().map(|c| core::criterion_line(c, None, None)).collect();
         task.verdict = Some(json!({"passed": false, "stopped_without_reporting": true, "failures": [why], "criteria": lines}));
         let _ = task.move_to(Status::Stopped, at);
         return task;
@@ -689,13 +727,17 @@ pub(super) fn land_tasks(
     skip: &[String],
     check: baaz_core::checks::Check,
     taken: super::landing::Taken,
+    accepting: super::landing::Accepting,
 ) -> Result<Value, Refusal> {
     let tasks = with_db(move |conn| ids.into_iter().map(|id| crate::db::tasks::load(conn, &id).ok().flatten().ok_or(id)).collect::<Vec<_>>()).unwrap_or_default();
     let state_dir = crate::store::support_dir();
     let mut items = Vec::new();
+    let all = all_tasks();
     // The tasks to land, each with its branch's tip and what it went on from.
     let mut found: Vec<(Task, Option<String>, Vec<Task>)> = Vec::new();
     let mut by_hand: Vec<Task> = Vec::new();
+    // What nobody passed of the other work each brings in.
+    let mut brought: HashMap<String, Vec<String>> = HashMap::new();
     let tasks = tasks.into_iter().collect::<Result<Vec<Task>, String>>().map_err(|id| Refusal::new(Code::NotFound, format!("no task {id}")))?;
     let mut tasks: Vec<(Task, Vec<Task>)> = tasks.into_iter().map(|task| { let earlier = earlier_work(&task); (task, earlier) }).collect();
     // A task lands after the work it went on from, in whatever order named.
@@ -719,13 +761,28 @@ pub(super) fn land_tasks(
         if !ready {
             return Err(Refusal::new(Code::WrongState, format!("task {} is {}; passed work lands, and work that came back without passing when the person says yes on Baaz's card", task.id, task.status.as_str())));
         }
+        // What was agreed to is what was said then. A review may have come
+        // since (a card was up, the project's check waited): it holds.
+        if took {
+            let now = super::landing::unproven(&task, &all, &state_dir, root);
+            if let Some(now) = now.filter(|now| !now.stands_as(&taken[&task.id].why)) {
+                return Err(Refusal::new(Code::WrongState, format!("nothing was landed: how \"{}\" stands changed while the card was up: {}", task.title, now.words())));
+            }
+        } else if task.status == Status::Passed {
+            let open = super::landing::open_at_land(&task, &all, &state_dir, root);
+            let new: Vec<String> = open.into_iter().filter(|line| !accepting.covers(line)).collect();
+            if !new.is_empty() {
+                return Err(super::landing::nobody_passed(&new));
+            }
+            brought.insert(task.id.clone(), open_before(&task, &all, |from| is_in(&state_dir, root, from)));
+        }
         if task.worktree.is_none() {
             return Err(Refusal::new(Code::WrongState, format!("task {} has no branch of its own to land (it worked in the project folder)", task.id)));
         }
         let (worktree, branch) = task_branch(&state_dir, &task);
         let in_already = |from: &Task| from.status == Status::Landed || found.iter().any(|(t, _, before)| t.id == from.id || before.iter().any(|t| t.id == from.id)) || matches!(merged_already(&state_dir, root, from), Ok(baaz_core::land::Merged::Yes));
         let base = land_base(&task, &earlier, in_already);
-        items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, base, worktree, accepted: took.then(|| taken[&task.id].clone().unwrap_or_default()) });
+        items.push(baaz_core::land::Item { task_id: task.id.clone(), branch, base, worktree, accepted: took.then(|| taken[&task.id].tip.clone().unwrap_or_default()) });
         let tip = tip_of(&task);
         found.push((task, tip, earlier));
     }
@@ -759,10 +816,29 @@ pub(super) fn land_tasks(
         })
         .collect();
     let unproven: Vec<String> = items.iter().filter(|item| item.accepted.is_some()).map(|item| item.task_id.clone()).collect();
+    let reason = accepting.reason.clone();
+    // What came in with those keeps the reason too.
+    let with_them: Vec<String> = came_in.iter().flat_map(|(ids, _)| ids.iter().cloned()).collect();
     with_db(move |conn| {
-        for mut task in found.into_iter().map(|(task, ..)| task).filter(|t| landed.contains(&t.id)) {
-            if task.watched && task.status == Status::Reported || taken.contains_key(&task.id) {
+        let all = crate::db::tasks::load_all(conn).unwrap_or_default();
+        if let Some(reason) = &reason {
+            for from in all.iter().filter(|from| with_them.contains(&from.id) && from.judged().is_some_and(|judged| judged["passed"] == true)) {
+                let mut from = from.clone();
+                let title = from.title.clone();
+                core::take_unreviewed(&mut from, &all, reason, &[], |open| accepting.covers(&format!("- {title}: {open}")));
+                super::save_task(conn, &from);
+            }
+        }
+        for task in found.into_iter().map(|(task, ..)| task).filter(|t| landed.contains(&t.id)) {
+            // As the row stands now: a review may have marked it meanwhile.
+            let mut task = crate::db::tasks::load(conn, &task.id).ok().flatten().unwrap_or(task);
+            if task.status != Status::Landed {
                 task.status = Status::Passed;
+            }
+            if let Some(reason) = &reason {
+                let title = task.title.clone();
+                let brought = brought.get(&task.id).map(Vec::as_slice).unwrap_or_default();
+                core::take_unreviewed(&mut task, &all, reason, brought, |open| accepting.covers(&format!("- {title}: {open}")));
             }
             // A refused move (a task already landed) is a no-op by design
             // (`Task::move_to` keeps the status); the save still records
@@ -1263,7 +1339,7 @@ mod judge_scope_tests {
         let verdict = judged.verdict.clone().unwrap();
         assert!(verdict["cause"].as_str().unwrap_or_default().contains("could not read the worktree"), "{verdict}");
         assert!(verdict["commits"].is_null() && !verdict.to_string().contains("no commit"), "{verdict}");
-        assert!(crate::orchestra::landing::unproven_why(&judged).is_some(), "the person can still take it");
+        assert!(crate::orchestra::landing::unproven(&judged, &[], &dir, &root).is_some(), "the person can still take it");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1276,7 +1352,7 @@ mod judge_scope_tests {
             verdict.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             let mut task = judged_with(verdict);
             task.status = Status::NeedsYou;
-            crate::orchestra::landing::unproven_why(&task).unwrap()
+            crate::orchestra::landing::unproven(&task, &[], Path::new("/nowhere"), Path::new("/nowhere")).unwrap().words()
         };
         let start = "Baaz stopped it before it reported: spent 2100 of 2000 tokens. What it committed passes npm test.";
         assert_eq!(words(json!({})), start);
@@ -1285,6 +1361,9 @@ mod judge_scope_tests {
         assert_eq!(words(json!({"preserve_failed": "its uncommitted files could not be saved"})), format!("{start} Not in this: its uncommitted files could not be saved."));
         let judged = json!({"commits": 1, "passed": true, "check": "npm test", "brings_in": ["“Phase C”, which did not pass (npm test failed)"]});
         assert_eq!(words(json!({"judged": judged})), format!("{start} It brings in “Phase C”, which did not pass (npm test failed)."));
+        let lines = json!([{"criterion": "tests pass", "state": "met", "by": "the check, npm test"}, {"criterion": "the review \"C\"", "state": "not met", "by": "the reviewer (C): hold · 2 P0"}, {"criterion": "calm", "state": "for you to judge", "by": "you"}]);
+        let judged = json!({"commits": 1, "passed": true, "check": "npm test", "criteria": lines});
+        assert_eq!(words(json!({"judged": judged})), format!("{start} Nobody has passed: the review \"C\" (the reviewer (C): hold · 2 P0)."), "a yes is to that too");
     }
 
     fn judged_with(verdict: Value) -> Task {

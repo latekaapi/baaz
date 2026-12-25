@@ -168,7 +168,7 @@ fn r01_a_review_reporting_while_a_writer_runs_wakes_the_lead(cx: &mut gpui::Test
     let _writer = delegate(&baaz, vc, &lead, &root, json!({"task": "[hold 1200000] Phase B", "title": "Phase B", "provider": "codex"}));
     let review = delegate(&baaz, vc, &lead, &root, json!({"task": "Review Phase A", "title": "Review Phase A", "provider": "codex", "role": "reviewer"}));
     tally.step(&baaz, vc, &lead);
-    report(&baaz, vc, &review, &root, json!({"result": "accept: no P0"}));
+    report(&baaz, vc, &review, &root, json!({"result": "no P0", "outcome": "accept"}));
     tally.step(&baaz, vc, &lead);
     let woken = wakes(&to, &lead);
     assert_eq!(woken.len(), 1, "one wake while the writer still runs: {woken:#?}");
@@ -748,7 +748,6 @@ fn r17c_a_continuation_that_waited_starts_once_the_first_lands(cx: &mut gpui::Te
 /// R14 · A review reports "hold, 2 P0": never worded passed, the reviewed
 /// criteria read not met, and a land names them.
 #[gpui::test]
-#[ignore = "plan 101 stage 4a: run with --ignored to see it fail"]
 fn r14_a_review_that_holds_is_never_worded_passed(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r14");
     let mut tally = Tally::default();
@@ -757,6 +756,8 @@ fn r14_a_review_that_holds_is_never_worded_passed(cx: &mut gpui::TestAppContext)
     commit_in(status_of(&write).worktree.as_deref().unwrap(), "hero.css", "a {}\n");
     report(&baaz, vc, &write, &root, json!({"result": "C done"}));
     tally.step(&baaz, vc, &lead);
+    // The lead's turn on that ends, so the next is told at once.
+    super::goals::finish_turn(&runtime(&baaz, vc, &lead), vc, 1, "Noted.");
     let review = delegate(&baaz, vc, &lead, &root, json!({"task": "Review Phase C", "title": "Review Phase C", "provider": "codex", "role": "reviewer", "after": [write]}));
     tally.step(&baaz, vc, &lead);
     report(&baaz, vc, &review, &root, json!({
@@ -784,7 +785,6 @@ fn r14_a_review_that_holds_is_never_worded_passed(cx: &mut gpui::TestAppContext)
 /// word, nor by a reviewer citing a capture it was never given. (Stage 4b
 /// adds the half where a reviewer cites a delivered capture and it is met.)
 #[gpui::test]
-#[ignore = "plan 101 stage 4a: run with --ignored to see it fail"]
 fn r15_a_screen_criterion_is_not_proven_by_the_writers_word(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r15");
     let mut tally = Tally::default();
@@ -811,7 +811,6 @@ fn r15_a_screen_criterion_is_not_proven_by_the_writers_word(cx: &mut gpui::TestA
 /// R16 · A reviewer delegated with `reviews:` and no `after` opens in the
 /// writer's worktree, with the diff as an input.
 #[gpui::test]
-#[ignore = "plan 101 stage 4a: run with --ignored to see it fail"]
 fn r16_a_reviewer_with_reviews_opens_on_the_writers_work(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r16");
     let mut tally = Tally::default();

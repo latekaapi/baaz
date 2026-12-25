@@ -34,8 +34,7 @@ mod resume;
 mod stalls;
 mod landing;
 mod workers;
-use reports::{steps_title, some_criterion_proven};
-pub(crate) use reports::proof_for;
+use reports::{criteria_of, ended_word, steps_title, some_criterion_proven};
 #[cfg(test)]
 pub(crate) use reports::wake_text;
 pub(crate) use resume::CONTINUE_TEXT;
@@ -425,6 +424,17 @@ fn text(params: &Value, key: &str) -> Option<String> {
     params.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
 }
 
+/// Whether a land's `reason`, given with `open` lines open, covers `line`.
+#[cfg(test)]
+pub(crate) fn covers(reason: &str, open: &[&str], line: &str) -> bool {
+    landing::Accepting { reason: Some(reason.into()), open: open.iter().map(|&line| line.to_owned()).collect() }.covers(line)
+}
+
+/// Every task on file. Blocking.
+pub(crate) fn all_tasks() -> Vec<Task> {
+    with_db(|conn| crate::db::tasks::load_all(conn).unwrap_or_default()).unwrap_or_default()
+}
+
 fn texts(params: &Value, key: &str) -> Vec<String> {
     match params.get(key) {
         Some(Value::Array(items)) => items.iter().filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)).collect(),
@@ -564,6 +574,10 @@ pub(crate) fn task_summary(task: &Task, live: Option<&str>) -> Value {
     }
     if let Some(question) = &task.question {
         v["question"] = json!({"asks": question.text, "options": question.options, "of": question.to});
+    }
+    // Plan 101 V1: a review reads by its outcome, never as passed.
+    if !task.role.writes() && matches!(task.status, Status::Passed | Status::Landed) {
+        v["status"] = json!(ended_word(task));
     }
     if let Some(report) = &task.report {
         v["report"] = report.clone();
@@ -794,6 +808,48 @@ mod needs_you_tests {
         assert!(text.contains("): finished, not checked"), "{text}");
         assert!(!text.contains("): passed"), "{text}");
         assert!(wake_text(&[proven], &[]).contains("): passed"));
+    }
+
+    /// Plan 101 V1: Acme's reviewers said "hold, 2 P0" and every
+    /// surface said passed. Each words a review from its outcome.
+    #[test]
+    fn a_review_that_holds_is_never_worded_passed() {
+        use aui::transcript::WorkerState;
+        let review = |report: Value| Task { role: Role::Reviewer, title: "Review Phase C".into(), status: Status::Passed, started_at: Some(0), updated_at: 3 * 60_000, report: Some(report), verdict: Some(json!({"by": "the report", "criteria": []})), ..running("w-1") };
+        let hold = review(json!({"result": "Hold Phase C", "outcome": "hold", "findings": [{"severity": "P0", "where": "/trip", "evidence": "two filled primaries"}, {"severity": "P1", "evidence": "a word breaks"}], "not_checked": ["390 wide"]}));
+        let (rows, summary) = workers_view(std::slice::from_ref(&hold), 9 * 60_000, &HashMap::new(), &HashMap::new());
+        assert_eq!((rows[0].state, rows[0].elapsed.as_ref()), (WorkerState::Held, "1 P0 · 1 P1 · 3m"));
+        assert_eq!(summary[0].title.as_ref(), "Review Phase C: hold · 1 P0 · 1 P1");
+        let wake = wake_text(std::slice::from_ref(&hold), &[]);
+        assert!(wake.contains("Review Phase C (codex, reviewer): hold · 1 P0 · 1 P1") && wake.contains("P0 · /trip: two filled primaries") && wake.contains("did not look at: 390 wide") && !wake.contains("): passed"), "{wake}");
+        assert!(wake.contains("Do not land work a reviewer holds") && !wake.contains("including work marked"), "{wake}");
+        let status = task_summary(&hold, None).to_string();
+        assert!(status.contains("hold · 1 P0 · 1 P1") && !status.contains("passed"), "{status}");
+        let accept = review(json!({"outcome": "accept"}));
+        assert_eq!(workers_view(std::slice::from_ref(&accept), 0, &HashMap::new(), &HashMap::new()).0[0].state, WorkerState::Accepted);
+        assert!(wake_text(&[accept], &[]).contains("reviewer): accepted"));
+        // Its last reply taken for a report has no outcome: never a pass.
+        let none = review(json!({"result": "I would hold this"}));
+        assert_eq!(workers_view(std::slice::from_ref(&none), 0, &HashMap::new(), &HashMap::new()).0[0].state, WorkerState::Unchecked);
+        assert_eq!(task_summary(&none, None)["status"], "finished, not checked", "nor to its lead's task_status");
+        assert!(wake_text(&[none], &[]).contains("finished, not checked"));
+        // Folded with the steps around it, a hold still shows.
+        let step = |id: &str, after: &str| Task { id: id.into(), after: vec![after.into()], role: Role::Helper, status: Status::Passed, title: id.into(), ..running("w-9") };
+        let chain = [Task { id: "write".into(), role: Role::Writer, status: Status::Passed, ..running("w-8") }, Task { id: "review".into(), after: vec!["write".into()], ..hold }, step("notes", "review")];
+        let (rows, _) = workers_view(&chain, 0, &HashMap::new(), &HashMap::new());
+        assert_eq!((rows.len(), rows[0].state), (1, WorkerState::Held));
+    }
+
+    /// Plan 101 V2: the lead says how a criterion is proven; without a word
+    /// from it Baaz guesses from the text, and an unknown word is refused.
+    #[test]
+    fn an_explicit_proof_overrides_the_guess() {
+        let params = json!({"criteria": ["the tests pass", {"text": "the tests pass at 390 wide", "proof": "screen"}, {"text": "it looks calm", "proof": "reviewer"}, {"text": "prices are right", "proof": "person"}]});
+        let proofs: Vec<Proof> = criteria_of(&params, "criteria").unwrap().into_iter().map(|c| c.proof).collect();
+        assert_eq!(proofs, [Proof::Check, Proof::Screen, Proof::Reviewer, Proof::User]);
+        for bad in [json!({"criteria": [{"text": "x", "proof": "vibes"}]}), json!({"criteria": [{"proof": "check"}]})] {
+            assert_eq!(criteria_of(&bad, "criteria").unwrap_err().code, Code::BadArgument, "{bad}");
+        }
     }
 
     /// docs/90 5.5: on a frozen clock, a running
