@@ -11,13 +11,17 @@ use gpui::{App, Entity};
 use mcp_bridge::names;
 use serde_json::{Value, json};
 
-use crate::browser::automation::{tools, Job as PageJob, JobStep, PersonAsk, TabHandle};
+use crate::browser::automation::{measure, tools, Job as PageJob, JobStep, PersonAsk, TabHandle};
 
 use super::{SessionAliases, send};
 
 /// How long a `browser_*` evaluation waits for the page's answer before
 /// the tool reports [`BROWSER_NO_ANSWER`].
 const BROWSER_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long one capture of a walk may take, its steps' waits in it.
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Whose jobs a walk's are: no session has this id.
+const WALKER: &str = "baaz-walk";
 /// What a `browser_*` tool reports when the page never answered.
 const BROWSER_NO_ANSWER: &str = "the page did not answer";
 
@@ -205,6 +209,7 @@ fn browser_activity_label(tool: &str, params: &Value) -> String {
         names::BROWSER_CONSOLE | names::BROWSER_ERRORS => "reading the console".into(),
         names::BROWSER_NETWORK => "reading the network log".into(),
         names::BROWSER_EMULATE => "setting up the viewport".into(),
+        names::BROWSER_MEASURE => "measuring the page".into(),
         names::BROWSER_WAIT => "waiting for the page".into(),
         names::BROWSER_RUN => "running a script".into(),
         names::BROWSER_FETCH => "fetching a page".into(),
@@ -502,6 +507,34 @@ impl PageTools {
             waking: None,
             opens: false,
         });
+    }
+
+    /// One capture of a walk on `page`, a page of Baaz's own that no session
+    /// holds: the answer as a tool's reply. [`super::TerminalService::run_on_page`]
+    /// wakes the pump for it.
+    pub(super) fn run_capture(&self, page: Entity<WebviewState>, capture: measure::Capture) -> mpsc::Receiver<String> {
+        let (reply, answer) = mpsc::channel();
+        self.jobs.borrow_mut().push(RunningJob {
+            id: Value::Null,
+            session: WALKER.to_owned(),
+            tab: None,
+            label: "capturing a screen".to_owned(),
+            deadline: Instant::now() + CAPTURE_TIMEOUT,
+            reply,
+            start: Some(Box::new(move |tab: TabHandle| PageJob::new(tab, move |ctx| measure::walk(ctx, capture)))),
+            job: None,
+            view: Some(page),
+            in_flight: None,
+            asking: None,
+            waking: None,
+            opens: false,
+        });
+        answer
+    }
+
+    /// Forget what the tools remember of `page`, which is going.
+    pub(crate) fn forget_page(&self, page: &Entity<WebviewState>) {
+        self.tab_agents.borrow_mut().remove(&page.entity_id());
     }
 
     /// The host of `session`'s current page.
@@ -921,6 +954,7 @@ impl PageTools {
             names::BROWSER_NETWORK => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::network(ctx, args))),
             names::BROWSER_ERRORS => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::errors(ctx, args))),
             names::BROWSER_EMULATE => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::emulate(ctx, args))),
+            names::BROWSER_MEASURE => Box::new(move |handle| PageJob::new(handle, move |ctx| measure::measure(ctx, args))),
             names::BROWSER_UPLOAD => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::upload(ctx, args))),
             names::BROWSER_ASK => Box::new(move |handle| PageJob::new(handle, move |ctx| tools::ask_tool(ctx, args))),
             // `execute` only routes the browser family here.
@@ -1009,7 +1043,7 @@ pub(crate) const WAKE_TAB: &str = "wake";
 fn read_only_tool(tool: &str) -> bool {
     matches!(
         tool,
-        names::BROWSER_SNAPSHOT | names::BROWSER_READ | names::BROWSER_SCREENSHOT | names::BROWSER_WAIT | names::BROWSER_CONSOLE | names::BROWSER_NETWORK | names::BROWSER_ERRORS
+        names::BROWSER_SNAPSHOT | names::BROWSER_READ | names::BROWSER_SCREENSHOT | names::BROWSER_WAIT | names::BROWSER_CONSOLE | names::BROWSER_NETWORK | names::BROWSER_ERRORS | names::BROWSER_MEASURE
     )
 }
 

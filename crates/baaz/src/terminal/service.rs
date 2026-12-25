@@ -717,6 +717,13 @@ impl TerminalService {
             .insert(from.to_owned(), to.to_owned());
     }
 
+    /// One capture of a walk on `page`: the answer comes as a tool's reply.
+    pub(crate) fn run_on_page(&self, page: gpui::Entity<aui_webview::WebviewState>, capture: crate::browser::automation::measure::Capture) -> mpsc::Receiver<String> {
+        let answer = self.page_tools.run_capture(page, capture);
+        let _ = self.shared.wake.unbounded_send(());
+        answer
+    }
+
     /// The wake signal for the UI-side pump: one message per queued job.
     /// Taken once; `None` after.
     pub fn take_wake(&self) -> Option<futures::channel::mpsc::UnboundedReceiver<()>> {

@@ -733,6 +733,7 @@ impl SessionView {
         // Its header folds it to the one line that keeps the count of
         // criteria met, and opens it again (owner, 20 Dec 2026).
         let summary_runtime = self.runtime.clone();
+        let screens_runtime = self.runtime.clone();
         let summary_open = !rt.delegation.summary_folded;
         let summary = (settled && !card_waits && rt.delegation.workers_open != Some(false) && !rt.delegation.delegated.is_empty()).then(|| {
             aui::transcript::criteria_card("workers-summary", rt.delegation.delegated.clone()).open(summary_open).on_toggle(move |_, cx| {
@@ -741,6 +742,7 @@ impl SessionView {
                     cx.emit(RuntimeEvent::Changed);
                 })
             })
+            .on_screens(move |task, _, cx| screens_runtime.update(cx, |_, cx| cx.emit(SessionEvent::ShowScreens { task: task.to_string() })))
         });
         // On the transcript's measure, like the composer under it.
         Some(

@@ -192,6 +192,8 @@ pub(crate) struct Orchestra {
     /// declares, by (session, which, command), with the asks that joined each: one card per command, and its answer
     /// goes to every ask ([`Harness::ask_declared`]).
     pub(crate) check_asks: HashMap<(String, crate::project_run::Declared, String), Vec<crate::agent_checks::DeclaredReply>>,
+    /// Plan 101 V3, V4: the projects Baaz serves to look at their screens.
+    pub(crate) walks: crate::walks::Walks,
 }
 
 /// docs/90 12.3: how many sessions one session's agent may open in an hour.
@@ -435,6 +437,17 @@ pub(crate) fn covers(reason: &str, open: &[&str], line: &str) -> bool {
 /// Every task on file. Blocking.
 pub(crate) fn all_tasks() -> Vec<Task> {
     with_db(|conn| crate::db::tasks::load_all(conn).unwrap_or_default()).unwrap_or_default()
+}
+
+/// Task `id` of `all`, for `session`: its lead, its worker, or whoever
+/// reviews or follows it.
+pub(crate) fn read_by<'a>(all: &'a [Task], id: &str, session: &str) -> Result<&'a Task, String> {
+    let task = all.iter().find(|t| t.id == id).ok_or_else(|| format!("no task {id}"))?;
+    let named = |t: &Task| t.id == id || t.reviews.as_deref() == Some(id) || t.after.iter().any(|a| a == id);
+    if task.lead_session != session && !all.iter().any(|t| t.worker_session.as_deref() == Some(session) && named(t)) {
+        return Err(format!("task {id} is another session's"));
+    }
+    Ok(task)
 }
 
 fn texts(params: &Value, key: &str) -> Vec<String> {

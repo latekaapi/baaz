@@ -112,7 +112,7 @@ macro_rules! tool_catalog {
         }
 
         /// Every socket tool in permission-table order.
-        pub const TOOL_TABLE: [ToolEntry; 62] = [
+        pub const TOOL_TABLE: [ToolEntry; 65] = [
             $($($class(names::$id $(, $destructive)?),)+)+
         ];
     };
@@ -129,7 +129,7 @@ tool_catalog! {
         TERMINAL_CLOSE = destructive_act("terminal_close"),
         TERMINAL_STOP = destructive_act("terminal_stop"),
     }
-    Browser, BROWSER_TOOL_NAMES [15] {
+    Browser, BROWSER_TOOL_NAMES [16] {
         // Opening a tab reaches a URL, just like navigating.
         BROWSER_TABS = network_read("browser_tabs"),
         BROWSER_NAVIGATE = network_read("browser_navigate"),
@@ -146,6 +146,8 @@ tool_catalog! {
         // It changes how the page is drawn, or its network, for the tab the
         // agent works in, and nothing on the site.
         BROWSER_EMULATE = read("browser_emulate"),
+        // Its script is Baaz's own and changes nothing.
+        BROWSER_MEASURE = read("browser_measure"),
         BROWSER_UPLOAD = consent("browser_upload", true),
         BROWSER_ASK = consent("browser_ask", false),
     }
@@ -171,7 +173,7 @@ tool_catalog! {
         // The person chooses what is added on the install sheet.
         SKILLS_ADD = consent("skills_add", false),
     }
-    Orchestra, ORCHESTRA_TOOL_NAMES [14] {
+    Orchestra, ORCHESTRA_TOOL_NAMES [16] {
         AGENTS_AVAILABLE = read("agents_available"),
         DELEGATE = act("delegate"),
         TASK_STATUS = read("task_status"),
@@ -182,6 +184,9 @@ tool_catalog! {
         // Closes the row and archives the worktree; the branch stays and
         // uncommitted files go to a ref, so nothing is lost.
         TASK_MERGED = act("task_merged"),
+        // Baaz runs the project's agreed preview and captures its screens.
+        SCREENS_WALK = act("screens_walk"),
+        SCREENS_OPEN = read("screens_open"),
         SESSION_LIST = read("session_list"),
         SESSION_SEND = act("session_send"),
         SESSION_WATCH = act("session_watch"),

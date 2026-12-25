@@ -1433,8 +1433,12 @@ def _brief_folder():
 
 
 _REPO_BRIEF = _brief_folder()
+# Pictures of fixtures/walk-site, as a walk would keep them.
+_WALK_SHOTS = os.path.join(REPO, "fixtures", "walk-site", "shots")
 _POPULATED_SIDEBAR = ["--sidebar-fixture", _p6_sidebar_fixture("populated.json")]
 _FULL = ["--replay", "fixtures/msp/synthetic-full.jsonl"]
+# No card waits in this one: the workers' list and its summary have their room.
+_QUIET = ["--replay", "fixtures/msp/synthetic-stopped.jsonl"]
 
 
 # The fixture's two projects. Its rows name them by `workspaceRoot`, but a
@@ -1463,7 +1467,7 @@ def _populated(steps=None, replay=False, theme=None, workspace=None, sidebar=Tru
         if not workspace and (not steps or "project:" not in steps):
             steps = _ADOPT + (";" + steps if steps else "")
     if replay:
-        args += _FULL
+        args += _QUIET if replay == "quiet" else _FULL
     if theme:
         args += ["--theme", theme]
     if workspace:
@@ -1579,19 +1583,22 @@ ENTRIES.update({
     # lead's Workers row.
     "workers-needs-you":       _populated("workers-fixture:needs-you", replay=True, sidebar=False),
     # Plan 101 F12: twenty-four workers: whole rows, the working ones first.
-    "workers-many":            _populated("workers-fixture:many", replay=True, sidebar=False),
+    "workers-many":            _populated("workers-fixture:many", replay="quiet", sidebar=False),
     # Plan 101 F8: a writer stopped at its budget says why, and what it committed.
     "worker-stopped-budget":   _populated("workers-fixture:stopped", replay=True, sidebar=False),
     # Plan 101 V1: a review that holds the work never reads as passed.
-    "workers-review-hold":     _populated("workers-fixture:review-hold", replay=True, sidebar=False),
+    "workers-review-hold":     _populated("workers-fixture:review-hold", replay="quiet", sidebar=False),
+    # Plan 101 V4: the summary's Screens row, and the pane it opens.
+    "workers-screens":         _populated("workers-fixture:screens", replay="quiet", sidebar=False),
+    "pane-show-screens":       _populated(f"right-width:440;screens-fixture:{_WALK_SHOTS}", replay=True),
     # Plan 101 F6: a worker's question to the person, words typed on its card.
     "worker-question-typed":   _populated("workers-fixture:question;answer-draft:Keep it, but gate it at release.", replay=True, sidebar=False),
-    "workers-summary":         _populated("workers-fixture:settled", replay=True, sidebar=False),
+    "workers-summary":         _populated("workers-fixture:settled", replay="quiet", sidebar=False),
     # Owner 20 Dec 2026: the summary's header folds it to its one line.
-    "workers-summary-folded":  _populated("workers-fixture:settled-folded", replay=True, sidebar=False),
+    "workers-summary-folded":  _populated("workers-fixture:settled-folded", replay="quiet", sidebar=False),
     # 101b item 7: a worker's own screen says what it was asked.
-    "worker-own-task":         _populated("own-task:open", replay=True, sidebar=False),
-    "worker-own-task-folded":  _populated("own-task", replay=True, sidebar=False),
+    "worker-own-task":         _populated("own-task:open", replay="quiet", sidebar=False),
+    "worker-own-task-folded":  _populated("own-task", replay="quiet", sidebar=False),
     "workers-pane":            _populated("right-width:440;workers-fixture:running;workers-pane", replay=True),
     # Task 6.4's confirms, from fixture data: a capture takes no
     # checkpoints and runs in the owner's repository, so neither button can

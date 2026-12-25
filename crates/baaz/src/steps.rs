@@ -173,7 +173,8 @@
 //! | `pane-show:view=<v>[,path=<p>][,line=<n>][,scope=<s>]` | the open session's `pane_show` through the bridge call's own handler: `files`, `file`, `changes`, `diff`, `browser`, `terminal`, `tasks`, `pr`; a capture loads the fixture checkpoint index for a scoped view; a refusal (no session, no such file, a scope with no checkpoints) fails the step, free |
 //! | `pane-comment:path=<p>,line=<n>,text=<words>` | the open session's `changes_comment` through the tool's own handler: the comment kept for Changes and, the session being on screen, Changes open on that file; no session, no line or no text fails the step, free |
 //! | `pane-push-ask:<branch>` | the approval an agent's `changes_commit {push: true}` raises, with no ask behind it: its Push pushes nothing; no session or no branch fails the step, free |
-//! | `workers-fixture:<running\|settled\|unchecked\|needs-you\|question\|cost\|stopped\|review-hold\|many>` | Show worker rows under the open session and the Workers block. Settled shows mixed evidence, stopped a writer Baaz stopped at its budget with its commits judged, question a worker's question to the person on its card, review-hold a review that holds the work with its findings, many twenty-four workers in mixed states, unchecked shows four unverified criteria. Free, local only. Requires an open session. |
+//! | `workers-fixture:<running\|settled\|unchecked\|needs-you\|question\|cost\|stopped\|review-hold\|screens\|many>` | Show worker rows under the open session and the Workers block. Settled shows mixed evidence, stopped a writer Baaz stopped at its budget with its commits judged, question a worker's question to the person on its card, review-hold a review that holds the work with its findings, screens a writer whose screens were captured, many twenty-four workers in mixed states, unchecked shows four unverified criteria. Free, local only. Requires an open session. |
+//! | `screens-fixture:<folder>` | A task's screens, before and after, in the right pane, from the pictures in `<folder>`. Free, local only. |
 //! | `motion` | Let every loop run: a capture holds them still. For the spinner's frame budget (`perf-budgets.py --only spin`). |
 //! | `own-task` or `own-task:open` | The open session as a worker's: its own task's card at its foot, folded or open. Free, local only. Requires an open session. |
 //! | `fold-lead:<folded\|open>` | The open session's chevron in the sidebar: its workers fold away or list. Requires workers under it. |
@@ -512,6 +513,7 @@ pub(crate) const WINDOW_VERBS: &[WindowVerb] = &[
     WindowVerb { verb: "pane-comment", run: |this, rest, _, cx| this.step_pane_comment(rest, cx) },
     WindowVerb { verb: "pane-push-ask", run: |this, rest, _, cx| this.step_pane_push_ask(rest, cx) },
     WindowVerb { verb: "workers-fixture", run: |this, rest, _, cx| this.step_workers_fixture(rest, cx) },
+    WindowVerb { verb: "screens-fixture", run: |this, rest, _, cx| this.step_screens_fixture(rest, cx) },
     // 101b item 27: a capture holds every loop still; `motion` lets them
     // run, for the spinner's frame budget (`perf-budgets.py --only spin`).
     WindowVerb { verb: "motion", run: |_, _, _, cx| { cx.set_reduce_motion(false); Ok(()) } },

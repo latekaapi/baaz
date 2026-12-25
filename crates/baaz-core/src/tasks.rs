@@ -289,6 +289,13 @@ pub struct Task {
     /// opens; it gets their output.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proofs: Vec<String>,
+    /// Plan 101 V4: the screens Baaz captures of a writer's work, before and
+    /// after ([`crate::walks`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub walk: Vec<crate::walks::Screen>,
+    /// The captures this reviewer opened (`screens_open`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<crate::walks::Opened>,
     /// A watched session (`session_watch`): the task wraps a session the
     /// lead did not start.
     pub watched: bool,
@@ -387,6 +394,8 @@ impl Task {
             reading: Vec::new(),
             filed: None,
             proofs: Vec::new(),
+            walk: Vec::new(),
+            opened: Vec::new(),
             watched: false,
             past_workers: Vec::new(),
             base: None,
@@ -512,7 +521,7 @@ impl Task {
         self.verdict.as_ref().map(|verdict| verdict.get("judged").unwrap_or(verdict))
     }
 
-    fn judged_mut(&mut self) -> Option<&mut serde_json::Value> {
+    pub fn judged_mut(&mut self) -> Option<&mut serde_json::Value> {
         let verdict = self.verdict.as_mut()?;
         if verdict.get("judged").is_some() { verdict.get_mut("judged") } else { Some(verdict) }
     }
@@ -893,7 +902,7 @@ pub fn worker_prompt(task: &Task) -> String {
     let finish = if task.role.writes() {
         "When you are done, commit your work, then call the `report` tool with your result and, for each criterion, how you met it. If you are blocked or need a decision, call `escalate` with your question instead of guessing."
     } else {
-        &format!("Change nothing and write no file: your findings go in your report. You can still open and use the running app with Baaz's browser tools, so check on screen what you judge by its screen. When you are done, call the `report` tool with your verdict on each criterion you looked at{review}. If you are blocked, call `escalate` with your question.")
+        &format!("Change nothing and write no file: your findings go in your report. You can still open the running app with Baaz's browser tools, at any width, and browser_measure reads its layout; they look and never press, so what takes a press to reach is Baaz's to capture. Check on screen what you judge by its screen. When you are done, call the `report` tool with your verdict on each criterion you looked at{review}. If you are blocked, call `escalate` with your question.")
     };
     out.push_str(&format!("\n{finish}"));
     out.push_str("\nYour lead (the session that gave you this task) may steer or revise it while you work: its messages begin \"From your lead\". Follow them as part of your task.");
@@ -993,6 +1002,7 @@ impl Task {
     /// its criteria, and its scope, on which work that failed on the old one
     /// alone is judged again.
     pub fn keep_given(&mut self, had: &Task, row: &Task, at: i64) {
+        self.opened.clone_from(&row.opened);
         if row.budget != had.budget {
             (self.budget, self.warned) = (row.budget, row.warned);
         }
@@ -1282,7 +1292,8 @@ fn line_named(reviewer: &Task, reading: &[Reading], writer: &str, key: &str, lin
 /// check that passed and over another's accept; a hold about none of the
 /// criteria is a line of its own. A line is met only by a reviewer's word on
 /// that very line, for the commit judged here, and not where it says it did
-/// not look. A `screen` line takes a capture (plan 101 V2). A reviewer that
+/// not look. A `screen` line takes a capture that reviewer opened
+/// and names (plan 101 V2). A reviewer that
 /// was sent more has said what it filed until it files again.
 pub fn settle_reviews(task: &mut Task, all: &[Task]) -> bool {
     if !task.role.writes() {
@@ -1328,13 +1339,17 @@ pub fn settle_reviews(task: &mut Task, all: &[Task]) -> bool {
         if proof == Some(Proof::User) || line["state"] == "for you to judge" {
             continue;
         }
+        let screen = proof == Some(Proof::Screen);
         let reviewers = proof == Some(Proof::Reviewer) || line["by"] == "no reviewer yet";
-        let open = reviewers || proof == Some(Proof::NotProven);
+        let open = reviewers || screen || proof == Some(Proof::NotProven);
         let (mut not_met, mut met, mut left): (Option<String>, Option<String>, Option<String>) = (None, None, None);
         for r in &mut said {
             let means = |key: &str| line_named(r.by, r.reading, &id, key, &texts) == Some(i);
             let by = format!("the reviewer ({})", r.by.title);
-            let word = r.claims.iter().rev().find(|c| means(&c.criterion)).map(|c| c.met);
+            let claim = r.claims.iter().rev().find(|c| means(&c.criterion));
+            let word = claim.map(|c| c.met);
+            // A screen is met by a capture its reviewer opened, no less.
+            let shown = !screen || claim.is_some_and(|c| crate::walks::cites(r.by, &id, judged.as_deref(), &c.evidence));
             // A row from before tips were kept is taken at its word.
             let same_work = judged.is_none() || r.read.and_then(|read| read.tip.as_ref()) == judged.as_ref();
             let hold = r.review.as_ref().is_some_and(|review| review.outcome == Outcome::Hold);
@@ -1347,8 +1362,10 @@ pub fn settle_reviews(task: &mut Task, all: &[Task]) -> bool {
                 } else {
                     not_met.get_or_insert(by);
                 }
-            } else if same_work && open && word == Some(true) && !unseen {
+            } else if same_work && open && word == Some(true) && !unseen && shown {
                 met = Some(by);
+            } else if same_work && screen && word == Some(true) {
+                left = Some(format!("{by} says it is met, and names no capture it opened of the commit judged"));
             } else if same_work && reviewers && r.review.is_some() {
                 left = Some(format!("{by} did not say it is met"));
             }
@@ -1959,6 +1976,27 @@ mod tests {
 
     fn lines_of(task: &Task) -> Vec<(String, String)> {
         task.judged().unwrap()["criteria"].as_array().unwrap().iter().map(|l| (l["state"].as_str().unwrap().to_owned(), l["by"].as_str().unwrap().to_owned())).collect()
+    }
+
+    /// Plan 101 V4: a screen is met by a capture its reviewer opened, of the
+    /// commit judged, and named; by nothing less.
+    #[test]
+    fn a_screen_is_met_only_by_a_capture_its_reviewer_opened() {
+        let by = |evidence: &str, opened: Option<(&str, &str)>| {
+            let mut writer = judged_writer("tip");
+            let claims = serde_json::json!({"result": "calm", "outcome": "accept", "criteria": [{"criterion": "no box inside a box", "met": true, "evidence": evidence}]});
+            let mut review = review_of("r", "tip", 9, claims);
+            review.opened = opened.map(|(shot, commit)| crate::walks::Opened { task: "w".into(), shot: shot.into(), commit: Some(commit.into()) }).into_iter().collect();
+            let all = [writer.clone(), review];
+            settle_reviews(&mut writer, &all);
+            lines_of(&writer)[2].clone()
+        };
+        let opened = Some(("trip-390", "tip"));
+        assert_eq!(by("trip-390 has one border", opened).0, "met");
+        for (evidence, opened) in [("I looked", opened), ("trip-390 has one border", None), ("trip-390 has one border", Some(("trip-390", "older"))), ("trip-1280 has one border", opened)] {
+            let (state, why) = by(evidence, opened);
+            assert!(state == "not proven" && why.contains("names no capture it opened"), "{evidence}: {state}, {why}");
+        }
     }
 
     fn reviewed(reviews: &[Task]) -> Vec<(String, String)> {

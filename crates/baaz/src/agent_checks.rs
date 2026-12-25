@@ -185,7 +185,8 @@ impl Harness {
             match self.registry.find_runtime(self.active.as_ref(), &session, cx) {
                 Some(runtime) => runtime.update(cx, |rt, cx| match kind {
                     Declared::Setup => rt.ask_declared_setup(&command, reply_to(card), cx),
-                    Declared::Check | Declared::Run => rt.ask_declared_check(&command, reply_to(card), cx),
+                    Declared::Check => rt.ask_declared_check(&command, reply_to(card), cx),
+                    Declared::Run => rt.ask_declared_run(&command, reply_to(card), cx),
                 }),
                 None => drop(card),
             }

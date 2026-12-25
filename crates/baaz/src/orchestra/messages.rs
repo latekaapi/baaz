@@ -319,6 +319,7 @@ impl Harness {
     pub(crate) fn forget_session_messages(&mut self, sessions: &[String], delete: bool, cx: &mut Context<Self>) {
         for session in sessions {
             self.notify_watchers(session, "was closed", cx);
+            self.stop_served(session, &[], cx);
         }
         if delete {
             for id in sessions {
@@ -561,6 +562,8 @@ impl Harness {
                     // Its worker was not reached: it stands as it did.
                     if delivered.is_err() && task.status != before.status {
                         cx.background_spawn(async move { with_db(move |conn| save_task(conn, &before)) }).await;
+                    } else if task.status != before.status {
+                        let _ = this.update(cx, |this, cx| this.serve_again(&task, cx));
                     }
                     let _ = this.update(cx, |this, cx| this.refresh_workers(&task.lead_session, cx));
                     delivered.map(|mut v| {

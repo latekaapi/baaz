@@ -31,7 +31,7 @@ pub async fn ensure_domains(ctx: &Ctx) -> Result<(), String> {
     Ok(())
 }
 
-async fn evaluate(ctx: &Ctx, body: &str) -> Result<Value, String> {
+pub(super) async fn evaluate(ctx: &Ctx, body: &str) -> Result<Value, String> {
     let expression = format!("(async () => {{\n{body}\n}})()");
     let answer = ctx
         .call(
@@ -146,7 +146,16 @@ pub async fn navigate(ctx: Ctx, url: String) -> Result<Value, String> {
     if let Some(stopped) = gate_open(&ctx, &url).await {
         return Ok(stopped);
     }
-    ensure_domains(&ctx).await?;
+    load(&ctx, &url).await?;
+    let page = evaluate(&ctx, PAGE_FACTS).await?;
+    let mut info = json!({"url": page.get("url").cloned().unwrap_or(Value::Null), "title": page.get("title").cloned().unwrap_or(Value::Null)});
+    mark_login_wall(&mut info, &page);
+    Ok(info)
+}
+
+/// Opens `url` and waits for its load event.
+pub(super) async fn load(ctx: &Ctx, url: &str) -> Result<(), String> {
+    ensure_domains(ctx).await?;
     let before = ctx.tab.borrow().log.loads();
     let answer = ctx.call("Page.navigate", json!({"url": url})).await?;
     if let Some(error) = answer.get("errorText").and_then(Value::as_str) {
@@ -161,14 +170,11 @@ pub async fn navigate(ctx: Ctx, url: String) -> Result<Value, String> {
         }
         ctx.sleep(POLL).await;
     }
-    let page = evaluate(&ctx, PAGE_FACTS).await?;
-    let mut info = json!({"url": page.get("url").cloned().unwrap_or(Value::Null), "title": page.get("title").cloned().unwrap_or(Value::Null)});
-    mark_login_wall(&mut info, &page);
-    Ok(info)
+    Ok(())
 }
 
 /// Waits until no request has been in flight for [`QUIET`], at most [`SETTLE_MAX`].
-async fn settle(ctx: &Ctx) {
+pub(super) async fn settle(ctx: &Ctx) {
     let started = ctx.now();
     let mut quiet_since = None;
     loop {

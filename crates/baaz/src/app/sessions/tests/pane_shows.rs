@@ -20,6 +20,7 @@ fn drawn_on_files(baaz: &Entity<Harness>, vc: &mut gpui::VisualTestContext) -> O
                 Some(crate::right_views::Pushed::Image(image)) => Some(image.name.clone()),
                 Some(crate::right_views::Pushed::Output(out)) => Some(out.command.clone()),
                 Some(crate::right_views::Pushed::Markdown { title, .. }) => Some(title.clone()),
+                Some(crate::right_views::Pushed::Screens(screens)) => Some(screens.title.clone()),
                 None => None,
             })
         })

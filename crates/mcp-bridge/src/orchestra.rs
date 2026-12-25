@@ -26,6 +26,17 @@ pub const INSTRUCTIONS: &str = "To split work across agents — \"write with Son
 /// The tools, in contract order.
 pub use crate::names::ORCHESTRA_TOOL_NAMES;
 
+/// The screens of a walk (baaz-core's `walks`), as `delegate` and
+/// `screens_walk` take them.
+fn walk_schema(description: &str) -> Value {
+    json!({"type": "array", "description": description, "items": {"type": "object", "required": ["name", "path"], "properties": {
+        "name": {"type": "string"},
+        "path": {"type": "string", "description": "From the app's address: /trip."},
+        "widths": {"type": "array", "items": {"type": "integer"}, "description": "Default 1280 and 390."},
+        "steps": {"type": "array", "description": "How to reach the state, each {click: a control's name} or {wait: a text}.", "items": {"type": "object", "properties": {"click": {"type": "string"}, "wait": {"type": "string"}}}},
+    }}})
+}
+
 /// One tool's advertisement: name, description, JSON Schema.
 pub fn tool_defs() -> Vec<(String, String, Value)> {
     let def = |name: &str, description: &str, schema: Value| (name.to_owned(), description.to_owned(), schema);
@@ -52,6 +63,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "after": {"type": "array", "items": {"type": "string"}, "description": "Task ids that must pass first."},
                 "reviews": {"type": "string", "description": "A writer's task to review: the reviewer opens in that worktree with its diff in the brief, at once (add after to wait until it passes). Makes the role reviewer."},
                 "proofs": {"type": "array", "items": {"type": "string"}, "description": "With reviews: commands Baaz runs in the reviewed worktree first; the reviewer, which can run none itself, gets their output."},
+                "walk": walk_schema("A writer whose work shows on screen: the screens Baaz captures itself before it starts and after it reports, for the reviewer and the person (default: the project's own, [[walk.screen]] in .baaz/project.toml)."),
                 "base": {"type": "string", "description": "Go on from earlier work instead of starting over: a task of yours that stopped or did not pass (its id), or a branch. The new writer's branch starts at that work's tip, and it is told where any uncommitted files were saved. Writers only."},
                 "inputs": {"type": "array", "items": {"type": "string"}, "description": "Files, notes or facts the worker needs."},
                 "scope": {"type": "array", "items": {"type": "string"}, "description": "A writer: the paths its change may touch. A reviewer or helper: the files to look at (it reads them and writes nothing; name only files that exist)."},
@@ -96,6 +108,23 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             names::TASK_MERGED,
             "Close a task whose work is in this folder's branch already, because it was merged or squashed outside task_land. Baaz compares its branch with HEAD first: when anything is missing it names the files and closes nothing. Its worktree is put away, its branch stays, and tasks waiting on it start.",
             task.clone(),
+        ),
+        def(
+            names::SCREENS_WALK,
+            "Have Baaz open this folder's own running app and capture its screens itself (nothing is asked of a model): each named screen at each width, with its page errors and layout facts. Baaz does this by itself before a writer starts and after it reports; use this to look again after a land. Answers which screens it captured and why it could not the others; open one with screens_open.",
+            json!({"type": "object", "required": ["task"], "properties": {
+                "task": {"type": "string", "description": "The writer's task whose screens these are."},
+                "walk": walk_schema("The screens, when not the task's own."),
+            }}),
+        ),
+        def(
+            names::SCREENS_OPEN,
+            "See one capture Baaz made of a task's screens, as an image with what was measured there. Baaz records that you opened it: a criterion about a screen counts as met only by a reviewer that opened its capture and names the shot in its evidence. Without shot it lists the captures.",
+            json!({"type": "object", "required": ["task"], "properties": {
+                "task": {"type": "string", "description": "The writer's task."},
+                "shot": {"type": "string", "description": "The capture, by its name (\"trip-sheet-390\")."},
+                "side": {"type": "string", "enum": ["before", "after", "landed"], "description": "Before the work, after it (default), or in your folder once landed (after screens_walk)."},
+            }}),
         ),
         def(
             names::SESSION_LIST,
@@ -154,7 +183,8 @@ pub fn register_orchestra_tools(registry: &mut ToolRegistry, target: &TerminalTa
         let tool = name.clone();
         registry
             .register(name, description, schema, move |args| {
-                super::terminal::forward_call_with(&target.socket, &target.session, target.token.as_deref(), &tool, &args)
+                let outcome = super::terminal::forward_call_with(&target.socket, &target.session, target.token.as_deref(), &tool, &args)?;
+                Ok(if tool == names::SCREENS_OPEN { super::browser::as_picture(outcome) } else { outcome })
             })
             .expect("fresh registry takes the orchestration tools");
     }

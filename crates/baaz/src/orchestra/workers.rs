@@ -108,6 +108,7 @@ impl Harness {
             let (tasks, unsaved) = with_unsaved(tasks);
             let _ = this.update(cx, |this, cx| {
                 this.registry.orchestra.note_offers(&tasks);
+                this.stop_served(&lead, &tasks, cx);
                 this.session_list.update(cx, |list, cx| list.set_task_marks(&lead, task_marks(&tasks), cx));
                 for task in tasks.iter().chain(&own) {
                     this.show_own_task(task, cx);
@@ -321,6 +322,7 @@ impl Harness {
                 let _ = this.update(cx, |this, cx| {
                     // One opened by hand after a restart was not watched.
                     this.reach_worker(&task, |_, _, _| {}, cx);
+                    this.serve_again(&task, cx);
                     this.refresh_workers(&task.lead_session, cx);
                     if let Some(question) = question {
                         this.settle_question_cards(&task, &question.card, "Answered in the worker's own chat.", cx);
@@ -353,11 +355,14 @@ impl Harness {
         // `many` (plan 101 F12, 101b item 3): twenty-four workers in mixed
         // states, no chain: the lead of the owner's M3.5 run.
         let many = rest.trim() == "many";
+        // `screens` (plan 101 V4): a finished writer whose screens Baaz
+        // captured, one of which its reviewer never opened.
+        let screens = rest.trim() == "screens";
         let (settled, asking) = match rest.trim() {
             "" | "running" | "question" | "many" => (false, false),
-            "settled" | "settled-folded" | "unchecked" | "review-hold" => (true, false),
+            "settled" | "settled-folded" | "unchecked" | "review-hold" | "screens" => (true, false),
             "needs-you" | "cost" | "stopped" => (false, rest.trim() == "needs-you"),
-            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you, question, cost, stopped, review-hold or many")),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you, question, cost, stopped, review-hold, screens or many")),
         };
         // `cost` (docs/95 8.2): the running fixture with what its workers
         // spent, as the ledger would add it up — nothing is read or written.
@@ -394,7 +399,21 @@ impl Harness {
             t
         };
         let line = |c: &str, state: &str, by: &str| json!({"criterion": c, "state": state, "by": by});
-        let tasks = if held {
+        let tasks = if screens {
+            use baaz_core::walks::{verdict, Manifest, Opened, Shot};
+            let shot = |id: &str, name: &str, width: u32, problem: Option<&str>| Shot { id: id.into(), name: name.into(), width, problem: problem.map(str::to_owned), ..Shot::default() };
+            let shots = vec![shot("trip-sheet-1280", "Trip sheet", 1280, None), shot("trip-sheet-390", "Trip sheet", 390, None), shot("menu-390", "Menu", 390, Some("no control is named \"Open menu\""))];
+            let seen = Manifest { commit: Some("tip".into()), shots, ..Manifest::default() };
+            let review = task(workers[1].0, workers[1].1, "codex", Role::Reviewer, Status::Passed, 9, Some(json!({"by": "the report", "criteria": []})));
+            let opened = vec![Opened { task: format!("task-{}", workers[0].0), shot: "trip-sheet-1280".into(), commit: Some("tip".into()) }];
+            vec![
+                task(workers[0].0, workers[0].1, "claude-code", Role::Writer, Status::Passed, 42, Some(json!({"passed": true, "tip": "tip", "screens": verdict(&seen, None), "criteria": [
+                    line("The tests pass", "met", "the check, `npm test` exits 0"),
+                    line("No box inside a box on the trip sheet", "met", "the reviewer (Review them)"),
+                ]}))),
+                Task { report: Some(json!({"result": "Calm", "outcome": "accept"})), opened, ..review },
+            ]
+        } else if held {
             // Plan 101 V1: Acme's review of Phase C, by its outcome.
             let by = |finding: &str| format!("the reviewer (Review them): {finding}");
             let findings = json!([
@@ -742,6 +761,12 @@ fn criterion_lines(t: &Task) -> Option<Vec<aui::transcript::CriterionLine>> {
     Some(lines.iter().map(line).collect())
 }
 
+/// What the summary says of `t`'s screens; `None` with none captured.
+fn screens_of(t: &Task, all: &[Task]) -> Option<aui::transcript::TaskScreens> {
+    let looked = baaz_core::walks::looked(t, all);
+    (!looked.is_empty()).then(|| aui::transcript::TaskScreens { key: t.id.clone().into(), words: baaz_core::walks::headline(&looked).into() })
+}
+
 /// `task` as its own worker's screen shows it; `lead` is the lead's title.
 pub(crate) fn own_task(task: &Task, lead: String, now: i64) -> aui::transcript::OwnTask {
     let end = if task.status.settled() { task.updated_at.min(now) } else { now };
@@ -891,7 +916,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
             let lines = criterion_lines(t)?;
             // Its result heads a review's lines, findings and all.
             let title = t.review().map_or_else(|| t.title.clone(), |review| format!("{}: {}", t.title, review.words()));
-            Some(CriteriaTask { title: title.into(), provider: label(&t.provider).into(), lines })
+            Some(CriteriaTask { title: title.into(), provider: label(&t.provider).into(), lines, screens: screens_of(t, tasks) })
         })
         .collect();
     (rows, summary)

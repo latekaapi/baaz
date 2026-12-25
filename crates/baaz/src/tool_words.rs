@@ -146,6 +146,7 @@ fn words(tool: &str, params: Params, result: &str) -> Option<(&'static str, &'st
         names::BROWSER_NETWORK => ("Checking the page's requests", "Checked the page's requests", none()),
         names::BROWSER_ERRORS => ("Checking the page for errors", "Checked the page for errors", none()),
         names::BROWSER_EMULATE => ("Resizing the page", "Resized the page", page_size(params)),
+        names::BROWSER_MEASURE => ("Measuring the page", "Measured the page", none()),
         names::BROWSER_UPLOAD => ("Uploading a file", "Uploaded a file", none()),
         names::BROWSER_ASK => ("Asking you", "Asked you", said("message")),
         names::BROWSER_ACT => {
@@ -217,6 +218,9 @@ fn words(tool: &str, params: Params, result: &str) -> Option<(&'static str, &'st
         names::TASK_WAIT => ("Waiting for a worker", "Waited for a worker", none()),
         names::TASK_LAND => ("Landing a worker's changes", "Landed a worker's changes", none()),
         names::TASK_MERGED => ("Closing work merged by hand", "Closed work merged by hand", none()),
+        names::SCREENS_WALK => ("Capturing the screens", "Captured the screens", none()),
+        names::SCREENS_OPEN if param(params, "shot").is_empty() => ("Listing the captures", "Listed the captures", none()),
+        names::SCREENS_OPEN => ("Looking at", "Looked at", said("shot")),
         names::REPORT => ("Reporting its result", "Reported its result", none()),
         names::ESCALATE => ("Asking the session that started it", "Asked the session that started it", said("question")),
         names::CODE_FIND => ("Searching the code", "Searched the code", said("query")),

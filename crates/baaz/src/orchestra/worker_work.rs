@@ -914,6 +914,10 @@ pub(crate) fn judge_stop(task: &Task, lead: Option<&std::path::Path>) -> Value {
         (None, _) => crate::agent_checks::project_check_agreed(&dir),
     };
     verdict["judged"] = look_at(task, lead, check).verdict;
+    if !task.walk.is_empty() && verdict["judged"]["commits"] != 0 {
+        use baaz_core::walks::{verdict as seen, Manifest};
+        verdict["judged"]["screens"] = seen(&Manifest::none(&task.walk, None, now(), "Baaz stopped it before it reported; screens_walk captures them"), None);
+    }
     verdict
 }
 
@@ -1130,6 +1134,17 @@ pub(super) fn land_tasks(
             (came_in(&state_dir, root, tip.as_deref().filter(|_| whole(&task.id)), &open), task.title.clone())
         })
         .collect();
+    // Plan 101 V4: what was seen of the screens that came in, and how to
+    // see them as they are here.
+    let seen: Vec<Value> = found
+        .iter()
+        .filter(|(task, ..)| landed.contains(&task.id))
+        .filter_map(|(task, ..)| {
+            let looked = baaz_core::walks::looked(task, &all);
+            let sheet = task.judged().map(|verdict| verdict["screens"]["contact_sheet"].clone());
+            (!looked.is_empty()).then(|| json!({"task": task.id, "seen": baaz_core::walks::headline(&looked), "before_and_after": sheet, "note": "screens_walk with this task captures them again as they are in this folder now"}))
+        })
+        .collect();
     let unproven: Vec<String> = items.iter().filter(|item| item.accepted.is_some()).map(|item| item.task_id.clone()).collect();
     let reason = accepting.reason.clone();
     // What came in with those keeps the reason too.
@@ -1182,6 +1197,9 @@ pub(super) fn land_tasks(
         .chain(closed)
         .collect();
     let mut answer = json!({"steps": rows, "check": check.describe()});
+    if !seen.is_empty() {
+        answer["screens"] = json!(seen);
+    }
     if let Some(tool) = missing {
         answer["check_note"] = json!(format!("{tool} is not installed here, so the project's own tests did not run after the land; say so"));
     }

@@ -1862,7 +1862,7 @@ fn a_long_delegated_summary_never_reaches_the_session_header(cx: &mut gpui::Test
         let runtime = baaz.read(cx).active.clone().expect("open").read(cx).runtime().clone();
         runtime.update(cx, |rt, cx| {
             let row = WorkerRow { id: "w".into(), title: "Audit Tally".into(), provider: "Codex".into(), state: WorkerState::Passed, note: "".into(), elapsed: "4m".into(), tasks: Vec::new() };
-            rt.set_workers(vec![row], vec![CriteriaTask { title: "Audit Tally".into(), provider: "Codex".into(), lines: (0..60).map(line).collect() }], cx);
+            rt.set_workers(vec![row], vec![CriteriaTask { title: "Audit Tally".into(), provider: "Codex".into(), lines: (0..60).map(line).collect(), screens: None }], cx);
         })
     });
     vc.run_until_parked();
@@ -1899,7 +1899,7 @@ fn the_delegated_summary_folds_and_opens_from_its_header(cx: &mut gpui::TestAppC
     vc.update(|_, cx| {
         runtime.update(cx, |rt, cx| {
             let row = WorkerRow { id: "w".into(), title: "Audit Tally".into(), provider: "Codex".into(), state: WorkerState::Passed, note: "".into(), elapsed: "4m".into(), tasks: Vec::new() };
-            rt.set_workers(vec![row], vec![CriteriaTask { title: "Audit Tally".into(), provider: "Codex".into(), lines: (0..4).map(line).collect() }], cx);
+            rt.set_workers(vec![row], vec![CriteriaTask { title: "Audit Tally".into(), provider: "Codex".into(), lines: (0..4).map(line).collect(), screens: None }], cx);
         })
     });
     vc.run_until_parked();

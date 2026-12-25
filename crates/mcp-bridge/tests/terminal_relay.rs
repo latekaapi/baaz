@@ -191,7 +191,7 @@ fn tools_list_advertises_every_tool_with_schemas() {
     }
     assert!(!names.contains(&"ping"), "session tools only: {names:?}");
     assert_eq!(TOOL_NAMES.len(), 8);
-    assert_eq!(BROWSER_TOOL_NAMES.len(), 15);
+    assert_eq!(BROWSER_TOOL_NAMES.len(), 16);
     assert_eq!(tools.len(), TOOL_NAMES.len() + BROWSER_TOOL_NAMES.len());
     for tool in tools {
         let name = tool.get("name").and_then(Value::as_str).unwrap_or("");

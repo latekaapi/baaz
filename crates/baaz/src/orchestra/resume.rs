@@ -114,6 +114,7 @@ impl Harness {
                             if let Some(runtime) = this.registry.find_runtime(this.active.as_ref(), &session, cx) {
                                 runtime.update(cx, |rt, cx| rt.send_or_queue(CONTINUE_TEXT.to_owned(), cx));
                             }
+                            this.serve_again(&task, cx);
                         }
                         Err(why) => {
                             crate::baaz_log!("orchestra: {} could not resume ({why}); it needs the person", task.id);

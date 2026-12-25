@@ -54,6 +54,12 @@ impl Harness {
         BuiltPage { state, signins, webkit }
     }
 
+    /// A page nobody sees, for Baaz to capture a project's screens with
+    /// ([`crate::walks`]): the sessions' sign-ins, in no tab and no owner's.
+    pub(crate) fn hidden_page(&self, window: &Window, cx: &mut Context<Self>) -> Entity<WebviewState> {
+        self.new_page(BLANK, SignIns::Sessions, Some(window), &[], cx).state
+    }
+
     fn build_tab_page(
         &mut self, id: TabId, window: Option<&Window>, scripts: &[chrome::FakePageScript], cx: &mut Context<Self>,
     ) -> Entity<WebviewState> {

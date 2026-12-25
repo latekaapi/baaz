@@ -7,6 +7,8 @@ target/
 # isolated BAAZ_STATE_DIR with --replay, are tracked.
 !docs/images/readme-*.png
 !assets/icon-*.png
+# The example site's screens, before and after: the probe draws them.
+!fixtures/walk-site/shots/*.png
 # The phone app's install icons: drawn from the aui tokens (npm run tokens),
 # committed so a fresh clone, CI and a deploy build an installable app.
 !/remote/pwa/public/icon-*.png

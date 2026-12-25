@@ -226,6 +226,8 @@ pub enum Show {
     Tasks,
     /// The PR card (Changes' foot), read again.
     Pr,
+    /// A task's captures, before and after (plan 101 V4).
+    Screens { task: String },
 }
 
 impl Show {
@@ -245,7 +247,8 @@ impl Show {
             "terminal" => Self::Terminal,
             "tasks" => Self::Tasks,
             "pr" | "pull_request" => Self::Pr,
-            other => return Err(format!("unknown view `{other}` (files, file, changes, diff, browser, terminal, tasks, pr)")),
+            "screens" => Self::Screens { task: text("task").ok_or("view screens needs the writer's task")?.to_owned() },
+            other => return Err(format!("unknown view `{other}` (files, file, changes, diff, browser, terminal, tasks, pr, screens)")),
         })
     }
 
@@ -261,6 +264,7 @@ impl Show {
             Self::Terminal => "the terminal".into(),
             Self::Tasks => "Tasks".into(),
             Self::Pr => "the pull request card".into(),
+            Self::Screens { task } => format!("the screens of {task}"),
         }
     }
 }

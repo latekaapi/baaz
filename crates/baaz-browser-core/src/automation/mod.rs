@@ -12,6 +12,7 @@
 //! its current document; a main-frame navigation clears them.
 
 pub mod log;
+pub mod measure;
 pub mod policy;
 pub mod snapshot;
 pub mod tools;

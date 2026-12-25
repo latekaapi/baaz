@@ -157,6 +157,11 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
             }})),
         ),
         def(
+            names::BROWSER_MEASURE,
+            "Layout facts of the page as it stands, each with a selector and a rectangle: how much wider than the window it is, words broken across lines, bordered boxes in bordered boxes and doubled borders, and the filled buttons in view. Facts, never a verdict: look at the page too. Set the width first with browser_emulate.",
+            with_tab(json!({"type": "object", "properties": {}})),
+        ),
+        def(
             names::BROWSER_UPLOAD,
             "Put files into a file input by ref. Always asks the person first.",
             with_tab(json!({"type": "object", "required": ["ref", "files"], "properties": {
@@ -221,6 +226,12 @@ pub fn forward_browser_call(
     if tool != names::BROWSER_SCREENSHOT {
         return Ok(outcome);
     }
+    Ok(as_picture(outcome))
+}
+
+/// An answer that carries a picture (`image_base64`), as the picture itself
+/// with its kept file and its note in words; any other answer as it is.
+pub(crate) fn as_picture(outcome: ToolOutcome) -> ToolOutcome {
     for block in &outcome.content {
         if let Some(text) = block.text.as_deref() {
             if let Ok(result) = serde_json::from_str::<Value>(text) {
@@ -236,12 +247,12 @@ pub fn forward_browser_call(
                     if let Some(note) = result.get("note").and_then(Value::as_str) {
                         content.push(crate::ContentBlock::text(note));
                     }
-                    return Ok(ToolOutcome { content, is_error: false });
+                    return ToolOutcome { content, is_error: false };
                 }
             }
         }
     }
-    Ok(outcome)
+    outcome
 }
 
 #[cfg(test)]

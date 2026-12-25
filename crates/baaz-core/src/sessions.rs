@@ -460,7 +460,7 @@ fn transcript_in_home(state_dir: &std::path::Path, provider: &str, session_id: &
 /// made (the worktree and its folder stay: they may hold work). In
 /// `transcript.db` its folded turns, stopped turns and search rows. Its
 /// checkpoint refs in its folder's repository, when the
-/// folder is still there. Its sent pictures, hand-off snapshot, note,
+/// folder is still there. The captures of the tasks it led. Its sent pictures, hand-off snapshot, note,
 /// memory mark, MCP configs and search preview. Returns what was cleared
 /// per session, in order; the transcript in each is for the caller to
 /// offer for the Trash. Blocking (the file walk, git and the writer): call
@@ -472,6 +472,9 @@ pub fn forget_sessions(sessions: &[Leaving]) -> Vec<Forgotten> {
 
 fn forget_one(state_dir: &std::path::Path, session: &Leaving) -> Forgotten {
     let (key, id) = (session.provider.clone(), session.id.clone());
+    // Its tasks' rows go with it below, and their captures after them.
+    let led = crate::db::read(crate::db::path_in(state_dir), move |db| crate::db::tasks::for_lead(&db.conn, &id).unwrap_or_default()).unwrap_or_default();
+    let id = session.id.clone();
     let (key, uuids, branch) = crate::db::read(crate::db::path_in(state_dir), move |db| {
         let key = if key.is_empty() { crate::db::sessions::provider_of(&db.conn, &id).ok().flatten().unwrap_or_default() } else { key };
         let branch = db.conn.query_row("SELECT source, message FROM branch WHERE session = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).ok();
@@ -483,6 +486,7 @@ fn forget_one(state_dir: &std::path::Path, session: &Leaving) -> Forgotten {
             }
         }
     }).unwrap_or_else(|| (session.provider.clone(), Vec::new(), None));
+    crate::walks::forget(state_dir, &led);
     match crate::transcripts::with_store(state_dir, |conn| crate::transcripts::forget_everywhere(conn, &key, &session.id)) {
         Ok(Ok(())) => {}
         Ok(Err(error)) | Err(error) => crate::baaz_log!("forget: the transcript store keeps {} ({error})", session.id),

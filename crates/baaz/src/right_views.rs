@@ -7,9 +7,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use aui::util::{h_flex, v_flex};
 use aui::workbench::{image_facts, image_missing, image_view, output_fetching, output_title, output_view, pane_action, pushed_row, pushed_row_with};
 use aui_icons::IconName;
-use gpui::{div, prelude::*, AnyElement, ClipboardItem, Context, IntoElement, SharedString, Window};
+use aui_tokens::{scale, ActiveAui, AuiStyled, TextRole};
+use gpui::{div, prelude::*, px, AnyElement, ClipboardItem, Context, IntoElement, SharedString, Window};
 
 use crate::app::Harness;
 use crate::right_pane::RightPane;
@@ -60,6 +62,18 @@ pub(crate) enum Pushed {
     /// a memory note, a found session's read-only copy (docs/90 8.5: never
     /// a `$ <file>` output).
     Markdown { title: String, text: Arc<str> },
+    /// A delegated task's screens, before and after (plan 101 V4).
+    Screens(ScreensPush),
+}
+
+/// A task's captures as Baaz made them, and the one opened large.
+#[derive(Clone, Debug)]
+pub(crate) struct ScreensPush {
+    /// The task's title.
+    pub title: String,
+    pub pairs: Arc<Vec<crate::walks::Pair>>,
+    /// Its title and its file.
+    pub open: Option<(String, PathBuf)>,
 }
 
 /// The views pushed on the pane's screens, per session: a view is pushed for the session open at the time and only
@@ -386,6 +400,7 @@ pub(crate) fn pushed_screen(screen: usize, view: &Pushed, window: &mut Window, c
                 .into_any_element();
             (row, body)
         }
+        Pushed::Screens(screens) => screens_view(screen, screens, back, window, cx),
         Pushed::Image(image) => {
             let open_path = image.path.clone();
             let row = pushed_row(SharedString::from(format!("right-image-row-{screen}")), image.name.clone())
@@ -400,11 +415,10 @@ pub(crate) fn pushed_screen(screen: usize, view: &Pushed, window: &mut Window, c
             let body = match image.facts.clone() {
                 Some((w, h, kind, bytes)) => {
                     let facts = image_facts(w, h, &kind, bytes);
-                    let toggle = cx.listener(move |this: &mut RightPane, _: &gpui::ClickEvent, _, cx| {
-                        if let Some(Pushed::Image(i)) = this.cache.pushed.get_mut(screen) {
+                    let toggle = change_pushed(screen, cx, |pushed| {
+                        if let Pushed::Image(i) = pushed {
                             i.actual = !i.actual;
                         }
-                        cx.notify();
                     });
                     image_view(SharedString::from(format!("right-image-{screen}")), image.path.clone(), facts, Some((w as f32, h as f32)), image.actual, window, cx)
                         .on_click(toggle)
@@ -415,6 +429,78 @@ pub(crate) fn pushed_screen(screen: usize, view: &Pushed, window: &mut Window, c
             (row, div().size_full().child(body).into_any_element())
         }
     }
+}
+
+type Press = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>;
+
+/// A press on pushed screen `screen` that changes what it shows.
+fn change_pushed(screen: usize, cx: &mut Context<RightPane>, change: impl Fn(&mut Pushed) + 'static) -> Press {
+    Box::new(cx.listener(move |this: &mut RightPane, _: &gpui::ClickEvent, _, cx| {
+        if let Some(pushed) = this.cache.pushed.get_mut(screen) {
+            change(pushed);
+            cx.notify();
+        }
+    }))
+}
+
+/// The before and after of each screen, or the one opened large.
+fn screens_view(screen: usize, screens: &ScreensPush, back: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static, window: &mut Window, cx: &mut Context<RightPane>) -> (AnyElement, AnyElement) {
+    let id = |part: &str| SharedString::from(format!("right-screens-{part}-{screen}"));
+    let open = |to: Option<(String, PathBuf)>, cx: &mut Context<RightPane>| {
+        change_pushed(screen, cx, move |pushed| {
+            if let Pushed::Screens(screens) = pushed {
+                screens.open.clone_from(&to);
+            }
+        })
+    };
+    if let Some((title, path)) = &screens.open {
+        let row = pushed_row(id("one-row"), title.clone()).back_label("All screens").on_back(open(None, cx)).into_any_element();
+        let size = image_size(path);
+        let bytes = std::fs::metadata(path).map_or(0, |meta| meta.len());
+        let facts = size.map_or_else(|| title.clone(), |(w, h)| image_facts(w, h, "png", bytes));
+        let body = image_view(id("one"), path.clone(), facts, size.map(|(w, h)| (w as f32, h as f32)), false, window, cx).into_any_element();
+        return (row, div().size_full().child(body).into_any_element());
+    }
+    let p = cx.aui().colors;
+    let row = pushed_row(id("row"), format!("Screens: {}", screens.title)).back_label("Back").on_back(back).into_any_element();
+    let mut list = v_flex().id(id("list")).size_full().overflow_y_scroll().p(px(scale::SP_3)).gap(px(scale::SP_4));
+    for (n, pair) in screens.pairs.iter().enumerate() {
+        let mut sides = h_flex().w_full().items_start().gap(px(scale::SP_2));
+        for (side, picture) in [("Before", &pair.before), ("After", &pair.after)] {
+            let name = format!("{}, {}", pair.title, side.to_lowercase());
+            let shown: AnyElement = match picture {
+                Some((path, (w, h))) => div()
+                    .id(id(&format!("{side}-{n}")))
+                    .w_full()
+                    .aspect_ratio((*w).max(1) as f32 / (*h).max(1) as f32)
+                    .overflow_hidden()
+                    .rounded(px(scale::R_SM))
+                    .border_1()
+                    .border_color(p.line)
+                    .cursor_pointer()
+                    .role(gpui::Role::Button)
+                    .aria_label(SharedString::from(format!("Open {name}")))
+                    .on_click(open(Some((name, path.clone())), cx))
+                    .child(gpui::img(path.clone()).size_full())
+                    .into_any_element(),
+                None => div().child("Not captured").into_any_element(),
+            };
+            sides = sides.child(v_flex().flex_1().min_w_0().gap(px(scale::SP_1)).child(div().child(side)).child(shown));
+        }
+        list = list.child(
+            v_flex()
+                .w_full()
+                .flex_none()
+                .gap(px(scale::SP_1))
+                // Its words are small, but for the screen's name.
+                .text_role(TextRole::Caption, cx)
+                .text_color(p.fg_muted)
+                .child(div().text_role(TextRole::Body, cx).text_color(p.ink).child(pair.title.clone()))
+                .child(div().w_full().whitespace_normal().child(pair.words.clone()))
+                .child(sides),
+        );
+    }
+    (row, list.into_any_element())
 }
 
 #[cfg(feature = "probe")]

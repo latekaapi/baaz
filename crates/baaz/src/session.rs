@@ -527,6 +527,9 @@ pub enum SessionEvent {
     /// the Workers block's ↗: open that worker beside this
     /// session.
     OpenWorker { worker: String },
+    /// Plan 101 V4: a task's Screens row: show its captures, before and
+    /// after, in the pane.
+    ShowScreens { task: String },
     /// the person answered an escalation card (Baaz's own
     /// question, put up for a worker's `escalate`).
     EscalationAnswered { task_id: String, card_id: String, answer: Option<String> },

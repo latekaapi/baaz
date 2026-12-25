@@ -62,7 +62,7 @@
         "spin.longest_gap_ms": {
           "budget": 50,
           "unit": "ms",
-          "measured": 41
+          "measured": 49
         },
         "idle.cpu_pct": {
           "budget": 0.5,

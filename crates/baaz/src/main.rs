@@ -180,6 +180,7 @@ use baaz_core::titles;
 mod tool_words;
 mod transcript;
 mod updates;
+mod walks;
 use baaz_core::usage;
 mod watchdog;
 // Under `tests/`, where the ratchets look for test-only code.

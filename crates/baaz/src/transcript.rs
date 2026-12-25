@@ -108,6 +108,7 @@ fn tool_does(tool: &str) -> String {
             names::TASK_STOP => "stop an agent it started",
             names::TASK_LAND => "bring in an agent's work",
             names::TASK_MERGED => "close a task whose work is merged",
+            names::SCREENS_WALK => "capture this project's screens",
             names::SESSION_SEND => "message another session",
             names::SESSION_WATCH => "watch another session",
             names::SESSION_NEW => "open a new session",

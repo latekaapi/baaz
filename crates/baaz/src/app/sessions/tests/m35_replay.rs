@@ -216,7 +216,7 @@ fn r02_three_settles_mid_turn_give_one_wake_naming_all(cx: &mut gpui::TestAppCon
 fn r03_a_budget_stop_keeps_the_judged_work_and_one_yes_lands_it(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r03");
     let mut tally = Tally::default();
-    let write = delegate(&baaz, vc, &lead, &root, json!({"task": "Phase A", "title": "Phase A", "provider": "codex", "criteria": ["the tests pass"], "budget": {"tokens": 1}}));
+    let write = delegate(&baaz, vc, &lead, &root, json!({"task": "Phase A", "title": "Phase A", "provider": "codex", "criteria": ["the tests pass"], "walk": [{"name": "Home", "path": "/"}], "budget": {"tokens": 1}}));
     let review = delegate(&baaz, vc, &lead, &root, json!({"task": "Review Phase A", "provider": "codex", "role": "reviewer", "after": [write]}));
     tally.step(&baaz, vc, &lead);
     let writer = worker_of(&baaz, vc, &write);
@@ -231,6 +231,7 @@ fn r03_a_budget_stop_keeps_the_judged_work_and_one_yes_lands_it(cx: &mut gpui::T
     let verdict = t.verdict.clone().unwrap();
     assert_eq!(verdict["judged"]["commits"], 1, "the stop judged what is committed: {verdict}");
     assert_eq!(verdict["judged"]["passed"], true, "and ran the check: {verdict}");
+    assert!(verdict["judged"]["screens"]["problem"].as_str().is_some_and(|why| why.contains("screens_walk")), "and says its screens were not captured: {verdict}");
     let waiting = pane_call(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [write]}));
     tally.step(&baaz, vc, &lead);
     let asked = super::agent_limits::cards(&baaz, vc, &lead);
@@ -799,8 +800,8 @@ fn r14_a_review_that_holds_is_never_worded_passed(cx: &mut gpui::TestAppContext)
 }
 
 /// R15 · A screen criterion the writer claims met is not proven by its
-/// word, nor by a reviewer citing a capture it was never given. (Stage 4b
-/// adds the half where a reviewer cites a delivered capture and it is met.)
+/// word, nor by a reviewer citing a capture it was never given. The half
+/// where it opened one is [`r15_a_capture_the_reviewer_opened_proves_the_screen`].
 #[gpui::test]
 fn r15_a_screen_criterion_is_not_proven_by_the_writers_word(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r15");
@@ -822,6 +823,210 @@ fn r15_a_screen_criterion_is_not_proven_by_the_writers_word(cx: &mut gpui::TestA
     let line = status_of(&write).verdict.expect("a verdict")["criteria"][0].clone();
     assert_eq!(line["state"], "not proven", "a capture the reviewer was never given proves nothing: {line}");
     tally.assert(0, 0, "R15");
+    cleanup(&root, state);
+}
+
+/// Let walks run until `done` says so: the tools' pump, which a test turns
+/// by hand, and the clock the captures wait on.
+fn walk_until(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, what: &str, mut done: impl FnMut() -> bool) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    while !done() {
+        assert!(std::time::Instant::now() < until, "{what} never came");
+        vc.run_until_parked();
+        vc.update(|_, cx| baaz.update(cx, |h, cx| h.drain_agent_tools(cx)));
+        vc.executor().advance_clock(std::time::Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    vc.run_until_parked();
+}
+
+fn tip(folder: &std::path::Path) -> Option<String> {
+    baaz_core::git_ops::run_git_large(folder, &["rev-parse", "HEAD"], std::time::Duration::from_secs(20)).ok().map(|tip| tip.trim().to_owned())
+}
+
+const TRIP: &str = "no box inside a box on the trip sheet";
+
+/// A writer of the trip sheet, whose walk is one screen at two widths, has
+/// committed and reported, and Baaz has captured both sides.
+fn trip_sheet(baaz: &gpui::Entity<Harness>, vc: &mut gpui::VisualTestContext, lead: &str, root: &std::path::Path) -> String {
+    use baaz_core::walks::{load, Side};
+    crate::walks::seam::serve(&crate::store::support_dir());
+    crate::walks::seam::serve(root);
+    let write = delegate(baaz, vc, lead, root, json!({"task": "Calm trip sheet", "title": "Calm trip sheet", "provider": "codex", "criteria": [{"text": TRIP, "proof": "screen"}], "walk": [{"name": "Trip sheet", "path": "/trip"}]}));
+    walk_until(baaz, vc, "the before", || load(&crate::store::support_dir(), &write, Side::Before).is_some());
+    commit_in(status_of(&write).worktree.as_deref().unwrap(), "trip.css", "a {}\n");
+    report(baaz, vc, &write, root, json!({"result": "calm", "criteria": [{"criterion": TRIP, "met": true, "evidence": "I looked"}]}));
+    walk_until(baaz, vc, "the after", || status_of(&write).status.settled());
+    write
+}
+
+/// Plan 101 V4 · Baaz captures the lead's folder as the worktree is cut and
+/// the worktree as the writer reports, and the lead hears which screens
+/// nobody opened.
+#[gpui::test]
+fn a_walk_captures_before_at_cut_and_after_at_report(cx: &mut gpui::TestAppContext) {
+    use baaz_core::walks::{contact_sheet, load, picture, Side};
+    let (state, root, baaz, vc, lead, to) = replay(cx, "m35-walk");
+    let mut tally = Tally::default();
+    let write = trip_sheet(&baaz, vc, &lead, &root);
+    tally.step(&baaz, vc, &lead);
+    let dir = crate::store::support_dir();
+    let (before, after) = (load(&dir, &write, Side::Before).unwrap(), load(&dir, &write, Side::After).expect("an after"));
+    assert_eq!((before.captured(), after.captured()), (2, 2), "{before:?} {after:?}");
+    assert_eq!(before.commit, tip(&root), "the before is the lead's folder");
+    let made = tip(std::path::Path::new(status_of(&write).worktree.as_deref().unwrap()));
+    assert!(made.is_some() && made != before.commit && after.commit == made, "the after is the worker's commit: {after:?}");
+    assert!(picture(&dir, &write, Side::After, "trip-sheet-390").is_some() && contact_sheet(&dir, &write).is_some_and(|sheet| sheet.is_file()));
+    let screens = status_of(&write).verdict.unwrap()["screens"].clone();
+    assert!(screens["captured"] == 2 && screens["shots"][0]["found"].as_str().unwrap().contains("14 px wider"), "{screens}");
+    let woken = wakes(&to, &lead).join("\n");
+    assert!(woken.contains("2 screens, 2 captured, 0 opened by a reviewer") && woken.contains("Trip sheet at 390 px (trip-sheet-390): no reviewer opened it"), "{woken}");
+    // The person sees the pairs in the pane.
+    let shown = pane_call(&baaz, vc, &lead, &root, "pane_show", json!({"view": "screens", "task": write}));
+    settle(vc);
+    assert_eq!(reply(&shown)["ok"], true);
+    let pairs = vc.update(|_, cx| {
+        let pane = baaz.read(cx).right_pane.read(cx);
+        let files = crate::right::screen_index(crate::layout::RightKind::Files);
+        match pane.cache.pushed.get(files) {
+            Some(crate::right_views::Pushed::Screens(screens)) => screens.pairs.iter().map(|pair| (pair.title.clone(), pair.before.is_some(), pair.after.is_some())).collect::<Vec<_>>(),
+            other => panic!("the pane shows {other:?}"),
+        }
+    });
+    assert_eq!(pairs, [("Trip sheet at 1280 px".to_owned(), true, true), ("Trip sheet at 390 px".to_owned(), true, true)]);
+    tally.assert(0, 0, "a walk");
+    cleanup(&root, state);
+}
+
+/// R15, its second half · The reviewer finds the work running, opens a
+/// capture and cites it: the criterion is met, the work lands on it, and
+/// `screens_walk` captures what landed.
+#[gpui::test]
+fn r15_a_capture_the_reviewer_opened_proves_the_screen(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r15b");
+    let mut tally = Tally::default();
+    let write = trip_sheet(&baaz, vc, &lead, &root);
+    tally.step(&baaz, vc, &lead);
+    super::goals::finish_turn(&runtime(&baaz, vc, &lead), vc, 1, "Noted.");
+    let review = delegate(&baaz, vc, &lead, &root, json!({"task": "Review the trip sheet", "provider": "codex", "role": "reviewer", "reviews": write}));
+    tally.step(&baaz, vc, &lead);
+    let reviewer = worker_of(&baaz, vc, &review);
+    let told = sent_to(&to, &reviewer).join("\n");
+    assert!(told.contains(&format!("runs at {} until you report", crate::walks::seam::AT)) && told.contains("trip-sheet-390"), "{told}");
+    // Its server stays while a question of its waits, and goes with it.
+    let serves = |vc: &mut gpui::VisualTestContext| vc.update(|_, cx| baaz.read(cx).registry.orchestra.walks.serves(&review));
+    ok(&baaz, vc, &reviewer, &root, "escalate", json!({"question": "Is the menu in scope?", "options": ["Yes", "No"]}));
+    tally.step(&baaz, vc, &lead);
+    assert!(status_of(&review).status == Status::NeedsYou && serves(vc), "it waits for an answer, and its app runs on");
+    // As after a restart, its server is gone: it goes on with another.
+    vc.update(|_, cx| baaz.update(cx, |harness, cx| harness.stop_served(&lead, &[], cx)));
+    assert!(!serves(vc));
+    ok(&baaz, vc, &lead, &root, "task_send", json!({"task": review, "text": "No."}));
+    tally.step(&baaz, vc, &lead);
+    walk_until(&baaz, vc, "its app again", || sent_to(&to, &reviewer).iter().filter(|words| words.contains("runs at ")).count() == 2);
+    assert!(status_of(&review).status == Status::Running && serves(vc));
+    // Its row has the last it heard: no address is news once, not twice.
+    let say = |address: &str| {
+        let (id, words) = (review.clone(), format!("{}{address}", crate::walks::RUNS_AT));
+        crate::orchestra::with_db(move |conn| crate::walks::to_say(conn, &id, words)).unwrap()
+    };
+    assert_eq!([say("no address: a"), say("no address: b"), say(crate::walks::seam::AT), say("no address: c"), say(crate::walks::seam::AT)], [true, false, true, true, true]);
+    // A file the server wrote there takes no good capture away.
+    let left = std::path::Path::new(&status_of(&write).worktree.unwrap()).join("left.log");
+    std::fs::write(&left, "x").unwrap();
+    let again = pane_call(&baaz, vc, &lead, &root, "screens_walk", json!({"task": write}));
+    let mut said = None;
+    walk_until(&baaz, vc, "the second look", || {
+        said = said.take().or_else(|| again.try_recv().ok());
+        said.is_some()
+    });
+    assert!(said.as_ref().unwrap().contains("uncommitted changes"), "{said:?}");
+    assert!(baaz_core::walks::load(&crate::store::support_dir(), &write, baaz_core::walks::Side::After).unwrap().commit.is_some());
+    std::fs::remove_file(&left).unwrap();
+    let opened = call(&baaz, vc, &reviewer, &root, "screens_open", json!({"task": write, "shot": "trip-sheet-390"}));
+    assert!(opened["ok"] == true && opened.to_string().contains("recorded that you opened it"), "{opened}");
+    report(&baaz, vc, &review, &root, json!({"result": "calm", "outcome": "accept", "criteria": [{"criterion": TRIP, "met": true, "evidence": "trip-sheet-390 has one border"}]}));
+    tally.step(&baaz, vc, &lead);
+    let line = status_of(&write).verdict.expect("a verdict")["criteria"][0].clone();
+    assert_eq!(line["state"], "met", "{line}");
+    assert!(!serves(vc), "the review is over, and so is its server");
+    let landed = ok(&baaz, vc, &lead, &root, "task_land", json!({"tasks": [write]}));
+    assert!(landed["result"]["screens"][0]["seen"].as_str().is_some_and(|seen| seen.contains("1 opened by a reviewer")), "{landed}");
+    let walk = pane_call(&baaz, vc, &lead, &root, "screens_walk", json!({"task": write}));
+    let mut said = None;
+    walk_until(&baaz, vc, "the walk after the land", || {
+        said = said.take().or_else(|| walk.try_recv().ok());
+        said.is_some()
+    });
+    let said: Value = serde_json::from_str(&said.unwrap()).unwrap();
+    assert!(said["result"]["side"] == "landed" && said["result"]["captured"] == 2, "{said}");
+    tally.assert(0, 0, "R15");
+    cleanup(&root, state);
+}
+
+/// A picture of more than the commit proves nothing, and says so; and a
+/// task stopped while Baaz captures it stays stopped.
+#[gpui::test]
+fn a_walk_of_uncommitted_work_proves_nothing_and_a_stop_during_one_holds(cx: &mut gpui::TestAppContext) {
+    use baaz_core::walks::{load, Side};
+    let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-walk-loose");
+    let mut tally = Tally::default();
+    crate::walks::seam::serve(&crate::store::support_dir());
+    crate::walks::seam::serve(&root);
+    let started = |vc: &mut gpui::VisualTestContext, title: &str| {
+        let write = delegate(&baaz, vc, &lead, &root, json!({"task": title, "title": title, "provider": "codex", "criteria": [{"text": TRIP, "proof": "screen"}], "walk": [{"name": "Trip sheet", "path": "/trip"}]}));
+        walk_until(&baaz, vc, "the before", || load(&crate::store::support_dir(), &write, Side::Before).is_some());
+        let folder = status_of(&write).worktree.unwrap();
+        commit_in(&folder, "trip.css", "a {}\n");
+        (write, folder)
+    };
+    let (write, folder) = started(vc, "Calm trip sheet");
+    std::fs::write(std::path::Path::new(&folder).join("left.css"), "b {}\n").unwrap();
+    report(&baaz, vc, &write, &root, json!({"result": "calm"}));
+    walk_until(&baaz, vc, "the after", || status_of(&write).status.settled());
+    let after = load(&crate::store::support_dir(), &write, Side::After).unwrap();
+    assert!(after.captured() == 2 && after.commit.is_none() && after.shots[0].found().contains("uncommitted changes"), "{after:?}");
+    tally.step(&baaz, vc, &lead);
+
+    let (write, _) = started(vc, "Calm menu");
+    report(&baaz, vc, &write, &root, json!({"result": "calm"}));
+    assert_eq!(status_of(&write).status, Status::Reported, "its screens are being captured");
+    ok(&baaz, vc, &lead, &root, "task_stop", json!({"task": write}));
+    walk_until(&baaz, vc, "the after", || load(&crate::store::support_dir(), &write, Side::After).is_some());
+    tally.step(&baaz, vc, &lead);
+    assert_eq!(status_of(&write).status, Status::Stopped, "the stop holds");
+    cleanup(&root, state);
+}
+
+/// A project's run the person has not agreed to is asked about once, holds
+/// up nothing, and the verdict says why there is no picture.
+#[gpui::test]
+fn a_walk_asks_once_for_the_projects_run_and_holds_nothing_up(cx: &mut gpui::TestAppContext) {
+    let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-walk-ask");
+    let mut tally = Tally::default();
+    std::fs::write(root.join(".baaz/project.toml"), "check = \"true\"\nrun = \"serve $BAAZ_PORT\"\npreview_url = \"http://localhost:$BAAZ_PORT\"\n[[walk.screen]]\nname = \"Home\"\npath = \"/\"\n").unwrap();
+    git(&root, &["commit", "-qam", "run"]);
+    let out = ok(&baaz, vc, &lead, &root, "delegate", json!({"task": "Calm home", "title": "Calm home", "provider": "codex"}));
+    assert_eq!(out["result"]["screens"], json!(["home-1280", "home-390"]), "the project's own walk: {out}");
+    let write = out["result"]["task"].as_str().unwrap().to_owned();
+    tally.step(&baaz, vc, &lead);
+    assert_eq!(tally.cards.len(), 1, "asked on the lead's card");
+    assert_eq!(status_of(&write).status, Status::Running, "its worker did not wait for the answer");
+    commit_in(status_of(&write).worktree.as_deref().unwrap(), "home.css", "a {}\n");
+    report(&baaz, vc, &write, &root, json!({"result": "calm"}));
+    tally.step(&baaz, vc, &lead);
+    let task = status_of(&write);
+    let screens = task.verdict.clone().expect("a verdict")["screens"].clone();
+    assert!(task.status == Status::Passed && screens["captured"] == 0 && screens["problem"].as_str().is_some_and(|why| why.contains("has not agreed to run")), "{screens}");
+    let asked = ok(&baaz, vc, &lead, &root, "screens_walk", json!({"task": write}));
+    assert!(asked["result"]["waiting_for_you"].as_str().is_some_and(|step| step.contains("serve $BAAZ_PORT")), "{asked}");
+    tally.step(&baaz, vc, &lead);
+    tally.assert(1, 0, "one card for the run");
+    // A no holds for the writers after it.
+    super::agent_limits::answer(&baaz, vc, &lead, "deny");
+    delegate(&baaz, vc, &lead, &root, json!({"task": "Calm menu", "title": "Calm menu", "provider": "codex"}));
+    tally.step(&baaz, vc, &lead);
+    tally.assert(1, 0, "no second card for the same run");
     cleanup(&root, state);
 }
 

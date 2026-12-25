@@ -1,0 +1,14 @@
+# A small site for checking Baaz's own captures (plan 101 V3, V4). Its first
+# page has one of each fact browser_measure reads; the second has none.
+run = "python3 -m http.server $BAAZ_PORT"
+preview_url = "http://localhost:$BAAZ_PORT"
+
+[[walk.screen]]
+name = "Four faults"
+path = "/"
+
+[[walk.screen]]
+name = "Menu"
+path = "/calm.html"
+widths = [390]
+steps = [{ click = "Open menu" }, { wait = "Settings" }]

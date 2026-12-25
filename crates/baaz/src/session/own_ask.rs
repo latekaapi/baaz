@@ -369,6 +369,17 @@ impl SessionRuntime {
         self.ask_person(Question::check(command, &reason, "Run this project's setup?", None, "the setup was not run, and the worker starts without it"), reply, cx);
     }
 
+    /// Ask once, by the `run` a project's file declares, whether Baaz may
+    /// start it to capture its screens (plan 101 V4). The person's own Run
+    /// remembers the same yes.
+    pub(crate) fn ask_declared_run(&mut self, command: &str, reply: AskReply, cx: &mut Context<Self>) {
+        let reason = format!(
+            "{} names this as the project's app. Baaz starts a copy of it on ports of its own, captures the screens the work changes, and stops it. Baaz asks once, and again if it changes.",
+            baaz_core::worktrees::PROJECT_FILE
+        );
+        self.ask_person(Question::check(command, &reason, "Run this project's app?", None, "the screens were not captured"), reply, cx);
+    }
+
     /// Work that came back without passing (or that Baaz stopped), to be
     /// landed all the same; `headline` says which. Asked every time.
     pub(crate) fn ask_unproven(&mut self, title: &str, headline: String, why: String, reply: AskReply, cx: &mut Context<Self>) {

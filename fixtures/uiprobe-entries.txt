@@ -140,6 +140,7 @@ pane-show-diff-last
 pane-show-file
 pane-show-files
 pane-show-pr
+pane-show-screens
 pane-show-tasks
 pane-show-terminal
 plan-approval-card
@@ -315,6 +316,7 @@ workers-many
 workers-needs-you
 workers-pane
 workers-review-hold
+workers-screens
 workers-sidebar
 worker-own-task
 worker-own-task-folded

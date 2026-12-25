@@ -34,6 +34,7 @@ another session is refused.
 | `browser_fetch {url}` | GET with the page's cookies |
 | `browser_console`, `browser_errors`, `browser_network {since?, ...}` | what the page said; `since: last_action`; `body_of` for a response |
 | `browser_emulate {device?, width?, height?, dark?, offline?, reset?}` | viewport and media |
+| `browser_measure` | the layout's facts, read by Baaz's own script: how far the page overflows, words broken across lines, boxes in boxes, filled buttons in view; each with a selector and a rectangle, never a verdict |
 | `browser_upload {ref, files}` | always asks |
 | `browser_ask {message, kind?}` | waits for the person's Done |
 

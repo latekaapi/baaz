@@ -216,6 +216,7 @@ impl Harness {
                             Ok(None) => {}
                             Err(why) => crate::baaz_log!("orchestra: a worker that was given more could not be reached ({why})"),
                         }, cx);
+                        this.serve_again(&task, cx);
                     }
                     Err(why) => this.overlays.update(cx, |overlays, cx| {
                         overlays.toast("It was not given more", why.message, cx);

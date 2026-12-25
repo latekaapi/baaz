@@ -63,6 +63,9 @@ fn given_to_read(reviewer: &Task, all: &[Task]) -> (Vec<core::Reading>, Option<S
         if !before.is_empty() {
             words.push_str(&format!("\nIt goes on from earlier work, which lands with it and which nobody has passed in full:\n{}\nYour accept passes these too: hold if one of them still stands.", before.join("\n")));
         }
+        if let Some(seen) = baaz_core::walks::for_reviewer(writer) {
+            words.push_str(&format!("\n{seen}"));
+        }
         // An accept passes what its reviewer was told of, and no more.
         if let Some(read) = reading.iter_mut().find(|read| read.task == *id) {
             read.before = before;
@@ -145,6 +148,8 @@ impl Harness {
             names::TASK_MERGED => self.task_merged_call(call, cx),
             names::REPORT => self.report_call(call, cx),
             names::ESCALATE => self.escalate_call(call, cx),
+            names::SCREENS_WALK => self.screens_walk_call(call, cx),
+            names::SCREENS_OPEN => self.screens_open_call(call, cx),
             other => call.answer(Err(refuse(Refusal::new(Code::NotFound, format!("{other} is not built yet"))))),
         }
     }
@@ -461,6 +466,14 @@ impl Harness {
         if !proofs.is_empty() && reviews.is_none() {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "proofs run in the worktree under review: name its task in reviews"))));
         }
+        // Plan 101 V4: the screens this work shows on; the project's own when
+        // the lead names none.
+        let walk = match baaz_core::walks::read(&params["walk"]) {
+            Ok(walk) if role.writes() || walk.is_empty() => walk,
+            Ok(_) => return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "walk is for a writer: a reviewer is given the captures of the work it reviews")))),
+            Err(why) => return call.answer(Err(refuse(Refusal::new(Code::BadArgument, why)))),
+        };
+        let projects_walk = (role.writes() && params["walk"].is_null()).then(|| call.root.clone());
         let provider = text(&params, "provider").unwrap_or_else(|| "claude-code".into());
         let Some(provider_id) = crate::providers::ProviderId::parse_known(&provider) else {
             return call.answer(Err(refuse(Refusal::new(Code::BadArgument, format!("unknown provider `{provider}` (agents_available lists them)")))));
@@ -542,6 +555,7 @@ impl Harness {
             after: texts(&params, "after"),
             reviews,
             proofs,
+            walk,
             continues,
             effort: effort.clone(),
             created_at: now(),
@@ -568,6 +582,9 @@ impl Harness {
                 .background_spawn(async move {
                     let mut task = task;
                     task.continues = task.continues.take().map(super::worker_work::task_named);
+                    if let Some(root) = projects_walk {
+                        task.walk = baaz_core::project::read_for(&root).walk;
+                    }
                     with_db(move |conn| -> Result<Task, Refusal> {
                         let all = crate::db::tasks::load_all(conn).map_err(|e| Refusal::new(Code::WrongState, e.to_string()))?;
                         let parent = all.iter().find(|t| t.worker_session.as_deref() == Some(caller.as_str()) && !t.status.settled());
@@ -631,6 +648,11 @@ impl Harness {
                 "note": if task.status == Status::Waiting { "waits for its after tasks; starts by itself" } else { "starting; task_status shows where it stands" }});
             if let Some(effort) = &task.effort {
                 answer["effort"] = json!(effort);
+            }
+            if !task.walk.is_empty() {
+                answer["screens"] = json!(baaz_core::walks::matrix(&task.walk).into_iter().map(|want| want.id).collect::<Vec<_>>());
+            } else if task.criteria.iter().any(|c| c.proof == Proof::Screen) {
+                answer["screens_note"] = json!("a criterion here is proven by a screen, and no walk names one, so nothing will prove it: pass walk, or land it on your own reason");
             }
             if params.get("budget").is_some() && task.budget != asked {
                 answer["budget"] = json!({"tokens": task.budget.tokens, "minutes": task.budget.minutes, "note": "the most a task may use here; less than you asked for"});
@@ -768,6 +790,10 @@ impl Harness {
                 }
             };
             let held = carried.as_ref().and_then(|c| c.get("waiting_for_you")).and_then(Value::as_str).map(str::to_owned);
+            // Plan 101 V4: how its screens look before it starts, beside it.
+            if worktree.is_some() {
+                let _ = this.update(cx, |this, cx| this.walk_before(&task, &root, cx));
+            }
             if let Some(step) = &held {
                 let (id, step) = (task.id.clone(), step.clone());
                 let _ = this.update(cx, |this, _| this.registry.orchestra.waiting_for_you.insert(id, step));
@@ -834,6 +860,26 @@ impl Harness {
                     None => {
                         crate::baaz_log!("orchestra: {} is no longer queued after its proofs; its reviewer does not open", task.id);
                         let _ = this.update(cx, |this, cx| this.refresh_workers(&task.lead_session, cx));
+                        return;
+                    }
+                }
+            }
+            // Plan 101 V3: its reviewer finds the work running.
+            let Ok(served) = this.update(cx, |this, cx| this.serve_for_review(&task, &workspace, cx)) else { return };
+            if let Some(words) = served.await {
+                let (held, lead) = (task.clone(), task.lead_session.clone());
+                let told = cx.background_spawn(async move {
+                    update_queued(&held, move |current| {
+                        current.inputs.retain(|input| !input.starts_with(crate::walks::RUNS_AT));
+                        current.inputs.push(words);
+                        None
+                    })
+                });
+                match told.await {
+                    Some(current) => task = current,
+                    None => {
+                        crate::baaz_log!("orchestra: {} is no longer queued once its work was served; its reviewer does not open", task.id);
+                        let _ = this.update(cx, |this, cx| this.refresh_workers(&lead, cx));
                         return;
                     }
                 }

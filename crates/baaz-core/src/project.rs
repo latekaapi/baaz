@@ -4,7 +4,8 @@
 //! * **`.baaz/project.toml`** ([`PROJECT_FILE`]) is what the project is, and
 //!   can be committed: `check` (`test` is its old name), `setup`,
 //!   `teardown`, `run`, `preview_url`, `base_branch`, `path`, `copy`,
-//!   `link` and `[env]`.
+//!   `link`, `[env]` and the screens of `[[walk.screen]]`
+//!   ([`crate::walks`]).
 //! * **`.baaz/local.toml`** ([`LOCAL_FILE`]) is what this Mac needs, beside
 //!   it and never committed: the same keys, read on top, key by key (an
 //!   `[env]` variable at a time).
@@ -59,6 +60,9 @@ pub struct ProjectConfig {
     /// Variables set for everything started in a worktree, values expanded
     /// with its `BAAZ_*` variables ([`expand_env`]). Sorted by name.
     pub env: Vec<(String, String)>,
+    /// The screens Baaz captures of a writer's work when the lead names none
+    /// (`[[walk.screen]]`).
+    pub walk: Vec<crate::walks::Screen>,
 }
 
 /// One file's keys: `None` is not declared there.
@@ -74,6 +78,7 @@ struct Layer {
     copy: Option<Vec<String>>,
     link: Option<Vec<String>>,
     env: BTreeMap<String, String>,
+    walk: Option<Vec<crate::walks::Screen>>,
 }
 
 fn layer(text: &str) -> Layer {
@@ -88,6 +93,11 @@ fn layer(text: &str) -> Layer {
         .and_then(toml::Value::as_table)
         .map(|vars| vars.iter().filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned()))).collect())
         .unwrap_or_default();
+    // One Baaz cannot read is kept by its name, to be told of.
+    let walk = table.get("walk").and_then(|walk| walk.get("screen")).and_then(toml::Value::as_array).map(|screens| {
+        let read = |(at, screen): (usize, &toml::Value)| screen.clone().try_into().unwrap_or_else(|_| crate::walks::Screen::unread(screen.get("name").and_then(toml::Value::as_str), at + 1));
+        screens.iter().enumerate().map(read).collect()
+    });
     Layer {
         check: string("check").or_else(|| string("test")),
         setup: string("setup"),
@@ -99,6 +109,7 @@ fn layer(text: &str) -> Layer {
         copy: list("copy"),
         link: list("link"),
         env,
+        walk,
     }
 }
 
@@ -119,6 +130,7 @@ pub fn parse(project: Option<&str>, local: Option<&str>) -> ProjectConfig {
         copy: over.copy.or(base.copy).unwrap_or_default(),
         link: over.link.or(base.link).unwrap_or_default(),
         env: env.into_iter().collect(),
+        walk: over.walk.or(base.walk).unwrap_or_default(),
     }
 }
 
@@ -240,6 +252,21 @@ mod tests {
         assert_eq!(parse(Some("setup = \"\"\n"), None), ProjectConfig::default(), "an empty setup is none");
         assert_eq!(parse(Some("setup = \"unterminated\n"), None), ProjectConfig::default());
         assert_eq!(parse(Some("setup = 3\nrun = \"go\"\n"), None).run.as_deref(), Some("go"), "a wrong type skips that key only");
+    }
+
+    /// Plan 101 V4: a project's own screens, and one it got wrong is still
+    /// named.
+    #[test]
+    fn a_projects_walk_is_read_screen_by_screen() {
+        use crate::walks::Step;
+        let walk = parse(
+            Some("[[walk.screen]]\nname = \"Trip\"\npath = \"/trip\"\nwidths = [390]\nsteps = [{ click = \"Open menu\" }, { wait = \"Saved\" }]\n[[walk.screen]]\nname = \"Home\"\npath = 3\n"),
+            None,
+        )
+        .walk;
+        assert_eq!((walk[0].path.as_str(), walk[0].widths.as_slice()), ("/trip", &[390][..]));
+        assert_eq!(walk[0].steps, [Step::Click("Open menu".into()), Step::Wait("Saved".into())]);
+        assert!(walk[1].name == "Home" && walk[1].unfit().is_some(), "{walk:?}");
     }
 
     #[test]

@@ -38,11 +38,12 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
              me the diff in X\", \"show what you changed last turn\", \"show me X at line N\", \"switch to the terminal\", \
              \"show me the PR\". Reading it yourself is changes_read; showing it is this. Changes nothing.",
             json!({"type": "object", "required": ["view"], "properties": {
-                "view": {"type": "string", "enum": ["files", "file", "changes", "diff", "browser", "terminal", "tasks", "pr"],
-                    "description": "file: preview one file (path, line); files: the tree (path reveals); diff: one file's diff (path, scope); changes: the list (scope)."},
+                "view": {"type": "string", "enum": ["files", "file", "changes", "diff", "browser", "terminal", "tasks", "pr", "screens"],
+                    "description": "file: preview one file (path, line); files: the tree (path reveals); diff: one file's diff (path, scope); changes: the list (scope); screens: a delegated task's screens before and after (task)."},
                 "path": {"type": "string", "description": "A file, absolute or project-relative."},
                 "line": {"type": "integer", "description": "The line to show (file)."},
                 "scope": {"type": "string", "description": SCOPE},
+                "task": {"type": "string", "description": "The writer's task (screens)."},
             }}),
         ),
         def(

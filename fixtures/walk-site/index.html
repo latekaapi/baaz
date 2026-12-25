@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Four faults</title>
+<style>
+  body { font: 16px/1.5 system-ui; margin: 24px; color: #1c1c1c; background: #fff }
+  .card { border: 1px solid #999; padding: 16px; margin: 0 0 24px }
+  .wide { width: 1400px; height: 24px; background: #eee }
+  .narrow { width: 90px; overflow-wrap: anywhere }
+  button { font: inherit; padding: 8px 16px; border: 0; background: #1d4ed8; color: #fff }
+  .plain { background: none; color: #1d4ed8 }
+</style>
+<h1>Four faults</h1>
+<!-- 1. Wider than the window, at 1280 and at 390. -->
+<div id="too-wide" class="wide"></div>
+<!-- 2. A word broken across lines. -->
+<p id="broken" class="narrow">Thiruvananthapuram</p>
+<!-- 3. A box directly in a box. -->
+<div id="outer" class="card"><div id="inner" class="card">A box in a box</div></div>
+<!-- 4. Two filled buttons, and one that is not. -->
+<button id="save">Save</button>
+<button id="send">Send</button>
+<button class="plain">Cancel</button>
+</html>

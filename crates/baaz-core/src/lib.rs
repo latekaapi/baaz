@@ -92,4 +92,5 @@ pub mod titles;
 pub mod undo;
 pub mod usage;
 pub mod utility;
+pub mod walks;
 pub mod worktrees;

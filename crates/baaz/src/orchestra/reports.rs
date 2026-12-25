@@ -176,6 +176,7 @@ impl Harness {
                 .await;
             let Some((task, question)) = answered else { return };
             let _ = this.update(cx, |this, cx| {
+                this.serve_again(&task, cx);
                 this.refresh_workers(&task.lead_session, cx);
                 let shown = words.clone().unwrap_or_else(|| "Skipped.".to_owned());
                 for session in [Some(task.lead_session.clone()), task.worker_session.clone()].into_iter().flatten() {
@@ -234,22 +235,41 @@ impl Harness {
                 None => Ok(baaz_core::checks::Check::Parse),
             };
             let had = task.clone();
-            let (task, fixup) = cx.background_spawn(async move { judge(task, lead_root.as_deref(), check) }).await;
+            let (mut task, fixup) = cx.background_spawn(async move { judge(task, lead_root.as_deref(), check) }).await;
+            // Plan 101 V4: its screens as they are now, in the same verdict.
+            if fixup.is_none() {
+                let Ok(walked) = this.update(cx, |this, cx| this.walk_after(task, cx)) else { return };
+                task = walked.await;
+            }
             let judged = task.clone();
             let saved = cx
                 .background_spawn(async move {
                     with_db(move |conn| {
                         let mut task = judged;
                         if let Some(row) = crate::db::tasks::load(conn, &task.id).ok().flatten() {
+                            // Stopped, or on a new attempt, while it was
+                            // judged and its screens captured.
+                            if row.generation != had.generation || (row.status == Status::Stopped && had.status != Status::Stopped) {
+                                crate::baaz_log!("orchestra: {} moved on while its report was judged; the judgement is dropped", task.id);
+                                judged_once(conn, &task.id);
+                                return None;
+                            }
                             task.keep_given(&had, &row, now());
                         }
                         save_task(conn, &task);
                         judged_once(conn, &task.id);
-                        task
+                        Some(task)
                     })
                 })
                 .await;
-            let task = saved.unwrap_or(task);
+            let task = match saved {
+                Some(Some(task)) => task,
+                Some(None) => {
+                    let _ = this.update(cx, |this, cx| this.refresh_workers(&task.lead_session, cx));
+                    return;
+                }
+                None => task,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.refresh_workers(&task.lead_session, cx);
                 if let Some(text) = fixup {
@@ -753,6 +773,7 @@ pub(crate) fn wake_text(news: &[Task], all: &[Task]) -> String {
                     out.push_str(&format!("\n    · {} — {} ({})", line["criterion"].as_str().unwrap_or_default(), line["state"].as_str().unwrap_or_default(), line["by"].as_str().unwrap_or_default()));
                 }
             }
+            out.push_str(&screens_text(task, all));
             let outside = task.out_of_scope();
             if !outside.is_empty() {
                 out.push_str(&format!("\n    changed outside its scope: {}\n    if that is right, send its whole scope with task_send (task {}, amend scope): it is judged again at once and its worker does nothing{}. If not, tell the worker what to take out", outside.join(", "), task.id, if task.stop_reason().is_some() { "; task_land then asks the person" } else { "" }));
@@ -789,6 +810,24 @@ pub(crate) fn wake_text(news: &[Task], all: &[Task]) -> String {
         return out;
     }
     out.push_str("\n\nSummarise for the person per criterion (what is proven, what is not), then land passed work with task_land if they asked for it (never by hand). Work with criteria nobody passed, or marked finished, not checked, is reviewed first (delegate with reviews), or lands on your own reason (accept_unreviewed). Do not land work a reviewer holds: have it fixed, and reviewed again. If they want work that did not pass, or that Baaz stopped before it reported, task_land asks them on Baaz's card; delegate with base goes on from it instead, and one stopped at its budget goes on itself with task_send and amend.budget (its new total). Work you merged yourself closes with task_merged. A reviewer's findings go back to the writer with task_send, not into this folder; never edit a file the person has uncommitted changes in — have the writer change it on its branch and let task_land ask.");
+    out
+}
+
+/// `task`'s screens in a wake: how many, each nobody looked at, and the
+/// pictures; empty with none.
+fn screens_text(task: &Task, all: &[Task]) -> String {
+    let looked = baaz_core::walks::looked(task, all);
+    if looked.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("\n    screens: {}", baaz_core::walks::headline(&looked));
+    for one in looked.iter().filter(|one| one.by.is_empty()) {
+        let found = if one.found.is_empty() { String::new() } else { format!("; {}", one.found) };
+        out.push_str(&format!("\n    \u{b7} {} ({}): {}{found}", one.title, one.id, one.words()));
+    }
+    if let Some(sheet) = task.judged().and_then(|verdict| verdict["screens"]["contact_sheet"].as_str()) {
+        out.push_str(&format!("\n    before and after in one picture: {sheet}; screens_open (task {}) gives you each", task.id));
+    }
     out
 }
 

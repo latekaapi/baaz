@@ -45,7 +45,8 @@ fn show_kind(root: &Path, show: &Show) -> Option<RightKind> {
         Show::Changes { .. } | Show::Pr => Some(RightKind::Changes),
         Show::Browser => Some(RightKind::Browser),
         Show::Tasks => Some(RightKind::Tasks),
-        Show::Terminal => None,
+        // Pushed on Files once they are read ([`Harness::show_screens`]).
+        Show::Terminal | Show::Screens { .. } => None,
     }
 }
 
@@ -81,6 +82,7 @@ impl Harness {
     /// The service's hook: one pane tool call (see the module doc).
     pub(crate) fn pane_tool_call(&mut self, call: PaneCall, cx: &mut Context<Self>) {
         match call.tool.as_str() {
+            names::PANE_SHOW if matches!(Show::parse(&call.root, &call.params), Ok(Show::Screens { .. })) => self.show_screens_call(call, cx),
             names::PANE_SHOW => {
                 let outcome = self.pane_show(&call.session, &call.root, &call.params, cx);
                 match outcome {
@@ -164,6 +166,10 @@ impl Harness {
         }
         let mut preview = None;
         match show {
+            Show::Screens { task } => {
+                self.show_screens(&task, cx);
+                return Ok(format!("Files: the screens of {task}"));
+            }
             Show::Files { path: None, .. } => {
                 self.with_right_pane(cx, |pane, cx| pane.close_file_preview_for(root, cx));
                 self.open_right_on(RightKind::Files, cx);
@@ -246,6 +252,7 @@ impl Harness {
                 crate::right_views::Pushed::Image(image) => format!("the image {}", image.name),
                 crate::right_views::Pushed::Output(out) => format!("the text of {}", out.command),
                 crate::right_views::Pushed::Markdown { title, .. } => format!("the text of {title}"),
+                crate::right_views::Pushed::Screens(screens) => format!("the screens of {}", screens.title),
             };
             return match file {
                 Some(file) => Err(format!("{what} stands over the preview of {file}")),
@@ -344,11 +351,7 @@ impl Harness {
 /// commit is read from the caller's `folder`. Blocking.
 fn task_changes(session: &str, folder: &std::path::Path, id: &str, file: Option<&str>, base: bool) -> Result<Value, String> {
     let all = crate::orchestra::all_tasks();
-    let task = all.iter().find(|t| t.id == id).ok_or_else(|| format!("no task {id}"))?;
-    let named = |t: &baaz_core::tasks::Task| t.id == id || t.reviews.as_deref() == Some(id) || t.after.iter().any(|a| a == id);
-    if task.lead_session != session && !all.iter().any(|t| t.worker_session.as_deref() == Some(session) && named(t)) {
-        return Err(format!("task {id} is another session's"));
-    }
+    let task = crate::orchestra::read_by(&all, id, session)?;
     let (root, from) = task.worktree.as_deref().zip(task.own_base()).ok_or_else(|| format!("task {id} has no worktree of its own"))?;
     let gone = !std::path::Path::new(root).is_dir();
     let root = if gone { folder } else { std::path::Path::new(root) };

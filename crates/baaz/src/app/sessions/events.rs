@@ -508,6 +508,7 @@ impl Harness {
             SessionEvent::OpenWorker { worker } => {
                 self.open_worker_beside(worker, cx);
             }
+            SessionEvent::ShowScreens { task } => self.show_screens(task, cx),
             // the person answered a worker's question, or skipped it.
             SessionEvent::EscalationAnswered { task_id, card_id, answer } => {
                 self.escalation_answered(task_id, card_id, answer.as_deref(), cx);

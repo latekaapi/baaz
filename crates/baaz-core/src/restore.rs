@@ -43,6 +43,7 @@ const COPIED: &[&str] = &[
     "sent",
     "memory-marks",
     "agent-shots",
+    "task-screens",
 ];
 
 /// Tables whose rows carry no session key and copy as they stand. `meta`,
