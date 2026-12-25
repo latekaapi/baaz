@@ -275,6 +275,44 @@ document naming a file git leaves out tells the worker where to read it and the 
 - **Known limits.** A link that could not be made is in Baaz's log only. A squash or a rebase of other work is recognised
   only for a task named in `after`. Documents are followed two links deep, 24 at most.
 
+## Stage 6 · Baaz's own screens (F5, F12) — MERGED (`cd32dd03`)
+
+Send stays Send while a turn runs, and Stop is its own button that asks first on a lead with running workers. A card
+that waits keeps its place while the transcript and the queue grow; the band over the composer says what it asks and goes
+to it, for a worker's question too. Several queued messages fold to a count, the Workers block shows the rows that fit
+and counts the rest, and is one line while a card waits (this also settles 101b item 36). A refused command names what
+Baaz asked for. A link written against another folder opens.
+
+- **Causes, read in code.** Send and Stop were one control. The list followed its end on every row, card or not; the
+  waiting band scrolled to the end, not to the card. The workers block had no height limit and the window cut its last
+  row. The refused-command banner had one text for every command.
+- **Fail-first** (`~/Projects/c91-wt/p101/s6-failfirst.txt`): none 0 failed; with one fix undone at
+  a time: asks 2, back 1, fold 1, folded 1, hold 1, inview 3, jump 1, named 1, room 1, stop 1, tail 1, turn 1, width 1,
+  worker 1, and in `s6r-failfirst.txt` rows 1 and Stage 5's unfinished 1. One is not proven: `stack` (a list that owes the
+  end goes there once its card is answered) failed nothing, since holding the card and `back` cover the case tested.
+- **Tier V.** Seven entries, two equal shots each, all opened. `composer-busy-send`: words typed while a turn runs, Send lit as
+  Send, Stop beside it. `card-under-banner` (new): a reply that went on past a waiting approval; over the composer stand
+  "Muse is waiting for you. 1 approval to give.", "Muse couldn't compact this conversation: a turn is running; compact
+  when it finishes." and "3 messages queued", none covering another. `workers-many` (new): 14 workers, their counts, three
+  whole rows and a scroll bar. `steer-mid-turn`, `workers-sidebar` and `workers-pane`: the card whole or scrolled, the
+  block's columns in line. `workers-needs-you` showed a fault no test had: the worker's question was drawn under the word
+  "Needs you". Stage 7 had already given that note a column of its own (its capture is right), so the two stages were
+  merged one straight after the other.
+- **Independent check.** Three fresh agents. The second found that a held card still jumped when the turn above it ended and folded,
+  and when the queue under it went. Both are fixed, with a test. Two more read the fixes. The card still dropped by the
+  progress row's height when the turn ended; fixed, and the last one found it closed.
+- **Found by our own tests after those reads.** The waiting band and the held card took turns: the band covered the card,
+  the card moved, the band went, and so on, a redraw every frame without end. And a panel that narrowed while a card
+  waited lost the end of the transcript. Both are fixed, with tests; a further fresh agent read the fixes and
+  found no fault in them.
+- **Gate.** `gates/s6a`: all 11 commands pass, exit 0; 4,271 tests, none failing. Two commits after it change only the capture's own
+  step (`bury-card`), which no shipped build has; Stage 7's gate ran on top of them.
+- **Known limits.** A link to a file outside the project, and one that two files answer to, still say "No such file".
+  The waiting band counts approvals; only a question's own words are shown.
+  Its arrow points down also when the card is above (Stage 7 made it point aside). A Stop on the phone, on the desktop's own bar or in the
+  Desktop pane has no confirm. When a long turn folds above a held card, the card may be drawn elsewhere for one frame. A settled Workers block opened again scrolls inside a
+  scrolling panel.
+
 ## Stage 4b · Screens (V3, V4) — ANSWERED, being built
 
 **The owner's decision, 25 Dec 2026: reviewers never click** (choice 2 below). A reviewer gets `browser_emulate` and
