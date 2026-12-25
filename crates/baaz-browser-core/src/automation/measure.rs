@@ -23,8 +23,8 @@ const TALLEST: f64 = 2400.0;
 const TIMES: f64 = 4.0;
 /// The longest edge a walk's capture keeps.
 const CAPTURE_EDGE: u32 = 2400;
-/// Under this width a walk's page is a phone's.
-const PHONE: u32 = 600;
+/// Under this width a page is a phone's.
+pub(super) const PHONE: u32 = 600;
 
 /// Four facts of the page as it stands, a function body for `evaluate`.
 const MEASURE: &str = include_str!("measure.js");
@@ -68,7 +68,7 @@ pub async fn walk(ctx: Ctx, capture: Capture) -> Result<Value, String> {
     let Capture { url, width, steps } = capture;
     ensure_domains(&ctx).await?;
     let phone = width < PHONE;
-    emulate(ctx.clone(), json!({"width": width, "height": if phone { 844 } else { 900 }})).await?;
+    emulate(ctx.clone(), json!({"width": width})).await?;
     if phone {
         // As a phone lays it out: its viewport tag counts, at its density.
         ctx.call("Emulation.setDeviceMetricsOverride", json!({"width": width, "height": 844, "deviceScaleFactor": 2, "mobile": true})).await?;

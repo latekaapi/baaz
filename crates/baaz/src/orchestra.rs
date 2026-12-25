@@ -34,7 +34,7 @@ mod resume;
 mod stalls;
 mod landing;
 mod workers;
-use reports::{criteria_of, ended_word, steps_title, some_criterion_proven};
+use reports::{criteria_of, ended_word, some_criterion_not_met, some_criterion_proven, steps_title};
 #[cfg(test)]
 pub(crate) use reports::wake_text;
 #[cfg(test)]
@@ -808,8 +808,14 @@ mod needs_you_tests {
         assert_eq!(rows[0].state, WorkerState::Unchecked);
         assert_eq!(aui::transcript::workers_headline(&rows), "1 finished, not checked");
         assert_eq!(summary.len(), 1, "the summary still lists the criteria");
-        let (rows, _) = workers_view(&[proven], 0, &HashMap::new(), &HashMap::new());
+        let (rows, _) = workers_view(std::slice::from_ref(&proven), 0, &HashMap::new(), &HashMap::new());
         assert_eq!(rows[0].state, WorkerState::Passed);
+        // Judged, and one is not met: neither passed nor unchecked.
+        let mut held = proven;
+        held.verdict = Some(json!({"passed": true, "by": "the check", "criteria": [line("met"), line("not met")]}));
+        let (rows, _) = workers_view(std::slice::from_ref(&held), 0, &HashMap::new(), &HashMap::new());
+        assert_eq!(rows[0].state, WorkerState::NotMet);
+        assert!(wake_text(&[held], &[]).contains("): finished, not met"));
     }
 
     /// Seen live 11 Dec: the lead's wake ("From Baaz") still said "Count

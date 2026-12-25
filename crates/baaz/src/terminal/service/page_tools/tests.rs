@@ -108,6 +108,7 @@ fn scripted_page(url: &str) -> FakeWebBackend {
     for domain in ["Page", "Runtime", "Network", "Log", "DOM", "Accessibility"] {
         page.answer_call(&format!("{domain}.enable"), "{}");
     }
+    page.answer_call("Network.setCacheDisabled", "{}");
     page.answer_call("Page.navigate", "{}");
     page.answer_call("Page.getFrameTree", r#"{"frameTree":{"frame":{"id":"main"}}}"#);
     page.answer_call(

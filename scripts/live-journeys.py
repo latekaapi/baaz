@@ -261,6 +261,17 @@ def clone_repo(branch=None):
     return dst
 
 
+def fixture_repo(rel):
+    """A git repo of its own holding a checked-in fixture folder (a journey's
+    `"site"`), one commit on `main`."""
+    dst = os.path.join(tempfile.mkdtemp(prefix="bzr.", dir=TMP), "repo")
+    shutil.copytree(os.path.join(REPO, rel), dst)
+    git = ["git", "-C", dst, "-c", "user.name=Baaz check", "-c", "user.email=check@example.invalid"]
+    for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "The site"]):
+        subprocess.run(git + args, check=True)
+    return dst
+
+
 def act(action, pid):
     """A runner-side action at a `do:` mark. Returns a note for result.json."""
     kind, _, arg = action.partition(":")
@@ -310,7 +321,7 @@ def run_one(stage, jid, journey, variant, args):
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     state = seed_state(journey)
-    repo = clone_repo(journey.get("branch")) if journey.get("repo") else ""
+    repo = fixture_repo(journey["site"]) if journey.get("site") else clone_repo(journey.get("branch")) if journey.get("repo") else ""
     app = os.path.abspath(args.app) if args.app else frozen_app(stage)
     binary = os.path.join(app, "Contents", "MacOS", "Baaz")
     frozen = os.path.join(os.path.dirname(app), "FROZEN")

@@ -149,7 +149,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
         ),
         def(
             names::BROWSER_EMULATE,
-            "Set the viewport (width and height, or device: phone, tablet, desktop), dark mode or offline; reset clears them.",
+            "Set the viewport (width, with height if it matters, or device: phone, tablet, desktop), dark mode or offline; reset clears them.",
             with_tab(json!({"type": "object", "properties": {
                 "device": {"type": "string", "enum": ["phone", "tablet", "desktop"]},
                 "width": {"type": "integer"}, "height": {"type": "integer"},

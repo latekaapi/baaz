@@ -684,6 +684,13 @@ pub(super) fn some_criterion_proven(task: &Task) -> bool {
     })
 }
 
+/// Whether someone who judged a finished writer's work found a criterion not
+/// met: a reviewer that held it left the row saying nobody had checked.
+pub(super) fn some_criterion_not_met(task: &Task) -> bool {
+    task.role != core::Role::Reviewer
+        && task.judged().and_then(|verdict| verdict.get("criteria")?.as_array()).is_some_and(|lines| lines.iter().any(|line| line["state"].as_str() == Some("not met")))
+}
+
 /// How much of a stopped worker's last reply a wake carries; `task_status`
 /// has all of it.
 const LAST_WORDS: usize = 4_000;
@@ -712,6 +719,7 @@ pub(super) fn ended_word(task: &Task) -> String {
     match (task.status, task.review()) {
         (Status::Passed | Status::Landed, Some(review)) => review.words(),
         (Status::NeedsYou, _) if task.stop_reason().is_none() && !task.out_of_scope().is_empty() => "finished, but outside its scope".to_owned(),
+        (Status::Passed, None) if some_criterion_not_met(task) => "finished, not met".to_owned(),
         (Status::Passed, None) if task.role == core::Role::Reviewer || !some_criterion_proven(task) => "finished, not checked".to_owned(),
         _ => task.status.as_str().to_owned(),
     }

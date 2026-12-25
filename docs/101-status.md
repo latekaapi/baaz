@@ -5,9 +5,9 @@ This file was kept on `main` and updated as each stage moved. The run ended on 2
 
 ## Final report
 
-**Merged on `main`, not pushed:** all ten stages, in this order: 0 (`ec3d9234`), 1 (`5d37f012`), 2a (`24b0a76a`), 2b
+**Merged on `main` and pushed (25 Dec):** all ten stages, in this order: 0 (`ec3d9234`), 1 (`5d37f012`), 2a (`24b0a76a`), 2b
 (`0e3e485c`), 3 (`269c5f57`), 4a (`0c4376e6`), 5 (`eb2999bd`), 6 (`2c7c46a5`), 7 (`86af58ad`), 4b (`09f4bc38`). agentic-ui is at
-v0.7.54 on its local `main`.
+v0.7.55.
 **Left:** no stage. Of Stage 7's list, items 13, 17, 19, 20, 21, 23 and 24 are done only in part or not at all because they need
 your choice; 16 and 28 are not settled, 18 was not looked into, and the second half of 6 was not reproduced.
 
@@ -64,16 +64,37 @@ Added by this run:
 9. That two lands caused the M3.5 revert. The log shows two land sequences for one task; the rest is inferred.
 10. Whether a real click on "Needs you" works (101b item 18), and whether a person sees the stale frame on return (28).
 
+### The live check, 25 Dec (Codex, journey J16 in `fixtures/live-journeys.json`)
+
+A signed check build, with state of its own, drove `fixtures/walk-site/` through real Codex turns: a lead, a writer that
+changes a heading, and a Read-only reviewer. The last of four runs passes whole: Baaz asks for the check and once for the
+project's `run`, serves the site, captures the screen before and after, stops the server; the reviewer opens the address,
+sets the width, measures, opens the capture and accepts by it; the criterion reads met; the land makes one commit, and
+`screens_walk` captures the landed page. Pictures: `~/.baaz-dev/p101/live/`.
+
+It proves items 1 (for Codex) and 6 above, apart from a queue of walks and a page that was never drawn, and item 2 for one
+small page. Not looked at live: Claude Code's reviewer (1), a real hand (4), a screen reader (5).
+
+It found six faults, all fixed after Stage 4b; every one passed the gate before:
+
+| Fault | Fix |
+|---|---|
+| The after capture was the before's: the browser kept the page of the same local address | a page on this Mac loads without the browser's cache |
+| `browser_emulate` with a width alone answered yes and did nothing | the height follows from the width; a height alone is refused |
+| A second approval's buttons were hidden behind the workers' row | a card whose foot was clear moves up clear of what covers it |
+| A reviewer's long finding ran past the summary card and hid the criterion | the proof is cut, whole on hover; the criterion keeps its words |
+| A writer whose reviewer held read "finished, not checked" | "finished, not met", on its row and in the lead's wake |
+| A writer set out to prove its screen with a browser of its own and stopped on a question to the person | its brief says Baaz captures the screens, and which tools look |
+
+Each fix has a test. Two were run with their fix undone and fail (the card's and the long finding's); the card's first version
+passed without the fix and was rewritten. The gate on `main` after them: 11 commands, 4,299 tests, none failing
+(`~/.baaz-dev/p101/gates/close/`).
+
 ### Yours to decide or do
 
 - **Look and wording left open by Stage 7:** the "Preview" chips and the goal's own Stop (19), the boxes inside an
   approval card (20), and what to write or show for 13, 17, 21, 23 and 24. The words of a folded lead's row leave its
-  title little room in a narrow sidebar. Captures are in `~/Projects/c91-wt/p101/shots/`.
-- **A live check on Codex.** It needs your yes, since it spends real turns: first `fixtures/walk-site/`, then a
-  Read-only reviewer that calls `browser_measure`.
-- **Push and install.** Harness `main` and the library's tags v0.7.48 to v0.7.54 are on this Mac only.
-- **Baselines.** `design/baseline/` and the library's gallery are older than this run. They need the Mac to themselves
-  for a while, so they were not regenerated.
+  title little room in a narrow sidebar. Captures are in `~/.baaz-dev/p101/shots/`.
 - **For Acme, not Baaz** (plan §6): `.baaz/setup.sh` never migrates the worker database; add
   `php artisan migrate --env=testing --force`. Clear the view and config caches after a rebuild in a worktree.
 
@@ -105,10 +126,10 @@ millisecond, and one commit came out. That is Fable's interleaving (101a §1). F
 
 ### Gate on `main` (before the run)
 
-Two runs on `main` (`778d3f89`'s code), logs in `~/Projects/c91-wt/p101/gates/s0-main*.out`:
+Two runs on `main` (`778d3f89`'s code), logs in `~/.baaz-dev/p101/gates/s0-main*.out`:
 - Run 1: every step passed but `cargo test`, which failed on a stale `desktop-core` test binary still holding the
   path of a removed worktree (`c91-wt/p100`, baked in by `env!`). `touch` on its test sources fixed it. From here
-  on the stage worktrees build in their own APFS clone of `main`'s target (`~/Projects/c91-wt/p101/target`), so
+  on the stage worktrees build in their own APFS clone of `main`'s target (`~/.baaz-dev/p101/target`), so
   no stage leaves stale paths in `main`'s.
 - Run 2: `cargo test` failed once on `baaz-core claude_accounts::tests::a_session_is_on_the_default_an_added_or_a_removed_account`
   (`cached()` is a process-wide cache shared between tests). It passed 3 of 3 reruns alone. **A pre-existing
@@ -129,7 +150,7 @@ image, not by the diff verdict. The agentic-ui gallery baselines are in the same
 
 `crates/baaz/src/app/sessions/tests/m35_replay.rs`: R1–R16, each `#[ignore = "plan 101 stage N: …"]` so the
 gate stays green. `cargo test -p baaz --bin baaz m35_replay -- --ignored` gives **0 passed, 16 failed**, each on
-the assertion its stage builds (`~/Projects/c91-wt/p101/s0-replay-final.txt`):
+the assertion its stage builds (`~/.baaz-dev/p101/s0-replay-final.txt`):
 
 | # | Stage | Fails at | Says |
 |---|---|---|---|
@@ -170,7 +191,7 @@ the lead (F6), so it is not a card. Wakes are counted from what was submitted to
 
 **Gate on `p101/s0`** (`4f253650`): `GATE PASS (cu post, 11 commands)`, exit 0; `cargo test` 4169 passed, 0
 failed, 22 ignored (16 of them the replay). `ec3d9234` changes only the ignored replay file; `cargo clippy -p baaz
---all-targets -D warnings` is clean on it. Logs in `~/Projects/c91-wt/p101/gates/s0/`.
+--all-targets -D warnings` is clean on it. Logs in `~/.baaz-dev/p101/gates/s0/`.
 
 **Rule 10:** no new holder or enumerator outside tests (`Asks::escalation_cards` is `cfg(test)`). **Rule 12:**
 no comment made false. Ratchets held (11 counts, 9 big files). No `Harness` or `SessionView` field.
@@ -188,7 +209,7 @@ transcript links resolved against folders the session touched
 Branch `p101/s1` (seven commits, `10e84146` to `10ec2365`), squashed onto `main`. R6, R7 and R8 pass.
 
 - **Fail-first.** Each fix was taken out with the tests kept; every new test then fails on its own claim.
-  Records in `~/Projects/c91-wt/p101/`:
+  Records in `~/.baaz-dev/p101/`:
   - `s1-failfirst-core.txt`: "[Refused … git output exceeded the read limit]" (300 binary files); "land B waits
     while land A holds the folder"; "the worktree and its uncommitted work stay"; "named, not put back".
   - `s1-failfirst-app.txt`: R6, R7, R8 and the `task_land` tests time out or fail behind the card.
@@ -199,7 +220,7 @@ Branch `p101/s1` (seven commits, `10e84146` to `10ec2365`), squashed onto `main`
   every later check for that session waiting) and the second and third found cards that died with the turn and a
   late yes that went by old facts. All fixed. Last verdict, on `27521aed`: no blockers, no should-fixes. The two
   commits after it change a test's expected list and a doc comment.
-- **Gate.** `gate.sh cu post` exit 0 on `10ec2365` (run s1h, 24 Dec 18:50–19:03): 4,186 passed, 0 failed, 19 ignored (13 replay scenarios of later stages, 6 older ones). Earlier runs, all recorded in `~/Projects/c91-wt/p101/gates/`: s1d was stopped and superseded;
+- **Gate.** `gate.sh cu post` exit 0 on `10ec2365` (run s1h, 24 Dec 18:50–19:03): 4,186 passed, 0 failed, 19 ignored (13 replay scenarios of later stages, 6 older ones). Earlier runs, all recorded in `~/.baaz-dev/p101/gates/`: s1d was stopped and superseded;
   s1e failed on a test's expected list and a private doc link, both fixed; s1f failed only the `small_roles`
   ratchet, because it read uncommitted library source (every gate since reads the library at its pinned tag,
   through `AUI_SOURCE_DIR`); s1g failed two git tests and one speed budget while I ran library builds beside it.
@@ -222,7 +243,7 @@ what was chained after it; `task_merged` (and "Mark as merged" in the worker's m
 only when all of it is there; `delegate(base:)` goes on from a stopped worker's branch. aui is pinned at v0.7.50
 (a local tag, not pushed).
 
-- **Fail-first** (`~/Projects/c91-wt/p101/s2a-failfirst.txt`): eight fixes switched off one at a time, tests kept.
+- **Fail-first** (`~/.baaz-dev/p101/s2a-failfirst.txt`): eight fixes switched off one at a time, tests kept.
   Each fails its own tests; with none off all 11 pass. For example: judged commits "left: Null, right: 1" (R3);
   the saved file list "left: Null, right: [new file.css]"; the chained review "left: Waiting, right: Running";
   a branch not merged "left: Yes, right: Differs([d.txt])".
@@ -249,7 +270,7 @@ charged. The default is 2M tokens and 120 minutes. A lead may name up to a goal'
 50 % and 80 %. At the limit the worker gets five minutes to commit and report, once. `amend.budget` for the lead, and
 "Give it more time and tokens" in the worker's menu for the person, set a stopped task going again.
 
-- **Fail-first** (`~/Projects/c91-wt/p101/s2b-failfirst.txt`): 17 fixes switched off one at a time, tests kept.
+- **Fail-first** (`~/.baaz-dev/p101/s2b-failfirst.txt`): 17 fixes switched off one at a time, tests kept.
   Each fails its own tests; with none off all pass. For example: recorded frames charged "left: 29680, right: 8232";
   no warning "left: Within, right: Warn(50)"; no grace turn "left: (0, NeedsYou), right: (1, Running)". One, the
   ceiling a lead may name, failed nothing at first: the old test took its number from the function it tested. A new
@@ -259,7 +280,7 @@ charged. The default is 2M tokens and 120 minutes. A lead may name up to a goal'
 - **Independent check.** Two fresh agents. The first found the grace turn could be missed after a restart and that an amended
   budget did not clear the warnings; both fixed. The second found nothing that blocks; what it noted is fixed or is a
   limit below.
-- **Gate.** `docs/99-build/gate.sh cu post`: 11 commands pass, exit 0 (`~/Projects/c91-wt/p101/gates/s2b1/`). Logs read: 4,211
+- **Gate.** `docs/99-build/gate.sh cu post`: 11 commands pass, exit 0 (`~/.baaz-dev/p101/gates/s2b1/`). Logs read: 4,211
   tests ok, none failed, store budgets 0 missed.
 - **Not proven: the token numbers**, 2M by default and 5M at most (500k where each token is paid for). The plan asks
   for defaults from M3.5's phases measured in the new unit; the evidence has totals in the old unit only. The minutes
@@ -279,7 +300,7 @@ open. A wake counts as heard once a turn starts on it, so one the session refuse
 elsewhere is drawn settled at once: its event did not rebuild the drawn cards, so it stood open and kept the text
 field (found by this stage's own test). aui is pinned at v0.7.51 (a local tag, not pushed).
 
-- **Fail-first** (`~/Projects/c91-wt/p101/s3-failfirst.txt`): with no switch on, all 24 new tests pass; each of the 20 switches, which
+- **Fail-first** (`~/.baaz-dev/p101/s3-failfirst.txt`): with no switch on, all 24 new tests pass; each of the 20 switches, which
   undo one part of the change each, fails between 1 and 6 of them. Four switches were written badly at first and failed
   nothing: they left a second guard in place or could not matter. Corrected, they are in `s3b-failfirst.txt`.
 - **Tier V.** `worker-question-typed` (new): the worker's card stands under the lead's own, "Review them asks", with
@@ -306,7 +327,7 @@ read not met (or is a line of its own), is never worded passed, and survives the
 lands them, or work whose review is not over, only with `accept_unreviewed` and a reason, kept on the task. `delegate(reviews:)` opens the reviewer in that
 worktree, on its diff, with the output of the proofs its lead names.
 
-- **Fail-first** (`~/Projects/c91-wt/p101/s4a-failfirst.txt`): none 0 failed; with one fix undone
+- **Fail-first** (`~/.baaz-dev/p101/s4a-failfirst.txt`): none 0 failed; with one fix undone
   at a time: before 1, brief 1, diff 2, fixing 2, fold 1, going 2, hold 6, kept 1, land 4, look 1, open 2, past 1, proof 3,
   screen 2, seen 1, tip 1, unmapped 4, unsaid 1, word 2, card 1 and told 1 (`s4t-failfirst.txt`). Two are not proven by a
   test: `again` and `late` look a second time for a review that ends in the same moment, which no test reaches.
@@ -318,7 +339,7 @@ worktree, on its diff, with the output of the proofs its lead names.
   four smaller things it found. Two more read the fixes. They found a land that did not
   name a hold on earlier work sent back for a fix, an accept that hid one its reviewer was never told of, and a yes
   thrown away because a review had moved on. All fixed, with tests.
-- **Gate.** `p101/gates/s4a2.out`, exit 0: 139 suites, 4,253 passed, 0 failed, 8 ignored. A first run failed on six linter words in
+- **Gate.** `~/.baaz-dev/p101/gates/s4a2.out`, exit 0: 139 suites, 4,253 passed, 0 failed, 8 ignored. A first run failed on six linter words in
   tests and one in code, nothing else.
 - **Known limits.** A screen criterion stays "not proven" until Stage 4b exists, so landing one takes
   `accept_unreviewed`. A hold counts against newer commits too, until somebody reads them; an accept counts only for the
@@ -332,7 +353,7 @@ worker merged from the same lead's other tasks no longer counts as out of scope,
 project says which ignored files its worktrees get (`copy`, `link` in `.baaz/project.toml`), and a brief or a project
 document naming a file git leaves out tells the worker where to read it and the lead which file it is.
 
-- **Fail-first** (`~/Projects/c91-wt/p101/s5-failfirst.txt`): none 0 failed; with one fix undone at
+- **Fail-first** (`~/.baaz-dev/p101/s5-failfirst.txt`): none 0 failed; with one fix undone at
   a time: after 1, base 1, fixup 2, found 1, inside 1, link 1, linked 1, meanwhile 2, merged 1, missing 1, narrow 1,
   rejudge 3, said 1, sent 1, silent 1, stopped 1, told 2, tracked 1, whole 2, whose 2, words 3. Two undone failed nothing in all
   95 orchestra tests: `unfinished` (the card's words for merged work that is not finished), whose test came with Stage 6,
@@ -343,7 +364,7 @@ document naming a file git leaves out tells the worker where to read it and the 
   criteria sent during a check passed unjudged. All fixed, with tests. Two more read the fixes. They found a compile error,
   three ways a merged commit went to the wrong task, merged work that failed and was not named, and a narrower scope
   sent during a check that nothing judged. All fixed, with tests.
-- **Gate.** `p101/gates/s5a.out`, exit 0: 139 suites, 4,262 passed, 0 failed, 6 ignored.
+- **Gate.** `~/.baaz-dev/p101/gates/s5a.out`, exit 0: 139 suites, 4,262 passed, 0 failed, 6 ignored.
 - **Known limits.** A link that could not be made is in Baaz's log only. A squash or a rebase of other work is recognised
   only for a task named in `after`. Documents are followed two links deep, 24 at most.
 
@@ -358,7 +379,7 @@ Baaz asked for. A link written against another folder opens.
 - **Causes, read in code.** Send and Stop were one control. The list followed its end on every row, card or not; the
   waiting band scrolled to the end, not to the card. The workers block had no height limit and the window cut its last
   row. The refused-command banner had one text for every command.
-- **Fail-first** (`~/Projects/c91-wt/p101/s6-failfirst.txt`): none 0 failed; with one fix undone at
+- **Fail-first** (`~/.baaz-dev/p101/s6-failfirst.txt`): none 0 failed; with one fix undone at
   a time: asks 2, back 1, fold 1, folded 1, hold 1, inview 3, jump 1, named 1, room 1, stop 1, tail 1, turn 1, width 1,
   worker 1, and in `s6r-failfirst.txt` rows 1 and Stage 5's unfinished 1. One is not proven: `stack` (a list that owes the
   end goes there once its card is answered) failed nothing, since holding the card and `back` cover the case tested.
@@ -437,7 +458,7 @@ Left open, with the reason:
   letters in a narrow sidebar and cuts its own words. Which of the two gives way is a choice of look.
 - **32 to 35** were added to the list during the run and are outside items 1 to 31.
 
-- **Fail-first** (`~/Projects/c91-wt/p101/s7-failfirst-aui.txt`, `s7-failfirst.txt`): with nothing undone all 32 changed tests pass
+- **Fail-first** (`~/.baaz-dev/p101/s7-failfirst-aui.txt`, `s7-failfirst.txt`): with nothing undone all 32 changed tests pass
   (the last broken one, `the_own_task_card…`, on its own in `s7o-failfirst.txt`). With one of 18 fixes undone at a time,
   each fails its own test: wipe and fold two, the others one each. In the library, two tests fail without its fixes.
 - **Tier V.** Two equal shots each, all opened. `sidebar-lead-expanded`: three workers under their lead, only the one that needs you with a
@@ -474,7 +495,7 @@ running, with its address in its brief, and has `browser_measure`.
   A project's run is asked about once, on the lead's card, as its check is.
 - **Causes, read in code.** A worker with no page borrows its lead's (`page_tools.rs`, `borrowed_page`) until it opens
   one; a job that opens a page never runs on the lead's, so a reviewer's own `browser_navigate` gives it its own tab.
-- **Fail-first** (`~/Projects/c91-wt/p101/s4b-failfirst.txt`): with no fix undone every test
+- **Fail-first** (`~/.baaz-dev/p101/s4b-failfirst.txt`): with no fix undone every test
   passes; with one of 26 undone at a time, 25 fail at least one test here: looked, cited and commit two, after and before
   four, the others one. The last, `pressed` (a step that finds nothing is no capture), is tested in `baaz-browser-core`
   and fails there (`s4b-failfirst-pressed.txt`).

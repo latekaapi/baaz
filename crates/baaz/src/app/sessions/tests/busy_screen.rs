@@ -137,6 +137,49 @@ fn a_held_card_stays_when_the_turn_folds_and_the_queue_goes(cx: &mut gpui::TestA
     cleanup(&root, state);
 }
 
+/// The workers' row came over a card that waited and hid its buttons, with a
+/// banner saying to jump to it (live, 25 Dec): the card moves up clear of it.
+#[gpui::test]
+fn a_card_covered_from_below_moves_clear(cx: &mut gpui::TestAppContext) {
+    use aui::transcript::{WorkerRow, WorkerState};
+    let state = hermetic_state("card-covered");
+    let root = folder(&state.2, true);
+    let (baaz, vc, id) = session_with(cx, &root, scripted_factory());
+    vc.simulate_resize(gpui::size(gpui::px(1200.0), gpui::px(800.0)));
+    vc.update(|_, cx| cx.set_reduce_motion(true));
+    let rt = runtime(&baaz, vc);
+    let Delta::BlockAdded { block, .. } = text(12) else { unreachable!() };
+    let before = Turn::Assistant { id: "t-0".into(), blocks: vec![block], meta: TurnMeta::default(), timestamp: None };
+    fold(&rt, vc, &id, vec![Delta::TurnStarted { turn: before }, Delta::TurnFinished { turn_id: "t-0".into(), meta: TurnMeta::default() }]);
+    running_turn(&rt, vc, &id);
+    fold(&rt, vc, &id, vec![text(6)]);
+    vc.update(|_, cx| rt.update(cx, |rt, cx| rt.post_escalation("esc-1", "task-1", "Audit", "Which palette is it?", vec!["Warm".into(), "Cool".into()], cx)));
+    fold(&rt, vc, &id, vec![]);
+    // The turn that asked ends and folds: the list stands on the card now,
+    // not on its end, so nothing under it moves it.
+    fold(&rt, vc, &id, vec![Delta::TurnFinished { turn_id: "t-1".into(), meta: TurnMeta::default() }]);
+    fold(&rt, vc, &id, vec![]);
+    let last = |vc: &mut gpui::VisualTestContext| vc.debug_bounds("question-option-1").expect("drawn").bottom();
+    let band = |vc: &mut gpui::VisualTestContext| vc.debug_bounds("composer-band").expect("the band").top();
+    let (stood, clear) = (last(vc), band(vc) - last(vc));
+    let row = WorkerRow { id: "w0".into(), title: "Audit".into(), provider: "Codex".into(), state: WorkerState::Running, note: "".into(), elapsed: "4m".into(), tasks: Vec::new() };
+    vc.update(|_, cx| rt.update(cx, |rt, cx| {
+        rt.set_workers(vec![row], Vec::new(), cx);
+        ["one", "two", "three"].into_iter().for_each(|words| rt.hold_for_test(words, cx));
+    }));
+    fold(&rt, vc, &id, vec![]);
+    fold(&rt, vc, &id, vec![]);
+    assert!(last(vc) < stood, "it stood at {stood:?} and is at {:?}", last(vc));
+    assert!(band(vc) - last(vc) >= clear - gpui::px(1.5), "its foot is clear of what came: {:?} of {clear:?}", band(vc) - last(vc));
+    let view = vc.update(|_, cx| baaz.read(cx).active.clone().expect("open"));
+    assert_eq!(vc.update(|_, cx| view.update(cx, |view, cx| view.needs_you_words(cx))), None, "in front, so no banner");
+    // A reader who scrolls it out of view is left where they went.
+    vc.update(|_, cx| view.update(cx, |view, cx| view.jump_list(crate::session::ListJump::Row(0), cx)));
+    fold(&rt, vc, &id, vec![]);
+    assert!(vc.update(|_, cx| view.update(cx, |view, cx| view.needs_you_words(cx))).is_some());
+    cleanup(&root, state);
+}
+
 /// The waiting banner opens the card it speaks of, wherever the transcript
 /// has grown to, and says what is asked.
 #[gpui::test]

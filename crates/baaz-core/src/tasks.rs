@@ -894,6 +894,11 @@ pub fn worker_prompt(task: &Task) -> String {
     if let Some(check) = &task.check {
         out.push_str(&format!("\nBaaz runs `{check}` after you report; it must pass.\n"));
     }
+    // Live, 25 Dec: a writer set out to prove its screen itself, and stopped
+    // on a question to the person about a browser of its own.
+    if task.role.writes() && (!task.walk.is_empty() || task.criteria.iter().any(|c| c.proof == Proof::Screen)) {
+        out.push_str("\nYou need not prove how a screen looks: where the project says how to run it, Baaz captures its screens after you report, and a reviewer judges them. To look for yourself, use Baaz's browser tools (browser_navigate, browser_emulate, browser_measure); never install or start a browser of your own.\n");
+    }
     let review = if task.role == Role::Reviewer {
         ", an outcome (accept, or hold when it must not land as it is), each finding with its severity (P0 to P3), the criterion it is about, where it is and what you saw, and what you did not check"
     } else {
@@ -1790,6 +1795,10 @@ mod tests {
         let mut t = sample("p", Status::Queued);
         t.inputs = vec!["branch baaz/q-1".into()];
         let text = worker_prompt(&t);
+        assert!(!text.contains("a browser of your own"), "no screen, no words about one: {text}");
+        let screen = Criterion { proof: Proof::Screen, ..t.criteria[0].clone() };
+        let shown = Task { criteria: vec![screen], ..t.clone() };
+        assert!(worker_prompt(&shown).contains("Baaz captures its screens after you report") && worker_prompt(&shown).contains("never install or start a browser of your own"));
         assert!(text.starts_with("do it"));
         assert!(text.contains("1. tests pass") && text.contains("`cargo test`") && text.contains("commit your work") && text.contains("branch baaz/q-1"));
         t.role = Role::Reviewer;

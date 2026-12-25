@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::measure::PHONE;
 use super::policy::{self, Reason, Target};
 use super::snapshot::{self, FrameTree, SnapshotOptions};
 use super::{Ctx, PersonAsk};
@@ -156,6 +157,11 @@ pub async fn navigate(ctx: Ctx, url: String) -> Result<Value, String> {
 /// Opens `url` and waits for its load event.
 pub(super) async fn load(ctx: &Ctx, url: &str) -> Result<(), String> {
     ensure_domains(ctx).await?;
+    // A dev server rarely says how long a page keeps, so the browser guesses
+    // from the file's age: a page edited since, or another folder's at the
+    // same address, came back as it was (live, 25 Dec: a walk's "after" was
+    // its "before").
+    ctx.call("Network.setCacheDisabled", json!({"cacheDisabled": policy::is_local(url)})).await?;
     let before = ctx.tab.borrow().log.loads();
     let answer = ctx.call("Page.navigate", json!({"url": url})).await?;
     if let Some(error) = answer.get("errorText").and_then(Value::as_str) {
@@ -1075,6 +1081,12 @@ pub async fn network(ctx: Ctx, params: Value) -> Result<Value, String> {
     Ok(ctx.tab.borrow().log.network_json(since_action(&params), failed_only))
 }
 
+/// The height a window gets when only its width is named: a phone's under
+/// [`PHONE`].
+pub(super) fn height_at(width: u32) -> i32 {
+    if width < PHONE { 844 } else { 900 }
+}
+
 /// `browser_emulate`: viewport or device, dark, offline; `reset` clears them.
 pub async fn emulate(ctx: Ctx, params: Value) -> Result<Value, String> {
     if params.get("reset").and_then(Value::as_bool).unwrap_or(false) {
@@ -1094,8 +1106,13 @@ pub async fn emulate(ctx: Ctx, params: Value) -> Result<Value, String> {
     };
     let width = params.get("width").and_then(Value::as_i64);
     let height = params.get("height").and_then(Value::as_i64);
-    if preset.is_some() || (width.is_some() && height.is_some()) {
-        let (w, h, scale, mobile) = preset.unwrap_or((width.unwrap_or(0) as i32, height.unwrap_or(0) as i32, 1.0, false));
+    if preset.is_none() && width.is_none() && height.is_some() {
+        return Err("browser_emulate needs width with height".into());
+    }
+    if preset.is_some() || width.is_some() {
+        let w = width.unwrap_or(0) as i32;
+        let h = height.map_or_else(|| height_at(w as u32), |h| h as i32);
+        let (w, h, scale, mobile) = preset.unwrap_or((w, h, 1.0, false));
         ctx.call(
             "Emulation.setDeviceMetricsOverride",
             json!({"width": w, "height": h, "deviceScaleFactor": scale, "mobile": mobile}),
@@ -1541,6 +1558,31 @@ mod tests {
         for out in [&navigated, &read] {
             assert!(out.get("login_wall").is_none() && out.get("next").is_none(), "{out}");
         }
+    }
+
+    /// A page on this Mac is never the one the browser kept; the web's is.
+    #[test]
+    fn a_page_on_this_mac_is_loaded_afresh() {
+        for (url, afresh) in [("http://localhost:60990/calm.html", true), ("https://example.com/", false)] {
+            let answer = |method: &str, params: &Value| if method == "Page.navigate" { Ok(json!({})) } else { page(method, params) };
+            let (calls, _) = run_job(Job::new(tab(), move |ctx| navigate(ctx, url.into())), answer);
+            let at = |name: &str| calls.iter().position(|(method, _)| method == name).unwrap_or_else(|| panic!("{name}: {calls:?}"));
+            assert_eq!(calls[at("Network.setCacheDisabled")].1["cacheDisabled"], afresh, "{url}");
+            assert!(at("Network.enable") < at("Network.setCacheDisabled") && at("Network.setCacheDisabled") < at("Page.navigate"));
+        }
+    }
+
+    /// `browser_emulate` with a width alone set nothing and answered that it had.
+    #[test]
+    fn a_width_alone_is_emulated() {
+        for (params, size) in [(json!({"width": 390}), (390, 844)), (json!({"width": 1280}), (1280, 900)), (json!({"width": 390, "height": 600}), (390, 600))] {
+            let (calls, result) = run_job(Job::new(tab(), move |ctx| emulate(ctx, params)), page);
+            result.expect("set");
+            let set = &calls.iter().find(|(method, _)| method == "Emulation.setDeviceMetricsOverride").expect("the metrics").1;
+            assert_eq!((set["width"].as_i64(), set["height"].as_i64()), (Some(size.0), Some(size.1)));
+        }
+        let (calls, result) = run_job(Job::new(tab(), |ctx| emulate(ctx, json!({"height": 600}))), page);
+        assert!(result.unwrap_err().contains("width") && calls.is_empty());
     }
 
     #[test]

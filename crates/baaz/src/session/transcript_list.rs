@@ -526,9 +526,10 @@ impl TranscriptList {
 
     /// After a layout: put the held card back where the reader had it if
     /// the rows above it changed height, and note which card is in front of
-    /// them now. What stands over the composer may grow over it: the band
-    /// goes to it then. Only a card that grew itself (its text field, its
-    /// next step) is moved, clear of what stands there. True when it changed
+    /// them now. One that was clear of what stands over the composer is moved
+    /// clear of it again when that grew over its buttons (the workers' row,
+    /// a queue), or it grew itself (its text field, its next step): covered,
+    /// they could not be pressed where they were. True when it changed
     /// something the next frame draws.
     fn hold_card(&mut self) -> bool {
         // Sent to its end since that layout, the list has no places to tell.
@@ -556,6 +557,8 @@ impl TranscriptList {
                     if under > 0.5 {
                         moved += under.min((card_top - moved - top).max(0.0));
                     }
+                } else if was.clear && under > 1.0 {
+                    moved += under.min((card_top - moved - top).max(0.0));
                 }
             }
         }
@@ -569,7 +572,7 @@ impl TranscriptList {
             let height = card_bottom - card_top;
             let seen = card_bottom.min(bottom) - card_top.max(top);
             let in_front = (card_bottom <= bottom + 1.0 && seen * 2.0 >= height) || seen >= (bottom - top) * 0.8;
-            (seen > 0.0 && in_front).then(|| HeldCard { id: id.clone(), top: card_top, height, anchor: self.list_state.logical_scroll_top(), list_moved: false })
+            (seen > 0.0 && in_front).then(|| HeldCard { id: id.clone(), top: card_top, height, clear: card_bottom <= bottom + 1.0, anchor: self.list_state.logical_scroll_top(), list_moved: false })
         };
         let same = was.as_ref().and_then(|was| self.waiting.iter().find(|(id, _)| *id == was.id));
         self.held = same.and_then(shown).or_else(|| self.waiting.iter().find_map(shown));
@@ -1242,6 +1245,8 @@ struct HeldCard {
     /// Where its top stood in the window.
     top: f32,
     height: f32,
+    /// Its foot stood clear of what is over the composer.
+    clear: bool,
     /// Where the list was scrolled to.
     anchor: gpui::ListOffset,
     /// The list moved since, not the reader ([`TranscriptList::stand_on_card`]).

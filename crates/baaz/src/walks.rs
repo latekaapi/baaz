@@ -871,7 +871,7 @@ pub(crate) mod seam {
         image::RgbImage::from_pixel(8, 8, image::Rgb([9, 90, 200])).write_to(&mut png, image::ImageFormat::Png).unwrap();
         let data = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
         let mut page = aui_webview::FakeWebBackend::new();
-        for method in ["Page.enable", "Runtime.enable", "Network.enable", "Log.enable", "DOM.enable", "Accessibility.enable", "Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Page.navigate"] {
+        for method in ["Page.enable", "Runtime.enable", "Network.enable", "Log.enable", "DOM.enable", "Accessibility.enable", "Emulation.setFocusEmulationEnabled", "Emulation.setDeviceMetricsOverride", "Network.setCacheDisabled", "Page.navigate"] {
             page.answer_call(method, "{}");
         }
         page.answer_call("Runtime.evaluate", &serde_json::json!({"result": {"value": {"url": AT, "overflow": {"by": 14}}}}).to_string());

@@ -734,6 +734,7 @@ fn state_of(t: &Task) -> aui::transcript::WorkerState {
         // Plan 101 V1: a review reads by its outcome.
         Status::Passed | Status::Landed if t.review().is_some_and(|r| r.outcome == core::Outcome::Hold) => WorkerState::Held,
         Status::Passed if t.review().is_some() => WorkerState::Accepted,
+        Status::Passed if some_criterion_not_met(t) => WorkerState::NotMet,
         Status::Passed if t.role == core::Role::Reviewer || !some_criterion_proven(t) => WorkerState::Unchecked,
         Status::Passed => WorkerState::Passed,
         Status::Failed => WorkerState::Failed,
