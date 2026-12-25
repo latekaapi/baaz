@@ -313,6 +313,79 @@ Baaz asked for. A link written against another folder opens.
   Desktop pane has no confirm. When a long turn folds above a held card, the card may be drawn elsewhere for one frame. A settled Workers block opened again scrolls inside a
   scrolling panel.
 
+## Stage 7 · The UI audit (docs/101b, items 1–31) — MERGED (`78dc38b9`)
+
+Causes found in code and fixed, by item:
+
+- **1, 3, 5, 8, 10, 29, 30** were settled by Stages 2a and 6 (the band's ground, the block's height limit and order,
+  "Merged outside Baaz", one emphasised card, the held card, the refused-command banner).
+- **2.** The provider's button list was drawn in its own order, the reverse of Baaz's own footer. One order now
+  (`drawn_order`): Deny on the left, the plain yes on the right.
+- **3** (its columns; Stage 6 did the height and the order). What a row had to say beside its state went into the 52 px
+  column for the time and ran over the state. It has a place of its own now, cut short, with the whole on hover, and the title keeps
+  at least a quarter of the row.
+- **4.** The block counts tasks, the sidebar counted sessions, and a lead's row counted terminal commands under the same
+  words. The row now says "N commands", and a folded lead counts a worker by its task, as the block does. Two differences
+  are left: a worker still starting counts as working on the lead's row and as "starting" in the block, and a worker's
+  question to you has a card in its lead and in the worker, so "Needs you" counts both. Tasks the last run left waiting
+  are counted at launch without a notification, on the phone too. A finished chain's one row says how many lines wait
+  for you.
+- **6.** A worker's row had one glyph whatever its task's state, because its release returned early for an ended session.
+  Each row now shows its own state, and the worker that needs you its dot, also while that worker is open.
+- **7.** Nothing in a worker's session read its task's row. Its screen now has a card, in the centre and beside its lead:
+  the brief, criteria, budget, scope and state, and, in the centre, the way back to its lead.
+- **9.** "Other…" was drawn with a field's border; it is a button like the options.
+- **11.** Settings replaces the rows, so the row under the pointer never reports the pointer leaving. Opening Settings
+  drops the card.
+- **12, 14, 25** as listed. **15:** a command says which folder it went to, and one that ended is not red. **20:** the key
+  hints, the rule under the buttons and the icon. **23:** a bar over 100%. **19:** the goal's words and its mark when met.
+- **22.** A diff's lines run 6 px past their row on both sides, and the fold that holds them clipped at the row's
+  width. The fold is now as wide as the lines.
+- **26.** Only projects folded. A lead now folds its workers, by itself once they settle; one that needs you stays
+  visible; the fold is kept per lead. A session's branches nest under it too, and never fold.
+- **27.** Two of the three suspected causes were the stutter: a phase that restarted with its row, and a dropped wake
+  that left the view waiting. The third, 30 frames a second, stays, against the plan: every frame of a spinner redraws
+  the window, and the October performance audit chose the rate for that. Its steps were timed to come
+  out uneven and are timed evenly now; on this Mac's screen the longest wait in any two seconds still measures 41 to 50 ms
+  (33 is meant), so a small unevenness is left. The new budget is 50 ms and sits at that edge; the gate does not run it.
+- **31.** A command that failed on a worker's way to its report folds with the rest, alone or in a group.
+- **36** (added during the run) was settled by Stage 6: the workers' list is one line while a card waits.
+
+Left open, with the reason:
+
+- **13, 17, 19 (the "Preview" chips, and the goal's own Stop beside the composer's), 20 (the boxes inside an approval
+  card), 21, 23 and 24.** 13, 19, 20, 23 and 24 are done in part; of 21 only a key's sign changed. What to write, show
+  or draw for the rest is a choice of direction that the list does not settle, and the plan leaves those to the owner.
+- **6 (one worker listed twice)** was not reproduced here, and nothing was changed for it.
+- **16.** Not settled. A session opened on a model's short name still reads "Opus" where another reads "Opus 5", and the
+  composer's words still differ by provider.
+- **18.** Not looked into: whether a real click on "Needs you" works was never tested here.
+- **28.** Not settled: nothing here shows whether a person sees the stale frame on return, or only the capture tool does.
+- **26, seen in the captures:** folded with much to say ("7 working · 3 needs you"), a lead's row leaves its title five
+  letters in a narrow sidebar and cuts its own words. Which of the two gives way is a choice of look.
+- **32 to 35** were added to the list during the run and are outside items 1 to 31.
+
+- **Fail-first** (`~/Projects/c91-wt/p101/s7-failfirst-aui.txt`, `s7-failfirst.txt`): with nothing undone all 32 changed tests pass
+  (the last broken one, `the_own_task_card…`, on its own in `s7o-failfirst.txt`). With one of 18 fixes undone at a time,
+  each fails its own test: wipe and fold two, the others one each. In the library, two tests fail without its fixes.
+- **Tier V.** Two equal shots each, all opened. `sidebar-lead-expanded`: three workers under their lead, only the one that needs you with a
+  dot. `sidebar-lead-folded`: "1 needs you" on the lead, that worker still listed. `sidebar-workers-nested`: 24 workers
+  folded to the three that need you. `workers-needs-you`: the question beside the title, clear of the state and the time.
+  `worker-own-task-folded`: one line over the composer, "Working 340k of 2M tokens, 31 of 120 minutes". `workers-many`,
+  `card-under-banner`: as in Stage 6, with the hints reworded. `worker-own-task`: the brief, what done looks like, state and budget. The first shots of the three sidebar entries showed no workers: the
+  fixture made rows no one had asked anything, which the sidebar hides. Fixed in the fixture.
+- **Independent check.** Three fresh agents, one after another. The first found that opening a worker wiped its own "needs you" everywhere but in the
+  Workers block, that a fold made while workers ran outlived them, that the task card was missing beside the lead, that
+  grouped failures still showed red, and that this note claimed items 16 and 27 settled when they were not. Fixed, or
+  said above. A second fresh agent, on those fixes, found a compile
+  error, a title that a long note squeezed out, a "not saved" warning in the narrow time column, a chevron that did
+  nothing when a lead had an archived worker, branches that folded with the workers, and notifications at launch for old
+  tasks. Fixed. A third, also by reading, found another compile error in
+  the app, a chain of finished tasks that hid "for you to judge", a fold that outlived its batch (still), rows that ran
+  out of a narrow card, a phone list that disagreed with its notifications, a task card that took a waiting question's
+  room, workers indented less than their lead's title, and two tests that did not test what they named. All fixed.
+- **Gate.** `gates/s7a`: all 11 commands pass, exit 0; 4,280 tests, none failing.
+
 ## Stage 4b · Screens (V3, V4) — ANSWERED, being built
 
 **The owner's decision, 25 Dec 2026: reviewers never click** (choice 2 below). A reviewer gets `browser_emulate` and
