@@ -17,8 +17,9 @@
 //!   prune` never drops it while its folder is away.
 //! * **`.worktreeinclude`** (gitignore syntax; the file Claude Code and Codex
 //!   read): the untracked, ignored files it matches are copied from the
-//!   project root, keeping their paths ([`copy_included`]). No file, nothing
-//!   copied.
+//!   project root, keeping their paths. No file, nothing copied. The
+//!   project's own `copy` adds patterns to it, and `link` names ignored
+//!   paths every worktree gets a link to (plan 101 F11; `give_declared`).
 //! * **`.baaz/project.toml`** declares `setup`, `run` and `preview_url`
 //!   ([`ProjectConfig`], read with `.baaz/local.toml` by [`crate::project`]). `run` and `preview_url` are the session's Run
 //!   (in the app). `setup` runs once per worktree, in it, through
@@ -326,8 +327,6 @@ pub fn resolve_base(root: &Path) -> Result<Base, String> {
 pub const CARRY_FILE_LIMIT: u64 = 1024 * 1024;
 /// The untracked files carried into a writer's worktree, in all.
 pub const CARRY_TOTAL_LIMIT: u64 = 20 * 1024 * 1024;
-/// How many skipped paths a [`LeadState`] names; the rest are counted.
-const SKIPPED_LISTED: usize = 50;
 
 /// The lead folder's state as a writer's worktree starts from it (docs/90
 /// 5.1, D18): its `HEAD` (unpushed commits included, never `origin`) and,
@@ -345,10 +344,8 @@ pub struct LeadState {
     /// files.
     pub carried: Vec<String>,
     /// Paths left out, each with why (`ignored`, `over 1 MB`, `over the
-    /// 20 MB total`), at most `SKIPPED_LISTED` of them.
+    /// 20 MB total`).
     pub skipped: Vec<(String, String)>,
-    /// How many more were left out than [`Self::skipped`] names.
-    pub skipped_more: usize,
 }
 
 /// Capture the lead folder's state ([`LeadState`]) without touching its
@@ -378,9 +375,7 @@ pub fn lead_state(folder: &Path) -> Result<LeadState, String> {
             carried_untracked.push(rel.to_owned());
         }
     }
-    if let Some(ignored) = git(&top, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], GIT_TIMEOUT).filter(|done| done.ok) {
-        skipped.extend(ignored.text.split('\0').filter(|path| !path.is_empty()).map(|rel| (rel.to_owned(), "ignored".to_owned())));
-    }
+    skipped.extend(ignored_in(&top).into_iter().map(|rel| (rel, "ignored".to_owned())));
     let index = PathBuf::from(git_ok(&top, &["rev-parse", "--git-path", "index"])?);
     let index = if index.is_absolute() { index } else { top.join(index) };
     let temp = index.with_file_name(format!("baaz-lead-{}.index", uuid::Uuid::new_v4().simple()));
@@ -402,16 +397,21 @@ pub fn lead_state(folder: &Path) -> Result<LeadState, String> {
     let _ = std::fs::remove_file(&temp);
     let tree = tree?;
     let head_tree = git_ok(&top, &["rev-parse", &format!("{head}^{{tree}}")])?;
-    let skipped_more = skipped.len().saturating_sub(SKIPPED_LISTED);
-    skipped.truncate(SKIPPED_LISTED);
     if tree == head_tree {
-        return Ok(LeadState { commit: head.clone(), head, carried: Vec::new(), skipped, skipped_more });
+        return Ok(LeadState { commit: head.clone(), head, carried: Vec::new(), skipped });
     }
     let commit = crate::checkpoints::commit_tree(&top, &tree, Some(&head), "baaz: the lead's working tree, as a worker's base")?;
     let changed = git_ok(&top, &["diff-tree", "-r", "--no-renames", "--name-only", "-z", &head, &commit])?;
     let mut carried: Vec<String> = changed.split('\0').filter(|path| !path.is_empty() && !carried_untracked.iter().any(|u| u == path)).map(str::to_owned).collect();
     carried.extend(carried_untracked);
-    Ok(LeadState { head, commit, carried, skipped, skipped_more })
+    Ok(LeadState { head, commit, carried, skipped })
+}
+
+/// What git ignores in `folder` (one it ignores whole is one entry, with a
+/// `/`): no worktree cut from it has them. Blocks.
+pub fn ignored_in(folder: &Path) -> Vec<String> {
+    let listed = git(folder, &["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], GIT_TIMEOUT).filter(|done| done.ok);
+    listed.map(|done| done.text.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect()).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------- create
@@ -435,7 +435,7 @@ pub struct CreateSpec<'a> {
 }
 
 /// Make a worktree: resolve its base, reserve its row (and port block),
-/// `git worktree add -b`, lock it, copy the `.worktreeinclude` files.
+/// `git worktree add -b`, lock it, give it the ignored files the project declares.
 /// Blocks; off the UI thread. A failure leaves no row and no folder.
 pub fn create(spec: &CreateSpec) -> Result<Worktree, String> {
     create_from(spec).map(|(worktree, _)| worktree)
@@ -498,11 +498,7 @@ pub fn create_from(spec: &CreateSpec) -> Result<(Worktree, Base), String> {
         crate::db::run(db_path, move |db| logged("removing the row of a worktree git refused", &path, crate::db::worktrees::delete(&db.conn, &id)));
         return Err(error);
     }
-    match copy_included(root, &worktree.path) {
-        Ok(0) => {}
-        Ok(copied) => crate::baaz_log!("worktree: copied {copied} file(s) named by {INCLUDE_FILE}"),
-        Err(error) => crate::baaz_log!("worktree: {INCLUDE_FILE} copy stopped ({error})"),
-    }
+    give_declared(root, &worktree.path);
     remember_env(&worktree);
     crate::baaz_log!(
         "worktree: made {} on {} from {} ({}), ports {}–{}",
@@ -636,17 +632,67 @@ pub fn lock_reason(worktree: &Worktree) -> Option<String> {
     None
 }
 
-/// Copy the untracked, ignored files under `root` that `.worktreeinclude`
-/// matches into `dest` at the same relative paths, skipping any already
-/// there. Only the patterns' matches are listed (git walks; nothing here
-/// globs a tree). Returns how many were copied.
-pub fn copy_included(root: &Path, dest: &Path) -> Result<usize, String> {
+/// Give `dest` the ignored files its project says a worktree needs: copies
+/// of what `.worktreeinclude` and `copy` match, and links to what `link`
+/// names (plan 101 F11). What did not work is logged; the worktree stands.
+fn give_declared(root: &Path, dest: &Path) {
+    let declared = crate::project::read(dest, root);
     let include = root.join(INCLUDE_FILE);
-    if !include.is_file() {
+    let from = include.is_file().then(|| format!("--exclude-from={}", include.to_string_lossy()));
+    let patterns: Vec<String> = from.into_iter().chain(declared.copy.iter().map(|pattern| format!("--exclude={pattern}"))).collect();
+    match copy_matching(root, dest, &patterns) {
+        Ok(0) => {}
+        Ok(copied) => crate::baaz_log!("worktree: copied {copied} file(s) the project declares"),
+        Err(error) => crate::baaz_log!("worktree: copying what the project declares stopped ({error})"),
+    }
+    for path in &declared.link {
+        if let Err(why) = link_declared(root, dest, path) {
+            crate::baaz_log!("worktree: {path} was not linked into {} ({why})", dest.display());
+        }
+    }
+}
+
+/// Link `rel` in `dest` to the project folder's: only an ignored path (any
+/// other would show as the worker's own change), and only one that is not
+/// there yet. Where git ignores it as a folder only, a real folder of links
+/// stands in, which git ignores too.
+fn link_declared(root: &Path, dest: &Path, rel: &str) -> Result<(), String> {
+    let rel = rel.trim().trim_end_matches('/');
+    let inside = !rel.is_empty() && Path::new(rel).components().all(|part| matches!(part, std::path::Component::Normal(_)));
+    if !inside {
+        return Err("name a path inside the project".into());
+    }
+    let (source, target) = (root.join(rel), dest.join(rel));
+    if source.symlink_metadata().is_err() {
+        return Err("the project folder has none".into());
+    }
+    if target.symlink_metadata().is_ok() {
+        return Err("the worktree has one".into());
+    }
+    let ignored = |path: &str| git(dest, &["check-ignore", "-q", "--", path], GIT_TIMEOUT).is_some_and(|done| done.ok);
+    let folder_only = !ignored(rel) && source.is_dir() && ignored(&format!("{rel}/"));
+    if !folder_only && !ignored(rel) {
+        return Err("git does not ignore it".into());
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    if folder_only {
+        return if link_folder(&source, &target, rel) { Ok(()) } else { Err("its folder could not be made".into()) };
+    }
+    std::os::unix::fs::symlink(&source, &target).map_err(|error| error.to_string())
+}
+
+/// Copy the untracked, ignored files under `root` that `patterns` (git's
+/// `--exclude…` arguments) match into `dest` at the same relative paths,
+/// skipping any already there. Only the patterns' matches are listed (git
+/// walks; nothing here globs a tree). Returns how many were copied.
+fn copy_matching(root: &Path, dest: &Path, patterns: &[String]) -> Result<usize, String> {
+    if patterns.is_empty() {
         return Ok(0);
     }
-    let from = format!("--exclude-from={}", include.to_string_lossy());
-    let listed = git(root, &["ls-files", "-z", "--others", "--ignored", &from], GIT_TIMEOUT)
+    let args: Vec<&str> = ["ls-files", "-z", "--others", "--ignored"].into_iter().chain(patterns.iter().map(String::as_str)).collect();
+    let listed = git(root, &args, GIT_TIMEOUT)
         .filter(|done| done.ok)
         .ok_or("git ls-files failed")?;
     let matched: Vec<&str> = listed.text.split('\0').filter(|path| !path.is_empty()).collect();
@@ -1488,7 +1534,8 @@ pub struct Restored {
 /// old folder (a fresh name beside it when something is there now; a
 /// branch deleted meanwhile is made again at the snapshot's head), put the
 /// preserved work back — tracked changes unstaged, everything new
-/// untracked — copy the `.worktreeinclude` files again and lock it. It
+/// untracked — give it the ignored files its project declares again
+/// (`give_declared`) and lock it. It
 /// never runs setup itself. The app runs [`run_setup_once`] after it,
 /// which does nothing while the row's stamp stands, and sets the worktree
 /// up again when an archive's teardown cleared the stamp ([`run_teardown`]).
@@ -1525,11 +1572,7 @@ pub fn restore(state_dir: &Path, worktree: &Worktree) -> Result<Restored, String
     if let Err(error) = lock(&live, live.created_by_session.as_deref().unwrap_or("pending")) {
         crate::baaz_log!("worktree: relocking {} failed ({error})", live.path.display());
     }
-    match copy_included(root, &live.path) {
-        Ok(0) => {}
-        Ok(copied) => crate::baaz_log!("worktree: copied {copied} file(s) named by {INCLUDE_FILE} again"),
-        Err(error) => crate::baaz_log!("worktree: {INCLUDE_FILE} copy stopped ({error})"),
-    }
+    give_declared(root, &live.path);
     let (id, at) = (live.id.clone(), live.path.clone());
     match crate::db::call(crate::db::path_in(state_dir), move |db| crate::db::worktrees::mark_restored(&db.conn, &id, &at)) {
         Some(Ok(())) => {}

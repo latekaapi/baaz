@@ -72,7 +72,7 @@ pub fn tool_defs() -> Vec<(String, String, Value)> {
                 "brief_file": {"type": "string", "description": "A file you wrote holding the message, in this folder or /tmp; read after text when both are given."},
                 "amend": {"type": "object", "description": "Revise the task: criteria replaces its acceptance criteria (1-5), scope the paths its change may touch, budget its ceiling in all (a task that stopped at its budget goes on).", "properties": {
                     "criteria": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object", "required": ["text"], "properties": {"text": {"type": "string"}, "proof": {"type": "string", "enum": ["check", "reviewer", "screen", "person"]}}}]}, "minItems": 1, "maxItems": 5, "description": "Each its text, or {text, proof} as in delegate."},
-                    "scope": {"type": "array", "items": {"type": "string"}},
+                    "scope": {"type": "array", "items": {"type": "string"}, "description": "The whole list (it replaces the old one; [] is any file). Work that failed only on its scope is judged again at once, with no worker turn."},
                     "budget": {"type": "object", "properties": {"tokens": {"type": "integer"}, "minutes": {"type": "integer"}}},
                 }},
             }}),

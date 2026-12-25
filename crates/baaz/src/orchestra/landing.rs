@@ -15,7 +15,13 @@ impl Harness {
             for (tip, task, why) in unproven {
                 let (tx, rx) = futures::channel::oneshot::channel();
                 // A task Baaz stopped may well have passed its check.
-                let state = if task.stop_reason().is_some() { "which stopped before it reported" } else { "which did not pass its check" };
+                let state = if task.stop_reason().is_some() {
+                    "which stopped before it reported"
+                } else if !task.out_of_scope().is_empty() {
+                    "which changed files outside its scope"
+                } else {
+                    "which did not pass its check"
+                };
                 let headline = format!("Bring in “{}”, {state}?", task.title);
                 let agreed = Took { tip, why: why.clone() };
                 let _ = this.update(cx, |this, cx| {
@@ -426,6 +432,7 @@ fn came_back(task: &core::Task) -> Option<String> {
     let mut why: Vec<String> = stopped.into_iter().collect();
     why.extend(verdict["failures"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
     // The last line a failed check printed is what went wrong in it.
-    why.extend(verdict["tail"].as_str().and_then(|tail| tail.lines().rev().map(str::trim).find(|line| !line.is_empty())).map(str::to_owned));
+    // Out of its scope alone, its check passed.
+    why.extend(verdict["tail"].as_str().filter(|_| verdict.get("out_of_scope").is_none()).and_then(|tail| tail.lines().rev().map(str::trim).find(|line| !line.is_empty())).map(str::to_owned));
     Some(if why.is_empty() { "Its check did not pass.".to_owned() } else { why.join(". ") })
 }

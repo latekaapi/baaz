@@ -204,7 +204,8 @@ impl Harness {
     /// The verdict: for a writer, a commit exists, the diff
     /// stays in scope, and the check passes; for a reviewer or helper, its
     /// report is the verdict. A failing check gets one automatic fix-up
-    /// turn with the failing tail, then needs the person. A check that
+    /// turn with the failing tail, then needs the person; one that fails on
+    /// its scope alone gets none, since the scope may be wrong. A check that
     /// could not run (a missing tool) is Baaz's and is never sent to the
     /// worker ([`super::worker_work::run_task_check`]). Off the UI thread; the
     /// check runs in the task's worktree with the lead's dependencies cloned in,
@@ -232,7 +233,7 @@ impl Harness {
                 }
                 None => Ok(baaz_core::checks::Check::Parse),
             };
-            let had = task.budget;
+            let had = task.clone();
             let (task, fixup) = cx.background_spawn(async move { judge(task, lead_root.as_deref(), check) }).await;
             let judged = task.clone();
             let saved = cx
@@ -240,7 +241,7 @@ impl Harness {
                     with_db(move |conn| {
                         let mut task = judged;
                         if let Some(row) = crate::db::tasks::load(conn, &task.id).ok().flatten() {
-                            task.keep_given(had, &row);
+                            task.keep_given(&had, &row, now());
                         }
                         save_task(conn, &task);
                         judged_once(conn, &task.id);
@@ -280,22 +281,36 @@ impl Harness {
         cx.spawn(async move |this, cx| {
             let settled = cx
                 .background_spawn(async move {
-                    let judged = super::worker_work::judge_stop(&task, Some(&lead_root));
-                    with_db(move |conn| {
-                        let mut current = crate::db::tasks::load(conn, &task.id).ok().flatten()?;
-                        // Resumed and reported meanwhile: that report's check is still owed.
-                        if current.status != Status::Reported {
-                            judged_once(conn, &task.id);
+                    let mut task = task;
+                    loop {
+                        let judged = super::worker_work::judge_stop(&task, Some(&lead_root));
+                        let was = task.clone();
+                        let current = with_db(move |conn| {
+                            let mut current = crate::db::tasks::load(conn, &was.id).ok().flatten()?;
+                            let moved_on = current.status != Status::NeedsYou || current.generation != was.generation || current.verdict != was.verdict;
+                            let given = (&current.scope, &current.criteria) != (&was.scope, &was.criteria);
+                            // Owed still: the check of a report made meanwhile,
+                            // or another look at what it was given meanwhile.
+                            if current.status != Status::Reported && (moved_on || !given) {
+                                judged_once(conn, &was.id);
+                            }
+                            if moved_on {
+                                crate::baaz_log!("orchestra: {} moved on while its stop was judged; the judgement is dropped", was.id);
+                                return None;
+                            }
+                            // Given another scope or criteria meanwhile: judged on those.
+                            if !given {
+                                current.verdict = Some(judged);
+                                save_task(conn, &current);
+                            }
+                            Some(current)
+                        })
+                        .flatten()?;
+                        if (&current.scope, &current.criteria) == (&task.scope, &task.criteria) {
+                            return Some(current);
                         }
-                        if current.status != Status::NeedsYou || current.generation != task.generation || current.verdict != task.verdict {
-                            crate::baaz_log!("orchestra: {} moved on while its stop was judged; the judgement is dropped", task.id);
-                            return None;
-                        }
-                        current.verdict = Some(judged);
-                        save_task(conn, &current);
-                        Some(current)
-                    })
-                    .flatten()
+                        task = current;
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -674,6 +689,7 @@ pub(super) fn note_heard(tasks: Vec<Task>) {
 pub(super) fn ended_word(task: &Task) -> String {
     match (task.status, task.review()) {
         (Status::Passed | Status::Landed, Some(review)) => review.words(),
+        (Status::NeedsYou, _) if task.stop_reason().is_none() && !task.out_of_scope().is_empty() => "finished, but outside its scope".to_owned(),
         (Status::Passed, None) if task.role == core::Role::Reviewer || !some_criterion_proven(task) => "finished, not checked".to_owned(),
         _ => task.status.as_str().to_owned(),
     }
@@ -735,7 +751,10 @@ pub(crate) fn wake_text(news: &[Task], all: &[Task]) -> String {
                     out.push_str(&format!("\n    · {} — {} ({})", line["criterion"].as_str().unwrap_or_default(), line["state"].as_str().unwrap_or_default(), line["by"].as_str().unwrap_or_default()));
                 }
             }
-            if let Some(failures) = verdict.get("failures").and_then(Value::as_array).filter(|f| !f.is_empty()) {
+            let outside = task.out_of_scope();
+            if !outside.is_empty() {
+                out.push_str(&format!("\n    changed outside its scope: {}\n    if that is right, send its whole scope with task_send (task {}, amend scope): it is judged again at once and its worker does nothing{}. If not, tell the worker what to take out", outside.join(", "), task.id, if task.stop_reason().is_some() { "; task_land then asks the person" } else { "" }));
+            } else if let Some(failures) = verdict.get("failures").and_then(Value::as_array).filter(|f| !f.is_empty()) {
                 out.push_str(&format!("\n    failed: {}", failures.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")));
             }
             for brought in verdict["brings_in"].as_array().into_iter().flatten().filter_map(Value::as_str) {

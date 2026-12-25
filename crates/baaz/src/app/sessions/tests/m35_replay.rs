@@ -466,7 +466,6 @@ fn r10_continue_with_typed_text_and_skip_both_reach_the_worker(cx: &mut gpui::Te
 /// R11 · A scope-only failure, then `amend.scope`: re-judged passed with no
 /// worker turn, and the criteria lines stay as the check left them.
 #[gpui::test]
-#[ignore = "plan 101 stage 5: run with --ignored to see it fail"]
 fn r11_a_scope_only_failure_is_rejudged_on_amend_without_a_turn(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, to) = replay(cx, "m35-r11");
     let mut tally = Tally::default();
@@ -484,7 +483,10 @@ fn r11_a_scope_only_failure_is_rejudged_on_amend_without_a_turn(cx: &mut gpui::T
     assert_eq!(verdict["criteria"][0]["state"], "met", "the check passed, so its line says so: {verdict}");
     let lines = verdict["criteria"].clone();
     let turns_before = sent_to(&to, &worker).len();
-    ok(&baaz, vc, &lead, &root, "task_send", json!({"task": a, "amend": {"scope": ["docs/", "config.php"]}}));
+    assert_eq!(call(&baaz, vc, &lead, &root, "task_send", json!({"task": a, "amend": {"scope": null}}))["ok"], false, "no list is not any file");
+    // As the lead sent it: the criteria again, and a word with it.
+    let out = ok(&baaz, vc, &lead, &root, "task_send", json!({"task": a, "text": "Amended the Phase A scope", "amend": {"scope": ["docs/", "config.php"], "criteria": ["the tests pass"], "budget": {}}}));
+    assert!(out.to_string().contains("was not sent your message"), "{out}");
     tally.step(&baaz, vc, &lead);
     let t = status_of(&a);
     assert_eq!(t.status, Status::Passed, "{:?}", t.verdict);
@@ -497,7 +499,6 @@ fn r11_a_scope_only_failure_is_rejudged_on_amend_without_a_turn(cx: &mut gpui::T
 /// R12 · A worker merges its `after` task's branch: that work is not its
 /// own, and its scope passes; its own stray file still fails it.
 #[gpui::test]
-#[ignore = "plan 101 stage 5: run with --ignored to see it fail"]
 fn r12_merging_an_after_branch_passes_scope(cx: &mut gpui::TestAppContext) {
     let (state, root, baaz, vc, lead, _to) = replay(cx, "m35-r12");
     let mut tally = Tally::default();
@@ -531,6 +532,24 @@ fn r12_merging_an_after_branch_passes_scope(cx: &mut gpui::TestAppContext) {
     assert_ne!(status, Status::Passed, "its own stray file still fails it: {verdict}");
     let said = verdict.to_string();
     assert!(said.contains("d.txt") && !said.contains("b/one.css"), "only its own stray file fails it: {verdict}");
+
+    // Told to merge it by a message, not by `after`; the merged work then
+    // moved on, and a file of the merged work put back as it was is its own.
+    let c = delegate(&baaz, vc, &lead, &root, json!({"task": "Final fix", "title": "Final fix", "provider": "codex", "scope": ["c/"]}));
+    tally.step(&baaz, vc, &lead);
+    let c_folder = status_of(&c).worktree.clone().unwrap();
+    git(std::path::Path::new(&c_folder), &["-c", "user.name=w", "-c", "user.email=w@example.invalid", "merge", "-q", "--no-edit", &b_branch]);
+    std::fs::create_dir_all(std::path::Path::new(&c_folder).join("c")).unwrap();
+    commit_in(&c_folder, "c/three.css", "c\n");
+    commit_in(&b_folder, "b/one.css", "b, later\n");
+    report(&baaz, vc, &c, &root, json!({"result": "C"}));
+    tally.step(&baaz, vc, &lead);
+    let t = status_of(&c);
+    assert_eq!(t.status, Status::Passed, "{:?}", t.verdict);
+    assert_eq!(t.verdict.as_ref().unwrap().get("brings_in"), None, "B passed, and the stray sibling that merged it too is not in here");
+    commit_in(&c_folder, "b/one.css", "mine\n");
+    let own = crate::orchestra::own_changes(&t, t.base.as_deref().unwrap(), Some(std::path::Path::new(&root))).unwrap();
+    assert_eq!(own, ["b/one.css", "c/three.css"], "edited after the merge");
     tally.assert(0, 0, "R12");
     cleanup(&root, state);
 }
@@ -711,10 +730,8 @@ fn r17c_a_continuation_that_waited_starts_once_the_first_lands(cx: &mut gpui::Te
     tally.step(&baaz, vc, &lead);
     assert_eq!((status_of(&second).status, status_of(&second).continues), (Status::Waiting, Some(first.clone())));
     commit_in(&folder, "c1.css", "a {}\n");
-    for _ in 0..2 {
-        report(&baaz, vc, &first, &root, json!({"result": "c1.css"}));
-        tally.step(&baaz, vc, &lead);
-    }
+    report(&baaz, vc, &first, &root, json!({"result": "c1.css"}));
+    tally.step(&baaz, vc, &lead);
     assert_eq!(status_of(&first).status, Status::NeedsYou, "out of its scope");
     // The lead's turn on that ends. Meanwhile one that goes on from it says
     // what comes with it.

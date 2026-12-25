@@ -188,7 +188,39 @@ fn no_include_file_copies_nothing() {
     std::fs::write(root.join(".env"), "KEY=1\n").expect(".env");
     let dest = scratch.path().join("dest");
     std::fs::create_dir_all(&dest).expect("dest");
-    assert_eq!(copy_included(&root, &dest), Ok(0));
+    give_declared(&root, &dest);
+    assert_eq!(std::fs::read_dir(&dest).expect("dest").count(), 0);
+}
+
+/// Plan 101 F11: M3.5's phases needed ignored media and data the worktrees
+/// never had. `copy` and `link` give them to every worktree, which stays
+/// clean; a path git tracks or does not ignore, and one outside the project,
+/// are left alone.
+#[test]
+fn a_baaz_link_reaches_the_worktree() {
+    let scratch = Scratch::new("declared");
+    let root = project(&scratch);
+    std::fs::write(root.join(".gitignore"), "storage/media\nuploads/\ndata/*.json\n").expect("ignore");
+    std::fs::create_dir_all(root.join(".baaz")).expect(".baaz");
+    std::fs::write(root.join(".baaz/project.toml"), "copy = [\"data/*.json\"]\nlink = [\"storage/media\", \"uploads/\", \"notes\", \"../outside\", \"gone\"]\n").expect("declared");
+    run(&root, &["add", ".gitignore", ".baaz"]);
+    run(&root, &["commit", "-q", "-m", "declare"]);
+    for (dir, file) in [("storage/media", "a.jpg"), ("uploads", "b.jpg"), ("data", "trip.json"), ("notes", "mine.md")] {
+        std::fs::create_dir_all(root.join(dir)).expect("dir");
+        std::fs::write(root.join(dir).join(file), file).expect("file");
+    }
+    std::fs::create_dir_all(scratch.path().join("outside")).expect("outside");
+    let worktree = create(&spec(&scratch.state(), &root, None)).expect("created");
+    let at = |path: &str| worktree.path.join(path);
+    assert!(at("storage/media").symlink_metadata().expect("linked").is_symlink());
+    assert_eq!(std::fs::read_to_string(at("storage/media/a.jpg")).expect("read through"), "a.jpg");
+    assert_eq!(std::fs::read_to_string(at("uploads/b.jpg")).expect("read through"), "b.jpg", "ignored as a folder only: a folder of links");
+    assert!(!at("uploads").symlink_metadata().expect("there").is_symlink());
+    assert!(at("data/trip.json").symlink_metadata().expect("copied").is_file());
+    assert!(!at("notes").exists(), "git does not ignore it, so it would be the worker's change");
+    assert_eq!(run(&worktree.path, &["status", "--porcelain"]), "", "nothing shows as the worker's");
+    std::fs::remove_dir_all(&worktree.path).expect("the worktree goes");
+    assert!(root.join("storage/media/a.jpg").exists() && root.join("uploads/b.jpg").exists(), "and leaves the project's own");
 }
 
 #[test]

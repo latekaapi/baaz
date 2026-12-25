@@ -142,6 +142,8 @@ impl Status {
             (Passed, Landed) => true,
             (Failed | NeedsYou | Stopped, Queued) => true,
             (NeedsYou, Running) => true,
+            // Judged again on the wider scope its lead gave it.
+            (NeedsYou, Passed) => true,
             // A fix asked for after it settled.
             (Passed | Failed, Running) => true,
             _ => false,
@@ -403,6 +405,49 @@ impl Task {
             updated_at: 0,
             started_at: None,
         }
+    }
+
+    /// Whether `file` is one its change may touch.
+    pub fn in_scope(&self, file: &str) -> bool {
+        self.scope.is_empty() || self.scope.iter().any(|allowed| file.starts_with(allowed.as_str()))
+    }
+
+    /// Plan 101 F9: the files changed outside its scope, when they are all
+    /// that keeps its work from passing; of a task Baaz stopped too.
+    pub fn out_of_scope(&self) -> Vec<String> {
+        self.judged_files("out_of_scope")
+    }
+
+    fn judged_files(&self, key: &str) -> Vec<String> {
+        let files = self.judged().filter(|_| self.status == Status::NeedsYou).and_then(|v| v.get(key)).and_then(|f| f.as_array());
+        files.into_iter().flatten().filter_map(|f| f.as_str().map(str::to_owned)).collect()
+    }
+
+    /// Its lead gave work that failed on its scope alone a new one: every
+    /// file its worker changed is judged on `scope`, with nothing run again.
+    /// With all of them inside it passes; one Baaz stopped before it
+    /// reported still takes the person's yes. The files still outside.
+    pub fn rejudge_scope(&mut self, scope: Vec<String>, at: i64) -> Result<Vec<String>, Refusal> {
+        let own = Some(self.judged_files("own_files")).filter(|own| !own.is_empty()).unwrap_or_else(|| self.out_of_scope());
+        self.scope = scope;
+        let still: Vec<String> = own.into_iter().filter(|file| !self.in_scope(file)).collect();
+        if let Some(verdict) = self.judged_mut().and_then(|v| v.as_object_mut()) {
+            if still.is_empty() {
+                verdict.remove("out_of_scope");
+                verdict.remove("own_files");
+                verdict.insert("passed".into(), true.into());
+                verdict.insert("failures".into(), serde_json::json!([]));
+            } else {
+                verdict.insert("passed".into(), false.into());
+                verdict.insert("out_of_scope".into(), serde_json::json!(still));
+                verdict.insert("failures".into(), serde_json::json!([outside_words(&still)]));
+            }
+        }
+        if still.is_empty() && self.stop_reason().is_none() {
+            self.move_to(Status::Passed, at)?;
+        }
+        self.updated_at = at;
+        Ok(still)
     }
 
     /// What a reviewer concluded, once it reported an outcome: one that only
@@ -943,11 +988,46 @@ impl Task {
         Ok(())
     }
 
-    /// More budget, given to `row` while this copy of it was judged on the
-    /// budget it `had`, is kept when the copy is saved.
-    pub fn keep_given(&mut self, had: Budget, row: &Task) {
-        if row.budget != had {
+    /// What its lead or the person gave `row` while this copy of it was
+    /// judged as it `had` been is kept when the copy is saved: its budget,
+    /// its criteria, and its scope, on which work that failed on the old one
+    /// alone is judged again.
+    pub fn keep_given(&mut self, had: &Task, row: &Task, at: i64) {
+        if row.budget != had.budget {
             (self.budget, self.warned) = (row.budget, row.warned);
+        }
+        if row.criteria != had.criteria {
+            self.criteria = row.criteria.clone();
+            // It was judged on the ones it had. A new one, or one to be
+            // proven another way, is open; one that went is no line.
+            if let Some(lines) = self.judged_mut().and_then(|v| v.get_mut("criteria")).and_then(|c| c.as_array_mut()) {
+                let is = |line: &serde_json::Value, c: &Criterion| line["criterion"] == c.text.as_str() && had.criteria.contains(c);
+                lines.retain(|line| row.criteria.iter().any(|c| is(line, c)));
+                for new in row.criteria.iter().filter(|c| !had.criteria.contains(c)) {
+                    let mut line = criterion_line(new, None, None);
+                    if new.proof == Proof::Check {
+                        line["by"] = "asked for while its work was judged".into();
+                    }
+                    lines.push(line);
+                }
+            }
+        }
+        if row.scope != had.scope {
+            let passed = self.status == Status::Passed && self.role.writes();
+            if !passed && self.out_of_scope().is_empty() {
+                self.scope = row.scope.clone();
+            } else {
+                // One that passed on a wider scope is judged on this one too.
+                if passed {
+                    self.status = Status::NeedsYou;
+                }
+                let _ = self.rejudge_scope(row.scope.clone(), at);
+            }
+        }
+        if self.status == Status::Passed {
+            if let Some(verdict) = self.judged_mut().and_then(|v| v.as_object_mut()) {
+                verdict.remove("own_files");
+            }
         }
     }
 
@@ -1044,6 +1124,11 @@ pub struct Filed {
 /// each ("W1"): apart from its own numbers, which its lead may revise.
 fn work_labels(reading: &[Reading]) -> Vec<(String, &Reading, &str)> {
     reading.iter().flat_map(|read| read.criteria.iter().map(move |text| (read, text))).enumerate().map(|(i, (read, text))| (format!("W{}", i + 1), read, text.as_str())).collect()
+}
+
+/// How a verdict says that `files` are outside a task's scope.
+pub fn outside_words(files: &[String]) -> String {
+    format!("files outside the task's scope changed: {}", files.join(", "))
 }
 
 /// Plan 101 V1: what a reviewer concluded.
@@ -1794,6 +1879,59 @@ mod tests {
         assert_eq!(writer.verdict.as_ref().unwrap()["criteria"][0]["state"], "not met");
     }
 
+    /// Plan 101 F9: a criterion sent while the work was judged was not judged
+    /// with it: it is open, never passed unseen.
+    #[test]
+    fn a_criterion_sent_during_the_check_is_open() {
+        let of = |text: &str, proof: Proof| Criterion { text: text.into(), proof };
+        let had = Task { criteria: vec![of("tests pass", Proof::Check), of("old", Proof::Check)], ..sample("t", Status::Reported) };
+        let row = Task { criteria: vec![of("tests pass", Proof::Check), of("the lint passes", Proof::Check)], ..had.clone() };
+        let mut judged = Task { status: Status::Passed, ..had.clone() };
+        judged.verdict = Some(serde_json::json!({"passed": true, "criteria": [{"criterion": "tests pass", "state": "met", "by": "the check"}, {"criterion": "old", "state": "met", "by": "the check"}]}));
+        judged.keep_given(&had, &row, 9);
+        let lines = judged.verdict.as_ref().unwrap()["criteria"].as_array().unwrap().clone();
+        assert_eq!(lines.iter().map(|l| (l["criterion"].as_str().unwrap(), l["state"].as_str().unwrap())).collect::<Vec<_>>(), [("tests pass", "met"), ("the lint passes", "not proven")]);
+        assert_eq!(unreviewed(&judged, &[]).len(), 1, "a land names it");
+        // So is a narrower scope judged, on what it changed.
+        let mut judged = Task { status: Status::Passed, ..had.clone() };
+        judged.verdict = Some(serde_json::json!({"passed": true, "own_files": ["src/a.rs", "docs/b.md"]}));
+        let mut other = judged.clone();
+        judged.keep_given(&had, &Task { scope: vec!["src/".into()], ..had.clone() }, 9);
+        assert_eq!((judged.status, judged.out_of_scope(), judged.verdict.unwrap()["passed"].as_bool()), (Status::NeedsYou, vec!["docs/b.md".to_owned()], Some(false)));
+        other.keep_given(&had, &Task { scope: vec!["src/".into(), "docs/".into()], ..had.clone() }, 9);
+        assert_eq!((other.status, other.verdict.unwrap().get("own_files")), (Status::Passed, None));
+    }
+
+    /// Plan 101 F9: work that is only outside its scope passes on a wider
+    /// one, with what the check said of each criterion as it was.
+    #[test]
+    fn a_wider_scope_judges_the_work_again() {
+        let line = serde_json::json!([{"criterion": "tests pass", "state": "met", "by": "the check, `npm test` exits 0"}]);
+        let mut task = Task { scope: vec!["docs/".into()], ..sample("t", Status::NeedsYou) };
+        task.verdict = Some(serde_json::json!({"passed": false, "failures": ["x"], "out_of_scope": ["config.php", "lang/en.php"], "criteria": line}));
+        assert_eq!(task.rejudge_scope(vec!["docs/".into(), "config.php".into()], 7).unwrap(), ["lang/en.php"]);
+        assert_eq!((task.status, task.out_of_scope()), (Status::NeedsYou, vec!["lang/en.php".to_owned()]));
+        assert!(task.rejudge_scope(Vec::new(), 8).unwrap().is_empty(), "no scope is every file");
+        assert_eq!(task.status, Status::Passed);
+        let verdict = task.verdict.clone().unwrap();
+        // The new list is the whole list: what the old one held counts too.
+        let mut all = Task { scope: vec!["docs/".into()], ..sample("t", Status::NeedsYou) };
+        all.verdict = Some(serde_json::json!({"passed": false, "out_of_scope": ["config.php"], "own_files": ["docs/plan.md", "config.php"]}));
+        assert_eq!(all.clone().rejudge_scope(vec!["config.php".into()], 7).unwrap(), ["docs/plan.md"]);
+        // A scope sent while the check ran judges what the check found.
+        let row = Task { scope: vec!["docs/".into(), "config.php".into()], ..sample("t", Status::Reported) };
+        let had = Task { scope: vec!["docs/".into()], ..sample("t", Status::Reported) };
+        all.keep_given(&had, &row, 9);
+        assert_eq!((all.status, all.scope.len()), (Status::Passed, 2));
+        // Stopped before it reported: clean now, and still the person's yes.
+        let mut stopped = Task { scope: vec!["docs/".into()], ..sample("t", Status::NeedsYou) };
+        stopped.verdict = Some(serde_json::json!({"needs_you": "spent 9 of 1 tokens", "judged": {"passed": false, "out_of_scope": ["config.php"], "own_files": ["config.php"]}}));
+        assert_eq!(stopped.out_of_scope(), ["config.php"]);
+        assert!(stopped.rejudge_scope(vec!["config.php".into()], 7).unwrap().is_empty());
+        assert_eq!((stopped.status, stopped.judged().unwrap()["passed"].as_bool()), (Status::NeedsYou, Some(true)));
+        assert_eq!((&verdict["passed"], &verdict["criteria"], verdict.get("out_of_scope")), (&serde_json::json!(true), &line, None));
+    }
+
     /// A writer judged with one line of each proof, at `tip`.
     fn judged_writer(tip: &str) -> Task {
         let line = |text: &str, proof: Proof| {
@@ -2140,10 +2278,10 @@ mod tests {
         open.resumed(30 * m, 500 * m);
         assert_eq!((open.grace, budget_step(&open, 501 * m, None)), (None, BudgetStep::Within), "31 of its 100 minutes");
         // More, given while its report was checked, is not lost with the check.
-        let had = Budget { tokens: 1_000, minutes: 100 };
-        let (mut judged, more) = (sample("j", Status::Passed), Budget { tokens: 5_000, minutes: 100 });
-        judged.budget = had;
-        judged.keep_given(had, &Task { budget: more, warned: 50, ..judged.clone() });
+        let more = Budget { tokens: 5_000, minutes: 100 };
+        let had = Task { budget: Budget { tokens: 1_000, minutes: 100 }, ..sample("j", Status::Passed) };
+        let mut judged = had.clone();
+        judged.keep_given(&had, &Task { budget: more, warned: 50, ..had.clone() }, m);
         assert_eq!((judged.budget, judged.warned), (more, 50));
     }
 

@@ -37,6 +37,8 @@ mod workers;
 use reports::{criteria_of, ended_word, steps_title, some_criterion_proven};
 #[cfg(test)]
 pub(crate) use reports::wake_text;
+#[cfg(test)]
+pub(crate) use worker_work::own_changes;
 pub(crate) use resume::CONTINUE_TEXT;
 pub(crate) use stalls::stopped_without_reporting;
 #[cfg(test)]
@@ -558,6 +560,10 @@ pub(crate) fn task_summary(task: &Task, live: Option<&str>) -> Value {
         "attempt": task.generation + 1,
         "budget": {"tokens": task.budget.tokens, "minutes": task.budget.minutes, "used_tokens": task.used_tokens},
     });
+    let missing: Vec<&str> = task.inputs.iter().filter_map(|input| worker_work::not_there(input)).collect();
+    if !missing.is_empty() {
+        v["not_in_its_worktree"] = json!(missing);
+    }
     if let Some(started) = task.started_at {
         v["minutes"] = json!((now() - started).max(0) / 60_000);
     }

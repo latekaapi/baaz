@@ -545,9 +545,14 @@ pub(super) fn minutes_words(start: i64, now: i64) -> String {
     }
 }
 
-/// Whether the question it waits on is for its lead to answer.
-fn asks_its_lead(task: &Task) -> bool {
-    task.question.as_ref().is_some_and(|question| question.to == Asked::Lead)
+/// What a task waits on its lead for, when it does: nothing here is the
+/// person's to do.
+fn asks_its_lead(task: &Task) -> Option<String> {
+    let outside = task.out_of_scope().len();
+    if outside > 0 && task.stop_reason().is_none() {
+        return Some(format!("for its lead: {outside} file{} outside its scope", if outside == 1 { "" } else { "s" }));
+    }
+    task.question.as_ref().filter(|question| question.to == Asked::Lead).map(|_| "for its lead's answer".to_owned())
 }
 
 /// "spent 2.1M of 2M tokens · 3 commits, the check passes": a task Baaz
@@ -591,8 +596,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
         Status::Passed if t.role == core::Role::Reviewer || !some_criterion_proven(t) => WorkerState::Unchecked,
         Status::Passed => WorkerState::Passed,
         Status::Failed => WorkerState::Failed,
-        // Its lead has it; nothing is the person's to do.
-        Status::NeedsYou if asks_its_lead(t) => WorkerState::Waiting,
+        Status::NeedsYou if asks_its_lead(t).is_some() => WorkerState::Waiting,
         Status::NeedsYou => WorkerState::NeedsYou,
         Status::Stopped => WorkerState::Stopped,
         Status::Landed => WorkerState::Landed,
@@ -609,7 +613,7 @@ pub(crate) fn workers_view(tasks: &[Task], now: i64, waiting: &HashMap<String, S
             Some(what) => (WorkerState::NeedsYou, if elapsed.is_empty() { what.clone() } else { format!("{what} · {elapsed}") }),
             // docs/90 2.7: never read as a report it did not make.
             None if stopped_without_reporting(t) => (state, "without reporting".to_owned()),
-            None if asks_its_lead(t) => (state, "for its lead's answer".to_owned()),
+            None if t.status == Status::NeedsYou && asks_its_lead(t).is_some() => (state, asks_its_lead(t).unwrap_or_default()),
             None if t.status == Status::Passed && t.review().is_some_and(|r| !r.findings.is_empty()) => {
                 (state, t.review().into_iter().flat_map(|r| r.counts()).chain(Some(elapsed).filter(|e| !e.is_empty())).collect::<Vec<_>>().join(" · "))
             }

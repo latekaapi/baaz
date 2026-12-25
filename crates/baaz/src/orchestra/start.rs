@@ -810,6 +810,14 @@ impl Harness {
                     }
                 }
             }
+            // What its setup put there is no longer missing.
+            if task.inputs.iter().any(|input| worker_work::not_there(input).is_some()) {
+                let (held, folder) = (task.clone(), workspace.clone());
+                let told = cx.background_spawn(async move { update_queued(&held, move |current| { worker_work::drop_found(&mut current.inputs, std::path::Path::new(&folder)); None }) });
+                if let Some(current) = told.await {
+                    task = current;
+                }
+            }
             if !task.proofs.is_empty() {
                 let held = task.clone();
                 let (folder, lead_root) = (workspace.clone(), this.update(cx, |this, cx| this.session_workspace(&task.lead_session, cx)).unwrap_or_default());

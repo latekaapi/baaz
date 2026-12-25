@@ -3,7 +3,8 @@
 //!
 //! * **`.baaz/project.toml`** ([`PROJECT_FILE`]) is what the project is, and
 //!   can be committed: `check` (`test` is its old name), `setup`,
-//!   `teardown`, `run`, `preview_url`, `base_branch`, `path` and `[env]`.
+//!   `teardown`, `run`, `preview_url`, `base_branch`, `path`, `copy`,
+//!   `link` and `[env]`.
 //! * **`.baaz/local.toml`** ([`LOCAL_FILE`]) is what this Mac needs, beside
 //!   it and never committed: the same keys, read on top, key by key (an
 //!   `[env]` variable at a time).
@@ -48,6 +49,13 @@ pub struct ProjectConfig {
     /// Folders put in front of `PATH` for the commands Baaz runs itself
     /// (check, setup, teardown): a toolchain no login `PATH` has.
     pub path: Vec<String>,
+    /// Git-ignored files every worktree gets a copy of, as gitignore
+    /// patterns (`.env`, `public/data/**`), beside what `.worktreeinclude`
+    /// names.
+    pub copy: Vec<String>,
+    /// Git-ignored paths every worktree has a link to in the project's
+    /// folder (large media): a write there lands in that folder.
+    pub link: Vec<String>,
     /// Variables set for everything started in a worktree, values expanded
     /// with its `BAAZ_*` variables ([`expand_env`]). Sorted by name.
     pub env: Vec<(String, String)>,
@@ -63,15 +71,18 @@ struct Layer {
     preview_url: Option<String>,
     base_branch: Option<String>,
     path: Option<Vec<String>>,
+    copy: Option<Vec<String>>,
+    link: Option<Vec<String>>,
     env: BTreeMap<String, String>,
 }
 
 fn layer(text: &str) -> Layer {
     let Ok(table) = text.parse::<toml::Table>() else { return Layer::default() };
     let string = |key: &str| table.get(key).and_then(toml::Value::as_str).map(str::to_owned).filter(|text| !text.trim().is_empty());
-    let path = table.get("path").and_then(toml::Value::as_array).map(|items| {
-        items.iter().filter_map(toml::Value::as_str).map(str::to_owned).filter(|item| !item.trim().is_empty()).collect()
-    });
+    let list = |key: &str| {
+        let items = table.get(key).and_then(toml::Value::as_array)?;
+        Some(items.iter().filter_map(toml::Value::as_str).map(str::to_owned).filter(|item| !item.trim().is_empty()).collect())
+    };
     let env = table
         .get("env")
         .and_then(toml::Value::as_table)
@@ -84,7 +95,9 @@ fn layer(text: &str) -> Layer {
         run: string("run"),
         preview_url: string("preview_url"),
         base_branch: string("base_branch"),
-        path,
+        path: list("path"),
+        copy: list("copy"),
+        link: list("link"),
         env,
     }
 }
@@ -103,6 +116,8 @@ pub fn parse(project: Option<&str>, local: Option<&str>) -> ProjectConfig {
         preview_url: over.preview_url.or(base.preview_url),
         base_branch: over.base_branch.or(base.base_branch),
         path: over.path.or(base.path).unwrap_or_default(),
+        copy: over.copy.or(base.copy).unwrap_or_default(),
+        link: over.link.or(base.link).unwrap_or_default(),
         env: env.into_iter().collect(),
     }
 }
@@ -231,8 +246,9 @@ mod tests {
     fn local_toml_overrides_key_by_key() {
         let config = parse(
             Some("setup = \"a\"\nrun = \"r\"\npath = [\"/x\"]\n[env]\nA = \"1\"\nB = \"2\"\n"),
-            Some("setup = \"local\"\n[env]\nB = \"two\"\nC = \"3\"\n"),
+            Some("setup = \"local\"\nlink = [\"media\"]\n[env]\nB = \"two\"\nC = \"3\"\n"),
         );
+        assert_eq!((config.copy.len(), config.link.as_slice()), (0, ["media".to_owned()].as_slice()), "what this Mac's worktrees need");
         assert_eq!(config.setup.as_deref(), Some("local"));
         assert_eq!(config.run.as_deref(), Some("r"), "a key local.toml lacks is the project's");
         assert_eq!(config.path, vec!["/x".to_owned()]);

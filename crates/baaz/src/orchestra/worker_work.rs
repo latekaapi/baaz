@@ -149,19 +149,200 @@ pub(crate) fn cut_writer_worktree(task: &mut Task, state_dir: &std::path::Path, 
     })?;
     task.worktree = Some(worktree.path.to_string_lossy().into_owned());
     task.base = Some(worktree.base.clone());
-    let skipped: Vec<Value> = lead.skipped.iter().map(|(path, why)| json!({"path": path, "why": why})).collect();
     let mut carried = json!({
         "branch": worktree.branch,
         "from": lead.head,
         "carried": lead.carried,
-        "skipped": skipped,
+        "skipped": skipped_summary(&lead.skipped),
         "note": if lead.carried.is_empty() { "cut from this folder's HEAD; there was no uncommitted work to carry" } else { "cut from this folder's HEAD plus its uncommitted work (carried); the worker is judged and landed only on what it changes after that" },
     });
-    if lead.skipped_more > 0 {
-        carried["skipped_more"] = json!(lead.skipped_more);
-    }
     lend(root, &worktree, &mut carried);
+    tell_missing(task, root, &worktree.path, &lead.skipped, &mut carried);
     Ok((worktree, carried))
+}
+
+/// What a worktree was cut without, by why: how many, and the folders that
+/// hold most of them ("shots/ (49)").
+fn skipped_summary(skipped: &[(String, String)]) -> Value {
+    const NAMED: usize = 12;
+    let mut by_reason: std::collections::BTreeMap<&str, std::collections::BTreeMap<&str, Vec<&str>>> = std::collections::BTreeMap::new();
+    for (path, why) in skipped {
+        let folder = path.trim_end_matches('/').rfind('/').map_or("", |at| &path[..=at]);
+        by_reason.entry(why).or_default().entry(folder).or_default().push(path);
+    }
+    let summary = by_reason.into_iter().map(|(why, folders)| {
+        let count: usize = folders.values().map(Vec::len).sum();
+        let mut named: Vec<(usize, String)> = Vec::new();
+        for (folder, paths) in folders {
+            // The top folder's are named one by one: they have no other name.
+            if folder.is_empty() || paths.len() == 1 {
+                named.extend(paths.into_iter().map(|path| (1, path.to_owned())));
+            } else {
+                named.push((paths.len(), format!("{folder} ({})", paths.len())));
+            }
+        }
+        named.sort_by_key(|(held, _)| std::cmp::Reverse(*held));
+        let left: usize = named.iter().skip(NAMED).map(|(held, _)| held).sum();
+        let mut entry = json!({"count": count, "such_as": named.into_iter().take(NAMED).map(|(_, name)| name).collect::<Vec<_>>()});
+        if left > 0 {
+            entry["others"] = json!(left);
+        }
+        (why.to_owned(), entry)
+    });
+    Value::Object(summary.collect())
+}
+
+/// How the brief's line for a file its worktree was cut without begins, and
+/// what follows the file's path in it.
+const NOT_THERE: &str = "Not in your worktree: ";
+const WHY_NOT: &str = " \u{b7} ";
+
+/// The file such a line is about.
+pub(super) fn not_there(input: &str) -> Option<&str> {
+    input.strip_prefix(NOT_THERE)?.split(WHY_NOT).next()
+}
+
+/// The lines about files that came after the worktree was cut (its setup put
+/// them there) go. Blocking.
+pub(super) fn drop_found(inputs: &mut Vec<String>, worktree: &std::path::Path) {
+    inputs.retain(|input| not_there(input).is_none_or(|path| worktree.join(path).symlink_metadata().is_err()));
+}
+
+/// Plan 101 F11: the worker's brief says where each named file its worktree
+/// lacks is, and `carried` says which to the lead. Blocking.
+fn tell_missing(task: &mut Task, root: &std::path::Path, worktree: &std::path::Path, skipped: &[(String, String)], carried: &mut Value) {
+    let missing = named_but_missing(task, root, worktree, skipped);
+    if missing.is_empty() {
+        return;
+    }
+    let ignored = |why: &str| why == "ignored";
+    for Missing { path, why, more, .. } in &missing {
+        let why = if ignored(why) { "git leaves it out".to_owned() } else { format!("it is {why}, untracked") };
+        let why = if *more > 0 { format!("{why}, and {more} more in its folder") } else { why };
+        task.inputs.push(format!("{NOT_THERE}{path}{WHY_NOT}{why}. Read it in {} and change nothing there.", root.display()));
+    }
+    let mut note = "the worker is told where to read them, but for those the project's setup puts there".to_owned();
+    if missing.iter().any(|one| ignored(&one.why)) {
+        note.push_str(&format!("; for every worktree to have the ignored ones, name them in copy or link in {}", baaz_core::worktrees::PROJECT_FILE));
+    }
+    carried["not_in_the_worktree"] = json!({
+        "files": missing.iter().map(|one| {
+            let mut row = json!({"path": one.path, "why": one.why, "named_in": one.named_in});
+            if one.more > 0 {
+                row["and_more_there"] = json!(one.more);
+            }
+            row
+        }).collect::<Vec<_>>(),
+        "note": note,
+    });
+}
+
+/// A file or folder a worker is pointed at that its worktree lacks.
+struct Missing {
+    path: String,
+    why: String,
+    named_in: String,
+    /// How many more were left out of the same folder, when the folder is
+    /// what is named.
+    more: usize,
+}
+
+/// The paths left out of `worktree` that the brief, the files a project's
+/// agents read, or a document one of those points at names: each with why it
+/// was left out, and where it is named, those the brief names first when
+/// there are many. Of a folder that is there without some of its files, the
+/// first of them. Installed dependencies and build
+/// output are the worktree's own to make. Blocking.
+fn named_but_missing(task: &Task, root: &std::path::Path, worktree: &std::path::Path, skipped: &[(String, String)]) -> Vec<Missing> {
+    const MADE_THERE: [&str; 8] = ["target", "dist", "build", "out", ".next", ".nuxt", ".svelte-kit", "coverage"];
+    const DOCS: usize = 24;
+    const DOC_MOST: u64 = 512 * 1024;
+    let brief = std::iter::once(&task.prompt).chain(&task.inputs).chain(task.criteria.iter().map(|c| &c.text)).cloned().collect::<Vec<_>>().join("\n");
+    let mut names: Vec<(String, String)> = named_paths(&brief, "").into_iter().map(|path| (path, "the task".to_owned())).collect();
+    // The documents to read, and how far from the brief each is.
+    let documents = |names: &[String]| names.iter().filter(|path| path.ends_with(".md")).cloned().collect::<Vec<_>>();
+    let mut docs: Vec<(String, u8)> = ["AGENTS.md", "CLAUDE.md", "README.md"].map(|name| (name.to_owned(), 0)).to_vec();
+    docs.extend(documents(&names.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>()).into_iter().map(|path| (path, 1)));
+    let mut at = 0;
+    while let Some((doc, depth)) = docs.get(at).cloned().filter(|_| at < DOCS) {
+        at += 1;
+        let file = root.join(&doc);
+        let Some(text) = file.metadata().ok().filter(|meta| meta.is_file() && meta.len() <= DOC_MOST).and_then(|_| std::fs::read_to_string(&file).ok()) else { continue };
+        let folder = doc.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let found = named_paths(&text, folder);
+        if depth < 2 {
+            for path in documents(&found) {
+                if docs.iter().all(|(known, _)| known != &path) {
+                    docs.push((path, depth + 1));
+                }
+            }
+        }
+        names.extend(found.into_iter().map(|path| (path, doc.clone())));
+    }
+    let left: HashMap<&str, &str> = skipped.iter().map(|(path, why)| (path.trim_end_matches('/'), why.as_str())).collect();
+    let made = |path: &str| path.split('/').any(|part| baaz_core::worktrees::DEPENDENCY_FOLDERS.contains(&part)) || MADE_THERE.contains(&path.rsplit('/').next().unwrap_or(path));
+    let lacks = |path: &str| worktree.join(path).symlink_metadata().is_err();
+    let mut out: Vec<Missing> = Vec::new();
+    for (name, named_in) in names {
+        // The path itself, or the ignored folder it is in: all of that, or
+        // when some of it was copied, the file that was not.
+        let up = std::iter::successors(Some(name.as_str()), |path| path.rsplit_once('/').map(|(folder, _)| folder));
+        let found = match up.filter_map(|path| left.get_key_value(path)).next() {
+            Some((path, why)) if lacks(path) => Some((*path, *why, 0)),
+            Some((_, why)) if root.join(&name).symlink_metadata().is_ok() && lacks(&name) => Some((name.as_str(), *why, 0)),
+            Some(_) => None,
+            // A folder that is there, some of its files left out.
+            None => {
+                let within = format!("{name}/");
+                let mut inside: Vec<(&str, &str)> = left.iter().map(|(path, why)| (*path, *why)).filter(|(path, _)| path.starts_with(&within) && !path[within.len()..].starts_with('.') && !made(path) && lacks(path)).collect();
+                inside.sort_unstable();
+                inside.first().map(|(path, why)| (*path, *why, inside.len() - 1))
+            }
+        };
+        let Some((path, why, more)) = found.filter(|(path, ..)| !made(path) && out.iter().all(|known| known.path != *path)) else { continue };
+        out.push(Missing { path: path.to_owned(), why: why.to_owned(), named_in, more });
+        if out.len() == 20 {
+            break;
+        }
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+
+/// The paths `text` names, from the project's root: each as written, and as
+/// a document in `folder` would mean it. A bare word is one only in
+/// backticks or with a dot in it: "show the data" names no folder.
+fn named_paths(text: &str, folder: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (i, stretch) in text.split('`').enumerate() {
+        let words = stretch.split(|c: char| c.is_whitespace() || "()[]<>{}\"',;:|*".contains(c));
+        for word in words {
+            let word = word.split('#').next().unwrap_or_default().trim_end_matches(['.', '!', '?']);
+            if word.is_empty() || !(i % 2 == 1 || word.contains(['/', '.'])) {
+                continue;
+            }
+            for from in ["", folder] {
+                if let Some(path) = joined(from, word).filter(|path| !out.contains(path)) {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `word` from `folder`, with its `.` and `..` worked out; `None` when it is
+/// nothing inside the project.
+fn joined(folder: &str, word: &str) -> Option<String> {
+    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    for part in word.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()?),
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/")).filter(|path| !path.is_empty())
 }
 
 /// docs/90 5.10, 5.11: the worker (and Baaz's check) find the lead's
@@ -227,23 +408,37 @@ fn land_base(task: &Task, earlier: &[Task], landed: impl Fn(&Task) -> bool) -> O
     task.base.clone()
 }
 
-/// What nobody passed of the work `task` went on from, which a land of it
-/// brings in, up to what `is_in` the project already: a line each under that
-/// work's title. Not what an accept of later work passed with it
-/// ([`core::passed_before`]). Blocking.
+/// What nobody passed of the other work a land of `task` brings in, a line
+/// each under that work's title: what it went on from, up to what `is_in` the
+/// project already, and what its worker merged. Not what an accept of later
+/// work passed with it ([`core::passed_before`]). Blocking.
 pub(super) fn open_before(task: &Task, all: &[Task], is_in: impl Fn(&Task) -> bool) -> Vec<String> {
     let (mut open, mut passed) = (Vec::new(), core::passed_before(task, all));
     for from in earlier_work(task).iter().take_while(|from| !is_in(from)) {
         open.extend(open_in(from, all).into_iter().filter(|line| !passed.iter().any(|told| super::landing::same_line(told, line))));
         passed.extend(core::passed_before(from, all));
     }
+    let merged = merged_in(task, all).unwrap_or_else(|why| {
+        open.push(format!("- {}: what its worker merged (not proven: {why})", task.title));
+        Vec::new()
+    });
+    for merged in merged.into_iter().filter(|merged| merged.held && !is_in(merged.from)) {
+        let from = merged.from;
+        let mut lines = open_in(from, all);
+        // Its lead did not set `task` on top of it, as it did with the rest.
+        if lines.is_empty() && from.status.settled() && !from.judged().is_some_and(|judged| judged["passed"] == true) {
+            lines.push(format!("- {}: its work (not passed: it is {})", from.title, from.status.as_str()));
+        }
+        open.extend(lines.into_iter().filter(|line| !passed.iter().any(|told| super::landing::same_line(told, line))).filter(|line| !open.contains(line)).collect::<Vec<_>>());
+    }
     open
 }
 
 /// What is open in `from`, work another task brings in: of work that passed
 /// what nobody passed ([`core::unreviewed`]); of any other what a review
-/// holds against it, and that it still runs or waits for an answer. That it did not pass its check
-/// is in the later task's verdict, whose own check ran over it.
+/// holds against it, and that it still runs or waits for an answer. That it
+/// did not pass its check is in the later task's verdict, whose own check ran
+/// over it.
 fn open_in(from: &Task, all: &[Task]) -> Vec<String> {
     let line = |open: core::Open| format!("- {}: {open}", from.title);
     if from.judged().is_some_and(|judged| judged["passed"] == true) {
@@ -260,13 +455,100 @@ pub(super) fn is_in(state_dir: &std::path::Path, root: &std::path::Path, task: &
     task.status == Status::Landed || matches!(merged_already(state_dir, root, task), Ok(baaz_core::land::Merged::Yes))
 }
 
+/// The lead's other work a land of `task` brings in with it, not landed
+/// itself: what it went on from, and what its worker merged. Blocking.
+fn brought_in(task: &Task, all: &[Task]) -> Vec<Task> {
+    let mut out: Vec<Task> = earlier_work(task).into_iter().take_while(|from| from.status != Status::Landed).collect();
+    for merged in merged_in(task, all).unwrap_or_default() {
+        if merged.held && merged.from.status != Status::Landed && out.iter().all(|known| known.id != merged.from.id) {
+            out.push(merged.from.clone());
+        }
+    }
+    out
+}
+
+/// Another writer's work in a branch: `at` is the last commit of it there.
+/// `held`: the branch's history has it; else its content may be there.
+struct Merged<'a> {
+    from: &'a Task,
+    at: String,
+    held: bool,
+}
+
+/// The work of the same lead's other writers that `task`'s worker merged
+/// into its branch, whether or not it was told to wait for them; of those it
+/// comes `after`, also what it took in as commits of its own (a squash or a
+/// rebase). Blocking.
+///
+/// A commit two branches share says nothing of whose it is: both may have
+/// merged a third, or one merged the other. It is `from`'s when `from`'s
+/// worker made it ([`made_in`]); where nothing says who did, when it is on
+/// `from`'s own line of commits and not on `task`'s.
+fn merged_in<'a>(task: &Task, all: &'a [Task]) -> Result<Vec<Merged<'a>>, String> {
+    let git = |args: &[&str]| task_git(task, args);
+    let lines = |out: Option<String>| out.unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    let line_of = |of: &str, base: &str| Ok::<_, String>(lines(git(&["rev-list", "--first-parent", &format!("{base}..{of}")])?));
+    let begun = own_base(task);
+    // Newest first; without what it was cut from, no merge of its worker's.
+    let here = lines(git(&["rev-list", "--topo-order", &format!("{begun}..HEAD")])?);
+    let (own, own_line) = (made_in(task, &begun), line_of("HEAD", &begun)?);
+    let mut out = Vec::new();
+    for from in all.iter().filter(|from| from.role.writes() && from.id != task.id && from.lead_session == task.lead_session) {
+        let Some(base) = from.own_base() else { continue };
+        let tip = tip_of(from).or_else(|| from.judged().and_then(|verdict| verdict["tip"].as_str()).map(str::to_owned));
+        let Some(tip) = tip.filter(|tip| tip != base) else { continue };
+        let made = made_in(from, base);
+        let line = if made.whole { Vec::new() } else { line_of(&tip, base)? };
+        let theirs = |commit: &&String| made.commits.contains(*commit) || (line.contains(*commit) && !own.commits.contains(*commit) && (own.whole || !own_line.contains(*commit)));
+        if let Some(at) = here.iter().find(theirs) {
+            out.push(Merged { from, at: at.clone(), held: true });
+        } else if task.after.contains(&from.id) {
+            out.push(Merged { from, at: tip, held: false });
+        }
+    }
+    Ok(out)
+}
+
+/// The commits made in a task's worktree.
+#[derive(Default)]
+struct Made {
+    commits: Vec<String>,
+    /// These are all of them. Not once the worktree is gone, or was made
+    /// anew for work already done, as when a worker is unarchived.
+    whole: bool,
+}
+
+/// What was made in `task`'s worktree, cut at `base`, as that folder's own
+/// log of where it stood says: a commit it only moved to (a fast-forward, a
+/// checkout) was not. Blocking.
+fn made_in(task: &Task, base: &str) -> Made {
+    let Some(log) = task_git(task, &["log", "--walk-reflogs", "--format=%H %gs", "HEAD"]).ok().flatten() else { return Made::default() };
+    let entries: Vec<(&str, &str)> = log.lines().map(|line| line.split_once(' ').unwrap_or((line, ""))).collect();
+    let whole = entries.last().is_some_and(|(first, _)| task_git(task, &["merge-base", "--is-ancestor", first, base]).is_ok_and(|yes| yes.is_some()));
+    Made { commits: entries.into_iter().filter(|(_, how)| makes_commit(how)).map(|(at, _)| at.to_owned()).collect(), whole }
+}
+
+/// Whether a line of a worktree's log is of a commit made there: `how` is
+/// git's word for the step, `commit (amend): …` or `pull --rebase (pick): …`.
+fn makes_commit(how: &str) -> bool {
+    let (step, rest) = how.split_once(": ").unwrap_or((how, ""));
+    if step.starts_with("commit") {
+        return true;
+    }
+    let made = ["merge", "pull", "rebase", "cherry-pick", "revert", "am"].iter().any(|kind| step.split(' ').next() == Some(*kind));
+    made && !rest.eq_ignore_ascii_case("fast-forward") && !["(start)", "(finish)", "(abort)"].iter().any(|end| step.ends_with(end))
+}
+
 /// The earlier work a land of `task` would bring in that did not pass, in
 /// words: the task itself is judged on what it adds. Blocking.
 fn brings_unproven(task: &Task) -> Vec<String> {
-    let earlier = earlier_work(task);
-    let brought = earlier.iter().take_while(|from| from.status != Status::Landed);
+    let brought = brought_in(task, &all_tasks());
     brought
+        .iter()
         .filter_map(|from| {
+            if !from.status.settled() {
+                return Some(format!("“{}”, which is not finished", from.title));
+            }
             // One stopped with `task_stop` was never judged.
             let Some(judged) = from.judged().filter(|judged| judged.get("commits").is_some()) else {
                 return (commits_of(from) != Ok(0)).then(|| format!("“{}”, which was stopped before Baaz checked it", from.title));
@@ -332,6 +614,8 @@ fn cut_from_earlier(task: &mut Task, from: &str, state_dir: &std::path::Path, ro
         "note": format!("cut from the tip of {from}, not from this folder: your uncommitted work here is not in it. The worker is judged on what it adds; landing it brings in the earlier work with it"),
     });
     lend(root, &worktree, &mut carried);
+    let left_out: Vec<(String, String)> = baaz_core::worktrees::ignored_in(root).into_iter().map(|path| (path, "ignored".to_owned())).collect();
+    tell_missing(task, root, &worktree.path, &left_out, &mut carried);
     Ok((worktree, carried))
 }
 
@@ -364,9 +648,10 @@ fn task_branch(state_dir: &std::path::Path, task: &Task) -> (Option<baaz_core::w
 /// paths changed since its base (the lead's snapshot, 5.1) — or, when the
 /// lead's branch has moved on and the worker took it in, since the
 /// merge-base with it — less every path whose content in the worker's
-/// `HEAD` equals the lead folder's (its `HEAD` or its file on disk): a
-/// baseline the worker carried, or one the lead committed after the cut,
-/// never counts. `lead` is the lead's folder; `None` skips both. Blocking.
+/// `HEAD` equals the lead folder's (its `HEAD` or its file on disk) or what
+/// other work it merged ([`merged_in`]) made of it: a baseline the worker carried, one the lead
+/// committed after the cut, or the work it was told to build on never
+/// counts. `lead` is the lead's folder; `None` skips all three. Blocking.
 pub(crate) fn own_changes(task: &Task, base: &str, lead: Option<&std::path::Path>) -> Result<Vec<String>, String> {
     let git = |args: &[&str]| task_git(task, args);
     let lead_head = match lead {
@@ -385,6 +670,15 @@ pub(crate) fn own_changes(task: &Task, base: &str, lead: Option<&std::path::Path
     }
     let changed = changed_since(task, &from)?;
     let Some(lead) = lead else { return Ok(changed) };
+    // Plan 101 F9: what came in with other writers' work, merged in, each
+    // path as it was there.
+    let all = if changed.is_empty() { Vec::new() } else { all_tasks() };
+    let mut earlier: Vec<(String, Vec<String>)> = Vec::new();
+    for merged in merged_in(task, &all)? {
+        if let Some(begun) = git(&["merge-base", base, &merged.at])? {
+            earlier.push((merged.at.clone(), changed_between(task, &begun, &merged.at)?));
+        }
+    }
     let mut own = Vec::new();
     for path in changed {
         let mine = git(&["rev-parse", "--verify", "--quiet", &format!("HEAD:{path}")])?;
@@ -399,7 +693,11 @@ pub(crate) fn own_changes(task: &Task, base: &str, lead: Option<&std::path::Path
             // Deleted by the worker: the lead has it nowhere either.
             None => in_lead_head.is_none() && !on_disk.exists(),
         };
-        if !same {
+        let mut from_earlier = false;
+        for (tip, _) in earlier.iter().filter(|(_, paths)| paths.contains(&path)) {
+            from_earlier |= git(&["rev-parse", "--verify", "--quiet", &format!("{tip}:{path}")])? == mine;
+        }
+        if !same && !from_earlier {
             own.push(path);
         }
     }
@@ -408,8 +706,13 @@ pub(crate) fn own_changes(task: &Task, base: &str, lead: Option<&std::path::Path
 
 /// The paths `task`'s branch changed since `from`; a list of any size.
 fn changed_since(task: &Task, from: &str) -> Result<Vec<String>, String> {
+    changed_between(task, from, "HEAD")
+}
+
+/// The paths that differ between two commits, read in `task`'s worktree.
+fn changed_between(task: &Task, from: &str, to: &str) -> Result<Vec<String>, String> {
     let folder = task.worktree.clone().unwrap_or_default();
-    match baaz_core::git_ops::run_git_large(std::path::Path::new(&folder), &["diff", "--name-only", "--no-renames", "-z", &format!("{from}..HEAD")], JUDGE_READ) {
+    match baaz_core::git_ops::run_git_large(std::path::Path::new(&folder), &["diff", "--name-only", "--no-renames", "-z", &format!("{from}..{to}")], JUDGE_READ) {
         Ok(text) => Ok(text.split('\0').filter(|p| !p.is_empty()).map(str::to_owned).collect()),
         Err(why) if baaz_core::git_ops::unanswered(&why) => Err(unread("the worktree", &why)),
         Err(_) => Ok(Vec::new()),
@@ -460,8 +763,10 @@ pub(crate) fn judge(mut task: Task, lead: Option<&std::path::Path>, check: Resul
         return (task, None);
     }
     // Only the worker's own failures go back to it; one that is only
-    // Baaz's needs the person (or the lead) instead.
-    if task.fixups == 0 && !failures.is_empty() {
+    // Baaz's needs the person (or the lead) instead, and so does work that
+    // is only outside its scope: the scope may be what is wrong.
+    let scope_only = task.verdict.as_ref().is_some_and(|v| v.get("out_of_scope").is_some());
+    if task.fixups == 0 && !failures.is_empty() && !scope_only {
         task.fixups = 1;
         task.prodded = None;
         // One bounded turn to fix it, also past its budget.
@@ -514,14 +819,14 @@ fn look_at(task: &Task, lead: Option<&std::path::Path>, check: Result<baaz_core:
         Ok(check) => (check, None),
         Err(why) => (baaz_core::checks::detect(dir), Some(why)),
     };
-    let out_of_scope: Vec<String> = if task.scope.is_empty() { Vec::new() } else { own.iter().filter(|f| !task.scope.iter().any(|s| f.starts_with(s.as_str()))).cloned().collect() };
+    let out_of_scope: Vec<String> = own.iter().filter(|f| !task.in_scope(f)).cloned().collect();
     let check_files: Vec<String> = own.iter().filter(|f| touches_check(&check, f)).cloned().collect();
     let mut failures: Vec<String> = Vec::new();
     if commits == 0 {
         failures.push(if dirty { "the work is not committed".into() } else { "there is no commit".into() });
     }
     if !out_of_scope.is_empty() {
-        failures.push(format!("files outside the task's scope changed: {}", out_of_scope.join(", ")));
+        failures.push(core::outside_words(&out_of_scope));
     }
     let (passed, tail, environment) = if commits == 0 {
         (false, String::new(), None)
@@ -551,9 +856,11 @@ fn look_at(task: &Task, lead: Option<&std::path::Path>, check: Result<baaz_core:
     let claims: Vec<core::Claim> = task.report.as_ref().and_then(|r| r.get("criteria")).and_then(|c| serde_json::from_value(c.clone()).ok()).unwrap_or_default();
     let matched = core::match_claims(&task.criteria, &claims).unwrap_or_else(|_| vec![None; task.criteria.len()]);
     let ok = failures.is_empty() && environment.is_none();
+    // Plan 101 F9: only its scope is wrong, which its lead may widen.
+    let scope_only = !out_of_scope.is_empty() && failures.len() == 1 && environment.is_none();
     // A check that could not run proves nothing either way.
     let command = check.describe();
-    let lines: Vec<Value> = task.criteria.iter().zip(&matched).map(|(c, claim)| core::criterion_line(c, claim.as_ref(), environment.is_none().then_some((ok, command.as_str())))).collect();
+    let lines: Vec<Value> = task.criteria.iter().zip(&matched).map(|(c, claim)| core::criterion_line(c, claim.as_ref(), environment.is_none().then_some((passed, command.as_str())))).collect();
     let mut verdict = json!({
         "passed": ok,
         "check": check.describe(),
@@ -567,6 +874,14 @@ fn look_at(task: &Task, lead: Option<&std::path::Path>, check: Result<baaz_core:
     let brings = if commits == 0 { Vec::new() } else { brings_unproven(task) };
     if !brings.is_empty() {
         verdict["brings_in"] = json!(brings);
+    }
+    if scope_only {
+        verdict["out_of_scope"] = json!(out_of_scope);
+    }
+    // For a scope given while this ran; `keep_given` drops it from work
+    // that passed.
+    if scope_only || ok {
+        verdict["own_files"] = json!(own);
     }
     if let Some(cause) = &environment {
         verdict["cause"] = json!(cause);
@@ -1025,8 +1340,61 @@ mod writer_base_tests {
         assert_eq!(task.worktree.as_deref(), Some(worktree.path.to_string_lossy().as_ref()));
         assert_eq!(std::fs::read_to_string(worktree.path.join("plan.md")).unwrap(), "the approved plan\n", "the worker sees the approved plan");
         assert_eq!(carried["carried"], json!(["plan.md"]));
-        assert_eq!(carried["skipped"], json!([{"path": "dist/", "why": "ignored"}]));
+        assert_eq!(carried["skipped"], json!({"ignored": {"count": 1, "such_as": ["dist/"]}}));
         assert_eq!(carried["from"], json!(head));
+        baaz_core::db::close(baaz_core::db::path_in(&state));
+        let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", &worktree.path.to_string_lossy()]).output();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Plan 101 F11: a brief (or AGENTS.md) that names a file git leaves
+    /// out of the worktree is said to the lead, and the worker is told where
+    /// to read it; what a worktree makes itself is not worth a word.
+    #[test]
+    fn a_brief_naming_an_ignored_file_gets_a_warning() {
+        let dir = std::env::temp_dir().join(format!("baaz-task-ignored-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lead/data")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let (root, state) = (dir.join("lead"), dir.join("state"));
+        git(&root, &["init", "-q", "-b", "main"]);
+        std::fs::write(root.join(".gitignore"), "data/\n.env*\ndist/\nnotes.md\n*.jpg\nshots/\n!docs/shots/\n").unwrap();
+        std::fs::write(root.join("AGENTS.md"), "Settings are in `.env.testing`. Built files go to dist/. Show the shots: see docs/design/DESIGN.md.\n").unwrap();
+        // Named by a document AGENTS.md points at, from where that stands.
+        std::fs::create_dir_all(root.join("docs/design")).unwrap();
+        std::fs::create_dir_all(root.join("docs/shots")).unwrap();
+        std::fs::write(root.join("docs/design/DESIGN.md"), "Match [the guide](../shots/desktop.jpg).\n").unwrap();
+        std::fs::write(root.join("docs/shots/list.md"), "kept\n").unwrap();
+        std::fs::create_dir_all(root.join("guide")).unwrap();
+        std::fs::write(root.join("guide/README.md"), "kept\n").unwrap();
+        git(&root, &["add", "-A"]);
+        git(&root, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "first"]);
+        std::fs::create_dir_all(root.join("dist")).unwrap();
+        for file in ["guide/a.jpg", "guide/b.jpg", "guide/.x.jpg", "data/trip.json", ".env.testing", ".env", "dist/a.js", "notes.md", "docs/shots/desktop.jpg", "docs/shots/mobile.jpg", "shots/a.txt"] {
+            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+            std::fs::write(root.join(file), "x\n").unwrap();
+        }
+        let mut task = Task { prompt: "Read data/trip.json and my-notes.md, match guide/, then build dist/a.js".into(), ..queued_writer() };
+        let (worktree, carried) = cut_writer_worktree(&mut task, &state, &root, None, "baaz/").expect("cut");
+        assert_eq!(carried["not_in_the_worktree"]["files"], json!([{"path": ".env.testing", "why": "ignored", "named_in": "AGENTS.md"}, {"path": "data", "why": "ignored", "named_in": "the task"}, {"path": "docs/shots/desktop.jpg", "why": "ignored", "named_in": "docs/design/DESIGN.md"}, {"path": "guide/a.jpg", "why": "ignored", "named_in": "the task", "and_more_there": 1}]), "{carried}");
+        assert_eq!(carried["skipped"]["ignored"]["count"], 11, "{carried}");
+        assert_eq!(carried["skipped"]["ignored"]["such_as"][0], "guide/ (3)", "the folder that holds most: {carried}");
+        assert!(task.inputs.iter().any(|i| not_there(i) == Some("data") && i.contains(&*root.to_string_lossy())), "{:?}", task.inputs);
+        // Its setup brought one of them.
+        std::fs::write(worktree.path.join(".env.testing"), "x\n").unwrap();
+        drop_found(&mut task.inputs, &worktree.path);
+        assert_eq!(task.inputs.iter().filter_map(|i| not_there(i)).collect::<Vec<_>>(), ["data", "docs/shots/desktop.jpg", "guide/a.jpg"]);
+        // One of an ignored folder was copied; the brief names another.
+        std::fs::create_dir_all(worktree.path.join("data")).unwrap();
+        std::fs::write(root.join("data/days.json"), "x\n").unwrap();
+        std::fs::write(worktree.path.join("data/days.json"), "x\n").unwrap();
+        let named = named_but_missing(&task, &root, &worktree.path, &[("data/".into(), "ignored".into())]);
+        assert_eq!(named.iter().map(|one| one.path.as_str()).collect::<Vec<_>>(), ["data/trip.json"]);
+        // One that goes on from other work is told the same.
+        let mut next = Task { id: "task-0000next".into(), continues: Some("main".into()), prompt: "Read data/trip.json".into(), ..queued_writer() };
+        let (after, carried) = cut_writer_worktree(&mut next, &state, &root, None, "baaz/").expect("cut");
+        assert!(carried["not_in_the_worktree"]["files"].as_array().is_some_and(|files| files.iter().any(|f| f["path"] == "data")), "{carried}");
+        let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", &after.path.to_string_lossy()]).output();
         baaz_core::db::close(baaz_core::db::path_in(&state));
         let _ = std::process::Command::new("git").current_dir(&root).args(["worktree", "remove", "--force", &worktree.path.to_string_lossy()]).output();
         let _ = std::fs::remove_dir_all(&dir);
@@ -1347,12 +1715,14 @@ mod judge_scope_tests {
     /// else comes with it.
     #[test]
     fn the_card_names_what_a_yes_leaves_out_and_brings_in() {
+        let (dir, root) = lead("card-words");
+        let head = git(&root, &["rev-parse", "HEAD"]);
         let words = |more: Value| {
             let mut verdict = json!({"needs_you": "spent 2100 of 2000 tokens", "judged": {"commits": 2, "passed": true, "check": "npm test"}});
             verdict.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-            let mut task = judged_with(verdict);
+            let mut task = Task { verdict: Some(verdict), ..task(&root, &head) };
             task.status = Status::NeedsYou;
-            crate::orchestra::landing::unproven(&task, &[], Path::new("/nowhere"), Path::new("/nowhere")).unwrap().words()
+            crate::orchestra::landing::unproven(&task, &[], &dir, &root).unwrap().words()
         };
         let start = "Baaz stopped it before it reported: spent 2100 of 2000 tokens. What it committed passes npm test.";
         assert_eq!(words(json!({})), start);
@@ -1364,12 +1734,110 @@ mod judge_scope_tests {
         let lines = json!([{"criterion": "tests pass", "state": "met", "by": "the check, npm test"}, {"criterion": "the review \"C\"", "state": "not met", "by": "the reviewer (C): hold · 2 P0"}, {"criterion": "calm", "state": "for you to judge", "by": "you"}]);
         let judged = json!({"commits": 1, "passed": true, "check": "npm test", "criteria": lines});
         assert_eq!(words(json!({"judged": judged})), format!("{start} Nobody has passed: the review \"C\" (the reviewer (C): hold · 2 P0)."), "a yes is to that too");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn judged_with(verdict: Value) -> Task {
         let mut task = task(Path::new("/nowhere"), "HEAD");
         task.verdict = Some(verdict);
         task
+    }
+
+    /// Plan 101 F9: a failure that is only the scope's is its own state. The
+    /// check's lines stand as the check left them, and no fix-up turn goes
+    /// to a worker whose scope may be what is wrong.
+    #[test]
+    fn a_scope_only_failure_keeps_the_check_lines() {
+        let (dir, root) = lead("scope-only");
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        let wt = worker(&dir, &root, &head);
+        std::fs::write(wt.join("README.md"), "mine\n").unwrap();
+        commit(&wt, "out of scope");
+        let criteria = vec![core::Criterion { text: "the tests pass".into(), proof: core::Proof::Check }];
+        let writer = |check: &str| Task { criteria: criteria.clone(), check: Some(check.into()), fixups: 0, ..task(&wt, &head) };
+        let run = |check: &str| judge(writer(check), Some(&root), Ok(baaz_core::checks::Check::Command(check.into())));
+        let (judged, fixup) = run("true");
+        assert_eq!((fixup, judged.status, judged.out_of_scope()), (None, Status::NeedsYou, vec!["README.md".to_owned()]), "{:?}", judged.verdict);
+        assert_eq!(judged.verdict.as_ref().unwrap()["criteria"][0]["state"], "met");
+        // With a failing check too it is the worker's to fix, as before.
+        let (judged, fixup) = run("false");
+        assert!(fixup.is_some_and(|text| text.contains("README.md") && text.contains("`false`")));
+        assert_eq!((judged.status, judged.verdict.as_ref().unwrap().get("out_of_scope")), (Status::Running, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Plan 101 F9: what a branch holds of another's work is the work of the
+    /// one who made it. One whose work somebody merged is still judged on its
+    /// own files, by a merge or a fast-forward; two that both merged a third
+    /// brought in that one, not each other.
+    #[test]
+    fn merged_work_belongs_to_the_one_who_made_it() {
+        let (dir, root) = lead("whose");
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        let writer = |name: &str| {
+            let wt = dir.join(name);
+            git(&root, &["worktree", "add", "-q", "-b", name, &wt.to_string_lossy(), &head]);
+            Task { id: name.into(), title: name.into(), ..task(&wt, &head) }
+        };
+        let place = |of: &Task| PathBuf::from(of.worktree.clone().unwrap());
+        let adds = |of: &Task, file: &str| {
+            std::fs::write(place(of).join(file), format!("{file}\n")).unwrap();
+            commit(&place(of), file);
+        };
+        let merge = |of: &Task, other: &str| drop(git(&place(of), &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-edit", other]));
+        let all = ["a", "b", "third", "ahead", "late"].map(writer);
+        let [a, b, third, ahead, late] = &all;
+        adds(a, "a.md");
+        adds(b, "b.md");
+        merge(b, "a");
+        // `ahead` has nothing of its own yet, so its merge only moves it.
+        adds(third, "third.md");
+        merge(ahead, "third");
+        adds(ahead, "ahead.md");
+        adds(late, "late.md");
+        merge(late, "third");
+        let brought = |of: &Task| merged_in(of, &all).unwrap().iter().map(|merged| merged.from.id.clone()).collect::<Vec<_>>();
+        assert_eq!(brought(b), ["a"]);
+        assert_eq!(brought(a), Vec::<String>::new(), "b merged it, and brought nothing to it");
+        assert_eq!(brought(third), Vec::<String>::new(), "nor did the one that only moved to it");
+        assert_eq!([brought(ahead), brought(late)], [["third"], ["third"]], "not each other");
+        // Each of two merged some of the same work, and one of them the
+        // other before that.
+        let [x, y] = &["x", "y"].map(writer);
+        let all = [third.clone(), x.clone(), y.clone()];
+        let brought = |of: &Task| merged_in(of, &all).unwrap().iter().map(|merged| merged.from.id.clone()).collect::<Vec<_>>();
+        adds(y, "y.md");
+        merge(x, "y");
+        adds(x, "fast-forward button");
+        merge(y, "third");
+        adds(y, "y2.md");
+        merge(x, "third");
+        assert_eq!(brought(x), ["third", "y"]);
+        // A land names both, whatever became of them.
+        let stopped = [Task { status: Status::Stopped, ..third.clone() }, x.clone(), Task { status: Status::Running, ..y.clone() }];
+        assert_eq!(open_before(x, &stopped, |_| false), ["- third: its work (not passed: it is stopped)", "- y: its work (not over: it is running)"]);
+        // Nor does its maker lose it by moving to the one who merged it, or
+        // with the worktree it was made in, made anew since.
+        merge(x, "y");
+        merge(y, "x");
+        assert_eq!(tip_of(x), tip_of(y));
+        assert_eq!((brought(x), brought(y)), (vec!["third".to_owned(), "y".to_owned()], vec!["third".to_owned(), "x".to_owned()]));
+        git(&root, &["worktree", "remove", "--force", third.worktree.as_deref().unwrap()]);
+        git(&root, &["worktree", "add", "-q", third.worktree.as_deref().unwrap(), "third"]);
+        assert_eq!(brought(x), ["third", "y"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What git calls a step in a worktree's log, and whether it made the
+    /// commit it is about.
+    #[test]
+    fn a_step_that_only_moves_makes_no_commit() {
+        for how in ["commit: add fast-forward: button", "commit (amend): x", "commit (merge): x", "merge a: Merge made by the 'ort' strategy.", "pull -q --rebase ../main o (pick): x", "rebase (pick): x", "cherry-pick: x", "revert: x"] {
+            assert!(makes_commit(how), "{how}");
+        }
+        for how in ["", "merge a: Fast-forward", "pull: Fast-forward", "pull -q --rebase ../main o (start): checkout fb61cae", "rebase (finish): returning to refs/heads/w", "reset: moving to HEAD", "checkout: moving from a to b"] {
+            assert!(!makes_commit(how), "{how}");
+        }
     }
 
     /// docs/90 5.2: the done-check judges only what the worker

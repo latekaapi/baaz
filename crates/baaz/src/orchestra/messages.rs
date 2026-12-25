@@ -20,6 +20,10 @@ pub(super) fn steer_or_send(runtime: &gpui::Entity<crate::session::SessionRuntim
     }
 }
 
+/// What `task_send` revises: the amendment, and the budget as asked (tokens
+/// and minutes; what is left out stays as it is).
+type Revision = (core::Amendment, Option<(Option<u64>, Option<u64>)>);
+
 impl Harness {
     /// `session_send`: [`Self::deliver_from`], after opening the receiver in
     /// the background when it is in the sidebar but has not been opened
@@ -369,8 +373,11 @@ impl Harness {
             Ok(words) => words,
             Err(refusal) => return call.answer(Err(refuse(refusal))),
         };
-        let (Some(id), Some(words)) = (text(&call.params, "task"), words) else {
-            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the task and the text (or brief_file)"))));
+        let amends = call.params.get("amend").is_some_and(|a| !a.is_null());
+        let silent = words.is_none();
+        // A revision may speak for itself.
+        let (Some(id), Some(words)) = (text(&call.params, "task"), words.or_else(|| amends.then(|| "Your task is revised.".to_owned()))) else {
+            return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "name the task and the text (or brief_file), or what to amend"))));
         };
         let amendment = match call.params.get("amend") {
             None | Some(Value::Null) => None,
@@ -379,6 +386,10 @@ impl Harness {
                     Ok(criteria) => criteria,
                     Err(refusal) => return call.answer(Err(refuse(refusal))),
                 };
+                // No list is no scope, not "any file".
+                if amend.get("scope").is_some_and(|scope| !scope.is_array()) {
+                    return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "amend.scope is a list of paths, the whole list ([] is any file)"))));
+                }
                 let amendment = core::Amendment {
                     criteria,
                     scope: amend.get("scope").map(|_| texts(amend, "scope")),
@@ -386,13 +397,86 @@ impl Harness {
                 };
                 // What it leaves out of a budget stays as it is, whoever
                 // gave it.
-                let budget = amend.get("budget").map(|b| (b.get("tokens").and_then(Value::as_u64), b.get("minutes").and_then(Value::as_u64)));
-                if amendment.is_empty() && !matches!(budget, Some((Some(_), _) | (_, Some(_)))) {
+                let budget = amend.get("budget").map(|b| (b.get("tokens").and_then(Value::as_u64), b.get("minutes").and_then(Value::as_u64))).filter(|budget| *budget != (None, None));
+                if amendment.is_empty() && budget.is_none() {
                     return call.answer(Err(refuse(Refusal::new(Code::BadArgument, "amend takes criteria, scope or budget (tokens, minutes or both)"))));
                 }
                 Some((amendment, budget))
             }
         };
+        // Plan 101 F9: a new scope may be all the work needs.
+        if let Some((core::Amendment { criteria, scope: Some(scope), .. }, None)) = &amendment {
+            let (scope, criteria) = (scope.clone(), criteria.clone());
+            return self.widen_scope(call, id, scope, criteria, silent, amendment, words, cx);
+        }
+        self.revise_or_say(call, id, amendment, words, cx);
+    }
+
+    /// `task_send` with a new scope. Work that failed only on its scope is
+    /// judged again on the new one with nothing run, and when that settles it
+    /// its worker is told nothing, whatever the message said. Work still
+    /// outside it, with something said, any other task, and one whose
+    /// `criteria` change too are revised as usual.
+    #[allow(clippy::too_many_arguments)]
+    fn widen_scope(&mut self, call: PaneCall, id: String, scope: Vec<String>, criteria: Option<Vec<core::Criterion>>, silent: bool, amendment: Option<Revision>, words: String, cx: &mut Context<Self>) {
+        let lead = call.session.clone();
+        cx.spawn(async move |this, cx| {
+            let key = id.clone();
+            let judged = cx
+                .background_spawn(async move {
+                    let load = move |id: String| with_db(move |conn| crate::db::tasks::load(conn, &id).ok().flatten()).flatten();
+                    let same = |task: &Task| criteria.as_ref().is_none_or(|new| *new == task.criteria);
+                    let found = load(key).filter(|t| t.lead_session == lead && !t.out_of_scope().is_empty() && same(t))?;
+                    let judged_at = found.judged().and_then(|v| v["tip"].as_str()).map(str::to_owned);
+                    if judged_at.is_some() && judged_at != worker_work::tip_of(&found) {
+                        return silent.then(|| Err(Refusal::new(Code::WrongState, format!("task {}'s branch has moved since it was judged: ask its worker to report again", found.id))));
+                    }
+                    let mut task = found.clone();
+                    let still = match task.rejudge_scope(scope, now()) {
+                        Ok(still) => still,
+                        Err(refusal) => return Some(Err(refusal)),
+                    };
+                    if !still.is_empty() && !silent {
+                        return None;
+                    }
+                    // The answer to the lead's own call says how it stands.
+                    task.lead_told = Some(task.updated_at);
+                    with_db(move |conn| {
+                        // Stopped, merged or given more while git was read.
+                        let row = crate::db::tasks::load(conn, &task.id).ok().flatten();
+                        if row.as_ref() != Some(&found) {
+                            return Err(Refusal::new(Code::WrongState, format!("task {} changed meanwhile: see task_status, and send it again", task.id)));
+                        }
+                        save_task(conn, &task);
+                        Ok((task, still))
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| match judged {
+                None => this.revise_or_say(call, id, amendment, words, cx),
+                Some(Err(refusal)) => call.answer(Err(refuse(refusal))),
+                Some(Ok((task, still))) => {
+                    let mut note = "judged again on the new scope; its worker was not asked for anything".to_owned();
+                    if !silent {
+                        note.push_str(" and was not sent your message: send it by itself if there is more for it to do");
+                    }
+                    if still.is_empty() && task.stop_reason().is_some() {
+                        note.push_str(". Baaz stopped it before it reported, so task_land asks the person");
+                    }
+                    call.answer(Ok(json!({"task": task.id, "status": task.status.as_str(), "scope": task.scope, "still_outside": still, "note": note})));
+                    this.refresh_workers(&task.lead_session, cx);
+                    if task.status == Status::Passed {
+                        this.release_ended_worker(&task, cx);
+                        this.task_settled(task, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The lead's words to its task's worker, with what it revises.
+    fn revise_or_say(&mut self, call: PaneCall, id: String, amendment: Option<Revision>, words: String, cx: &mut Context<Self>) {
         let lead = call.session.clone();
         let root = call.root.clone();
         let amended = amendment.is_some();
