@@ -1,6 +1,6 @@
 # Advice on plan 101 (the Baaz fix run after M3.5)
 
-Read against `main` at `f13674de`, 24 Dec 2026. I changed no files in either repo. Line numbers below are
+Read against `main` at `903509d5`, 24 Dec 2026. I changed no files in either repo. Line numbers below are
 from that commit; where I say "unverified" I did not read the code.
 
 ## 0. The five things that matter most

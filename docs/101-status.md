@@ -5,13 +5,13 @@ This file was kept on `main` and updated as each stage moved. The run ended on 2
 
 ## Final report
 
-**Merged on `main`, not pushed:** all ten stages, in this order: 0 (`62582c78`), 1 (`705c19f7`), 2a (`1a34970a`), 2b
-(`141b949f`), 3 (`c045fadd`), 4a (`61375ece`), 5 (`39bdb6f1`), 6 (`cd32dd03`), 7 (`78dc38b9`), 4b (`74328965`). agentic-ui is at
+**Merged on `main`, not pushed:** all ten stages, in this order: 0 (`ec3d9234`), 1 (`5d37f012`), 2a (`24b0a76a`), 2b
+(`0e3e485c`), 3 (`269c5f57`), 4a (`0c4376e6`), 5 (`eb2999bd`), 6 (`2c7c46a5`), 7 (`86af58ad`), 4b (`09f4bc38`). agentic-ui is at
 v0.7.54 on its local `main`.
 **Left:** no stage. Of Stage 7's list, items 13, 17, 19, 20, 21, 23 and 24 are done only in part or not at all because they need
 your choice; 16 and 28 are not settled, 18 was not looked into, and the second half of 6 was not reproduced.
 
-### The replay of M3.5 (plan §3), as run on `main` at `74328965`
+### The replay of M3.5 (plan §3), as run on `main` at `09f4bc38`
 
 `cargo test -p baaz --bin baaz m35_replay`: 23 passed, 0 failed, 0 ignored (R1 to R17 and three tests of the walks). Stage 0 recorded R1 to R16 failing first, Stage 2a R17.
 
@@ -77,7 +77,7 @@ Added by this run:
 - **For Acme, not Baaz** (plan §6): `.baaz/setup.sh` never migrates the worker database; add
   `php artisan migrate --env=testing --force`. Clear the view and config caches after a rebuild in a worktree.
 
-## Stage 0 · Preflight — MERGED (`62582c78`)
+## Stage 0 · Preflight — MERGED (`ec3d9234`)
 
 **Worktree:** `~/Projects/c91-wt/p101-s0/harness`, branch `p101/s0`. Every stage worktree is named
 `.../p101-sN/harness` so the project directory Baaz draws in captures stays `harness` (AGENTS.md: baselines
@@ -105,7 +105,7 @@ millisecond, and one commit came out. That is Fable's interleaving (101a §1). F
 
 ### Gate on `main` (before the run)
 
-Two runs on `main` (`73316a53`'s code), logs in `~/Projects/c91-wt/p101/gates/s0-main*.out`:
+Two runs on `main` (`778d3f89`'s code), logs in `~/Projects/c91-wt/p101/gates/s0-main*.out`:
 - Run 1: every step passed but `cargo test`, which failed on a stale `desktop-core` test binary still holding the
   path of a removed worktree (`c91-wt/p100`, baked in by `env!`). `touch` on its test sources fixed it. From here
   on the stage worktrees build in their own APFS clone of `main`'s target (`~/Projects/c91-wt/p101/target`), so
@@ -160,16 +160,16 @@ the lead (F6), so it is not a card. Wakes are counted from what was submitted to
 
 **Independent checks (fresh sessions, given the plan, the file and the run log).**
 - *First check:* the Tally could not fail; the recorder could not tell the lead from a worker; reports were
-  unchecked; R2, R3, R8, R9, R10, R11, R12, R13, R14 and R15 asserted less than their names. All fixed in `abcf37f1`.
+  unchecked; R2, R3, R8, R9, R10, R11, R12, R13, R14 and R15 asserted less than their names. All fixed in `4f253650`.
 - *Second check:* R2 could not pass (the scripted lane pumps no turn end); R9's "resolved" read the worker; R12's
-  control did not assert the refusal; R14 let the row say passed. All fixed in `62582c78`. R1, R4–R8, R11 and
+  control did not assert the refusal; R14 let the row say passed. All fixed in `ec3d9234`. R1, R4–R8, R11 and
   R16 were sound.
 - One caveat stays open: R13 and R15 fail on the first assertion of their stage's work (the tool exists; the
   criterion is taken), ahead of their main assertion. That is the right order, but it means each of those
   stages must see the later assertions fail on their own during its fail-first proof.
 
-**Gate on `p101/s0`** (`abcf37f1`): `GATE PASS (cu post, 11 commands)`, exit 0; `cargo test` 4169 passed, 0
-failed, 22 ignored (16 of them the replay). `62582c78` changes only the ignored replay file; `cargo clippy -p baaz
+**Gate on `p101/s0`** (`4f253650`): `GATE PASS (cu post, 11 commands)`, exit 0; `cargo test` 4169 passed, 0
+failed, 22 ignored (16 of them the replay). `ec3d9234` changes only the ignored replay file; `cargo clippy -p baaz
 --all-targets -D warnings` is clean on it. Logs in `~/Projects/c91-wt/p101/gates/s0/`.
 
 **Rule 10:** no new holder or enumerator outside tests (`Asks::escalation_cards` is `cfg(test)`). **Rule 12:**
@@ -177,13 +177,13 @@ no comment made false. Ratchets held (11 counts, 9 big files). No `Harness` or `
 
 ### Plan changes picked up during Stage 0
 
-`main` gained `922e673b`, `68703ccd` and `73316a53` (docs only): **Stage 7**, the UI audit (docs/101b, items 1–28),
+`main` gained `14272b46`, `5f927b00` and `778d3f89` (docs only): **Stage 7**, the UI audit (docs/101b, items 1–28),
 runs after Stage 6. **Stage 2a** gains `delegate(base: <task or branch>)` with a replay scenario. **Stage 6** gains
 transcript links resolved against folders the session touched
 (`a_relative_link_resolves_against_a_folder_the_session_touched`). Items 26 (fold a lead's workers) and 27
 (spinner jank in aui-motion `looping.rs`) and 28 (stale frame to background captures) are in Stage 7.
 
-## Stage 1 · Land safety (F1, F2, F3) — MERGED (`705c19f7`)
+## Stage 1 · Land safety (F1, F2, F3) — MERGED (`5d37f012`)
 
 Branch `p101/s1` (seven commits, `10e84146` to `10ec2365`), squashed onto `main`. R6, R7 and R8 pass.
 
@@ -214,7 +214,7 @@ Branch `p101/s1` (seven commits, `10e84146` to `10ec2365`), squashed onto `main`
   under heavy load, `project_key` falls back to the folder, so two checks of one project could overlap (older than
   this plan).
 
-## Stage 2a · Stopped work stays reachable (F8) — MERGED (`1a34970a`)
+## Stage 2a · Stopped work stays reachable (F8) — MERGED (`24b0a76a`)
 
 R3, R4, R5, R13 and R17 pass. A worker Baaz stops is judged on what it committed; its uncommitted files go to a
 git ref the verdict names; a stopped reviewer's last reply is its report; one yes lands stopped work and starts
@@ -241,7 +241,7 @@ only when all of it is there; `delegate(base:)` goes on from a stopped worker's 
   made in those seconds is not in the verdict, though the land reads the branch again. A check the person has not
   agreed to is not run for stopped work; the verdict says so.
 
-## Stage 2b · Budgets that fit a phase (F7) — MERGED (`141b949f`)
+## Stage 2b · Budgets that fit a phase (F7) — MERGED (`0e3e485c`)
 
 A worker is charged for input its provider had not read before, and for output; cached input it re-reads is not
 charged. The default is 2M tokens and 120 minutes. A lead may name up to a goal's own tokens and twice its minutes:
@@ -269,7 +269,7 @@ charged. The default is 2M tokens and 120 minutes. A lead may name up to a goal'
   unheard. Time a running worker waits on the person's approval is charged. A task from before this stage keeps the
   tokens it was charged in the old unit, and only the person can give it more than 5M.
 
-## Stage 3 · The lead stays awake, and every question can be answered (F4, F6) — MERGED (`c045fadd`)
+## Stage 3 · The lead stays awake, and every question can be answered (F4, F6) — MERGED (`269c5f57`)
 
 R1, R2, R9 and R10 pass. A lead is woken for each task that settles, in one message that names what is new and what
 still runs. Mid-turn it waits for the turn to end; a closed lead hears it on opening. `escalate` asks the lead unless
@@ -297,7 +297,7 @@ field (found by this stage's own test). aui is pinned at v0.7.51 (a local tag, n
 - **Known limit.** When a wake was heard and a turn the lead's agent then starts by itself fails, the same news is told
   once more.
 
-## Stage 4a · A review has an outcome (V1, V2, F10) — MERGED (`61375ece`)
+## Stage 4a · A review has an outcome (V1, V2, F10) — MERGED (`0c4376e6`)
 
 R14 and R16 pass, and R15's first half. A review reports accept or hold, with findings by severity and what it did not
 look at; its brief carries the work's own criteria, and only its word on a line passes that line. A hold marks what it
@@ -325,7 +325,7 @@ worktree, on its diff, with the output of the proofs its lead names.
   commit it read. A second `task_land` made while the first is being checked is still told only "already landing" (the
   first call gets the answer). Criteria marked "for you to judge" do not stop a land.
 
-## Stage 5 · Scope and worktree contents (F9, F11) — MERGED (`39bdb6f1`)
+## Stage 5 · Scope and worktree contents (F9, F11) — MERGED (`eb2999bd`)
 
 R11 and R12 pass. A new scope judges work that failed on its scope alone again at once, with no worker turn. Work a
 worker merged from the same lead's other tasks no longer counts as out of scope, whether or not `after` named it. A
@@ -347,7 +347,7 @@ document naming a file git leaves out tells the worker where to read it and the 
 - **Known limits.** A link that could not be made is in Baaz's log only. A squash or a rebase of other work is recognised
   only for a task named in `after`. Documents are followed two links deep, 24 at most.
 
-## Stage 6 · Baaz's own screens (F5, F12) — MERGED (`cd32dd03`)
+## Stage 6 · Baaz's own screens (F5, F12) — MERGED (`2c7c46a5`)
 
 Send stays Send while a turn runs, and Stop is its own button that asks first on a lead with running workers. A card
 that waits keeps its place while the transcript and the queue grow; the band over the composer says what it asks and goes
@@ -385,7 +385,7 @@ Baaz asked for. A link written against another folder opens.
   Desktop pane has no confirm. When a long turn folds above a held card, the card may be drawn elsewhere for one frame. A settled Workers block opened again scrolls inside a
   scrolling panel.
 
-## Stage 7 · The UI audit (docs/101b, items 1–31) — MERGED (`78dc38b9`)
+## Stage 7 · The UI audit (docs/101b, items 1–31) — MERGED (`86af58ad`)
 
 Causes found in code and fixed, by item:
 
@@ -458,7 +458,7 @@ Left open, with the reason:
   room, workers indented less than their lead's title, and two tests that did not test what they named. All fixed.
 - **Gate.** `gates/s7a`: all 11 commands pass, exit 0; 4,280 tests, none failing.
 
-## Stage 4b · Screens (V3, V4) — MERGED (`74328965`)
+## Stage 4b · Screens (V3, V4) — MERGED (`09f4bc38`)
 
 Baaz looks at a worker's screens itself. A walk names screens (a path, widths, steps that press a control or wait for a
 text), in `.baaz/project.toml` or on `delegate`. Baaz starts the project's own `run` on ports of its own, captures the

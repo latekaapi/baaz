@@ -5,7 +5,7 @@ builds plan 100. Read this first, then [docs/100-any-project.md](100-any-project
 
 ## 1. Where things stand
 
-- **The plan** is `docs/100-any-project.md`, committed locally as `c85c147f` on `main`. It is a doc only, not
+- **The plan** is `docs/100-any-project.md`, committed locally as `2f22fa61` on `main`. It is a doc only, not
   pushed, and **not yet approved**. No code for it exists.
 - **Its subject:** make checks, worktrees and orchestration work for any project, not only npm, Cargo,
   pytest, Go and make. Its evidence is the hand-made setup for the Acme M3.5 worker run:
