@@ -386,38 +386,59 @@ Left open, with the reason:
   room, workers indented less than their lead's title, and two tests that did not test what they named. All fixed.
 - **Gate.** `gates/s7a`: all 11 commands pass, exit 0; 4,280 tests, none failing.
 
-## Stage 4b · Screens (V3, V4) — ANSWERED, being built
+## Stage 4b · Screens (V3, V4) — MERGED (`74328965`)
 
-**The owner's decision, 25 Dec 2026: reviewers never click** (choice 2 below). A reviewer gets `browser_emulate` and
-`browser_measure`; `browser_act` stays refused for it, and a walk's own steps, run by Baaz, reach the states that need
-a click. It is built last, on top of Stage 7. What follows is the question as it was asked.
+Baaz looks at a worker's screens itself. A walk names screens (a path, widths, steps that press a control or wait for a
+text), in `.baaz/project.toml` or on `delegate`. Baaz starts the project's own `run` on ports of its own, captures the
+lead's folder when a writer's worktree is cut and the worktree when it reports, and stops it. The verdict, the wake, the
+land's answer and the summary's Screens row say what was captured, what was measured, and which screen nobody opened;
+the pane shows before and after. `screens_walk` captures the lead's folder after a land. A reviewer finds the work
+running, with its address in its brief, and has `browser_measure`.
 
-The plan's stop condition fired before any code was written: `browser_act` for a reviewer is to be allowed **only
-on the task's own preview origin**, "if the origin is not known where `answer_call` runs, stop and ask". It is
-not known there.
-
-- `mcp_bridge::classes::answer_call` runs inside each provider's adapter (`provider-codex/src/child.rs:132`,
-  `provider-muse/src/baaz_tools.rs:32,45`, `provider-acp/src/child.rs:191`), which sees a tool's name and
-  arguments and no tab.
-- Claude Code's refusals are a fixed list on its command line (`provider-claude-code/src/argv.rs:154`), written
-  before the session has a page.
-- Only Baaz's own socket (`mode_refusal`, `terminal/service.rs:1133`) could look the tab's origin up.
-
-**The question.** A reviewer that may click needs one of two things:
-1. Baaz's socket decides. The adapters let `browser_act` through for a reviewer's session, and the socket refuses
-   it anywhere but the task's preview. This widens what the adapters allow a Read-only session beyond the two
-   tools V3 names, with one check left behind it.
-2. Reviewers never click. They get `browser_emulate` (built in 4a) and `browser_measure`, and a walk's own steps
-   (run by Baaz, not the agent) reach the states that need a click.
-
-The second needs no widening and most of V4 still works with it. **Which one?**
-
-What V3 asked to confirm first is confirmed: a worker with no page of its own does borrow its lead's
-(`page_tools.rs:397-413`).
-
-**What leaving it means:** a criterion with `proof: "screen"` (4a) can never be met, only accepted by the person,
-since nothing records a capture delivered to a reviewer. R15's second half stays open. Stages 5, 6 and 7 do not
-depend on it and go on.
+- **The owner's decision, 25 Dec 2026: reviewers never click.** The plan let a reviewer use `browser_act` on the task's
+  own preview; the origin is not known where that is decided, so it stopped and asked. `browser_act` stays refused. What
+  takes a press to reach is a walk's step, which Baaz presses.
+- **Different from the plan.** A reviewer opens its own tab at the address it is given; Baaz does not open one for it.
+  A project's run is asked about once, on the lead's card, as its check is.
+- **Causes, read in code.** A worker with no page borrows its lead's (`page_tools.rs`, `borrowed_page`) until it opens
+  one; a job that opens a page never runs on the lead's, so a reviewer's own `browser_navigate` gives it its own tab.
+- **Fail-first** (`~/Projects/c91-wt/p101/s4b-failfirst.txt`): with no fix undone every test
+  passes; with one of 26 undone at a time, 25 fail at least one test here: looked, cited and commit two, after and before
+  four, the others one. The last, `pressed` (a step that finds nothing is no capture), is tested in `baaz-browser-core`
+  and fails there (`s4b-failfirst-pressed.txt`).
+- **Tier V.** Two equal shots each, all opened. `workers-screens` (new): under the writer's criteria, "Screens  3 screens, 2 captured, 1
+  opened by a reviewer", the name a link. `pane-show-screens` (new): "Trip sheet at 1280 px, opened by Review them" and "at 390
+  px, no reviewer opened it · 14 px wider than the window", before and after side by side; "Menu at 390 px, not captured (no
+  control is named "Open menu")". `workers-summary`, `workers-summary-folded` and `workers-review-hold` had lost their subject
+  with Stage 6: the summary makes way for a waiting card, and the session they replay had one. They, `workers-many` and the
+  own-task entries replay a session with none now, and show the summary, ten whole rows of 24, and the whole task card.
+- **Independent check.** One fresh agent, by reading. It found fifteen faults: a page that redirects off this Mac could have been
+  pressed on; a reviewer that asked a question lost its server; a picture of uncommitted work could prove a criterion;
+  the "before" could show the folder after it had moved on; a stop during the capture was undone; walks waited for each
+  other without limit; two reviewers of one writer got two servers; `screens_walk` could drop declared screens; a no was
+  asked about again; the pane showed old pictures; the fixture's pictures were ignored by git; a reviewer placed by
+  `after` got no address; nothing tested the server's life; and a test that did not compile. All fixed, with tests for
+  the ones a test can reach. A second fresh agent read those fixes and found nine more: on a
+  fixed port one folder's app could be captured as another's; files left uncommitted during a capture went unsaid; a
+  writer stopped at its budget had no screens and nobody was told why; a reviewer sent on after its server went did not
+  always get it back; a picture of no commit was called unopened; a server that had ended was still trusted; pictures
+  were decoded on the thread that draws; `screens_walk`'s captures of a task with no walk outlived it; and a no was
+  noted when no card had been shown. All fixed. A third fresh agent read those and found three gaps in
+  giving a reviewer its server back (one that was over by then was told anyway, a failure was not said, and a server
+  that had ended by itself was not replaced), a brief that said pictures of no commit count, and a walk that saw nothing
+  replacing good captures. Those are fixed too. A fourth fresh agent read those fixes: a walk that saw less, or more than the commit, still
+  replaced good captures of the same commit, and a reviewer could be left with a dead address, or be told twice that it
+  has none. Both are fixed, with tests (`s4c-failfirst.txt`), not read again; its last finding is the first limit below. The real server's start and stop is still untested: the
+  tests serve nothing.
+- **Gate.** `gates/s4b1`: all 11 commands pass, exit 0; 4,296 tests, none failing; the captures above were taken again on its build.
+- **Size.** About 1,470 lines of code (1,900 with comments), tests apart.
+- **Known limits.** A server that ends by itself in the middle of a review is noticed only when a walk or an answer next
+  touches that folder; until then the reviewer has a dead address. Watching for it could restart a crashing server for
+  ever. On a provider that takes no message mid-turn, a reviewer hears its new address when its turn ends.
+  No walk has run on a real page inside Baaz: the tests use a scripted page. The script and the press
+  were run by hand in a browser on `fixtures/walk-site`. Whether a page that was never drawn answers
+  `Page.captureScreenshot` is on the not-proven list. A tall page shows its top (four times its width, at most 2,400 px),
+  and the capture says so. A project whose run names a fixed port is captured only while nothing else answers there.
 
 ## Follow-ups (not this plan's)
 
