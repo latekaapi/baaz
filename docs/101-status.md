@@ -1,9 +1,81 @@
 # Plan 101 · status of the run
 
 The run of [101-m35-fix-run.md](101-m35-fix-run.md), started 24 Dec 2026 by an autonomous Opus session.
-This file is kept on `main` and updated as each stage moves; stage branches never touch it.
+This file was kept on `main` and updated as each stage moved. The run ended on 25 Dec 2026.
 
-(The final report — replay table, stages merged and left, not-proven list — goes at the top when the run ends.)
+## Final report
+
+**Merged on `main`, not pushed:** all ten stages, in this order: 0 (`62582c78`), 1 (`705c19f7`), 2a (`1a34970a`), 2b
+(`141b949f`), 3 (`c045fadd`), 4a (`61375ece`), 5 (`39bdb6f1`), 6 (`cd32dd03`), 7 (`78dc38b9`), 4b (`74328965`). agentic-ui is at
+v0.7.54 on its local `main`.
+**Left:** no stage. Of Stage 7's list, items 13, 17, 19, 20, 21, 23 and 24 are done only in part or not at all because they need
+your choice; 16 and 28 are not settled, 18 was not looked into, and the second half of 6 was not reproduced.
+
+### The replay of M3.5 (plan §3), as run on `main` at `74328965`
+
+`cargo test -p baaz --bin baaz m35_replay`: 23 passed, 0 failed, 0 ignored (R1 to R17 and three tests of the walks). Stage 0 recorded R1 to R16 failing first, Stage 2a R17.
+
+| # | Scenario from the run | Passes when | Stage | Result |
+|---|---|---|---|---|
+| R1 | A review reports while a writer still runs | the lead is woken, naming the review; no prompt | 3 | pass |
+| R2 | Three tasks settle while the lead is mid-turn | one queued wake names all three | 3 | pass |
+| R3 | A writer stops at its budget with commits and a green check | the verdict holds both; one yes lands it; the chained review starts | 2a | pass |
+| R4 | A writer stops at its time limit with two uncommitted files | the files are in a preserved ref the verdict names | 2a | pass |
+| R5 | A reviewer stops at its budget | its last words are its report, and appear in the wake | 2a | pass |
+| R6 | A change of 300 binary files | lands; a land refused for a conflict keeps the worktree | 1 | pass |
+| R7 | `task_land` twice while the first waits | the second says already landing; tree clean; change in `HEAD` once | 1 | pass |
+| R8 | The first `delegate` needs the setup agreed | `waiting_for_you` within seconds, and the same in `task_status` | 1 | pass |
+| R9 | A worker escalates and the lead answers with `task_send` | the task runs; the card settles; `report` is accepted | 3 | pass |
+| R10 | Continue with typed text and nothing ticked; Skip on an escalation | both reach the worker | 3 | pass |
+| R11 | A scope-only failure, then `amend.scope` | passes with no worker turn; criteria lines unchanged | 5 | pass |
+| R12 | A worker merges its `after` task's branch | passes scope | 5 | pass |
+| R13 | A task merged by hand | closes when merged; refuses, naming paths, when not | 2a | pass |
+| R14 | A review reports "hold, 2 P0" | never worded passed; criteria not met; the land names them | 4a | pass |
+| R15 | A screen criterion the writer claims met | not proven until a reviewer cites a delivered capture | 4a/4b | pass |
+| R16 | A reviewer delegated with `reviews:` and no `after` | opens in the writer's worktree with the diff | 4a | pass |
+| R17 | A task goes on from a stopped worker's branch (`base:`, added during the run; three tests) | it starts on that branch, and the chain lands whole or in turn | 2a | pass |
+
+The full gate (`docs/99-build/gate.sh cu post`) passed on the same tree, on the Stage 4b branch: 11 commands, 4,296 tests, none failing.
+
+**Who acted.** The plan's last line has the person act only on R3's yes and on one question R9 sends up. In the replay they
+also agree to a changed project check in R7, see the setup card in R8 and press the card's own controls in R10, which those
+scenarios are about; and in R9 the lead answers, so no question reaches them. The project's `run` for a walk is one more yes,
+once per project.
+
+### Not proven (plan §4, word for word)
+
+1. That Codex and Claude Code, as shipped, let a Read-only reviewer call `browser_emulate` and
+   `browser_measure`.
+2. Real page rendering. Captures use an in-memory browser, so the `browser_measure` scripts and real walk
+   screenshots are unchecked. `fixtures/walk-site/` is the owner's one-command first check.
+3. Mid-turn token counts from live streams (deferred anyway).
+4. That Send/Stop mis-clicks and the moving card are gone for a real hand. A capture proves the layout only.
+5. Accessibility as a screen reader or computer use sees it, beyond the a11y ratchet.
+
+Added by this run:
+
+6. No walk has run in Baaz on a real page: a project's server started and stopped by Baaz, one server shared by a
+   writer's walk and its reviewers, the three-minute queue, and whether a page that was never drawn answers the capture
+   call. The tests script the page and serve nothing.
+7. The token numbers of Stage 2b (2M by default, 5M at most, 500k where each token is paid for): the M3.5 evidence has
+   totals in the old unit only. An ACP agent hears a budget warning only when its turn ends.
+8. Five small guards that no test reaches: `again` and `late` (4a), `paths` (5), `stack` (6), and a walk's check that
+   the lead's folder did not move on while it was captured (4b).
+9. That two lands caused the M3.5 revert. The log shows two land sequences for one task; the rest is inferred.
+10. Whether a real click on "Needs you" works (101b item 18), and whether a person sees the stale frame on return (28).
+
+### Yours to decide or do
+
+- **Look and wording left open by Stage 7:** the "Preview" chips and the goal's own Stop (19), the boxes inside an
+  approval card (20), and what to write or show for 13, 17, 21, 23 and 24. The words of a folded lead's row leave its
+  title little room in a narrow sidebar. Captures are in `~/Projects/c91-wt/p101/shots/`.
+- **A live check on Codex.** It needs your yes, since it spends real turns: first `fixtures/walk-site/`, then a
+  Read-only reviewer that calls `browser_measure`.
+- **Push and install.** Harness `main` and the library's tags v0.7.48 to v0.7.54 are on this Mac only.
+- **Baselines.** `design/baseline/` and the library's gallery are older than this run. They need the Mac to themselves
+  for a while, so they were not regenerated.
+- **For Acme, not Baaz** (plan §6): `.baaz/setup.sh` never migrates the worker database; add
+  `php artisan migrate --env=testing --force`. Clear the view and config caches after a rebuild in a worktree.
 
 ## Stage 0 · Preflight — MERGED (`62582c78`)
 
