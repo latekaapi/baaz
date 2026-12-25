@@ -14,6 +14,12 @@ fn undo_target(session_id: &str, seq: u64) -> String {
     format!("{session_id}\n{seq}")
 }
 
+/// What a Stop confirm is about: the session, and the turn that ran when it
+/// was asked (empty when the provider had named none yet).
+fn stop_target(session_id: &str, turn: Option<&str>) -> String {
+    format!("{session_id}\n{}", turn.unwrap_or_default())
+}
+
 fn parse_undo_target(target: &str) -> Option<(&str, u64)> {
     let (session_id, seq) = target.split_once('\n')?;
     Some((session_id, seq.parse().ok()?))
@@ -61,6 +67,46 @@ impl Harness {
             self.overlays.update(cx, |overlays, cx| {
                 overlays.toast("Nothing was changed", "Undo can't act on this session right now.", cx);
             });
+        }
+    }
+
+    /// Stop on a session whose workers still run: what goes on, said before
+    /// anything stops.
+    pub(super) fn open_stop_confirm(&mut self, session_id: &str, turn: Option<&str>, workers: usize, cx: &mut Context<Self>) {
+        let detail = match workers {
+            1 => "Its worker keeps running and reports when it finishes.".to_owned(),
+            n => format!("Its {n} workers keep running and report when they finish."),
+        };
+        self.set_dialog(cx, Dialog {
+            title: "Stop this turn?".to_owned(),
+            detail,
+            kind: DialogKind::Warning,
+            primary: "Stop turn",
+            action: DialogAction::StopTurn,
+            archive_target: Some(stop_target(session_id, turn)),
+        });
+    }
+
+    /// That confirm's Stop: of the turn it asked about, and no later one.
+    pub(crate) fn confirm_stop_dialog(&mut self, target: Option<String>, cx: &mut Context<Self>) {
+        self.close_dialog(cx);
+        let Some((session, turn)) = target.as_deref().and_then(|target| target.split_once('\n')) else { return };
+        let Some(runtime) = self.undo_runtime(session, cx) else { return };
+        let running = runtime.read(cx).running_turn_id().unwrap_or_default();
+        if turn.is_empty() || running == turn {
+            self.terminal_service.page_tools.answer_person(session, false);
+            runtime.update(cx, |rt, cx| rt.person_interrupt(cx));
+        }
+    }
+
+    /// `turn_id` ended by itself: a confirm still asking whether to stop it,
+    /// or the turn that was only starting when it asked, has nothing left to
+    /// stop.
+    pub(super) fn close_stop_confirm(&mut self, session_id: &str, turn_id: &str, cx: &mut Context<Self>) {
+        let asks = [Some(turn_id), None].map(|turn| stop_target(session_id, turn));
+        let open = self.overlays.read(cx).dialog().is_some_and(|dialog| dialog.action == DialogAction::StopTurn && dialog.archive_target.as_ref().is_some_and(|target| asks.contains(target)));
+        if open {
+            self.close_dialog(cx);
         }
     }
 

@@ -252,12 +252,15 @@ mod probe_state;
 pub(crate) mod goals;
 pub(crate) mod find;
 mod handoff;
+mod failures;
 mod lane;
 pub(crate) mod runtime;
 mod runtime_parts;
 pub(crate) mod pickers;
 pub(crate) mod own_ask;
+mod needs_you;
 mod questions;
+mod queue;
 pub(crate) mod render;
 mod transcript_list;
 use transcript_list::TranscriptList;
@@ -536,6 +539,9 @@ pub enum SessionEvent {
     /// docs/90 5.5: the person pressed Stop (or ⌃C / Escape) on a
     /// turn this session was running — never Baaz's own interrupts.
     PersonStopped { session_id: String },
+    /// The person pressed Stop on a session whose workers still run: ask
+    /// first, then [`SessionRuntime::person_interrupt`].
+    ConfirmStop { session_id: String, turn: Option<String>, workers: usize },
     /// a goal turn finished; the app judges it.
     GoalTurnEnded,
     /// a goal started, paused, settled or stopped (what
@@ -1609,6 +1615,11 @@ impl SessionView {
     /// The floating composer band's painted height (see `bottom_inset`).
     pub fn set_bottom_inset(&mut self, height: f32, cx: &mut Context<Self>) {
         if (self.list.bottom_inset - height).abs() > 0.5 {
+            // The first the list hears of the composer is part of opening
+            // at the end, not something that came to stand over a card.
+            if self.list.bottom_inset == 0.0 {
+                self.list.let_go();
+            }
             self.keep_end_through(cx, |view| view.list.bottom_inset = height);
         }
     }
@@ -1621,7 +1632,8 @@ impl SessionView {
     }
 
     /// Changes the list's end inset without losing the end: a list that was
-    /// at its end stays there. The inset arrives a frame after the first
+    /// at its end stays there, unless a waiting card is in front of the
+    /// reader ([`TranscriptList::keep_end`]). The inset arrives a frame after the first
     /// layout, so a transcript opened at its end used to sit one inset short
     /// of it, with "Jump to latest" up.
     ///
@@ -1639,13 +1651,19 @@ impl SessionView {
         let at_end = self.at_transcript_end();
         change(self);
         if at_end {
-            self.list.jump(ListJump::Tail);
+            self.list.keep_end();
         }
         cx.notify();
         let view = cx.entity().downgrade();
         cx.defer(move |cx| {
             let _ = view.update(cx, |_, cx| cx.notify());
         });
+    }
+
+    /// The options picked on question card `id` and not sent yet.
+    #[cfg(test)]
+    pub(crate) fn picked_for_test(&self, id: &str) -> Option<Vec<usize>> {
+        self.selections.get(id).cloned()
     }
 
     /// Whether the transcript stands at its end — the person can see the
@@ -1710,6 +1728,8 @@ impl SessionView {
 pub(crate) enum ListJump {
     /// The end, following it from now on (the jump pill, a resize at the end).
     Tail,
+    /// This waiting card, or the end when it is not drawn as a row.
+    Card(Option<String>),
     /// The end, following as before (the `end` step).
     #[cfg(feature = "probe")]
     End,

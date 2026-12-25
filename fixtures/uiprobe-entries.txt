@@ -74,6 +74,7 @@ composer-provider
 composer-provider-acp
 composer-quote-lines
 composer-refused-send
+composer-busy-send
 composer-shell-line
 composer-skills-codex
 connect-acp-only
@@ -280,6 +281,7 @@ skills-page
 skills-page-light
 skills-skill-md
 steer-mid-turn
+card-under-banner
 terminal-dock
 terminal-dock-light
 toast-header
@@ -306,6 +308,7 @@ transcript-toolshapes
 undo-turn-confirm
 workers-block
 workers-block-cost
+workers-many
 workers-needs-you
 workers-pane
 workers-review-hold

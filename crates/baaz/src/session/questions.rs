@@ -657,23 +657,33 @@ impl SessionRuntime {
 /// may take over the composer: the transcript above stays readable.
 const WORKERS_MAX_SHARE: f32 = 0.4;
 
+/// How many worker rows a window `height` tall shows at once: its share,
+/// less the block's own header, in whole rows and never fewer than three.
+fn workers_shown(height: f32) -> usize {
+    ((height * WORKERS_MAX_SHARE / aui_tokens::scale::H_MD) as usize).saturating_sub(2).max(3)
+}
+
 impl SessionView {
     /// the Workers block pinned at the foot of the transcript
     /// (on the composer band), with the per-criterion summary above it once
     /// every worker has settled (the rows fold then; the summary stays until
     /// the next message).
-    /// `None` with nothing delegated. It takes at most
-    /// [`WORKERS_MAX_SHARE`] of the window's height and scrolls past that
-    ///.
+    /// `None` with nothing delegated. Past [`WORKERS_MAX_SHARE`] of the
+    /// window's height the list scrolls under its header, a whole number of
+    /// rows at a time, so no row is ever cut.
     pub(crate) fn render_workers_block(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rt = self.runtime.read(cx);
         if rt.delegation.workers.is_empty() {
             return None;
         }
         let settled = rt.delegation.workers.iter().all(|w| w.state.settled());
-        let open = rt.delegation.workers_open.unwrap_or(!settled);
+        // A card that waits for the person needs the room: the block is its
+        // one line then, or opened by hand its fewest rows.
+        let card_waits = rt.cards_for_you().is_some();
+        let open = rt.delegation.workers_open.unwrap_or(!settled && !card_waits);
         let runtime = self.runtime.clone();
-        let mut block = aui::transcript::workers_block("workers-block", rt.delegation.workers.clone(), open).preview();
+        let height = if card_waits { 0.0 } else { f32::from(window.viewport_size().height) };
+        let mut block = aui::transcript::workers_block("workers-block", rt.delegation.workers.clone(), open).preview().max_rows(workers_shown(height));
         if let Some(cost) = rt.delegation.workers_cost.clone() {
             block = block.cost(cost);
         }
@@ -690,7 +700,7 @@ impl SessionView {
         // criteria met, and opens it again (owner, 20 Dec 2026).
         let summary_runtime = self.runtime.clone();
         let summary_open = !rt.delegation.summary_folded;
-        let summary = (settled && rt.delegation.workers_open != Some(false) && !rt.delegation.delegated.is_empty()).then(|| {
+        let summary = (settled && !card_waits && rt.delegation.workers_open != Some(false) && !rt.delegation.delegated.is_empty()).then(|| {
             aui::transcript::criteria_card("workers-summary", rt.delegation.delegated.clone()).open(summary_open).on_toggle(move |_, cx| {
                 summary_runtime.update(cx, |rt, cx| {
                     rt.delegation.summary_folded = summary_open;
@@ -750,4 +760,12 @@ impl super::runtime_parts::Asks {
     pub(crate) fn escalation_cards(&self) -> Vec<String> {
         self.escalations.keys().cloned().collect()
     }
+}
+
+/// Whole rows within the window's share, and three in the smallest.
+#[cfg(test)]
+#[test]
+fn the_workers_list_shows_the_rows_its_window_holds() {
+    let rows = |tall: f32| tall / WORKERS_MAX_SHARE * aui_tokens::scale::H_MD;
+    assert_eq!([0.0, 4.0, 5.9, 12.1].map(|tall| workers_shown(rows(tall))), [3, 3, 3, 10]);
 }

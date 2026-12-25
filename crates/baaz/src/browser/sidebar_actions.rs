@@ -360,7 +360,7 @@ impl Harness {
             // The person's Stop (docs/90 5.5): a worker's task stops with it.
             TaskFolderAction::Stop => {
                 if let Some(view) = self.find_view(session, cx) {
-                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.person_interrupt(cx)));
+                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.ask_stop(cx)));
                 }
             }
             TaskFolderAction::CloseTabs => {

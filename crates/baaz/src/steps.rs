@@ -38,6 +38,7 @@
 //! | `send:<text>` | send a turn as the composer's Enter does (a goal in the words is set) — **costs a turn** |
 //! | `steer:<text>` | steer the running turn — **costs a turn** |
 //! | `agents-md-suggest` | the one-line suggestion to add a well-used memory note to AGENTS.md |
+//! | `bury-card` | after `steer-mid-turn`, its card waits for real, and what buried it: the reply goes on below, three messages wait in the queue, a failure's banner stands; no turn running fails the step, free |
 //! | `steer-mid-turn` | a running turn the person steers: work, the steer, more work and a permission card below it (docs/90 1.4); no turn sent, free |
 //! | `memory-rows` | a settled turn with the session/memory tools' three outcome rows |
 //! | `send-held:<text>` | a send the billing rule must hold; fails when it left |
@@ -172,7 +173,7 @@
 //! | `pane-show:view=<v>[,path=<p>][,line=<n>][,scope=<s>]` | the open session's `pane_show` through the bridge call's own handler: `files`, `file`, `changes`, `diff`, `browser`, `terminal`, `tasks`, `pr`; a capture loads the fixture checkpoint index for a scoped view; a refusal (no session, no such file, a scope with no checkpoints) fails the step, free |
 //! | `pane-comment:path=<p>,line=<n>,text=<words>` | the open session's `changes_comment` through the tool's own handler: the comment kept for Changes and, the session being on screen, Changes open on that file; no session, no line or no text fails the step, free |
 //! | `pane-push-ask:<branch>` | the approval an agent's `changes_commit {push: true}` raises, with no ask behind it: its Push pushes nothing; no session or no branch fails the step, free |
-//! | `workers-fixture:<running\|settled\|unchecked\|needs-you\|question\|cost\|stopped\|review-hold>` | Show worker rows under the open session and the Workers block. Settled shows mixed evidence, stopped a writer Baaz stopped at its budget with its commits judged, question a worker's question to the person on its card, review-hold a review that holds the work with its findings, unchecked shows four unverified criteria. Free, local only. Requires an open session. |
+//! | `workers-fixture:<running\|settled\|unchecked\|needs-you\|question\|cost\|stopped\|review-hold\|many>` | Show worker rows under the open session and the Workers block. Settled shows mixed evidence, stopped a writer Baaz stopped at its budget with its commits judged, question a worker's question to the person on its card, review-hold a review that holds the work with its findings, many fourteen workers in mixed states, unchecked shows four unverified criteria. Free, local only. Requires an open session. |
 //! | `workers-pane` | a stand-in worker (the window's scripted lane, Read-only) opened beside the open session as the block's ↗ opens one — captures only (fails the step otherwise), free |
 //! | `branches-fixture` | (or `branches-fixture:nongit`, `branches-fixture:origin`) the open session's last user message reads "2 branches": no fork made, no row written; `:nongit` also treats the session's folder as outside git, so it reads "2 branches · same folder" (docs/87 18.9); `:origin` instead draws the session as a branch of another listed session, cut at its first answer (its first row, docs/90 10.5); another suffix, no open session or no user message fails the step, free |
 //! | `skills-folders-fixture` | the shared skill folders read three fixture skills for the Skills page's folder section and the `/` menu; captures only (fails the step otherwise), free |
@@ -1219,6 +1220,7 @@ pub(crate) const SESSION_VERBS: &[SessionVerb] = &[
     SessionVerb { verb: "transcript-find-prev", run: |v, _, _, cx| if v.find_step(false, cx) { Ok(()) } else { Err("transcript-find-prev: no bar or no match".into()) } },
     SessionVerb { verb: "agents-md-suggest", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_agents_md_suggest(cx)) },
     SessionVerb { verb: "steer-mid-turn", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_steer_mid_turn(cx)) },
+    SessionVerb { verb: "bury-card", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_bury_card(cx)) },
     SessionVerb { verb: "memory-rows", run: |v, _, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_memory_rows(cx)) },
     SessionVerb { verb: "send-held", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_send_held(rest, cx)) },
     SessionVerb { verb: "send", run: |v, rest, _, cx| v.runtime().clone().update(cx, |rt, cx| rt.step_send(rest, cx)) },

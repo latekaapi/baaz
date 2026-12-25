@@ -70,29 +70,6 @@ impl gpui::Render for SessionView {
     }
 }
 
-/// docs/90 a message sent into the running turn, until the provider
-/// reads it: the queued row's look, with nothing to press (it has left).
-fn sent_row(at: usize, text: &str, cx: &gpui::App) -> AnyElement {
-    let p = cx.aui().colors;
-    h_flex()
-        .id(("sent-steer", at))
-        .role(gpui::Role::Status)
-        .aria_label(format!("Sent, not read yet: {text}"))
-        .w_full()
-        .h(cx.aui().metrics.control)
-        .gap(px(scale::SP_3))
-        .px(px(scale::SP_4))
-        .rounded(px(scale::SP_2))
-        .border_1()
-        .border_color(p.line)
-        .bg(p.surface_1)
-        .ui(TextRole::Body, cx)
-        .text_color(p.ink)
-        .child(div().flex_none().text_color(p.fg_muted).child("Sent, not read yet"))
-        .child(div().flex_1().min_w(px(0.0)).truncate().child(text.replace('\n', " ")))
-        .into_any_element()
-}
-
 impl SessionView {
     // ----------------------------------------------------------------- render
 
@@ -119,9 +96,18 @@ impl SessionView {
         // stack — status, approvals, banners, queue, the caret menus'
         // anchor — floats just above the band, reporting its height so
         // the list's end clears both.
-        let stack_h = self.list.stack_h.clone();
+        let (stack_h, banner_h) = (self.list.stack_h.clone(), self.list.banner_h.clone());
+        // What of it is the needs-you banner, noted with the whole.
+        let banner_now = std::rc::Rc::new(std::cell::Cell::new(0.0));
+        let needs_you = needs_you.map(|banner| {
+            let now = banner_now.clone();
+            div().w_full().on_children_prepainted(move |bounds, _, _| now.set(bounds.first().map_or(0.0, |b| f32::from(b.size.height)))).child(banner)
+        });
+        // Its ground is the column's own, like the composer band's: text the
+        // list scrolls under it is hidden, never read through it.
         let stack = v_flex()
             .w_full()
+            .bg(cx.aui().colors.surface_1)
             .children(status)
             .children(needs_you)
             .children(banner)
@@ -154,6 +140,7 @@ impl SessionView {
                     .debug_selector(|| "session-stack".into())
                     .on_children_prepainted(move |bounds, _, cx| {
                         let height = bounds.first().map(|b| f32::from(b.size.height)).unwrap_or(0.0);
+                        banner_h.set(banner_now.get());
                         if (stack_h.get() - height).abs() > 0.5 {
                             let _ = view.update(cx, |view, cx| view.note_stack_height(height, cx));
                         }
@@ -216,13 +203,14 @@ impl SessionView {
 
     /// Jump to latest (docs/41 §2.9): Floating, centred over the measure,
     /// 8 above whatever stands on the composer, while the reader has scrolled
-    /// up from the tail — unless the needs-you banner is up, which points the
-    /// same way and says why. Seated on the composer it covered their words
-    ///. The caller hangs it off the top of the measured
+    /// up from the tail, unless a card waits for them: the needs-you banner
+    /// points at it, and the end is not where they are needed. Seated on the
+    /// composer it covered their words. The caller hangs it off the top of the measured
     /// band, the signed-out banner included; the session's own stack floats
     /// right above that and reports its height.
     pub fn render_jump_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.at_transcript_end() || self.list.cached_turns.is_empty() || self.runtime.read(cx).waiting_on_you().is_some() {
+        let rt = self.runtime.read(cx);
+        if self.at_transcript_end() || self.list.cached_turns.is_empty() || rt.cards_for_you().is_some() {
             return None;
         }
         let jump = cx.listener(|this: &mut Self, _: &gpui::ClickEvent, _, cx| this.jump_list(super::ListJump::Tail, cx));
@@ -239,7 +227,6 @@ impl SessionView {
                 .into_any_element(),
         )
     }
-
 
     /// The file-drop overlay, mounted only while a drag is over the pane:
     /// hidden it still samples its exit presence every render, and a running
@@ -752,7 +739,9 @@ impl SessionView {
     fn note_list_layout(&mut self, width: f32, height: f32, cx: &mut Context<Self>) {
         self.list.note_list_width(width);
         if self.list.note_list_height(height) {
-            self.jump_list(super::ListJump::Tail, cx);
+            self.list.let_go();
+            self.list.keep_end();
+            cx.notify();
         }
         self.note_end_after_layout(cx);
     }
@@ -783,7 +772,7 @@ impl SessionView {
             });
         }
         // The list's end clears the floating band and the stack above it.
-        let tail_h = super::TAIL_SPACER_H + self.list.bottom_inset + self.list.stack_h.get();
+        let (tail_h, tail_floor) = (super::TAIL_SPACER_H + self.list.bottom_inset + self.list.stack_h.get(), self.list.tail_floor());
         self.list.sync_virtual_list(self.runtime.read(cx).backfill.is_loading());
         let last_turn = self.list.cached_turns.len().saturating_sub(1);
         let last_row = self.list.rows.len().saturating_sub(1);
@@ -929,6 +918,7 @@ impl SessionView {
                                         .w_full()
                                         .px(px(aui::transcript::QUIET_ROW_BLEED))
                                         .pb(px(tail_h))
+                                        .min_h(px(tail_floor))
                                         .debug_selector(|| "transcript-tail".into());
                                     return match &progress {
                                         Some(progress) => tail.child(progress.row(cx)).into_any_element(),
@@ -1026,7 +1016,7 @@ impl SessionView {
     }
 
     fn refresh_card_state(&mut self, from: usize, cx: &gpui::App) {
-        self.list.refresh_card_state(from, self.runtime.read(cx), &mut self.feedback_open, &mut self.clarify_open, &mut self.selections, &mut self.previews);
+        self.list.refresh_card_state(from, self.runtime.read(cx), &self.toggled, &mut self.feedback_open, &mut self.clarify_open, [&mut self.selections, &mut self.previews]);
     }
 
     fn refresh_render_full(&mut self, dirty: Option<HashSet<String>>, fold: bool, cx: &gpui::App) {
@@ -1102,10 +1092,25 @@ impl SessionView {
             open_externally(&inside, cx);
         } else if path.exists() {
             cx.reveal_path(&path);
+        } else if let Some(found) = find_named(&workspace, &path, &self.touched_paths(cx), &self.listed_files(cx)) {
+            open_externally(&found, cx);
         } else {
             // A-031: name where Baaz looked (`~/…` under home), not the link text.
             self.toast("Link", format!("No such file: {}", crate::layout::tilde_path(&path)), cx);
         }
+    }
+
+    /// The files this session's calls named, newest first: where a link
+    /// written against another folder is looked for ([`find_named`]).
+    pub(crate) fn touched_paths(&self, cx: &gpui::App) -> Vec<String> {
+        self.runtime.read(cx).session().map(|session| transcript::session_named_paths(&session.turns)).unwrap_or_default()
+    }
+
+    /// The workspace's files as the `@` picker lists them (empty until it
+    /// has read them).
+    pub(crate) fn listed_files(&self, cx: &gpui::App) -> Vec<String> {
+        let workspace = &self.runtime.read(cx).workspace;
+        self.overlays.read(cx).files_for(workspace).iter().map(|file| file.path.clone()).collect()
     }
 
     /// Hold a turn's copy button on its success check for the library's
@@ -1552,7 +1557,7 @@ impl SessionView {
             let phase = format!("Waiting on {}", self.runtime.read(cx).provider_kind().label());
             let runtime = self.runtime.downgrade();
             let stop: StopHandler = Rc::new(move |cx| {
-                let _ = runtime.update(cx, |rt, cx| rt.person_interrupt(cx));
+                let _ = runtime.update(cx, |rt, cx| rt.ask_stop(cx));
             });
             return Some(InlineProgress { phase, elapsed: Some(transcript::elapsed(silent_ms)), note, stop: Some(stop) });
         }
@@ -1903,144 +1908,6 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         )
     }
 
-    /// The needs-you banner: something is waiting on the person and they are
-    /// not looking at it.
-    ///
-    /// Only when the pending card is actually out of view — a banner pointing at
-    /// a card the reader is already reading is noise.
-    pub(super) fn render_needs_you(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (approvals, questions) = self.runtime.read(cx).waiting_on_you()?;
-        let at_tail = self.at_transcript_end();
-        // A card with its field open is the one being answered: the reader
-        // is at it, and the band would only cover its send row.
-        if at_tail || self.card_field_open() {
-            return None;
-        }
-        let detail = match (approvals, questions) {
-            (a, 0) => format!("{a} approval{} below.", plural(a)),
-            (0, q) => format!("{q} question{} below.", plural(q)),
-            (a, q) => format!("{a} approval{} and {q} question{} below.", plural(a), plural(q)),
-        };
-        let jump = cx.listener(|this: &mut Self, _: &(), _, cx| {
-            this.list.list_state.scroll_to_end();
-            cx.notify();
-        });
-        let banner = needs_you_banner("needs-you", self.runtime.read(cx).provider_kind().waiting_headline(), detail);
-        let banner = if crate::runtime::captures() { banner.at_rest() } else { banner };
-        Some(
-            div()
-                .w_full()
-                .px(px(TRANSCRIPT_PAD_X))
-                .pb(px(scale::SP_3))
-                .child(centred(banner.on_jump(move |_, window, cx| jump(&(), window, cx))))
-                .into_any_element(),
-        )
-    }
-
-    /// A-051: under the strip after a Stop, the line that says the queue
-    /// waits; each row it left carries its own Send.
-    fn stopped_queue_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = cx.aui().colors;
-        div()
-            .id("queue-stopped")
-            .w_full()
-            .px(px(scale::SP_4))
-            .ui(TextRole::Caption, cx)
-            .text_color(p.fg_muted)
-            .truncate()
-            .child("Stopped. Queued messages wait for you.")
-            .into_any_element()
-    }
-
-    /// The queued strip: exactly what `SideState::queued` holds, in server
-    /// order, then the messages Baaz holds for the next turn (docs/90 7.3).
-    /// Above them, what was sent into the running turn and is not read yet.
-    pub(super) fn render_queue(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let side = self.runtime.read(cx).store.side();
-        let held = &self.runtime.read(cx).turn.held;
-        let sent: Vec<AnyElement> = self.runtime.read(cx).turn.unread_steers().enumerate().map(|(at, text)| sent_row(at, text, cx)).collect();
-        // A tail send's row is drawn as its bubble instead.
-        if sent.is_empty() && held.is_empty() && side.queued.iter().all(|q| self.runtime.read(cx).turn.tail_queued.contains_key(&q.turn_id)) {
-            return None;
-        }
-        let editing = self.runtime.read(cx).turn.unqueueing.clone();
-        // A-051: what a Stop left queued goes by its own row's Send.
-        let waiting = self.runtime.read(cx).stopped_held().is_some();
-        let held_rows: Vec<QueueStripRow> = held
-            .iter()
-            .map(|held| {
-                let row = QueueStripRow::new(held.id.clone(), held.text.clone());
-                if waiting && held.stopped { row.sendable() } else { row }
-            })
-            .collect();
-        let rows: Vec<QueueStripRow> = side
-            .queued
-            .iter()
-            .filter(|q| !self.runtime.read(cx).turn.tail_queued.contains_key(&q.turn_id))
-            .map(|q| {
-                let row = QueueStripRow::new(
-                    q.turn_id.clone(),
-                    self.runtime.read(cx).store.command_text(&q.request_id).unwrap_or_default().to_owned(),
-                );
-                if editing.get(&q.turn_id).is_some_and(|pending| pending.kind == Unqueue::Edit) {
-                    row.editing()
-                } else {
-                    row
-                }
-            })
-            .chain(held_rows)
-            .collect();
-        let intent = cx.listener(|this: &mut Self, (id, intent): &(SharedString, QueueIntent), _, cx| {
-            // docs/90 7.3: a row Baaz holds never reached the provider.
-            if id.starts_with(crate::session::HELD_ROW_PREFIX) {
-                if *intent == QueueIntent::Send {
-                    this.runtime.update(cx, |rt, cx| rt.send_held_now(Some(id.as_ref()), cx));
-                    return;
-                }
-                let (edit, steer) = (matches!(intent, QueueIntent::Edit), matches!(intent, QueueIntent::Steer));
-                this.runtime.update(cx, |rt, cx| rt.act_on_held(id.as_ref(), edit, steer, cx));
-                return;
-            }
-            let why = match intent {
-                QueueIntent::Edit => Unqueue::Edit,
-                QueueIntent::Remove => Unqueue::Remove,
-                QueueIntent::Steer => Unqueue::Steer,
-                // Only a row Baaz holds offers Send.
-                QueueIntent::Send => return,
-            };
-            // The row's text, captured now: by the time `turn/unqueued`
-            // lands the fold may no longer be able to echo it back.
-            let text = this
-                .rt(cx).store
-                .side()
-                .queued
-                .iter()
-                .find(|row| row.turn_id == id.as_ref())
-                .and_then(|row| this.runtime.read(cx).store.command_text(&row.request_id))
-                .unwrap_or_default()
-                .to_owned();
-            this.runtime.update(cx, |rt, cx| rt.unqueue(id.as_ref(), why, text, cx));
-        });
-        let stopped = waiting.then(|| self.stopped_queue_row(cx));
-        Some(
-            div()
-                .w_full()
-                .px(px(TRANSCRIPT_PAD_X))
-                .pb(px(scale::SP_3))
-                .child(centred(
-                    v_flex()
-                        .w_full()
-                        .gap(px(scale::SP_2))
-                        .children(sent)
-                        .when(!rows.is_empty(), |strip| {
-                            strip.child(queue_strip("queue", rows).on_intent(move |id, i, window, cx| intent(&(id.clone(), i), window, cx)))
-                        })
-                        .children(stopped),
-                ))
-                .into_any_element(),
-        )
-    }
-
     /// The `/` menu and the `@` picker, floating above the composer.
     pub(super) fn render_caret_menu(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The rows' cap: the room above the composer, under the centre
@@ -2189,7 +2056,9 @@ fn tool_word(kind: &aui_protocol::ToolKind) -> &str {
         let blocked = self.runtime.read(cx).context().is_some_and(|meter| meter.pressure == ContextPressure::Blocked);
         let intent = cx.listener(|this: &mut Self, intent: &ComposerIntent, window, cx| match intent {
             ComposerIntent::Send => this.send(window, cx),
-            ComposerIntent::Stop => this.runtime.update(cx, |rt, cx| rt.person_interrupt(cx)),
+            ComposerIntent::Stop => {
+                this.runtime.update(cx, |rt, cx| rt.ask_stop(cx));
+            }
             ComposerIntent::Steer => this.steer(window, cx),
             ComposerIntent::Compact => this.runtime.update(cx, |rt, cx| rt.compact(cx)),
             // A-027: the ring's click pins the breakdown, as ⌘⇧U does.
@@ -2483,6 +2352,25 @@ pub(crate) fn resolve_link_path(workspace: &Path, raw: &str) -> PathBuf {
     resolve_link_path_from(workspace, raw, home.as_deref())
 }
 
+/// Where a link that names nothing under the workspace root points instead:
+/// an agent writes paths relative to the folder it works in. First the
+/// folders of the files the session `touched` (nearest first, up to the
+/// workspace), then the one file in `listed` or `touched` that ends in the
+/// link's path; two such files are no answer.
+pub(crate) fn find_named(workspace: &Path, missing: &Path, touched: &[String], listed: &[String]) -> Option<PathBuf> {
+    let named = missing.strip_prefix(workspace).ok().filter(|named| !named.as_os_str().is_empty())?;
+    let touched: Vec<PathBuf> = touched.iter().map(|path| resolve_link_path(workspace, path)).filter(|path| path.starts_with(workspace)).collect();
+    let mut tried = HashSet::new();
+    let folders = touched.iter().flat_map(|path| path.ancestors().skip(1)).filter(|folder| folder.starts_with(workspace));
+    for folder in folders {
+        if tried.insert(folder) && folder.join(named).exists() {
+            return Some(folder.join(named));
+        }
+    }
+    let ends: HashSet<PathBuf> = listed.iter().map(|path| workspace.join(path)).chain(touched.iter().cloned()).filter(|path| path.ends_with(named) && path.exists()).collect();
+    (ends.len() == 1).then(|| ends.into_iter().next()).flatten()
+}
+
 /// [`resolve_link_path`] with the home folder passed in, so tests pin it.
 pub(crate) fn resolve_link_path_from(workspace: &Path, raw: &str, home: Option<&Path>) -> PathBuf {
     // A `file://` URL is percent-encoded (an agent screenshot under
@@ -2628,11 +2516,9 @@ impl InlineProgress {
     }
 }
 
-
 #[cfg(feature = "probe")]
 #[cfg(test)]
 mod tests;
-
 
 /// Hand the system opener the precise path that passed the boundary check.
 fn external_open_in_workspace(workspace: &Path, path: &Path) -> Option<PathBuf> {

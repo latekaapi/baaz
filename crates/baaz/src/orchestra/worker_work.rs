@@ -541,8 +541,8 @@ fn makes_commit(how: &str) -> bool {
 
 /// The earlier work a land of `task` would bring in that did not pass, in
 /// words: the task itself is judged on what it adds. Blocking.
-fn brings_unproven(task: &Task) -> Vec<String> {
-    let brought = brought_in(task, &all_tasks());
+fn brings_unproven(task: &Task, all: &[Task]) -> Vec<String> {
+    let brought = brought_in(task, all);
     brought
         .iter()
         .filter_map(|from| {
@@ -871,7 +871,7 @@ fn look_at(task: &Task, lead: Option<&std::path::Path>, check: Result<baaz_core:
         "tail": if ok { Value::Null } else { json!(short_tail) },
         "criteria": lines,
     });
-    let brings = if commits == 0 { Vec::new() } else { brings_unproven(task) };
+    let brings = if commits == 0 { Vec::new() } else { brings_unproven(task, &all_tasks()) };
     if !brings.is_empty() {
         verdict["brings_in"] = json!(brings);
     }
@@ -1816,6 +1816,7 @@ mod judge_scope_tests {
         // A land names both, whatever became of them.
         let stopped = [Task { status: Status::Stopped, ..third.clone() }, x.clone(), Task { status: Status::Running, ..y.clone() }];
         assert_eq!(open_before(x, &stopped, |_| false), ["- third: its work (not passed: it is stopped)", "- y: its work (not over: it is running)"]);
+        assert!(brings_unproven(x, &stopped).contains(&"“y”, which is not finished".to_owned()));
         // Nor does its maker lose it by moving to the one who merged it, or
         // with the worktree it was made in, made anew since.
         merge(x, "y");

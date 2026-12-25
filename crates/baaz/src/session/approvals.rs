@@ -13,16 +13,10 @@ impl SessionView {
     pub fn toggle_feedback(&mut self, approval_id: String, choice_id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         self.feedback_open = choice_id.map(|choice| (approval_id, choice));
         self.feedback.update(cx, |state, cx| state.set_value("", window, cx));
-        if let Some((open, _)) = &self.feedback_open {
+        // The field grows the card by its height and its send row; the list
+        // moves it clear of the composer if it must, and no further.
+        if self.feedback_open.is_some() {
             window.focus(&self.feedback.focus_handle(cx), cx);
-            // The field grows the card by its height and its send row. The
-            // newest card sits at the transcript's end, under the floating
-            // band: anchor the list at its end, whose tail clears the band
-            // and the stack, so the grown card shows whole above them
-            // rather than its buttons sliding under the composer.
-            if self.newest_pending_approval().is_some_and(|(newest, _)| newest == open) {
-                self.list.jump(super::ListJump::Tail);
-            }
         }
         cx.notify();
     }

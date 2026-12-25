@@ -1730,9 +1730,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 // was refused as "already holds a session child"). Here the
                 // source is checked and its resolved boundary returned to the host.
                 if !self.transcript_exists_anywhere(&session_id) {
-                    return Err(ProviderError::Unavailable {
-                        reason: format!("no stored transcript for session {session_id}, so there is nothing to fork"),
-                    });
+                    return Err(ProviderError::told("this session has no stored conversation, so there is nothing to branch from"));
                 }
                 // a branch through a turn is cut at that
                 // turn's last transcript row. A turn the transcript does
@@ -1741,17 +1739,13 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                     Some(turn) => {
                         let transcript = self.stored_anywhere(&session_id).and_then(|path| std::fs::read_to_string(path).ok());
                         let Some(cut) = transcript.as_deref().and_then(|text| history::cut_uuid_for_turn(text, &turn)) else {
-                            return Err(ProviderError::Unavailable {
-                                reason: format!("the turn {turn} is not in session {session_id}'s transcript, so there is nothing to branch from"),
-                            });
+                            return Err(ProviderError::told("that turn is not in the stored conversation, so there is nothing to branch from"));
                         };
                         // docs/90 10.5: the CLI cannot resume at a row the
                         // last compaction folded away (probed live): refused
                         // here, never a branch that fails on its first turn.
                         if transcript.as_deref().is_some_and(|text| history::cut_before_last_compaction(text, &cut)) {
-                            return Err(ProviderError::Rejected {
-                                reason: "That turn came before the conversation was compacted, so a branch cannot start there. Pick a later turn.".into(),
-                            });
+                            return Err(ProviderError::told("that turn came before the conversation was compacted; pick a later one"));
                         }
                         Some(cut)
                     }
@@ -1779,7 +1773,7 @@ impl ProviderAdapter for ClaudeCodeAdapter {
                 self.check_session(&session_id)?;
                 self.revive(&session_id)?;
                 if self.fold.lock_or_recover().turn_open() {
-                    return Err(ProviderError::Rejected { reason: "a turn is running; compact when it finishes".into() });
+                    return Err(ProviderError::told("a turn is running; compact when it finishes"));
                 }
                 let uuid = argv::line_uuid();
                 let line = argv::user_content_line(&argv::compact_text(focus.as_deref()), &[], Some(&uuid));

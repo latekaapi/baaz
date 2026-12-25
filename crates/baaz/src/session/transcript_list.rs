@@ -115,6 +115,11 @@ pub(super) struct TranscriptList {
     /// The bottom stack's measured height (status, banners, queue) — it
     /// floats over the list just above the band.
     pub(super) stack_h: Rc<std::cell::Cell<f32>>,
+    /// What the needs-you banner takes of [`Self::stack_h`]. It never
+    /// covers a card: it is drawn only while none is in front of the
+    /// reader, so counting it would hide the card it then uncovers, and
+    /// the two would take turns for ever.
+    pub(super) banner_h: Rc<std::cell::Cell<f32>>,
     /// Q1b: tool-call id → the wall time (epoch ms) its block first
     /// appeared. Stamped in `refresh_render_cache` where applied deltas
     /// materialise, read back through the transcript `Folds` so live run
@@ -134,6 +139,22 @@ pub(super) struct TranscriptList {
     /// state walks these, not every block of the transcript (speed S4:
     /// 0.79 ms a chunk at 3,000 turns).
     pub(super) card_sites: Vec<CardSite>,
+    /// The cards that wait on the person, oldest first: each block's id and
+    /// the list item it is drawn in. Rebuilt with [`Self::card_sites`].
+    waiting: Vec<(String, usize)>,
+    /// The waiting card the reader has in front of them: while it waits,
+    /// nothing the turn adds may move it (plan 101 F12, 101b item 29).
+    held: Option<HeldCard>,
+    /// The waiting cards the last layout placed.
+    placed: Vec<String>,
+    /// The height kept for the tail (the progress row and the room under
+    /// it) while a card is held: the row goes when the turn ends, and what
+    /// stands over the composer may, and the list does not close up over the
+    /// card.
+    tail_floor: f32,
+    /// The list stood at its end when a card held it, or grew: it follows
+    /// its end again once nothing waits.
+    follow_after: bool,
     /// `ts_prefix[i]`: the newest turn timestamp over cached turns `..i`
     /// (0 = none), so the deterministic clock a refresh reads is resumed
     /// at the rebuilt turn instead of re-walking the transcript.
@@ -191,11 +212,17 @@ impl TranscriptList {
             list_height: None,
             at_end_before: true,
             stack_h: Rc::new(std::cell::Cell::new(0.0)),
+            banner_h: Rc::new(std::cell::Cell::new(0.0)),
             tool_first_seen: Rc::new(HashMap::new()),
             sent_pairs: Rc::new(HashMap::new()),
             sent_cursors: Vec::new(),
             sent_cursor_items: 0,
             card_sites: Vec::new(),
+            waiting: Vec::new(),
+            held: None,
+            follow_after: false,
+            placed: Vec::new(),
+            tail_floor: 0.0,
             ts_prefix: Vec::new(),
             handoff_pack_hidden: None,
             handoff_pack_reply_hidden: None,
@@ -274,6 +301,7 @@ impl TranscriptList {
         let gesture = self.gesture_active();
         if changed {
             let old = self.list_len;
+            let stood = self.list_state.logical_scroll_top().item_ix;
             // The first row of the first turn whose `(id, rows)` differs from
             // what the list was last synced to; everything before it is
             // unchanged and stays measured.
@@ -304,6 +332,12 @@ impl TranscriptList {
                 }
             } else {
                 self.list_state.splice(from..old, count - from);
+                // The row at the top of the view was replaced (a turn that
+                // ended folds its steps), and the list went to the first of
+                // the new ones: the held card is what the reader keeps.
+                if !gesture && (from..old).contains(&stood) {
+                    self.stand_on_card();
+                }
             }
         } else if std::mem::take(&mut self.rehint) {
             if gesture {
@@ -326,7 +360,16 @@ impl TranscriptList {
         // Where the list stood before this sync (`transcript_list` reads it
         // first): a splice above leaves rows of unknown height, and asking
         // after it reads every reader as at the end.
-        if std::mem::take(&mut self.follow) && !gesture && self.at_end_before {
+        //
+        // A card in front of the reader keeps its place instead: rows added
+        // under it move nothing, and the end is followed again once it is
+        // answered. One that has only just come is not held yet, so the
+        // list goes to it.
+        let follow = std::mem::take(&mut self.follow);
+        if self.holds_a_card() {
+            self.follow_after |= follow && self.at_end_before;
+        } else if !gesture && ((self.follow_after && self.waiting.is_empty()) || (follow && self.at_end_before)) {
+            self.follow_after = false;
             self.list_state.scroll_to_end();
         }
     }
@@ -375,8 +418,8 @@ impl TranscriptList {
         if self.list_width.is_some_and(|last| (last - width).abs() > 0.5) {
             self.rehint = true;
             if self.at_end_before && !self.gesture_active() {
-                self.follow = true;
-                self.list_state.scroll_to_end();
+                self.let_go();
+                self.keep_end();
             }
         }
         self.list_width = Some(width);
@@ -390,8 +433,167 @@ impl TranscriptList {
         changed && self.at_end_before
     }
 
+    /// Whether a waiting card is in front of the reader.
+    pub(super) fn card_in_view(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Whether the card in front of the reader waits still: it is what
+    /// keeps its place, not the end.
+    fn holds_a_card(&self) -> bool {
+        self.held.as_ref().is_some_and(|held| self.waiting.iter().any(|(id, _)| *id == held.id))
+    }
+
+    /// The rows the held card stood among are new and have no height yet:
+    /// lay the list out from the card, and [`Self::hold_card`] puts it back
+    /// where it was once they have.
+    fn stand_on_card(&mut self) {
+        let top = f32::from(self.list_state.viewport_bounds().top());
+        let Some(held) = &mut self.held else { return };
+        let Some(item_ix) = self.waiting.iter().find(|(id, _)| *id == held.id).map(|(_, item)| *item) else { return };
+        held.list_moved = true;
+        self.list_state.scroll_to(gpui::ListOffset { item_ix, offset_in_item: px((top - held.top).max(0.0)) });
+    }
+
+    /// The least the tail may take: what it did at its tallest while the
+    /// card in front of the reader was held, and nothing when none is.
+    pub(super) fn tail_floor(&mut self) -> f32 {
+        if !self.holds_a_card() {
+            self.tail_floor = 0.0;
+        }
+        self.tail_floor
+    }
+
+    /// Whether a waiting card has come that no layout has placed yet:
+    /// where it stands is not known, so nothing says it is out of view.
+    pub(super) fn card_just_came(&self) -> bool {
+        !self.waiting.iter().all(|(id, _)| self.placed.contains(id))
+    }
+
+    /// The waiting cards drawn as rows, from the top down.
+    pub(super) fn waiting_ids(&self) -> impl Iterator<Item = &str> {
+        self.waiting.iter().map(|(id, _)| id.as_str())
+    }
+
+    /// The window or a pane beside the list gave it another size, so no
+    /// place in the view means what it did: the end wins over the card in
+    /// front of a reader who is there. The next layout says anew where the
+    /// card stands, and until then nothing calls it out of view.
+    pub(super) fn let_go(&mut self) {
+        if self.held.take().is_some() {
+            self.placed.clear();
+        }
+    }
+
+    /// Something under the transcript changed its height, or its width
+    /// did: a list at its end stays there, and one with a waiting card in
+    /// front of the reader leaves the card where it is and goes to the end
+    /// once it is answered.
+    pub(super) fn keep_end(&mut self) {
+        if self.holds_a_card() {
+            self.follow_after = true;
+        } else {
+            self.follow = true;
+            self.list_state.scroll_to_end();
+        }
+    }
+
+    /// The reader goes somewhere of their own choosing: neither the end nor
+    /// a waiting card pulls them back.
+    pub(super) fn leave(&mut self) {
+        self.follow = false;
+        self.follow_after = false;
+        self.held = None;
+    }
+
+    /// Whether no waiting card is drawn as a row: what waits, if anything,
+    /// stands elsewhere.
+    pub(super) fn nothing_waits_in_rows(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    /// Bring waiting card `id` to the top of the view. A reader who was at
+    /// the end goes back to it once nothing waits. False when it is not
+    /// drawn as a row.
+    pub(super) fn show_waiting_card(&mut self, id: &str) -> bool {
+        let Some(item_ix) = self.waiting.iter().find(|(card, _)| card == id).map(|(_, item)| *item) else { return false };
+        let back = self.follow_after || self.at_transcript_end();
+        self.leave();
+        self.follow_after = back;
+        self.list_state.scroll_to(gpui::ListOffset { item_ix, offset_in_item: gpui::Pixels::ZERO });
+        true
+    }
+
+    /// After a layout: put the held card back where the reader had it if
+    /// the rows above it changed height, and note which card is in front of
+    /// them now. What stands over the composer may grow over it: the band
+    /// goes to it then. Only a card that grew itself (its text field, its
+    /// next step) is moved, clear of what stands there. True when it changed
+    /// something the next frame draws.
+    fn hold_card(&mut self) -> bool {
+        // Sent to its end since that layout, the list has no places to tell.
+        if !self.waiting.is_empty() && self.list_state.viewport_bounds().size.height > gpui::Pixels::ZERO && self.list_state.logical_scroll_top().item_ix >= self.list_state.item_count() {
+            return true;
+        }
+        let view = self.list_state.viewport_bounds();
+        let (top, bottom) = (f32::from(view.top()), f32::from(view.bottom()) - self.bottom_inset - (self.stack_h.get() - self.banner_h.get()));
+        let place = |list: &ListState, item: usize| list.bounds_for_item(item).map(|b| (f32::from(b.top()), f32::from(b.bottom())));
+        let anchor = self.list_state.logical_scroll_top();
+        let mut moved = 0.0;
+        let was = self.held.take();
+        if let (Some(was), false) = (&was, self.gesture_active()) {
+            let now = self.waiting.iter().find(|(id, _)| *id == was.id).and_then(|(_, item)| place(&self.list_state, *item));
+            if let Some((card_top, card_bottom)) = now {
+                // The reader did not scroll, so only the rows above can have
+                // moved it.
+                if was.list_moved || (anchor.item_ix, anchor.offset_in_item) == (was.anchor.item_ix, was.anchor.offset_in_item) {
+                    moved = card_top - was.top;
+                }
+                let under = card_bottom - moved - bottom;
+                if card_bottom - card_top > was.height + 0.5 {
+                    // It pushed the end away from a reader who was there.
+                    self.follow_after |= self.at_end_before;
+                    if under > 0.5 {
+                        moved += under.min((card_top - moved - top).max(0.0));
+                    }
+                }
+            }
+        }
+        if moved.abs() > 0.5 {
+            self.list_state.scroll_by(px(moved));
+        }
+        // In front: its foot, where it is answered, and most of the rest
+        // are in view, or it is so tall that it fills the view.
+        let shown = |(id, item): &(String, usize)| {
+            let (card_top, card_bottom) = place(&self.list_state, *item)?;
+            let height = card_bottom - card_top;
+            let seen = card_bottom.min(bottom) - card_top.max(top);
+            let in_front = (card_bottom <= bottom + 1.0 && seen * 2.0 >= height) || seen >= (bottom - top) * 0.8;
+            (seen > 0.0 && in_front).then(|| HeldCard { id: id.clone(), top: card_top, height, anchor: self.list_state.logical_scroll_top(), list_moved: false })
+        };
+        let same = was.as_ref().and_then(|was| self.waiting.iter().find(|(id, _)| *id == was.id));
+        self.held = same.and_then(shown).or_else(|| self.waiting.iter().find_map(shown));
+        if let (true, Some((tail_top, tail_bottom))) = (self.holds_a_card(), place(&self.list_state, self.rows.len().saturating_sub(1))) {
+            self.tail_floor = self.tail_floor.max(tail_bottom - tail_top);
+        }
+        let came = self.card_just_came();
+        if came || self.placed.len() != self.waiting.len() {
+            self.placed = self.waiting.iter().map(|(id, _)| id.clone()).collect();
+        }
+        came || moved.abs() > 0.5 || self.held.is_some() != was.is_some()
+    }
+
     pub(super) fn jump(&mut self, to: ListJump) {
+        // Whether the reader goes back to the end afterwards is read first.
+        if let ListJump::Card(Some(card)) = &to {
+            if self.show_waiting_card(card) {
+                return;
+            }
+        }
+        self.held = None;
+        self.follow_after = false;
         match to {
+            ListJump::Card(_) => self.list_state.scroll_to_end(),
             ListJump::Tail => {
                 self.follow = true;
                 self.list_state.scroll_to_end();
@@ -400,8 +602,8 @@ impl TranscriptList {
             ListJump::End => self.list_state.scroll_to_end(),
             #[cfg(feature = "probe")]
             ListJump::Row(item_ix) => {
-                self.follow = false;
-                self.list_state.scroll_to(gpui::ListOffset { item_ix, offset_in_item: px(0.0) });
+                self.leave();
+                self.list_state.scroll_to(gpui::ListOffset { item_ix, offset_in_item: gpui::Pixels::ZERO });
             }
         }
     }
@@ -414,12 +616,23 @@ impl TranscriptList {
         self.at_end_before && !was_at_end
     }
 
+    /// The list item block `id` of turn `turn_ix` is drawn in, if it takes a
+    /// row now.
+    fn item_of(&self, turn_ix: usize, id: &str, toggled: &HashSet<String>) -> Option<usize> {
+        let turn = self.cached_turns.get(turn_ix)?;
+        let at = turn.blocks().iter().position(|block| matches!(block, Block::Approval { id: card, .. } | Block::Question { id: card, .. } if card == id))?;
+        let (settled, _, fold) = self.row_memo.get(turn.id())?.inputs;
+        let first: usize = self.row_counts.iter().take(turn_ix).map(|(_, rows)| rows).sum();
+        let rows = self.row_counts.get(turn_ix)?.1;
+        (0..rows).find(|row| matches!(transcript::turn_slot_at(turn, settled, toggled, fold, *row), Some(transcript::TurnSlot::Block(block)) if block == at)).map(|row| first + row)
+    }
+
     /// First rendered row of a turn, for the quote source link.
     pub(super) fn turn_start(&self, turn: &str) -> Option<gpui::ListOffset> {
         let mut ix = 0usize;
         for (id, rows) in &self.row_counts {
             if id == turn {
-                return Some(gpui::ListOffset { item_ix: ix, offset_in_item: px(0.0) });
+                return Some(gpui::ListOffset { item_ix: ix, offset_in_item: gpui::Pixels::ZERO });
             }
             ix += rows;
         }
@@ -443,7 +656,7 @@ impl TranscriptList {
             Some((_, h)) if h > view_h * 0.6 => (position * h - view_h / 3.0).max(0.0),
             _ => 0.0,
         };
-        self.follow = false;
+        self.leave();
         self.at_end_before = false;
         // The bar opening shrinks the list by its height on the next layout;
         // a list that stood at its end would follow its end through that
@@ -472,7 +685,9 @@ impl TranscriptList {
     /// animation). While a turn runs, a list that stood at its end before
     /// that layout is pinned back; a person's own scroll or fold is not.
     pub(super) fn note_end_after_layout(&mut self, rt: &SessionRuntime) -> bool {
-        if self.at_end_before
+        let card = self.hold_card();
+        if self.held.is_none()
+            && self.at_end_before
             && self.list_height.is_some()
             && !self.at_transcript_end()
             && !self.gesture_active()
@@ -481,7 +696,7 @@ impl TranscriptList {
             self.follow = true;
             self.list_state.scroll_to_end();
         }
-        self.rehint || self.at_transcript_end() != self.at_end_before
+        card || self.rehint || self.at_transcript_end() != self.at_end_before
     }
 
     /// The whole-transcript refresh: every turn reconsidered, every row
@@ -782,10 +997,10 @@ impl TranscriptList {
         &mut self,
         from: usize,
         rt: &SessionRuntime,
+        toggled: &HashSet<String>,
         feedback_open: &mut Option<(String, String)>,
         clarify_open: &mut Option<String>,
-        selections: &mut HashMap<String, Vec<usize>>,
-        previews: &mut HashMap<String, Vec<usize>>,
+        [selections, previews]: [&mut HashMap<String, Vec<usize>>; 2],
     ) {
         let keep = self.card_sites.partition_point(|site| site.turn_ix < from);
         self.card_sites.truncate(keep);
@@ -819,6 +1034,7 @@ impl TranscriptList {
         let mut feedback_live = false;
         let mut clarify_live = false;
         let mut live_questions = HashSet::new();
+        let mut waiting = Vec::new();
         let keep_picks = !selections.is_empty() || !previews.is_empty();
         let stored = &rt.store.side().stored_outputs;
         for site in &self.card_sites {
@@ -828,6 +1044,7 @@ impl TranscriptList {
             if !over {
                 for (id, choices) in &site.pending {
                     pending = Some((id.clone(), choices.clone()));
+                    waiting.push((site.turn_ix, id.as_str()));
                     feedback_live |= feedback_open.as_ref().is_some_and(|(open, _)| open == id);
                 }
             }
@@ -839,6 +1056,7 @@ impl TranscriptList {
                         live_questions.insert(id.as_str());
                     }
                     clarify_live |= clarify_open.as_ref() == Some(id);
+                    waiting.push((site.turn_ix, id.as_str()));
                 }
             }
             for id in &site.shells {
@@ -854,6 +1072,7 @@ impl TranscriptList {
                 }
             }
         }
+        self.waiting = waiting.into_iter().filter_map(|(turn_ix, id)| Some((id.to_owned(), self.item_of(turn_ix, id, toggled)?))).collect();
         self.cached_full_output = Rc::new(full_output);
         self.cached_pending_approval = pending;
         selections.retain(|id, _| live_questions.contains(id.as_str()));
@@ -921,6 +1140,7 @@ impl TranscriptList {
     /// else; every event re-arms the gesture horizon for the momentum tail.
     pub(super) fn push_wheel(&mut self, dy: Pixels) {
         self.pending_wheel += dy;
+        self.follow_after = false;
         if dy > px(0.0) {
             self.follow = false;
         }
@@ -1013,6 +1233,19 @@ pub(super) struct CardSite {
     questions: Vec<String>,
     /// Shell tool calls (the full-output fetch keys).
     pub(super) shells: Vec<String>,
+}
+
+/// The waiting card in front of the reader, as the last layout drew it.
+struct HeldCard {
+    /// Its block's id.
+    id: String,
+    /// Where its top stood in the window.
+    top: f32,
+    height: f32,
+    /// Where the list was scrolled to.
+    anchor: gpui::ListOffset,
+    /// The list moved since, not the reader ([`TranscriptList::stand_on_card`]).
+    list_moved: bool,
 }
 
 /// One turn's memoised row count.

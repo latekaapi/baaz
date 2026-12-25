@@ -26,17 +26,9 @@ use gpui::{Context, Window};
 use super::{Banner, BannerAction, RuntimeEvent, SessionHost, SessionRuntime, SessionView};
 use gpui::AppContext as _;
 use crate::providers::{ExternalApproval, ProviderId};
+use super::failures::acting_words;
 use crate::wire::{ProviderCall as _, SharedProvider, WireCall as _};
 use aui_protocol::{ApprovalState, Block, Delta, Turn};
-
-/// A banner's words for a typed refusal: its title, then its reason.
-pub(super) fn refusal_banner(refusal: &provider::Refusal) -> String {
-    if refusal.title.is_empty() {
-        refusal.reason.clone()
-    } else {
-        format!("{}. {}", refusal.title, refusal.reason)
-    }
-}
 
 /// The quiet banner a lane wears when its child died (docs/71 §2): the
 /// provider's label from the registry, and what happens next.
@@ -1183,6 +1175,12 @@ impl SessionRuntime {
             }
             return;
         };
+        let acting = acting_words(&command);
+        let then = move |this: &mut Self, result, cx: &mut Context<Self>| {
+            this.notices.acting = Some(acting);
+            then(this, result, cx);
+            this.notices.acting = None;
+        };
         match &command {
             provider::Command::SubmitInput { request_id, .. } if self.folder.memory_watch.baseline.is_some() => {
                 let baseline = self.folder.memory_watch.baseline.clone().expect("baseline is pending");
@@ -1248,65 +1246,6 @@ impl SessionRuntime {
             this.folder.memory_watch.goal_in_flight = false;
             this.send_next_goal(provider, cx);
         });
-    }
-
-    /// One place that surfaces a provider refusal: an `Unsupported` shows
-    /// its reason in the session banner — never swallowed — and anything
-    /// else banners its own text, the same surface muse errors use.
-    pub(super) fn report_provider_error(
-        &mut self,
-        error: &provider::ProviderError,
-        cx: &mut Context<Self>,
-    ) {
-        match error {
-            // The seam refused before the adapter ran: the control should
-            // not have been offered, so say only that it is not available.
-            provider::ProviderError::Unsupported { reason, .. } => {
-                crate::baaz_log!("{} does not offer that: {reason}", self.provider_kind().label());
-                self.set_banner(Some(Banner::plain(crate::providers::not_available(self.provider_kind()))), cx);
-            }
-            // A typed refusal says how loudly: a dialog for what concerns
-            // the connection, a banner titled by the provider otherwise.
-            provider::ProviderError::Refused(refusal) => match refusal.severity {
-                provider::Severity::Dialog => {
-                    cx.emit(super::SessionEvent::Dialog { title: refusal.title.clone(), detail: refusal.reason.clone() });
-                }
-                provider::Severity::Banner => self.set_banner(Some(Banner::plain(refusal_banner(refusal))), cx),
-            },
-            // A command the provider turned down at run time. Its words are
-            // the adapter's, written for logs: the banner names the provider
-            // in plain words and the log keeps the rest (the
-            // raw "provider refused the command" never reaches the window).
-            provider::ProviderError::Rejected { reason } => {
-                crate::baaz_log!("{} rejected a command: {reason}", self.provider_kind().label());
-                let text = format!("{} couldn't do that.", self.provider_kind().label());
-                self.set_banner(Some(Banner::plain(text)), cx);
-            }
-            other => {
-                let text = other.to_string();
-                self.set_banner(Some(Banner::plain(text)), cx);
-            }
-        }
-    }
-
-    /// A refusal the person can try again, with the button that would do
-    /// it. "Not now" ([`provider::RefusalHint::RetryLater`]) also retries
-    /// itself once after the backoff, before it deserves a person's
-    /// attention.
-    pub(super) fn report_provider_retryable(
-        &mut self,
-        error: &provider::ProviderError,
-        action: super::BannerAction,
-        cx: &mut Context<Self>,
-    ) {
-        if let provider::ProviderError::Refused(refusal) = error {
-            if refusal.severity == provider::Severity::Banner || refusal.hint == provider::RefusalHint::RetryLater {
-                let auto = refusal.hint == provider::RefusalHint::RetryLater;
-                self.offer_retry(&refusal_banner(refusal), action, auto, cx);
-                return;
-            }
-        }
-        self.report_provider_error(error, cx);
     }
 
     /// Derive the running turn from the folded transcript for providers

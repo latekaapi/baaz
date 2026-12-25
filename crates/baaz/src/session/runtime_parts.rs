@@ -42,6 +42,8 @@ pub(crate) struct TurnFlow {
     /// held by this runtime only — dropped with it (delete, archive), never
     /// copied to a fork, emptied when the session is handed off.
     pub(super) held: Vec<super::HeldSend>,
+    /// The person opened the queue's count to its rows.
+    pub(super) queue_open: bool,
     /// docs/90 messages steered into the running turn the provider has
     /// not read yet. It echoes one only when it next pauses, so until then the
     /// strip above the composer is the only sign of it. per session,
@@ -206,6 +208,10 @@ pub(crate) struct HandoffState {
 /// and the banner slot.
 #[derive(Default)]
 pub(crate) struct Notices {
+    /// What the command whose answer is being handled was for, as words
+    /// after "couldn't": a failure's banner names it. Set only while
+    /// [`SessionRuntime::provider_send`] runs that command's callback.
+    pub(super) acting: Option<&'static str>,
     /// The lease is gone — the session is open in another window (or the
     /// child that held it exited) — so nothing is sent until a later resume
     /// succeeds. `Some` is the banner text, re-shown on

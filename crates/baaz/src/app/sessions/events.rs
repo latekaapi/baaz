@@ -195,6 +195,7 @@ impl Harness {
             SessionEvent::DigestDue { session_id } => self.run_digest(session_id.clone(), runtime.clone(), cx),
             SessionEvent::ProviderTurnFinished { session_id, turn_id, meta } => {
                 self.note_memory_uses(runtime.clone(), cx);
+                self.close_stop_confirm(session_id, turn_id, cx);
                 self.session_turn_settled(session_id, cx);
                 // The folder may be free again; read once this turn's
                 // own state has settled.
@@ -466,8 +467,14 @@ impl Harness {
                 let highlight = highlight.clone();
                 let root = self.right_project(cx).map(|(root, _)| root)
                     .unwrap_or_else(|| std::path::PathBuf::from(runtime.read(cx).workspace_path()));
+                // A path written against another folder than the workspace's
+                // root: looked for beside the files the session touched.
+                let workspace = std::path::PathBuf::from(runtime.read(cx).workspace_path());
+                let touched = runtime.read(cx).session().map(|session| crate::transcript::session_named_paths(&session.turns)).unwrap_or_default();
+                let listed: Vec<String> = self.overlays.read(cx).files_for(runtime.read(cx).workspace_path()).iter().map(|file| file.path.clone()).collect();
                 self.tasks.push(cx.spawn(async move |this, cx| {
                     let (root, link) = cx.background_executor().spawn(async move {
+                        let abs = if abs.exists() { abs } else { crate::session::render::find_named(&workspace, &abs, &touched, &listed).unwrap_or(abs) };
                         let link = crate::right::TranscriptLink::resolve(&root, &abs);
                         (root, link)
                     }).await;
@@ -511,6 +518,7 @@ impl Harness {
                 self.lead_stopped(session_id);
                 self.worker_stopped_by_person(session_id, cx);
             }
+            SessionEvent::ConfirmStop { session_id, turn, workers } => self.open_stop_confirm(session_id, turn.as_deref(), *workers, cx),
             // Baaz judges the goal turn; 15.5: keep-awake
             // follows every goal change.
             SessionEvent::GoalTurnEnded => self.goal_turn_ended(runtime.clone(), cx),

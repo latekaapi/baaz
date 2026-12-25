@@ -335,11 +335,13 @@ impl Harness {
         let question = rest.trim() == "question";
         // `review-hold` (plan 101 V1): a finished writer its reviewer holds.
         let held = rest.trim() == "review-hold";
+        // `many` (plan 101 F12): fourteen workers in mixed states, no chain.
+        let many = rest.trim() == "many";
         let (settled, asking) = match rest.trim() {
-            "" | "running" | "question" => (false, false),
+            "" | "running" | "question" | "many" => (false, false),
             "settled" | "settled-folded" | "unchecked" | "review-hold" => (true, false),
             "needs-you" | "cost" | "stopped" => (false, rest.trim() == "needs-you"),
-            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you, question, cost, stopped or review-hold")),
+            other => return Err(format!("workers-fixture: `{other}` is not running, settled, settled-folded, unchecked, needs-you, question, cost, stopped, review-hold or many")),
         };
         // `cost` (docs/95 8.2): the running fixture with what its workers
         // spent, as the ledger would add it up — nothing is read or written.
@@ -402,6 +404,18 @@ impl Harness {
                 ]}))),
                 review,
             ]
+        } else if many {
+            let titles = [
+                "Audit the shop pages", "Draft the Tamil captions", "Check the captions", "Import the packs", "Render three widths", "Review the renders", "Fix the pack hero",
+                "Write the price tests", "Sweep for dead links", "Compress the pictures", "Review the price copy", "Check the sitemap", "Move the old packs", "Write the release note",
+            ];
+            let states = [Status::Passed, Status::Running, Status::Passed, Status::Running, Status::NeedsYou, Status::Waiting, Status::Stopped];
+            (titles.iter().zip(states.iter().cycle()).enumerate())
+                .map(|(n, (title, status))| {
+                    let (provider, role) = [("claude-code", Role::Writer), ("codex", Role::Reviewer), ("muse", Role::Writer)][n % 3];
+                    task(&format!("fixture-worker-{n}"), title, provider, role, *status, 7 * n as i64 + 2, None)
+                })
+                .collect()
         } else if unchecked {
             let criteria = ["List uncovered paths", "Check empty input", "Review error handling", "Report missing tests"]
                 .map(|text| line(text, "not proven", "no check ran"));
@@ -430,7 +444,7 @@ impl Harness {
         // The three-worker fixture is one chain (write → review → import). It
         // folds to one row (docs/90 5.5, D32).
         let mut tasks = tasks;
-        for i in 1..tasks.len() {
+        for i in 1..if many { 0 } else { tasks.len() } {
             let prev = tasks[i - 1].id.clone();
             tasks[i].after = vec![prev];
         }

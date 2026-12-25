@@ -184,6 +184,38 @@ impl SessionRuntime {
         Ok(())
     }
 
+    /// `bury-card`: after `steer-mid-turn`, its card waits for real, and what
+    /// buried it (plan 101 F12): the reply goes on below it, three messages
+    /// wait in the queue and a failure's banner stands. `Err` with no turn
+    /// running.
+    pub(crate) fn step_bury_card(&mut self, cx: &mut Context<Self>) -> StepResult {
+        use aui_protocol::{Block, Delta};
+        let turn = self.turn.live_turn_id().ok_or("bury-card: no turn runs")?;
+        // The fixture's card is drawn only: its request, parked, makes it wait.
+        let request = crate::providers::ExternalApproval {
+            id: "steer-fixture-card".into(),
+            session_id: self.session_id.clone(),
+            provider: self.provider_kind(),
+            options: Vec::new(),
+            headline: "npm test -- packs".into(),
+            reason: "Run the pack tests".into(),
+            stage_token: None,
+            decision_sent: None,
+        };
+        self.inject_external_approval(request, cx);
+        let words = "The pack tests need the network, so I'm reading the fixtures while you decide. ".repeat(6);
+        let deltas = (0..8).map(|_| Delta::BlockAdded { turn_id: turn.clone(), block: Block::Text { text: words.clone(), streaming: false } }).collect();
+        self.fold_provider_events(vec![provider::ProviderEvent::Deltas { session_id: Some(self.session_id.clone()), deltas }], cx);
+        for (n, text) in ["Then update the release note", "Check the sitemap too", "And tell me what is left"].into_iter().enumerate() {
+            self.turn.held.push(super::HeldSend { id: format!("{}fixture-{n}", super::HELD_ROW_PREFIX), text: text.to_owned(), stopped: false });
+        }
+        self.notices.acting = Some("compact this conversation");
+        self.report_provider_error(&provider::ProviderError::told("a turn is running; compact when it finishes"), cx);
+        self.notices.acting = None;
+        cx.emit(RuntimeEvent::Changed);
+        Ok(())
+    }
+
     /// `send-held:<text>`: a send the billing rule must hold. `Err` when it left, or was held for anything else.
     pub(crate) fn step_send_held(&mut self, rest: &str, cx: &mut Context<Self>) -> StepResult {
         if rest.trim().is_empty() {

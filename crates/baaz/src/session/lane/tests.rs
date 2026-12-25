@@ -2979,7 +2979,7 @@ fn a_rejected_command_never_shows_the_raw_refusal(cx: &mut gpui::TestAppContext)
         })
     });
     let banner = vc.update(|_, cx| view.read(cx).rt(cx).notices.banner_text().map(str::to_owned)).unwrap_or_default();
-    assert_eq!(banner, "Codex couldn't do that.");
+    assert_eq!(banner, "Codex couldn't do what Baaz asked. Baaz's log has the details.");
     assert!(!banner.contains("provider refused the command"));
 }
 

@@ -109,6 +109,9 @@ pub enum DialogAction {
     /// this button runs the action; dismissing any other way changes
     /// nothing.
     UndoChanges,
+    /// Stop a turn whose workers go on: the session rides
+    /// `archive_target`; dismissing any other way stops nothing.
+    StopTurn,
     /// Run's command is new to the person (docs/90 11.8): the command rides
     /// `archive_target`, so only this button, on the command it shows, runs
     /// it; dismissing any other way runs nothing.

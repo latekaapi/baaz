@@ -22,6 +22,7 @@ mod new_row;
 mod changes_follow;
 mod checkpoints;
 mod undo;
+mod busy_screen;
 mod branches;
 mod goals;
 mod usage;

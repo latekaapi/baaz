@@ -1184,6 +1184,18 @@ ENTRIES.update({
                                          "--replay", "fixtures/msp/synthetic-stopped.jsonl",
                                          "--steps", "wait:1500;steer-mid-turn;wait:300;end"],
                                 "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-steer-state-")}},
+    # Plan 101 F12: words typed while a turn runs: Send stands as Send, Stop
+    # beside it.
+    "composer-busy-send":      {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--replay", "fixtures/msp/synthetic-stopped.jsonl",
+                                         "--steps", "wait:1500;steer-mid-turn;draft:Then update the release note;wait:300;end"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-busy-state-")}},
+    # Plan 101 F12: a waiting card above the reply that went on, three queued
+    # messages folded to their count and a failure's banner that says why.
+    "card-under-banner":       {"shot": ["--no-connect", "--login", "signed-in",
+                                         "--replay", "fixtures/msp/synthetic-stopped.jsonl",
+                                         "--steps", "wait:1500;steer-mid-turn;wait:300;bury-card;wait:300;end"],
+                                "env": {"BAAZ_STATE_DIR": tempfile.mkdtemp(prefix="uiprobe-buried-state-")}},
     # docs/90 7.1: Stop after the reply began keeps the partial answer and
     # ends the turn on one quiet "Stopped" row; the next ask runs as usual.
     "transcript-stopped":      {"shot": ["--no-connect", "--login", "signed-in",
@@ -1561,6 +1573,8 @@ ENTRIES.update({
     # docs/90 1.6: a worker waiting on an approval reads Needs you on its
     # lead's Workers row.
     "workers-needs-you":       _populated("workers-fixture:needs-you", replay=True, sidebar=False),
+    # Plan 101 F12: fourteen workers: whole rows, the working ones first.
+    "workers-many":            _populated("workers-fixture:many", replay=True, sidebar=False),
     # Plan 101 F8: a writer stopped at its budget says why, and what it committed.
     "worker-stopped-budget":   _populated("workers-fixture:stopped", replay=True, sidebar=False),
     # Plan 101 V1: a review that holds the work never reads as passed.

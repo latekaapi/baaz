@@ -1146,9 +1146,9 @@ impl Harness {
             // The person's Stop, as the composer's: the turn ends, and what
             // it waited on is answered no.
             LineIntent::Stop => {
-                self.terminal_service.page_tools.answer_person(session, false);
-                if let Some(view) = self.find_view(session, cx) {
-                    view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.person_interrupt(cx)));
+                let stopped = self.find_view(session, cx).is_none_or(|view| view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.ask_stop(cx))));
+                if stopped {
+                    self.terminal_service.page_tools.answer_person(session, false);
                 }
             }
             LineIntent::Expand => {

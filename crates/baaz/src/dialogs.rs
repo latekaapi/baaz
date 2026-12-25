@@ -324,6 +324,7 @@ impl Render for DialogView {
                 | DialogAction::TrashTranscript
                 | DialogAction::DeleteSession
                 | DialogAction::UndoChanges
+                | DialogAction::StopTurn
                 | DialogAction::AgentPush
         );
         // A dialog whose primary already dismisses it needs no second
@@ -1132,6 +1133,11 @@ impl Harness {
             self.confirm_undo_dialog(target, cx);
             return;
         }
+        // Stop: the session rode the dialog.
+        if action == DialogAction::StopTurn {
+            self.confirm_stop_dialog(target, cx);
+            return;
+        }
         // Run (docs/90 11.8): the command it showed rode the dialog.
         if action == DialogAction::RunProject {
             self.close_dialog(cx);
@@ -1184,6 +1190,7 @@ impl Harness {
             | DialogAction::TrashTranscript
             | DialogAction::DeleteSession
             | DialogAction::UndoChanges
+            | DialogAction::StopTurn
             | DialogAction::AgentPush
             | DialogAction::RunProject
             | DialogAction::SetupWorktree

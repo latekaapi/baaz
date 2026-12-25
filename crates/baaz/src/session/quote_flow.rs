@@ -185,7 +185,7 @@ impl SessionView {
     pub(super) fn scroll_to_quote(&mut self, turn: &str, words: &str, cx: &mut Context<Self>) {
         self.quote.quote_flash_pending = self.runtime.read(cx).attachments.sent_quote_spans.get(&(turn.to_string(), words.trim_end().to_string())).cloned();
         if let Some(target) = self.list.turn_start(turn) {
-            self.list.follow = false;
+            self.list.leave();
             self.quote.scroll_to(target, &self.list.list_state, cx.reduce_motion());
             cx.notify();
         }

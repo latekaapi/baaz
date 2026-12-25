@@ -219,7 +219,7 @@ impl Provider {
             return Err(ProviderError::unsupported("session-mode", "this connection has no agent-defined modes"));
         };
         if !modes.available.iter().any(|offered| offered.id == mode) {
-            return Err(ProviderError::Rejected { reason: "the agent did not offer that mode".into() });
+            return Err(ProviderError::told("the agent did not offer that mode"));
         }
         self.inner.set_session_mode(mode)
     }

@@ -667,9 +667,21 @@ impl SessionRuntime {
         true
     }
 
+    /// The turn the person's Stop is marked on.
+    #[cfg(test)]
+    pub(crate) fn person_stop_for_test(&self) -> Option<String> {
+        self.turn.person_stopped.clone()
+    }
+
     #[cfg(test)]
     pub(crate) fn hold_for_test(&mut self, text: &str, cx: &mut Context<Self>) {
         self.turn.held.push(super::HeldSend { id: format!("{}t", super::HELD_ROW_PREFIX), text: text.to_owned(), stopped: false });
+        cx.emit(SessionEvent::DraftChanged);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drop_held_for_test(&mut self, cx: &mut Context<Self>) {
+        self.turn.held.clear();
         cx.emit(SessionEvent::DraftChanged);
     }
 
@@ -772,14 +784,35 @@ impl SessionRuntime {
         cx.emit(RuntimeEvent::Changed);
     }
 
-    /// The person's Stop (the composer's button, ⌃C, Escape on an empty
-    /// composer, a task folder's Stop in the browser sidebar): [`Self::interrupt`],
+    /// The person's Stop where they see this window: with workers still
+    /// running it asks first, since they go on; else [`Self::person_interrupt`].
+    /// Whether it stopped now.
+    pub fn ask_stop(&mut self, cx: &mut Context<Self>) -> bool {
+        let workers = self.delegation.workers.iter().filter(|worker| !worker.state.settled()).count();
+        if self.turn.busy() && workers > 0 {
+            let turn = self.running_turn_id();
+            cx.emit(SessionEvent::ConfirmStop { session_id: self.session_id.clone(), turn, workers });
+            false
+        } else {
+            self.person_interrupt(cx);
+            true
+        }
+    }
+
+    /// The turn that runs, for a confirm that means this one.
+    pub(crate) fn running_turn_id(&self) -> Option<String> {
+        self.turn.running.as_ref().map(|running| running.turn_id.clone())
+    }
+
+    /// The person's Stop once it is settled ([`Self::ask_stop`] comes first
+    /// where the window is; the phone and a Stop on the desktop have no
+    /// confirm): [`Self::interrupt`],
     /// and — when a turn was running — the window hears it was the person's
     /// (docs/90 5.5: a worker's task stops with it). Baaz's own interrupts
     /// (a stall step, `task_stop`) call `interrupt` and say nothing.
     pub fn person_interrupt(&mut self, cx: &mut Context<Self>) {
         let was_busy = self.turn.busy();
-        let running = self.turn.running.as_ref().map(|running| running.turn_id.clone());
+        let running = self.running_turn_id();
         self.interrupt(cx);
         if was_busy {
             self.turn.person_stopped = running;

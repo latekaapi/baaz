@@ -579,6 +579,26 @@ pub fn session_edited_paths(turns: &[Turn]) -> Vec<String> {
     ordered
 }
 
+/// The files this session's calls read or wrote, newest first, each once.
+pub fn session_named_paths(turns: &[Turn]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut named = Vec::new();
+    let mut note = |kind: &ToolKind, target: &str| {
+        let path = target.trim();
+        if matches!(kind, ToolKind::Read | ToolKind::Edit | ToolKind::Write) && !path.is_empty() && seen.insert(path.to_owned()) {
+            named.push(path.to_owned());
+        }
+    };
+    for block in turns.iter().rev().flat_map(|turn| turn.blocks().iter().rev()) {
+        match block {
+            Block::ToolCall { kind, target, .. } => note(kind, target),
+            Block::ToolGroup { calls, .. } => calls.iter().rev().for_each(|call| note(&call.kind, &call.target)),
+            _ => {}
+        }
+    }
+    named
+}
+
 /// The files each agent turn's calls name, by turn id: `None` when
 /// one of them may have touched any file — a command, an MCP server's tool,
 /// an agent whose own calls are not here, a patch of several files.

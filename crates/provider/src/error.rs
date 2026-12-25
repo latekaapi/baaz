@@ -20,9 +20,9 @@ pub enum ProviderError {
         reason: String,
     },
     /// The provider was reachable but refused the command: bad input, a lost
-    /// race (stale requirement token, retracted turn), a policy denial.
-    /// Carries the human reason; the per-provider detail stays behind the
-    /// seam.
+    /// race (stale requirement token, retracted turn), a policy denial. Its
+    /// reason is for the log; one a person should read is
+    /// [`ProviderError::told`].
     Rejected {
         /// Why the command was refused.
         reason: String,
@@ -118,6 +118,12 @@ impl ProviderError {
     /// The typed refusal: this provider cannot `capability`, and here is why.
     pub fn unsupported(capability: &str, reason: impl Into<String>) -> Self {
         Self::Unsupported { capability: capability.to_owned(), reason: reason.into() }
+    }
+
+    /// A refusal whose reason is written for the person: what is in the way
+    /// and what to do, after "couldn't change the model: ".
+    pub fn told(reason: impl Into<String>) -> Self {
+        Self::Refused(Refusal { hint: RefusalHint::None, title: String::new(), reason: reason.into(), severity: Severity::Banner, session_scoped: true })
     }
 
     /// The capability name when this is a refusal, else `None`.

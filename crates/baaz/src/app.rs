@@ -3260,15 +3260,15 @@ impl Harness {
         true
     }
 
-    /// ⌃C, and Escape on an empty composer: stop and retract.
-    /// A no-op while a provider switch is pending — the running turn,
-    /// if any, belongs to the hidden session, and ⌃C must not reach it.
+    /// ⌃C, and Escape on an empty composer: stop and retract, asking first
+    /// while workers run. A no-op while a provider switch is pending: the
+    /// turn, if any, is the hidden session's, and ⌃C must not reach it.
     fn interrupt(&mut self, cx: &mut Context<Self>) {
         if self.pending_switch_dest(cx).is_some() {
             return;
         }
         if let Some(view) = self.active.clone() {
-            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.person_interrupt(cx)));
+            view.update(cx, |view, cx| view.runtime().clone().update(cx, |rt, cx| rt.ask_stop(cx)));
         }
     }
 

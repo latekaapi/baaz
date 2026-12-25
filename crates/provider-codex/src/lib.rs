@@ -1382,7 +1382,7 @@ impl ProviderAdapter for CodexAdapter {
                 self.check_session(&session_id)?;
                 let (thread_id, _) = self.thread_and_model()?;
                 if self.fold.lock_or_recover().turn_running() {
-                    return Err(ProviderError::Rejected { reason: "a turn is running; compact when it finishes".into() });
+                    return Err(ProviderError::told("a turn is running; compact when it finishes"));
                 }
                 let running = self.running()?;
                 let frame = thread_compact_request(running.next_request_id(), &thread_id);

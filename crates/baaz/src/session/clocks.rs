@@ -69,7 +69,16 @@ impl SessionRuntime {
         out
     }
 
-    /// Whether anything is waiting on the person, for the needs-you banner.
+    /// What stands in this conversation for the person to answer, for the
+    /// needs-you banner: [`Self::waiting_on_you`], and the questions this
+    /// session's workers asked, which its own turn does not wait for.
+    pub(super) fn cards_for_you(&self) -> Option<(usize, usize)> {
+        let (approvals, questions) = self.waiting_on_you().unwrap_or_default();
+        let questions = questions + self.asks.escalations.len();
+        (approvals + questions > 0).then_some((approvals, questions))
+    }
+
+    /// Whether anything is waiting on the person.
     /// New-provider approvals live beside the fold's, not inside it, so
     /// both counts join here — a Codex approval waiting below must light
     /// the same banner a legacy one does.
@@ -84,6 +93,23 @@ impl SessionRuntime {
         ids.extend(external.iter().map(|approval| approval.id.as_str()));
         let approvals = ids.len();
         (approvals + questions > 0).then_some((approvals, questions))
+    }
+
+    /// What question card `card` asks, in its own words on one line.
+    pub(super) fn question_words(&self, card: &str) -> Option<String> {
+        let session = self.session()?;
+        session.turns.iter().rev().flat_map(|turn| turn.blocks().iter().rev()).find_map(|block| match block {
+            aui_protocol::Block::Question { id, prompt, answer: None, .. } if id == card && !prompt.trim().is_empty() => Some(prompt.split_whitespace().collect::<Vec<_>>().join(" ")),
+            _ => None,
+        })
+    }
+
+    /// Of the `waiting` cards, the one the banner speaks of and goes to: the
+    /// first that has no answer gathered yet (the step a prompt of several
+    /// questions shows).
+    pub(super) fn first_waiting<'a>(&self, mut waiting: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+        let steps = self.wizards();
+        waiting.find(|id| steps.get(*id).is_none_or(|(_, showing)| *showing))
     }
 
     /// The live retry row's data: attempt, bound, what is left of the backoff,
