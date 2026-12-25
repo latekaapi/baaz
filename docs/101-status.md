@@ -135,16 +135,13 @@ Two runs on `main` (`778d3f89`'s code), logs in `~/.baaz-dev/p101/gates/s0-main*
   (`cached()` is a process-wide cache shared between tests). It passed 3 of 3 reruns alone. **A pre-existing
   flake, not this run's**; listed under follow-ups. Disk: 70 GB free.
 
-### Baselines — deferred
+### Baselines — regenerated 25 Dec 2026
 
-`design/baseline/` was last recorded 18 Dec. A full `--update-baseline` run on `main` (24 Dec, owner idle
-10 min at the start) wrote 107 changed shots and 2 new ones. Then 226 shots refused with "the pointer rests over
-the capture area": the owner came back partway. Per AGENTS.md the half-written set was discarded
-(`git checkout -- design/baseline`), and the two new folders were removed. **Not regenerated.** Every Tier V run in
-this plan compares against the 18 Dec set, so the drift since 19 Dec (the v0.7.46 transcript type change, the
-always-shown "Needs you" row) reads as a change. Each stage's Tier V entries are judged by looking at the
-image, not by the diff verdict. The agentic-ui gallery baselines are in the same state. Regenerate both on
-`main` when the owner is away.
+`design/baseline/` was recorded again on `main` on 25 Dec, after everything above had landed (the 24 Dec try was
+stopped and discarded). 321 of the 326 entries draw a picture; the other five are the jank probe's and have none.
+Every changed picture was put beside the old one and looked at. Seven `desktop-*` entries no longer showed the card they
+are named for, because the chat now holds the oldest waiting card in place: they scroll to the end first now. The
+agentic-ui gallery baselines were recorded again the same day.
 
 ### Replay file — 16 failing, merged
 

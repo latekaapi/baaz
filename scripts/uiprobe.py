@@ -1842,13 +1842,13 @@ ENTRIES.update({
 # the person stopped one; and the running session's row while its agent
 # uses the app (the summary line on, where the row's state reads).
 ENTRIES.update({
-    "desktop-grant-card":       _populated("desktop-fake:desktop-grant-card", replay=True),
-    "desktop-grant-card-click": _populated("desktop-fake:desktop-grant-card-click", replay=True),
-    "desktop-grant-card-read":  _populated("desktop-fake:desktop-grant-card-read", replay=True),
-    "desktop-foreground-card":  _populated("desktop-fake:desktop-foreground-card", replay=True),
-    "desktop-ask-delete":       _populated("desktop-fake:desktop-ask-delete", replay=True),
-    "desktop-launch-card":      _populated("desktop-fake:desktop-launch-card", replay=True),
-    "desktop-launch-card-project": _populated("desktop-fake:desktop-launch-card-project", replay=True),
+    "desktop-grant-card":       _populated("desktop-fake:desktop-grant-card;end", replay=True),
+    "desktop-grant-card-click": _populated("desktop-fake:desktop-grant-card-click;end", replay=True),
+    "desktop-grant-card-read":  _populated("desktop-fake:desktop-grant-card-read;end", replay=True),
+    "desktop-foreground-card":  _populated("desktop-fake:desktop-foreground-card;end", replay=True),
+    "desktop-ask-delete":       _populated("desktop-fake:desktop-ask-delete;end", replay=True),
+    "desktop-launch-card":      _populated("desktop-fake:desktop-launch-card;end", replay=True),
+    "desktop-launch-card-project": _populated("desktop-fake:desktop-launch-card-project;end", replay=True),
     "right-desktop":            _populated("right-width:440;desktop-fake:right-desktop", replay=True),
     "right-desktop-empty":      _populated("right-width:440;desktop-fake:right-desktop-empty", replay=True),
     "right-desktop-stopped":    _populated("right-width:440;desktop-fake:right-desktop-stopped", replay=True),
